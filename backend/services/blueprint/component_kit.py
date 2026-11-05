@@ -438,7 +438,7 @@ def _falls_through(code: str) -> list[str]:
 
 def findings(doc: dict, parts: list[dict]) -> list[str]:
     """What the compiler cannot see and the kit's own bargain forbids."""
-    from services.blueprint.ui_engineer import escaped_in_jsx_text
+    from services.blueprint.ui_engineer import escaped_in_jsx_text, foreign_money
     out: list[str] = []
     for part in parts:
         name, code = _filename(part), str(part.get("code") or "")
@@ -461,6 +461,10 @@ def findings(doc: dict, parts: list[dict]) -> list[str]:
                        "value the union did not predict returns undefined and the first "
                        "property read off it takes the page down. The data is a string, not "
                        "your union — end it with a `default` that returns something drawable.")
+        for money in foreign_money(code):
+            out.append(f"{name}: writes the currency `{money}` itself. Money is shown in the record's "
+                       "own currency or the application's: take it as an argument and fall back to "
+                       "`CURRENCY` from \"@/lib/money\".")
         if "@/sdk/server" in code or re.search(r"\bfetch\(", code):
             out.append(f"{name}: reads data. A kit part is given what to draw; the page loads it.")
         if re.search(r'^\s*"use client"|^\s*\'use client\'', code) is None \
@@ -602,6 +606,7 @@ def _states(doc: dict) -> str:
 def kit_prompts(doc: dict) -> tuple[str, str]:
     """What the kit engineer is told. Deliberately not a template to fill: it is
     given the product, its register and its rhythm, and asked to design."""
+    from services.blueprint.projection import currency_of
     from services.blueprint.ui_engineer import RHYTHM_OPTIONS, _kit_exports, bar, derive_rhythm
 
     app = doc.get("application") or {}
@@ -724,7 +729,12 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "- Plain React and Tailwind. A part is given what to draw as props; it never loads "
         "data, imports `@/sdk/server` or calls `fetch`.\n"
         "- You may import: react, next/link, lucide-react, clsx, tailwind-merge, motion/react, "
-        f"`{KIT_IMPORT}/palette`, another of your own parts, and the shadcn kit:\n{_kit_exports()}\n"
+        f"`{KIT_IMPORT}/palette`, `CURRENCY` from \"@/lib/money\", another of your own parts, "
+        f"and the shadcn kit:\n{_kit_exports()}\n"
+        f"- MONEY IS IN {currency_of(doc)}, this application's currency, and it is not yours to choose: "
+        "a money formatter takes the amount and an optional currency (a record may carry its own) "
+        "and falls back to `CURRENCY` from \"@/lib/money\" — never a code or a sign written in. A "
+        "formatter that says £ where the app is kept in dollars puts two currencies on one screen.\n"
         f"- `{PALETTE_FILE}` is written for you from `palette` — do not author it. It exports "
         "`C` (the themeable form, `C.wash` === `var(--kit-wash)`) and `HEX` (the literal, for "
         "a canvas or a chart option) and a `KitColour` type.\n"
@@ -759,6 +769,14 @@ def compose_kit(doc: dict, client: Any, app_root: str | Path,
     written next import them, and `typecheck` can only check code where it
     lives.
     """
+    # THE CURRENCY THE KIT IS TOLD IS THE ONE ON DISK. The scaffold's placeholder
+    # says USD until the frontend projection runs, after every page; a formatter
+    # compiled against it is right at runtime, but write the real one first.
+    from services.blueprint.projection import project_money
+    try:
+        project_money(doc, app_root)
+    except OSError:
+        logger.warning("[kit] could not write src/lib/money.ts before the kit", exc_info=True)
     system, user = kit_prompts(doc)
     note, body, last = "", {}, None
     for round_ in range(1, max(1, rounds) + 1):

@@ -653,7 +653,8 @@ What a finished page looks like:
   comes with its `read` — do it in load.ts (in parallel) and show the value in
   words, labelled as the plan labels it. `process` facts are copy you write from
   `writeProcessCopyFrom`: plain sentences for the reader, true to those rules and
-  steps. Add nothing the data cannot produce.
+  steps. Add nothing the data cannot produce. And EACH FACT ONCE: where the brief's
+  `sameFacts` says a fact is also a widget or a section, it is one drawing, not three.
 - LEAD WITH WHAT MATTERS NOW. Before the list, decide what this person came to see
   first — the appointment that is next, the request waiting on them, the step
   not yet done — and give it its own place at the top, built as the rhythm's
@@ -1127,7 +1128,17 @@ def _page_brief(doc: dict, page: dict) -> dict:
         # it launches and of the rules on its records (`page_usage`).
         **({"requirements": reqs} if (reqs := page_requirements(doc, page)) else {}),
         **_content_part(doc, page),
+        **_same_facts_part(doc, page),
     }
+
+
+def _same_facts_part(doc: dict, page: dict) -> dict:
+    """The facts this page is asked for by more than one source, as one each
+    (`page_content.same_facts`)."""
+    from services.blueprint.page_content import SAME_FACTS_RULE, same_facts
+
+    facts = same_facts(doc, page)
+    return {"sameFacts": {"rule": SAME_FACTS_RULE, "facts": facts}} if facts else {}
 
 
 def _content_part(doc: dict, page: dict) -> dict:
@@ -1794,6 +1805,27 @@ def _page_kit_colours(view: str, doc: dict, asked: list[dict]) -> list[str]:
     return out
 
 
+def _currency_codes() -> frozenset[str]:
+    from services.blueprint.projection import _LOCALE_CURRENCY
+    return frozenset(_LOCALE_CURRENCY.values()) | {"EUR"}
+
+
+_QUOTED_CODE = re.compile(r"""['"`]([A-Z]{3})['"`]""")
+_MONEY_SIGN = re.compile(r"[£€¥₹](?=\s*(?:\d|\{|\$\{))")
+
+
+def foreign_money(code: str) -> list[str]:
+    """Currencies the code fixes for itself — a quoted ISO code (`'GBP'`) or a
+    sign before an amount (`£{…}`). Money is shown in the record's own
+    currency or the application's (`CURRENCY` from "@/lib/money"); one written
+    into code is a guess, and Claimsdesk's kit guessed `'GBP'` for an app kept
+    in USD, so one page said £ beside another's US$ (2026-11-06)."""
+    codes = _currency_codes()
+    found = sorted({c for c in _QUOTED_CODE.findall(code) if c in codes})
+    signs = sorted(set(_MONEY_SIGN.findall(code)))
+    return found + signs
+
+
 def _static_findings(load: str, view: str, *, exact: bool = False) -> list[str]:
     """What the compiler cannot see and the rules forbid. A page reproducing a
     drawing (``exact``) is written in the drawing's own colours, so it may use
@@ -1827,6 +1859,11 @@ def _static_findings(load: str, view: str, *, exact: bool = False) -> list[str]:
     if escaped_in_jsx_text(view):
         out.append("view.tsx: a `\\uXXXX` escape in JSX text or an attribute string is shown literally — "
                    "write the character itself.")
+    # A DRAWING may print its own £ in a mock-up figure; it is held to the drawing instead.
+    if not exact and (money := foreign_money(load + "\n" + view)):
+        out.append(f"load.ts/view.tsx: writes the currency itself ({', '.join(money)}). Money is shown in the "
+                   "record's own currency or the application's — `CURRENCY` from \"@/lib/money\" — through "
+                   "Intl.NumberFormat or this product's money formatter, so every page says it the same way.")
     return out
 
 

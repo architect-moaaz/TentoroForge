@@ -1653,7 +1653,18 @@ NODE_TASKS: dict[str, str] = {
         "market is not a language: an application for a Cairo hospital may well "
         "be run in English, and choosing Arabic because the domain sounds Arabic "
         "would rewrite an interface nobody asked to change. The default is "
-        "English, and defaulting is the right answer far more often than not."
+        "English, and defaulting is the right answer far more often than not.\n\n"
+        # NOBODY DECIDED THE MONEY. `product.currency` has always been in the
+        # contract and this was the only mention of it — what it is NOT. So the
+        # app fell back to USD, the data invented Australian depots and the kit
+        # guessed GBP, and Claimsdesk's pages showed US$, £ and "GBP 125.50"
+        # beside each other (2026-11-06).
+        "On `currency` — DECIDE IT, because every amount on every screen is shown in "
+        "it and everything after you takes it from here: the ISO 4217 code this business "
+        "is paid in (`GBP`, `AUD`, `INR`). Read it from the request — a currency named, a "
+        "country, its cities, a market, prices written with a symbol. Where nothing in the "
+        "request places the business, leave it and it is USD. Never decide it from the "
+        "language, and never let a later choice of example data decide it for you."
     ),
     "data_model": (
         "SOME APPLICATIONS STORE NOTHING, and then this section is empty. A "
