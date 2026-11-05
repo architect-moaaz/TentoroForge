@@ -44,10 +44,14 @@ logger = logging.getLogger(__name__)
 #: up to this many. The same measurement is why that is the rule and not
 #: simply a bigger number: of the eighteen, seven were still climbing when
 #: they were cut off (1→5, 4→7, 4→5…) and three had gone BACKWARDS (6→5,
-#: 7→5, 4→2), because a look rewrites the page whole and a rewrite loses what
-#: was already right. Spending another look on a page a rewrite just made
-#: worse buys nothing; spending one on a page that gained three points buys
-#: the next three.
+#: 7→5, 4→2). NOT because the page is rewritten whole — it is not; a send-back
+#: already comes back as find/replace edits (`editing = current is not None`,
+#: recomputed every round, and the look loop sets `current` before it
+#: continues). The cause of a regression is still open: edits that fix what
+#: was named and break something that was not, and a reviewer whose score is
+#: not perfectly repeatable. Either way the budget should not be spent on a
+#: page a round just made worse, while a page that gained three points has
+#: somewhere to go.
 LOOKS = 5
 #: Looks for a page that reproduces a drawing: closing the distance to a
 #: picture takes more rounds than passing a taste bar.

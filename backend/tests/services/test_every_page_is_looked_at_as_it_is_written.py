@@ -279,8 +279,8 @@ def test_a_look_lays_down_feel_lite_where_there_is_no_frontend_checkout(monkeypa
 # and both builds reported no failures. Every one stopped because it ran out
 # of looks, never because it was good enough. Of the eighteen, seven were
 # still climbing (1→5, 4→7, 4→5…) and three had gone BACKWARDS (6→5, 7→5,
-# 4→2), because a look rewrites the page whole and a rewrite loses what was
-# already right.
+# 4→2) — not from being rewritten whole, which it is not: a send-back comes
+# back as find/replace edits. Why a round regresses is still open.
 
 def _trail(monkeypatch, tmp_path, scores):
     """Drive the loop with a given score trail; return how many looks it took."""
