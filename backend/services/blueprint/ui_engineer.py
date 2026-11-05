@@ -401,11 +401,12 @@ def _app_kit_block(doc: dict) -> str:
     first. The kit engineer wrote them from the same direction and rhythm this
     page is held to, so a page that builds its own panel beside them is a page
     that disagrees with every other page of the product."""
-    from services.blueprint.component_kit import kit_vocabulary
+    from services.blueprint.component_kit import kit_declarations, kit_vocabulary
 
     vocabulary = kit_vocabulary(doc)
     if not vocabulary:
         return ""
+    shapes = kit_declarations(doc)
     return (
         "# This product's own parts — compose from these first\n"
         "Written once for THIS application, from the same direction and rhythm you are held\n"
@@ -414,6 +415,15 @@ def _app_kit_block(doc: dict) -> str:
         "draws its own panel beside these is the page that does not match the rest.\n"
         "Where none fits, write your own markup in the token classes as usual.\n"
         f"```ts\n{vocabulary}\n```\n"
+        + (
+            # THE SHAPES, NOT ONLY THE NAMES. You cannot open these files or
+            # change them, so a field you guess at is a compile error you
+            # cannot fix — and a cast that silences it is a crash.
+            "Their shapes — exactly what each one takes and returns. A field that is not\n"
+            "written here does not exist, and you cannot add it: these files are not yours to\n"
+            "edit. Derive what you need from the fields that ARE here, in the page, and never\n"
+            "cast an error away.\n"
+            f"```ts\n{shapes}\n```\n" if shapes else "")
     )
 
 

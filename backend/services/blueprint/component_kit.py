@@ -148,6 +148,160 @@ def kit_vocabulary(doc: dict) -> str:
     return "\n".join(lines)
 
 
+#: The kit's declarations handed to every page, capped so a sprawling kit
+#: cannot crowd out the page's own brief.
+DECLARATIONS_CAP = 9000
+
+_DECL_HEAD = re.compile(
+    r"(?m)^[ \t]*(export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?"
+    r"(?:(async[ \t]+)?function[ \t]+(\w+)|(interface)[ \t]+(\w+)|(type)[ \t]+(\w+)|(const)[ \t]+(\w+))")
+_OPEN, _CLOSE = "([{<", ")]}>"
+
+
+def _skip_string(code: str, i: int) -> int:
+    """The index just past the string literal or comment starting at `i`."""
+    c = code[i]
+    if code.startswith("//", i):
+        j = code.find("\n", i)
+        return len(code) if j < 0 else j
+    if code.startswith("/*", i):
+        j = code.find("*/", i + 2)
+        return len(code) if j < 0 else j + 2
+    j = i + 1
+    while j < len(code) and code[j] != c:
+        j += 2 if code[j] == "\\" else 1
+    return j + 1
+
+
+def _is_quote(code: str, i: int) -> bool:
+    return code[i] in "'\"`" or code.startswith("//", i) or code.startswith("/*", i)
+
+
+def _balanced_end(code: str, i: int) -> int:
+    """`code[i]` opens a bracket; the index just past the one that closes it."""
+    depth = 0
+    while i < len(code):
+        if _is_quote(code, i):
+            i = _skip_string(code, i)
+            continue
+        c = code[i]
+        if c == ">" and code[i - 1] == "=":      # `=>` is an arrow, not a bracket
+            i += 1
+            continue
+        if c in _OPEN:
+            depth += 1
+        elif c in _CLOSE:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(code)
+
+
+def _signature(code: str, start: int) -> str:
+    """A function's head, from `function` up to its body: name, generics,
+    parameters and return type. A `{` belongs to the return type when it
+    follows `:`, `|`, `&`, `,`, `<`, `(` or `=>`; the first that does not is
+    the body. (Brace-matching alone finds the return type's brace first.)"""
+    i = code.index("(", start)
+    i = _balanced_end(code, i)
+    depth, last = 0, ")"
+    while i < len(code):
+        if _is_quote(code, i):
+            i = _skip_string(code, i)
+            continue
+        c = code[i]
+        if c.isspace():
+            i += 1
+            continue
+        if c == "{" and depth == 0 and not (last in ":|&,<(" or code[i - 2:i].strip() == "=>"
+                                             or code[:i].rstrip().endswith("=>")):
+            break
+        if c in _OPEN and not (c == ">" and last == "="):
+            depth += 1
+        elif c in _CLOSE and not (c == ">" and last == "="):
+            depth -= 1
+        last = c
+        i += 1
+    return code[start:i].rstrip() + ";"
+
+
+def _alias(code: str, start: int) -> str:
+    """`type X = …` up to its `;`, or to the end of the line that does not go
+    on into a `|` or `&`."""
+    i = code.index("=", start) + 1
+    while i < len(code):
+        if _is_quote(code, i):
+            i = _skip_string(code, i)
+            continue
+        c = code[i]
+        if c in _OPEN and not (c == ">" and code[i - 1] == "="):
+            i = _balanced_end(code, i)
+            continue
+        if c == ";":
+            return code[start:i + 1]
+        if c == "\n" and not code[i:].lstrip().startswith(("|", "&")):
+            return code[start:i].rstrip() + ";"
+        i += 1
+    return code[start:].rstrip() + ";"
+
+
+def declarations(code: str) -> str:
+    """What a module offers, as a reader of it needs it and nothing else: each
+    exported interface and type whole, each exported function as its signature
+    with the body dropped, and the unexported types those signatures name.
+    `const` exports are named with their annotation when they carry one."""
+    exported, local = [], {}
+    for m in _DECL_HEAD.finditer(code):
+        start = m.start() + (len(m.group(0)) - len(m.group(0).lstrip()))
+        is_export = bool(m.group(1))
+        try:
+            if m.group(3):
+                text = _signature(code, start)
+            elif m.group(4):
+                brace = code.index("{", m.end())
+                text = code[start:_balanced_end(code, brace)]
+            elif m.group(6):
+                text = _alias(code, start)
+            else:
+                if not is_export:
+                    continue
+                line = code[start:code.find("\n", start) if "\n" in code[start:] else len(code)]
+                head = line.split("=", 1)[0].rstrip()
+                text = head + (";" if ":" in head else ": unknown;  // see its file")
+        except ValueError:
+            continue
+        name = m.group(3) or m.group(5) or m.group(7) or m.group(9)
+        if is_export:
+            exported.append(text)
+        else:
+            local[name] = text
+    named = " ".join(exported)
+    needed = [t for n, t in local.items() if re.search(rf"\b{re.escape(n)}\b", named)]
+    return "\n".join(needed + exported)
+
+
+def kit_declarations(doc: dict) -> str:
+    """Every part's shapes, file by file — so a page writer reads what
+    `getDeadlineStatus` RETURNS instead of guessing from its name. Given only
+    the names, Claimsdesk's queue page read `.tone` off a `DeadlineStatus`
+    that has `label`, `urgent` and `overdue`, and spent five compile rounds
+    being told so by a compiler it could not answer: the page writer cannot
+    open the kit (2026-11-06)."""
+    blocks = []
+    for part in parts_of(doc):
+        stem = Path(_filename(part)).stem
+        if stem == Path(PALETTE_FILE).stem:
+            continue
+        body = declarations(str(part.get("code") or ""))
+        if body:
+            blocks.append(f'// "{KIT_IMPORT}/{stem}"\n{body}')
+    text = "\n\n".join(blocks)
+    if len(text) > DECLARATIONS_CAP:
+        text = text[:DECLARATIONS_CAP].rsplit("\n// ", 1)[0] + "\n// … the rest are in their files"
+    return text
+
+
 # --------------------------------------------------------------------------- #
 # On disk
 # --------------------------------------------------------------------------- #

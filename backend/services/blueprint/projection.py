@@ -3842,7 +3842,37 @@ def seed_rows(doc: dict, rows: int = SEED_ROWS, *, as_described: bool = True) ->
             out_rows.append(years_within_age(record, entity.get("fields") or []))
         seed[table] = out_rows
     _give_reach(doc, seed)
+    _as_the_workflows_write_it(doc, seed, tables_by_id)
     return seed
+
+
+_SEED_REF = re.compile(r"^ref:(\w+)\[(\d+)\]$")
+
+
+def _as_the_workflows_write_it(doc: dict, seed: dict[str, list[dict]], tables_by_id: dict) -> None:
+    """The rows agree with what their workflows write together: a seeded
+    decision's claim is decided, as the workflow that records one leaves it
+    (`workflow_effects`). Claimsdesk booted with six decisions over claims
+    still `Open` and `Overdue`, and an archive whose "Decided 6" stood over a
+    list of two (2026-11-06)."""
+    from services.blueprint.workflow_effects import effects, settle
+
+    try:
+        found = effects(doc)
+    except Exception:  # noqa: BLE001 — rows that disagree beat an app with no rows
+        logger.warning("[seed] workflow effects unreadable; seeding unsettled", exc_info=True)
+        return
+    if not found:
+        return
+    names = {e.get("name"): tables_by_id.get(str(e.get("id")))
+             for e in (doc.get("data") or {}).get("entities") or [] if e.get("name")}
+    by_name = {n: seed[t] for n, t in names.items() if t in seed}
+
+    def parent_of(parent: str, value: Any) -> int | None:
+        m = _SEED_REF.match(str(value or ""))
+        return int(m.group(2)) if m and m.group(1) == names.get(parent) else None
+
+    settle(by_name, found, parent_of=parent_of, point_at=lambda parent, i: f"ref:{names[parent]}[{i}]")
 
 
 # ---------------------------------------------------------------------------

@@ -3,12 +3,15 @@ const FIRST = ["Amara", "Bao", "Chiara", "Dmitri", "Esi", "Farid", "Greta", "Hir
 const LAST = ["Okafor", "Nguyen", "Rossi", "Volkov", "Mensah", "Haddad", "Lindqvist", "Tanaka", "Moreau", "Weber", "Boateng", "Rahimi"];
 const WORDS = ["Quarterly review", "Site visit", "Renewal", "Onboarding", "Follow-up", "Inspection", "Proposal", "Audit", "Launch", "Handover", "Request", "Escalation"];
 
-export function sampleServer(entities, roles) {
+export function sampleServer(entities, roles, effects = []) {
   const rows = {};
   // AS MANY RECORDS AS THE EXAMPLES DESCRIBE, the seeder's rule
   // (`projection.seed_rows`): past the last example a unique field became
   // "Area Name 7", a row the running app never holds.
   for (const e of entities) rows[e.name] = Array.from({ length: described(e) }, (_, i) => sampleRow(e, i, entities));
+  // AND AS THE WORKFLOWS WRITE THEM — the seeder's rule again
+  // (`workflow_effects.settle`, whose derivation arrives here as `effects`).
+  settleSamples(rows, effects);
   // THE SIGNED-IN SAMPLE PERSON OWNS SOMETHING. A page that shows a record
   // only to its owner (`child.parentId !== user.id` → not found) rendered
   // "Not found" for every record in the editor and in every look, because
@@ -270,6 +273,40 @@ export function categoryPeriod(entity) {
     .map((f) => (Array.isArray(f.examples) ? f.examples.filter((x) => typeof x === "string" && x.trim()).length : 0))
     .filter((n) => n > 1);
   return lengths.length ? Math.min(...lengths) : 0;
+}
+
+//: Made-up rows made to agree with what their workflows write together: a
+//: sample decision's claim is decided. The same rule as
+//: `services/blueprint/workflow_effects.settle`, over sample ids instead of
+//: the seed's `ref:table[i]`. Claimsdesk's archive was judged with six
+//: decisions on claims still Open, and "Decided 6" over an empty list
+//: (2026-11-06).
+export function settleSamples(rows, effects) {
+  const same = (r, fixed) => Object.entries(fixed || {}).every(([k, v]) => String(r[k]) === String(v));
+  for (const eff of effects || []) {
+    const all = rows[eff.child] || [];
+    const children = all.filter((r) => same(r, eff.match));
+    const parents = rows[eff.parent] || [];
+    if (!children.length || !parents.length) continue;
+    const indexOf = (id) => parents.findIndex((p) => p.id === id);
+    if (eff.onePerParent) {
+      const held = new Set(all.filter((r) => !children.includes(r)).map((r) => indexOf(r[eff.fk])));
+      const ready = parents.map((p, i) => (same(p, eff.set) ? i : -1)).filter((i) => i >= 0);
+      const free = [...ready, ...parents.map((_, i) => i).filter((i) => !ready.includes(i))].filter((i) => !held.has(i));
+      for (const child of children) {
+        if (!free.length) break;
+        const i = free.shift();
+        child[eff.fk] = parents[i].id;
+        held.add(i);
+      }
+    }
+    for (const child of children) {
+      Object.assign(child, eff.also || {});
+      const i = indexOf(child[eff.fk]);
+      if (i >= 0) Object.assign(parents[i], eff.set);
+    }
+  }
+  return rows;
 }
 
 export function sampleRow(entity, i, entities) {

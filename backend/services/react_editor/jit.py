@@ -164,7 +164,7 @@ def _vendor(project: Project, *, fresh: bool = False, timeout: float = 180.0) ->
     _require_toolchain(project)
     t0 = time.monotonic()
     result = _run(project, {"command": "vendor", "appRoot": str(project.app_root), "pages": pages, "shimsDir": str(SHIMS),
-                            "entities": _entities_for_samples(doc),
+                            "entities": _entities_for_samples(doc), "effects": _effects_for_samples(doc),
                             "roles": [r.get("name") for r in _live(doc.get("roles")) if r.get("name")]}, timeout=timeout)
     out = {"key": result["key"], "js": result["js"], "specifiers": result["specifiers"], "candidates": result["candidates"],
            "ms": int((time.monotonic() - t0) * 1000), "timings": result.get("timings"), "cached": False}
@@ -256,7 +256,7 @@ def build(project: Project, page_id: str, *, params: dict[str, str] | None = Non
         "command": "page",
         "appRoot": str(project.app_root), "pageId": page_id, "pageDir": page_dir,
         "route": page.get("route"), "access": page.get("access") or "authenticated",
-        "entities": _entities_for_samples(doc), "roles": [r.get("name") for r in _live(doc.get("roles")) if r.get("name")],
+        "entities": _entities_for_samples(doc), "effects": _effects_for_samples(doc), "roles": [r.get("name") for r in _live(doc.get("roles")) if r.get("name")],
         "params": params, "searchParams": search, "shimsDir": str(SHIMS),
         "vendor": {"specifiers": shared["specifiers"], "candidates": shared["candidates"]},
     }
@@ -313,13 +313,23 @@ def bundle_source(project: Project, doc: dict, page: dict, view: str, load: str,
         "command": "page",
         "appRoot": str(project.app_root), "pageId": f"look-{page.get('id')}", "pageDir": page_dir,
         "route": page.get("route"), "access": access,
-        "entities": _entities_for_samples(doc), "roles": [r.get("name") for r in _live(doc.get("roles")) if r.get("name")],
+        "entities": _entities_for_samples(doc), "effects": _effects_for_samples(doc), "roles": [r.get("name") for r in _live(doc.get("roles")) if r.get("name")],
         "params": params, "searchParams": search, "shimsDir": str(SHIMS),
         "vendor": {"specifiers": shared["specifiers"], "candidates": shared["candidates"]},
     }
     result = _run(project, payload, timeout=timeout)
     return {"js": result["js"], "css": result["css"], "vendor": shared["js"],
             "warnings": result.get("warnings") or []}
+
+
+def _effects_for_samples(doc: dict) -> list[dict]:
+    """What the workflows write together, for the sample rows to keep to."""
+    from services.blueprint.workflow_effects import effects
+    try:
+        return effects(doc)
+    except Exception:  # noqa: BLE001 — samples that disagree beat no preview
+        logger.warning("[jit] workflow effects unreadable; samples are unsettled", exc_info=True)
+        return []
 
 
 def _entities_for_samples(doc: dict) -> list[dict]:
