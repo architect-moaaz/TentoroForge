@@ -436,6 +436,16 @@ def _falls_through(code: str) -> list[str]:
     return out
 
 
+def _nodes_in_paragraphs(code: str) -> list[str]:
+    """Props typed `ReactNode` that the part renders straight inside a `<p>`.
+    Claimsdesk's `LeadCard` took `value: React.ReactNode` and drew it in a
+    `<p className="text-display">`; the dashboard's picture passed two figures
+    and the browser reported a <div> inside a <p> (2026-11-06)."""
+    slots = set(re.findall(r"\b(\w+)\??\s*:\s*(?:React\.)?ReactNode\b", code)) - {"children"} | (
+        {"children"} if re.search(r"\bchildren\??\s*:\s*(?:React\.)?ReactNode", code) else set())
+    return sorted(n for n in slots if re.search(rf"<p\b[^>]*>\s*\{{\s*(?:props\.)?{n}\s*\}}", code))
+
+
 def findings(doc: dict, parts: list[dict]) -> list[str]:
     """What the compiler cannot see and the kit's own bargain forbids."""
     from services.blueprint.ui_engineer import escaped_in_jsx_text, foreign_money
@@ -461,6 +471,12 @@ def findings(doc: dict, parts: list[dict]) -> list[str]:
                        "value the union did not predict returns undefined and the first "
                        "property read off it takes the page down. The data is a string, not "
                        "your union — end it with a `default` that returns something drawable.")
+        for slot in _nodes_in_paragraphs(code):
+            out.append(f"{name}: puts `{slot}` — typed as any React content — inside a `<p>`. A page "
+                       "that passes a layout there (two figures side by side, a row of chips) nests a "
+                       "<div> in a <p>, which the browser rejects as a hydration error on every page "
+                       "that does it. Hold a ReactNode in a <div> (or a <span> only if the prop is "
+                       "typed as text).")
         for money in foreign_money(code):
             out.append(f"{name}: writes the currency `{money}` itself. Money is shown in the record's "
                        "own currency or the application's: take it as an argument and fall back to "

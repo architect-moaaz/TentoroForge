@@ -3872,7 +3872,33 @@ def _as_the_workflows_write_it(doc: dict, seed: dict[str, list[dict]], tables_by
         m = _SEED_REF.match(str(value or ""))
         return int(m.group(2)) if m and m.group(1) == names.get(parent) else None
 
-    settle(by_name, found, parent_of=parent_of, point_at=lambda parent, i: f"ref:{names[parent]}[{i}]")
+    dropped = settle(by_name, found, parent_of=parent_of,
+                     point_at=lambda parent, i: f"ref:{names[parent]}[{i}]")
+    for child, gone in dropped.items():
+        _drop_seed_rows(seed, names[child], gone)
+
+
+def _drop_seed_rows(seed: dict[str, list[dict]], table: str, gone: set[int]) -> None:
+    """Remove rows from a seed table and renumber every `ref:<table>[i]` that
+    pointed past them; a ref to a removed row is cleared."""
+    rows = seed.get(table) or []
+    keep = [i for i in range(len(rows)) if i not in gone]
+    moved = {old: new for new, old in enumerate(keep)}
+    seed[table] = [rows[i] for i in keep]
+
+    def renumber(value: Any) -> Any:
+        if isinstance(value, list):
+            return [v for v in (renumber(x) for x in value) if v is not None]
+        m = _SEED_REF.match(str(value)) if isinstance(value, str) else None
+        if not m or m.group(1) != table:
+            return value
+        new = moved.get(int(m.group(2)))
+        return None if new is None else f"ref:{table}[{new}]"
+
+    for other in seed.values():
+        for row in other:
+            for key, value in list(row.items()):
+                row[key] = renumber(value)
 
 
 # ---------------------------------------------------------------------------

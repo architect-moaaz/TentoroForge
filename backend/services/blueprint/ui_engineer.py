@@ -1361,8 +1361,48 @@ def figma_exact_block(reference: dict) -> str:
     )
 
 
+def _raw_values(reference: dict | None) -> bool:
+    """Is this page painted in a drawing's own values? A Figma frame reproduced
+    exactly is (`figma_exact_block`); a Forge picture is drawn in this app's
+    classes, so a page built to it keeps every rule about the palette."""
+    return bool((reference or {}).get("exact")) and (reference or {}).get("format") != "forge-mock"
+
+
+def mock_block(reference: dict) -> str:
+    """A picture of this page drawn FIRST, by this application's own designer,
+    in this application's own classes and parts — reproduce it.
+
+    The Figma `exact` block holds the writer to the drawing's raw values,
+    because a Figma file is drawn in its own colours. A mock is drawn in the
+    app's token classes, the type ramp and the kit, so reproducing it means
+    keeping those same classes: copying hex out of it would undo the palette
+    it was drawn in."""
+    return (
+        "\n# THE PICTURE IS THE SPECIFICATION — REPRODUCE IT\n"
+        "Before this page was written, it was designed as a picture: the screen below, drawn in "
+        "THIS application's own classes, type ramp and parts, with example content, judged and "
+        "revised until it read as finished. It is attached as an image, and this is its markup:\n"
+        "```tsx\n" + str(reference.get("html") or "") + "\n```\n"
+        "SOMEONE WILL PUT THIS PAGE BESIDE THE PICTURE. Build what is drawn, as drawn:\n"
+        "- Every section, in the drawn order and arrangement, at the drawn proportions and spacing.\n"
+        "- THE SAME CLASSES AND THE SAME PARTS the picture uses — its token colours, `text-*` roles, "
+        "`rounded-*`, `shadow-*`, gaps and padding, and the `@/components/app/*` parts it composes. "
+        "They are already this application's; never swap one for a raw value or a stock utility.\n"
+        "- Every word that is not data — headings, labels, button names, helper text, empty-state "
+        "copy — exactly as written.\n"
+        "- Everything that is data (names, numbers, dates, rows, statuses, chart series) comes from "
+        "`load.ts`, laid out exactly as the picture lays out its examples. The picture's numbers are "
+        "invented; never copy one.\n"
+        "- Every control that changes data is a workflow from the brief. One the brief has no "
+        "workflow for is left out and named in `needs`.\n"
+        "- Where the brief requires something the picture lacks, add it in the picture's own style.\n"
+    )
+
+
 def reference_block(reference: dict) -> str:
     """The designer's page, and what the writer is told to do with it."""
+    if reference.get("format") == "forge-mock":
+        return mock_block(reference)
     if reference.get("exact"):
         return figma_exact_block(reference)
     if str(reference.get("format") or "").startswith("figma"):
@@ -2142,9 +2182,10 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
         # A DESIGNER'S PAGE IS NOT HELD TO THE HOUSE STYLE: those rules exist to
         # keep the model's own pages from looking alike, and here they would
         # push the rewrite back toward the look the design was chosen to replace.
-        design = (_drawn_findings(whole, reference) if seeded or (reference or {}).get("exact")
+        design = (_drawn_findings(whole, reference) if (seeded or (reference or {}).get("exact"))
+                  and (reference or {}).get("format") != "forge-mock"
                   else _design_findings(doc, page, whole))
-        errors = (_static_findings(load, view, exact=bool((reference or {}).get("exact")))
+        errors = (_static_findings(load, view, exact=_raw_values(reference))
                   + _simulated_writes(whole) + _unwired_actions(doc, page, whole)
                   + _unfollowed_flows(doc, page, whole)
                   + _unread_handoffs(doc, page, load, whole)
@@ -2437,7 +2478,7 @@ def _write_part(doc: dict, page: dict, part: dict, app_root: Path, call: Any, wr
             continue
         code = _use_client_first(str(body.get("code") or ""))
         own = [e.replace("view.tsx", f"parts/{part['key']}.tsx")
-               for e in _static_findings("", code, exact=bool((reference or {}).get("exact")))
+               for e in _static_findings("", code, exact=_raw_values(reference))
                + _drawn_findings(code, reference)
                if not e.startswith("load.ts:")] + _simulated_writes(code)
         compiled = typecheck(doc, app_root, pid, load, view, parts={**siblings, part["key"]: code})
@@ -2642,7 +2683,7 @@ def compose_screen(doc: dict, page: dict, app_root: Path, client: Any, parts: li
             continue
         load, view = str(body.get("load") or ""), _use_client_first(str(body.get("view") or ""))
         missing = [p for p in parts if f"./parts/{p['key']}" not in view]
-        errors = (_static_findings(load, view, exact=bool((shown or {}).get("exact"))) + _drawn_findings(view, shown)
+        errors = (_static_findings(load, view, exact=_raw_values(shown)) + _drawn_findings(view, shown)
                   + [f"view.tsx: the frame never places parts/{p['key']}.tsx — import {p['component']} "
                      f"from \"./parts/{p['key']}\" and render <{p['component']} data={{props}} />." for p in missing]
                   + typecheck(doc, app_root, pid, load, view, parts=stubs))

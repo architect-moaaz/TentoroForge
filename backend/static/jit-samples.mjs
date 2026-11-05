@@ -282,29 +282,36 @@ export function categoryPeriod(entity) {
 //: decisions on claims still Open, and "Decided 6" over an empty list
 //: (2026-11-06).
 export function settleSamples(rows, effects) {
+  // The parents' states are the spread (`workflow_effects.settle`): a child goes to a parent already
+  // in the state its workflow leaves; one with no such parent left is dropped.
   const same = (r, fixed) => Object.entries(fixed || {}).every(([k, v]) => String(r[k]) === String(v));
   for (const eff of effects || []) {
-    const all = rows[eff.child] || [];
-    const children = all.filter((r) => same(r, eff.match));
+    const every = rows[eff.child] || [];
+    const children = every.filter((r) => same(r, eff.match));
     const parents = rows[eff.parent] || [];
     if (!children.length || !parents.length) continue;
     const indexOf = (id) => parents.findIndex((p) => p.id === id);
+    const inState = parents.map((p, i) => (same(p, eff.set) ? i : -1)).filter((i) => i >= 0);
+    const gone = new Set();
     if (eff.onePerParent) {
-      const held = new Set(all.filter((r) => !children.includes(r)).map((r) => indexOf(r[eff.fk])));
-      const ready = parents.map((p, i) => (same(p, eff.set) ? i : -1)).filter((i) => i >= 0);
-      const free = [...ready, ...parents.map((_, i) => i).filter((i) => !ready.includes(i))].filter((i) => !held.has(i));
+      const held = new Set(every.filter((r) => !children.includes(r)).map((r) => indexOf(r[eff.fk])));
+      const pool = inState.length ? inState.filter((i) => !held.has(i))
+                                  : parents.map((_, i) => i).filter((i) => !held.has(i)).slice(0, 1);
       for (const child of children) {
-        if (!free.length) break;
-        const i = free.shift();
-        child[eff.fk] = parents[i].id;
-        held.add(i);
+        if (pool.length) { const i = pool.shift(); child[eff.fk] = parents[i].id; held.add(i); }
+        else gone.add(child);
       }
+    } else {
+      const homes = inState.length ? inState : [0];
+      children.forEach((child, k) => { child[eff.fk] = parents[homes[k % homes.length]].id; });
     }
     for (const child of children) {
+      if (gone.has(child)) continue;
       Object.assign(child, eff.also || {});
       const i = indexOf(child[eff.fk]);
       if (i >= 0) Object.assign(parents[i], eff.set);
     }
+    if (gone.size) rows[eff.child] = every.filter((r) => !gone.has(r));
   }
   return rows;
 }

@@ -155,3 +155,34 @@ def test_the_preview_samples_keep_the_same_rule(tmp_path):
     rows = json.loads(out.stdout)
     ids = [c["id"] for c in rows["Claim"]]
     _consistent(rows["Claim"], rows["Decision"], ids.index)
+
+
+def test_the_parents_spread_is_kept_and_surplus_children_go():
+    """Converting free parents decided six of seven claims and emptied the
+    queue (2026-11-06). The claims' states are the data model's spread."""
+    seed = seed_rows(_doc())
+    statuses = [c["status"] for c in seed["claims"]]
+    assert statuses.count("Open") == 2 and statuses.count("Under Review") == 2
+    assert len(seed["decisions"]) == 2                    # one per decided claim, the rest dropped
+
+
+def test_a_dropped_row_is_renumbered_out_of_every_ref():
+    from services.blueprint.projection import _drop_seed_rows
+    seed = {"decisions": [{"n": 0}, {"n": 1}, {"n": 2}],
+            "notes": [{"decisionId": "ref:decisions[2]"}, {"decisionId": "ref:decisions[1]"},
+                      {"tags": ["ref:decisions[0]", "ref:decisions[1]"]}]}
+    _drop_seed_rows(seed, "decisions", {1})
+    assert [r["n"] for r in seed["decisions"]] == [0, 2]
+    assert seed["notes"][0]["decisionId"] == "ref:decisions[1]"
+    assert seed["notes"][1]["decisionId"] is None
+    assert seed["notes"][2]["tags"] == ["ref:decisions[0]"]
+
+
+def test_with_no_parent_in_that_state_one_is_made_so():
+    rows = {"Claim": [{"status": "Open"}, {"status": "Open"}, {"status": "Open"}],
+            "Decision": [{"claimId": 0, "outcome": "Approved"}, {"claimId": 1, "outcome": "Approved"}]}
+    eff = [{"child": "Decision", "fk": "claimId", "match": {"outcome": "Approved"}, "also": {},
+            "parent": "Claim", "set": {"status": "Approved"}, "onePerParent": True}]
+    dropped = settle(rows, eff, parent_of=lambda p, v: v, point_at=lambda p, i: i)
+    assert [c["status"] for c in rows["Claim"]] == ["Approved", "Open", "Open"]
+    assert dropped == {"Decision": {1}}

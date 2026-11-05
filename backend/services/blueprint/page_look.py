@@ -440,13 +440,16 @@ def rank(verdict: dict) -> tuple[int, int]:
 
 def look_at(doc: dict, page: dict, app_root: Path, load: str, view: str, client: Any, *,
             attempt: int = 1, change: str = "", parts: dict[str, str] | None = None,
-            drawing: dict | None = None) -> tuple[dict, Any]:
+            drawing: dict | None = None, under: Path | None = None) -> tuple[dict, Any]:
     """Render, then judge. Raises LookUnavailable when this machine cannot.
     With ``drawing`` (a reproduced frame, `react_reference`) the page is shot
-    at the drawing's width and judged on its likeness to it."""
+    at the drawing's width and judged on its likeness to it. ``under`` is
+    where the looks are kept — the page's own, unless something else is being
+    looked at for it (its picture, `page_picture`)."""
     from services.blueprint import references
 
-    out_dir = Path(app_root).parent / ".forge" / "look" / str(page.get("id")) / f"look-{attempt}"
+    out_dir = (Path(under) if under is not None
+               else Path(app_root).parent / ".forge" / "look" / str(page.get("id"))) / f"look-{attempt}"
     look = render(doc, page, Path(app_root), load, view, out_dir, parts=parts,
                   viewports=drawing_viewports(drawing))
     shown = references.paths(app_root.parent) if getattr(client, "accepts_images", True) else []

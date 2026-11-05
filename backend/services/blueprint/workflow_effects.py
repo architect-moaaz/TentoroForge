@@ -147,7 +147,7 @@ def _told_apart(found: list[dict]) -> list[dict]:
 
 def settle(rows: dict[str, list[dict]], found: list[dict], *,
            parent_of: Callable[[str, Any], int | None],
-           point_at: Callable[[str, int], Any]) -> dict[str, list[dict]]:
+           point_at: Callable[[str, int], Any]) -> dict[str, set[int]]:
     """Make made-up rows agree with what their workflows write together.
 
     `rows` is keyed by entity name. `parent_of(parent, value)` turns a foreign
@@ -155,35 +155,52 @@ def settle(rows: dict[str, list[dict]], found: list[dict], *,
     seed writes `ref:claims[2]`, the sample data `sample-claim-3`, and this is
     the same rule for both.
 
-    For each effect: the children whose fixed values are the insert's. Where
-    the workflow allows one per parent, each gets a parent of its own —
-    first the parents already in the state the update leaves them in (so an
-    `Approved` claim is the one that has the approval), then any parent no
-    child of this kind holds yet; a child with nowhere left to go keeps its
-    parent. Then every child's parent takes the update's values.
+    THE PARENTS' STATES ARE THE SPREAD. The data model wrote its claims as
+    Open, Under Review, Overdue, Approved and Rejected on purpose; the
+    decisions are what follow from that, not a reason to rewrite it. So a
+    child goes to a parent already in the state its workflow leaves, and a
+    child with no such parent left is dropped — its run is one no row shows.
+    Converting free parents instead decided six of seven claims and left the
+    queue empty (Claimsdesk, 2026-11-06). Only when NO parent is in that
+    state is one converted, so the record type still appears at all.
+
+    Returns `{child entity: indices to drop}`; the caller removes them, since
+    the seed must renumber what points at them.
     """
+    dropped: dict[str, set[int]] = {}
     for eff in found:
-        children = [r for r in rows.get(eff["child"]) or []
-                    if all(str(r.get(k)) == str(v) for k, v in eff["match"].items())]
+        every = rows.get(eff["child"]) or []
+        children = [r for r in every if all(str(r.get(k)) == str(v) for k, v in eff["match"].items())]
         parents = rows.get(eff["parent"]) or []
         if not children or not parents:
             continue
+        in_state = [i for i, p in enumerate(parents)
+                    if all(str(p.get(k)) == str(v) for k, v in eff["set"].items())]
+        gone: list[dict] = []
         if eff.get("onePerParent"):
             held = {parent_of(eff["parent"], r.get(eff["fk"]))
-                    for r in rows.get(eff["child"]) or [] if r not in children}
-            ready = [i for i, p in enumerate(parents)
-                     if all(str(p.get(k)) == str(v) for k, v in eff["set"].items())]
-            free = ready + [i for i in range(len(parents)) if i not in ready]
-            free = [i for i in free if i not in held]
+                    for r in every if r not in children}
+            ready = [i for i in in_state if i not in held]
+            pool = ready if in_state else [i for i in range(len(parents)) if i not in held][:1]
             for child in children:
-                if not free:
-                    break
-                i = free.pop(0)
-                child[eff["fk"]] = point_at(eff["parent"], i)
-                held.add(i)
+                if pool:
+                    i = pool.pop(0)
+                    child[eff["fk"]] = point_at(eff["parent"], i)
+                    held.add(i)
+                else:
+                    gone.append(child)
+        else:
+            homes = in_state or [i for i in range(len(parents))][:1]
+            for k, child in enumerate(children):
+                child[eff["fk"]] = point_at(eff["parent"], homes[k % len(homes)])
         for child in children:
+            if child in gone:
+                continue
             child.update(eff.get("also") or {})
             i = parent_of(eff["parent"], child.get(eff["fk"]))
             if i is not None and 0 <= i < len(parents):
                 parents[i].update(eff["set"])
-    return rows
+        if gone:
+            dropped.setdefault(eff["child"], set()).update(
+                k for k, r in enumerate(every) if any(r is g for g in gone))
+    return dropped

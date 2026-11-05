@@ -5049,12 +5049,27 @@ def make_executor(
                                            app_root=str(Path(svc.output_dir) / "app")):
                             tell(reasoning, f"Sample data from the drawing — {line}.", "step", spec.node)
                 return body, spent
-            return ui_engineer.compose_page(
+            # DRAWN AS A PICTURE FIRST (`page_picture`): a page with no designer's
+            # drawing is designed before it is written, and written to the picture.
+            from services.blueprint import page_picture
+            mine, drew = reference, []
+            written_over = current if (spec.feedback or getattr(spec, "brief", "")) else None
+            if page_picture.wanted(page, reference=reference, brief=getattr(spec, "brief", "") or "",
+                                   current=written_over, critic=critic):
+                tell(reasoning, f"Designing {page.get('route')} as a picture before writing it.",
+                     "step", spec.node)
+                mine, drew = page_picture.draw(
+                    doc, page, svc.output_dir, ui_engineer._with(client, effort="medium", max_tokens=32000),
+                    critic, on_look=lambda v: tell(
+                        reasoning, f"The picture of {page.get('route')} scores {v.get('score')}/10.",
+                        "step", spec.node))
+            body, spent = ui_engineer.compose_page(
                 doc, page, Path(svc.output_dir) / "app", client,
                 feedback=spec.feedback or "", brief=getattr(spec, "brief", "") or "",
-                current=current if (spec.feedback or getattr(spec, "brief", "")) else None,
-                critic=critic, reference=reference,
+                current=written_over,
+                critic=critic, reference=mine,
                 on_look=lambda v: _looked(svc, spec, page, v, reasoning))
+            return body, drew + spent
 
         from services.drawn.binder import NeedsFields
 
