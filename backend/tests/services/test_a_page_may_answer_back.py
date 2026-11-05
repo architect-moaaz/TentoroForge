@@ -193,3 +193,26 @@ def test_the_pause_carries_the_picture():
         pytest.skip("no built app on this machine to read a shot from")
     assert orchestrator._shot_of(str(out / "app"), "PAGE-001").endswith("desktop.png")
     assert orchestrator._shot_of(None, "PAGE-001") == ""
+
+
+def test_the_palette_is_chosen_to_say_something_and_at_a_temperature():
+    """A palette is the first thing anyone reads. The prompt asked which
+    harmony and which hue, never what the colour should SAY or which way its
+    temperature runs."""
+    from services.blueprint.executors import NODE_TASKS
+    t = NODE_TASKS["design_system"]
+    assert "SAY WHAT THE COLOUR IS FOR" in t
+    assert "ITS TEMPERATURE IS A DECISION" in t
+    assert "held back for the accent" in t
+
+
+def test_a_stored_design_is_the_authority_on_colour():
+    """A palette read off a Figma file or a reference is not re-invented, and
+    is not held to the role table — the file decides."""
+    from services.blueprint.verification import check_palette_roles
+    from services.blueprint.references import READ_FOR
+    doc = {"designSystem": {"derivedFromFigma": True, "colors": {"primary": "#123456"}}}
+    assert check_palette_roles(doc) == []
+    assert "Name the colours you read as hex" in READ_FOR["design_system"]
+    from services.blueprint.executors import NODE_TASKS
+    assert "If the description names colours, use those" in NODE_TASKS["design_system"]

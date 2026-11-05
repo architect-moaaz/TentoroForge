@@ -2957,18 +2957,40 @@ def _settle(svc: BlueprintService, outcome: Any, exc: Exception, *, commit: bool
     or None when some refusal on the way has no safe way through — the build
     then fails as it did, on that refusal."""
     said: list[str] = []
-    for _ in range(SETTLE_ROUNDS):
+    walked: list[str] = []
+    # The caller reports the exception IT holds — the first one — so the
+    # blocker is written onto that object, not onto the one we end on.
+    first = exc
+
+    def blocked(why: str) -> None:
+        first.blocked_by = why                                  # type: ignore[attr-defined]
+        logger.warning("[orchestrator] no safe way through: %s%s", why,
+                       f" (settled already: {'; '.join(walked)})" if walked else "")
+
+    for round_ in range(SETTLE_ROUNDS):
         settle = getattr(exc, "settle", None)
         if not callable(settle):
+            # WHICH REFUSAL HAD NO WAY THROUGH. A reply refused by several
+            # checks settles each in turn, and the caller reports the FIRST
+            # exception — so a settleable refusal was named as the cause while
+            # the one that actually stopped the build was invisible. Claimsdesk
+            # failed at `security` reporting InvalidAudit, whose way through
+            # works on that exact input (2026-11-05); twenty minutes went on
+            # reading the wrong check. The blocker goes in the message.
+            blocked(_reason(exc))
             return None
         try:
             said += [str(s) for s in settle() or []]
+            walked.append(type(exc).__name__)
             return apply_agent_result(svc, outcome, commit=commit, user_request=user_request), said
         except (BlueprintInvalid, AuthorRefusal, ContractViolation) as again:
+            logger.info("[orchestrator] settled %s; now %s", type(exc).__name__, _reason(again)[:160])
             exc = again
-        except Exception:  # noqa: BLE001 — a fallback that breaks is no way through
+        except Exception as broke:  # noqa: BLE001 — a fallback that breaks is no way through
             logger.warning("[orchestrator] a safe way through failed", exc_info=True)
+            blocked(f"its safe way through raised {type(broke).__name__}: {broke}"[:300])
             return None
+    blocked(f"still refused after {SETTLE_ROUNDS} safe ways through — {_reason(exc)}"[:300])
     return None
 
 
@@ -3313,8 +3335,14 @@ def _apply_subject(
             took = _settle(svc, earlier, earlier_exc, commit=commit, user_request=user_request)
         if took is None:
             # A validator's verdict on a proposal: deterministic, so the same
-            # words twice mean the same words a third time.
-            return _rejected(_reason(exc), deterministic=True)
+            # words twice mean the same words a third time. When a chain of
+            # safe ways through stopped somewhere, say WHERE — the refusal the
+            # caller holds is the first one, which is often not the blocker.
+            stopped = getattr(exc, "blocked_by", "")
+            why = _reason(exc)
+            if stopped and stopped not in why:
+                why = f"{why} — stopped by: {stopped}"
+            return _rejected(why, deterministic=True)
         application, said = took
         report.settled.setdefault(label, []).extend(said)
         _note(ledger, "node_settled", key, subject, said)
