@@ -1595,10 +1595,8 @@ def _as_triplet(value: str) -> str | None:
     return _hsl_triplet(v)
 
 
-def triplet_luminance(triplet: str) -> float | None:
-    """WCAG relative luminance of an `H S% L%` triplet, or None if unparseable.
-    The one place HSL→sRGB→luminance is computed; verification imports it so the
-    projector's chosen foreground and the contrast check agree."""
+def _triplet_rgb(triplet: str) -> tuple[float, float, float] | None:
+    """The gamma-encoded sRGB (0-1) of an `H S% L%` triplet, or None."""
     try:
         h, s, l = triplet.split()
         h = float(h) % 360
@@ -1611,11 +1609,41 @@ def triplet_luminance(triplet: str) -> float | None:
     m = l - c / 2
     r, g, b = {0: (c, x, 0), 1: (x, c, 0), 2: (0, c, x),
                3: (0, x, c), 4: (x, 0, c), 5: (c, 0, x)}[int(h // 60) % 6]
+    return r + m, g + m, b + m
+
+
+def triplet_luminance(triplet: str) -> float | None:
+    """WCAG relative luminance of an `H S% L%` triplet, or None if unparseable.
+    The one place HSL→sRGB→luminance is computed; verification imports it so the
+    projector's chosen foreground and the contrast check agree."""
+    rgb = _triplet_rgb(triplet)
+    if rgb is None:
+        return None
 
     def _lin(v: float) -> float:
-        v += m
         return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = rgb
     return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
+def triplet_oklab(triplet: str) -> tuple[float, float, float] | None:
+    """An `H S% L%` triplet in OKLab, where the distance between two colours is
+    how different they LOOK — HSL's is not (two ambers 6° apart and two blues
+    6° apart are not equally alike). Björn Ottosson's matrices."""
+    rgb = _triplet_rgb(triplet)
+    if rgb is None:
+        return None
+
+    def _lin(v: float) -> float:
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (_lin(v) for v in rgb)
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l, m, s = (v ** (1 / 3) if v >= 0 else -((-v) ** (1 / 3)) for v in (l, m, s))
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
 
 
 def _deepen_to_read(fg: str, bg: str, ratio: float = 4.5) -> str:

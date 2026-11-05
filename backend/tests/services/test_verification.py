@@ -106,7 +106,10 @@ def test_a_coherent_blueprint_produces_no_findings():
                                  "textSecondary": "#5B6570", "accent": "#B4541A",
                                  "accentSubtle": "#FCEBDD", "inverse": "#0F2F45",
                                  "inkFaint": "#8B949E", "inkBrand": "#0E4A6E",
-                                 "hairline": "#E6EBF0"},
+                                 "hairline": "#E6EBF0",
+                                 # a warning a reader can tell from the burnt-orange
+                                 # accent; the contract's default amber cannot be
+                                 "warning": "#8A6D00", "warningSubtle": "#FDF6DC"},
                       "spacing": {"unit": "4px"},
                       "typography": {"baseSize": "16px"},
                       "radius": {"md": "10px"}},
