@@ -40,6 +40,7 @@ from typing import Any, Iterable, Sequence
 from services.blueprint.app_sdk import (
     code_page_files, project_app_sdk, sdk_reference,
 )
+from services.blueprint.design_theory import COLOUR_IN_USE, PERCEPTION, USABILITY
 from services.blueprint.repeated_sections import drop_repeated_sections
 from services.build_usage import carrying
 
@@ -760,6 +761,7 @@ What a finished page looks like:
   `text-2xl`/`text-3xl` and you have overridden the design with a number you picked,
   which is why every application's titles used to come out the same size. Tailwind's
   own sizes are still right for everything the ramp does not name.
+""" + PERCEPTION + "\n" + USABILITY + "\n" + COLOUR_IN_USE + "\n" + """\
 - THE DIRECTION IS THIS APPLICATION'S DEFAULT, NOT YOUR ORDERS. You are the only
   one who sees this page as a page: the direction and the section plan were decided
   for the whole app by someone looking at none of them. Follow them unless this page
@@ -773,13 +775,6 @@ What a finished page looks like:
   what the page is for: a control that runs one of its workflows, a field someone must
   fill, the records it exists to show. Cut the second explanation, the restated title,
   the button nobody would press, the column that repeats its neighbour.
-- A PAGE MUST ANSWER THREE QUESTIONS WITHOUT BEING STUDIED: what is this, where am I,
-  and what can I do here. A heading that names the page, a visible sense of where it
-  sits in the product, and the actions where a person would look for them. Convention
-  wins for BEHAVIOUR and PLACEMENT — a button looks like it does what it says, nav is
-  where nav lives, a form submits at its end — and this application's own character
-  belongs in its type, colour, depth and rhythm. Unmistakable to look at, unsurprising
-  to use.
 - AND IF YOU NEED A COLOUR THIS PALETTE DOES NOT HAVE, ask for it: `needsColours` with
   a name, a `#rrggbb` and the job it does. It is projected beside the kit's own and you
   reach it as `bg-[var(--kit-<kebab-name>)]` — declare `tableStripe`, write
@@ -2712,7 +2707,13 @@ def direction_prompts(doc: dict) -> tuple[str, str]:
               "without guessing. Rules are about layout, hierarchy, density, tone of copy, how "
               "status and money read, empty/loading/error states, where actions live, and how "
               "lists, records and forms are built — never about colours by hex (the design "
-              "system owns the palette).")
+              "system owns the palette)."
+              # A CONVENTION IS FOLLOWED ON EVERY PAGE, so one that centres every
+              # header or boxes every section breaks the grouping on thirty pages
+              # at once — and the writer is told the direction outranks its taste.
+              "\n\nEvery convention you write is followed on every page, so none of them may "
+              "break how a person sees and uses a screen, or how the palette is spent:\n"
+              + PERCEPTION + "\n" + USABILITY + "\n" + COLOUR_IN_USE)
     pages = [{k: p.get(k) for k in ("name", "route", "pattern", "purpose")}
              for p in doc.get("pages") or [] if p.get("status") != "DEPRECATED"]
     roles = [r.get("name") for r in doc.get("roles") or []]

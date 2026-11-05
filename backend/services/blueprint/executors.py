@@ -60,6 +60,9 @@ from services.blueprint import references
 from services.blueprint.orchestrator import DAG, TaskSpec
 from services.blueprint.references import addendum as reference_addendum
 from services.blueprint.verification import PALETTE_ROLES
+from services.blueprint.design_theory import (
+    COLOUR_THEORY, HUE_MEANINGS, PERCEPTION, USABILITY,
+)
 from services.blueprint.service import ARTIFACT_SECTIONS, BlueprintService
 
 logger = logging.getLogger(__name__)
@@ -1393,36 +1396,8 @@ NODE_TASKS: dict[str, str] = {
         "colour theory rather than defaulting to blue.\n\n"
         "Whichever it is, pick a hue the domain earns — a workshop is not a "
         "clinic is not a reading app — then build the rest as a considered "
-        "scheme around it. SAY WHAT THE COLOUR IS FOR: a palette is the first "
-        "thing anyone reads and most of what they decide before a word of it. "
-        "Name what this one should make someone feel in the first seconds "
-        "(trusted, quick, cared for, serious, playful) and choose the hue to "
-        "say THAT, not to decorate. AND ITS TEMPERATURE IS A DECISION: warm "
-        "(red through yellow) reads as energy and welcome, cool (green through "
-        "violet) as calm and distance, and a palette that is all of one runs "
-        "that way whether you meant it or not. Most considered schemes are "
-        "mostly one temperature with the other held back for the accent — say "
-        "which way round yours runs and why. NAME THE HARMONY you are using and keep to it: "
-        "complementary (the accent 180° from the primary — the loudest pairing, so "
-        "use it where one thing should be shouted), split-complementary (the accent "
-        "at 150° or 210° — nearly the same force, easier to live with), analogous "
-        "(everything within 60° — calm, editorial, needs a strong accent to point "
-        "with), triadic (120° apart — bold and even), tetradic (four, 90° apart — "
-        "the richest and the hardest to balance, so let ONE dominate), or "
-        "monochromatic (one hue in shades, tints and tones — the most restrained; a "
-        "product carrying photography or dense data often wants nothing more). The accent is a true complement or a near-triad, never a "
-        "second blue. KNOW WHICH YOU ARE MAKING: a SHADE is the hue darkened "
-        "(deeper, and it can overpower), a TINT is it lightened (softer — right for a "
-        "wash behind content), a TONE is it greyed (subtler than a tint and keeps more "
-        "of the hue's character, which is usually what a surface someone reads all day "
-        "wants). Subtle and hover variants are the primary's own hue at "
-        "another lightness. THE NEUTRALS ARE TINTED: the ground, the surface, "
-        "the borders and the secondary text all carry a trace of the primary's "
-        "hue (a few points of saturation), never pure grey — that is what makes "
-        "a palette read as one thing. Weight it 60/30/10: the ground and "
-        "surfaces carry the screen, the primary structures it, the accent is "
-        "the ten percent that says where to act. Status colours stay "
-        "distinguishable for the 8% of men with a red-green deficiency. Say in "
+        "scheme around it. "
+        + COLOUR_THEORY + " Say in "
         "`visualPersonality` which of the three sources this came from, which "
         "harmony it is, and why, so a later change can argue with it. SAY IT IN "
         "DEGREES: the hue you started from, and where each other colour sits on the "
@@ -1475,13 +1450,7 @@ NODE_TASKS: dict[str, str] = {
         "where looking unlike the category reads as untrustworthy), or DEPART "
         "when being told apart is worth more, which for most products it is. "
         "Say which you did and why. "
-        "WHAT A HUE SAYS is real but weak and cultural, so it decides between "
-        "near-equals rather than making the choice: red urgency and appetite, "
-        "orange warmth and value, yellow optimism and caution, green growth, "
-        "health and permission, blue trust, calm and distance, purple craft and "
-        "luxury, pink warmth and play, brown and cream craft and the handmade, "
-        "black and grey authority and restraint. A hue says least of all when "
-        "every competitor already wears it. The same "
+        + HUE_MEANINGS + " The same "
         "for the frame's tone and the density: choose them from how THIS "
         "product is used, not from what is usual.\n\n"
         "EVERY COLOUR HAS A JOB, AND `colors` NAMES EACH ONE by these keys "
@@ -1593,7 +1562,14 @@ NODE_TASKS: dict[str, str] = {
         "{app}\" — words built from the name because nothing else was written, and the quickest "
         "way to recognise that two products came out of one generator. A booking app and a "
         "finance console do not greet a person the same way: say something only THIS product "
-        "could say, in its own voice, and keep the headline short enough to set large."
+        "could say, in its own voice, and keep the headline short enough to set large.\n\n"
+        # THE PAGES ARE JUDGED BY HOW A PERSON SEES AND USES THEM, and what
+        # this node decides — the type ramp's steps, the density, the depth,
+        # the corner — is what lets them be built that way or not.
+        "WHAT EVERY SCREEN WILL BE HELD TO, so choose a type ramp whose steps a reader "
+        "can tell apart, a density with room for a gap inside a group to be smaller than "
+        "the gap around it, and depth and corners that group a thing once:\n"
+        + PERCEPTION + "\n" + USABILITY
     ),
     "requirements": (
         "Extract the application's requirements from the description. Each is one "
@@ -2390,6 +2366,20 @@ NODE_TASKS: dict[str, str] = {
         "names, and every workflow gated by role refuses them."
     ),
 }
+
+# THE NODES THAT DECIDE WHAT A PERSON SEES HEAR HOW A PERSON SEES. Which pages
+# exist, what each one holds and in what order, which fact leads, how the menu
+# groups them and how a person moves between them are decided here, in prose,
+# long before anyone writes markup — and a screen whose contract lists twelve
+# equal facts cannot be given a focal point by the page writer. The writer and
+# the reviewer were the only ones told (2026-11-06).
+_HOW_A_PERSON_SEES = (
+    "\n\nHOW A PERSON WILL SEE AND USE WHAT YOU DECIDE. Every screen built from this "
+    "is held to these, and what you decide here — which screens exist, what each holds "
+    "and in what order, which fact leads, how they are grouped and how a person moves "
+    "between them — is where they are first kept or lost:\n" + USABILITY + "\n" + PERCEPTION)
+for _node in ("ux_architecture", "page_contracts", "page_details", "app_flows", "analytics"):
+    NODE_TASKS[_node] += _HOW_A_PERSON_SEES
 
 
 #: Fields never shown to an agent, because it cannot fill them correctly and

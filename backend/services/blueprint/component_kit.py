@@ -37,6 +37,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from services.blueprint.design_theory import (
+    COLOUR_IN_USE, COLOUR_THEORY, HUE_MEANINGS, PERCEPTION, USABILITY,
+)
+
 logger = logging.getLogger(__name__)
 
 #: Where the app's own parts live, beside the platform's components.
@@ -503,7 +507,22 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "None of this means more ornament. A dense console earns its character from exact "
         "values — a tighter inner padding, a crisper edge, a smaller and wider-tracked label — "
         "as surely as a spacious one earns it from air and depth. Spend the decisions where "
-        "this product's register wants them."
+        "this product's register wants them.\n\n"
+        # EVERY PAGE INHERITS THE KIT'S SPACING AND CANNOT CHANGE IT. A `Panel`
+        # that pads its heading as far from its body as from the next panel
+        # breaks proximity on every page that uses it, and the page writer —
+        # who was the only one told about grouping — cannot edit the kit
+        # (2026-11-06). Same for colour: the kit is the one place a raw value
+        # may be named, so it is the one place the harmony can quietly break.
+        "HOW A PERSON SEES WHAT YOUR PARTS DRAW. Every page is built from them and none can "
+        "change them, so a part that gets these wrong gets them wrong on every page:\n"
+        + PERCEPTION + "\n" + USABILITY + "\n\n"
+        "AND THE COLOURS YOU NAME CONTINUE THE DESIGN SYSTEM'S, they do not start a second "
+        "scheme. It chose a harmony and the feeling it should give, by the theory below; "
+        "every wash, ink and state tone in your `palette` is a tint, shade or tone of a hue "
+        "already in it, or a status colour that reads as its state, and you can say where "
+        "each sits on the wheel from the primary.\n"
+        + COLOUR_THEORY + " " + HUE_MEANINGS + "\n" + COLOUR_IN_USE
     )
 
     look = {k: ds.get(k) for k in ("register", "visualPersonality", "informationDensity",

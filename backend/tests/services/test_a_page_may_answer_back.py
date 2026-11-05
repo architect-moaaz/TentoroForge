@@ -145,7 +145,7 @@ def test_convention_governs_behaviour_and_character_governs_surface():
     from services.blueprint.page_review import reviewer_system
     t = reviewer_system({"composition": {}, "designSystem": {"colors": {}}})
     assert "CONVENTION FOR BEHAVIOUR, CHARACTER FOR SURFACE" in t
-    assert "wins for BEHAVIOUR and PLACEMENT" in " ".join(DESIGN_PRINCIPLES.split())
+    assert "CONVENTION FOR BEHAVIOUR, CHARACTER FOR SURFACE" in DESIGN_PRINCIPLES
 
 
 # --- the wheel is a calculator, not a vocabulary -----------------------------
@@ -278,3 +278,41 @@ def test_hue_meaning_is_offered_as_a_tiebreak_not_a_rule():
     for pair in ("red urgency", "blue trust", "green growth"):
         assert pair in t, pair
     assert "says least of all when" in t
+
+
+# --- how a page is perceived, not only what it contains ---------------------
+#
+# `page_layouts` is a SERVICE node — "one tree per page from its contract, no
+# model call" — and what it writes is a deterministic fallback for pages whose
+# code never compiles (4 rows for an 11-page app). The layout is designed by
+# the page writer, in markup, and its rulebook knew `hierarchy`, `grid`,
+# `column`, `leading` and `scan` — nothing of proximity, grouping, alignment,
+# focal point, whitespace or line length, and no Gestalt at all.
+
+def test_the_layout_is_the_page_writers_and_not_a_template():
+    from services.blueprint.orchestrator import DAG
+    assert DAG["page_layouts"].kind == "service", \
+        "if this becomes an agent, the perceptual rules belong to it too"
+
+
+def test_space_is_taught_as_grouping():
+    from services.blueprint.ui_engineer import DESIGN_PRINCIPLES as d
+    assert "closer than things that do not" in d
+    assert "GROUP A THING ONCE" in d, "a card inside a panel under a divider says it three times"
+
+
+def test_similarity_alignment_focus_and_measure_are_taught():
+    from services.blueprint.ui_engineer import DESIGN_PRINCIPLES as d
+    assert "SAME JOB, SAME SHAPE" in d
+    flat = " ".join(d.split())
+    assert "FEW ALIGNMENT LINES" in flat and "left aligned" in flat
+    assert "ONE THING IS LARGEST" in d
+    assert "WHITESPACE IS STRUCTURE" in d and "50-75 characters" in d
+
+
+def test_the_reviewer_judges_what_only_a_screenshot_shows():
+    from services.blueprint.page_review import reviewer_system
+    t = reviewer_system({"composition": {}, "designSystem": {"colors": {}}})
+    assert "JUDGE THE GROUPING" in t
+    assert "How many left edges" in t
+    assert "invisible in the markup" in t
