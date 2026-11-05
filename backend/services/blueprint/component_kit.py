@@ -70,10 +70,27 @@ def _kebab(name: str) -> str:
 
 
 def palette_of(doc: dict) -> dict[str, str]:
-    """`{name: #rrggbb}` — only entries that are actually a colour."""
-    raw = ((doc.get("componentKit") or {}).get("palette") or {})
-    return {str(k): str(v).strip() for k, v in raw.items()
-            if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v.strip())}
+    """`{name: #rrggbb}` — the kit's own, then what the pages asked for.
+
+    A PAGE MAY ASK FOR A COLOUR IT HAS NO WORD FOR. It still never writes a
+    hex — that is why a palette applies at all — but the kit is authored
+    before any page exists, so a writer that needed one more tint had nowhere
+    to put it and reached for `bg-muted` instead. `pageCode[].needsColours`
+    is that seam: declared by the page, projected here as `--kit-<name>`
+    beside the kit's own, and reached by token like everything else. The kit
+    wins a clash, because it is the app-wide decision.
+    """
+    def real(raw: Any) -> dict[str, str]:
+        return {str(k): str(v).strip() for k, v in (raw or {}).items()
+                if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", str(v).strip())}
+
+    asked: dict[str, str] = {}
+    for row in (doc.get("pageCode") or []):
+        if isinstance(row, dict):
+            asked.update(real({c.get("name"): c.get("value")
+                               for c in (row.get("needsColours") or [])
+                               if isinstance(c, dict)}))
+    return {**asked, **real((doc.get("componentKit") or {}).get("palette"))}
 
 
 def palette_vars(doc: dict) -> list[str]:

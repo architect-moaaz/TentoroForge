@@ -1,0 +1,195 @@
+"""The page writer gets three moves it never had, and a person gets to look.
+
+Everything about a page's own design was decided upstream by agents that see
+no pixels, and the one agent that sees the page as a page could only
+implement what it was handed. It could not say "not here", it could not take
+anything out, and it had nowhere to put a colour the palette lacked. The
+reviewer, meanwhile, judged a page it had never watched anyone try to use,
+and nobody saw a screen until eleven of them existed.
+
+Measured on two builds of 2026-11-04 (Claimsdesk and Stay): a median page
+score of 5.0 and 6.5 with fifteen of eighteen pages still `revise`.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from services.blueprint import component_kit, orchestrator, page_look, ui_engineer
+from services.blueprint.ui_engineer import (
+    DESIGN_PRINCIPLES, PAGE_CODE_SCHEMA, PAGE_EDIT_SCHEMA,
+    _dropped_controls, _judgement, _page_kit_colours, edit_schema,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+# --- the page may say where it departed -------------------------------------
+
+def test_both_reply_shapes_let_a_page_answer_back():
+    for schema in (PAGE_CODE_SCHEMA, PAGE_EDIT_SCHEMA, edit_schema(["hdr"])):
+        for field in ("departures", "removed", "needsColours"):
+            assert field in schema["properties"], field
+
+
+def test_the_contract_keeps_what_the_page_said():
+    s = json.loads((ROOT / "contracts" / "blueprint.schema.json").read_text())
+    page = s["properties"]["pageCode"]["items"]["properties"]
+    assert set(page["departures"]["items"]["required"]) == {"from", "why"}
+    assert set(page["removed"]["items"]["required"]) == {"what", "why"}
+    assert set(page["needsColours"]["items"]["required"]) == {"name", "value", "why"}
+
+
+def test_a_reason_is_required_and_a_colour_must_be_one():
+    """Half an answer is no answer: a departure with no why cannot be argued
+    with, and `red` is not a value the projector can write."""
+    got = _judgement({
+        "departures": [{"from": "lists:table", "why": "two rows"}, {"from": "x", "why": ""}],
+        "removed": [{"what": "Export", "why": "nothing to export yet"}, {"what": "", "why": "y"}],
+        "needsColours": [{"name": "stripe", "value": "#f7f1fc", "why": "row wash"},
+                         {"name": "bad", "value": "red", "why": "w"}],
+    })
+    assert got["departures"] == [{"from": "lists:table", "why": "two rows"}]
+    assert got["removed"] == [{"what": "Export", "why": "nothing to export yet"}]
+    assert [c["name"] for c in got["needsColours"]] == ["stripe"]
+
+
+def test_a_page_that_said_nothing_says_nothing():
+    assert _judgement({}) == {"departures": [], "removed": [], "needsColours": []}
+
+
+# --- and may take something out ---------------------------------------------
+
+BEFORE = '<Button onClick={a}>Export CSV</Button><Button onClick={b}>Delete claim</Button>'
+AFTER = '<Button onClick={b}>Delete claim</Button>'
+
+
+def test_a_removal_the_page_declared_is_a_decision_not_a_loss():
+    """`_dropped_controls` let a control vanish only when the USER's ask named
+    it, so removal was something to be requested and never something a
+    designer could propose — and cutting is the commonest way to make a
+    crowded screen readable."""
+    assert _dropped_controls(BEFORE, AFTER, "") == ["Export CSV"]
+    assert _dropped_controls(BEFORE, AFTER, "",
+                             [{"what": "Export CSV", "why": "nothing to export yet"}]) == []
+
+
+def test_declaring_a_different_removal_does_not_excuse_this_one():
+    assert _dropped_controls(BEFORE, AFTER, "", [{"what": "Filter", "why": "x"}]) == ["Export CSV"]
+
+
+def test_the_writer_is_told_what_it_may_never_remove():
+    assert "take things out" in DESIGN_PRINCIPLES.lower()
+    assert "never remove" in DESIGN_PRINCIPLES.lower()
+
+
+# --- and may ask for a colour ------------------------------------------------
+
+def _doc_with(asked):
+    return {"componentKit": {"palette": {"row": "#fbf1e4"}},
+            "pageCode": [{"page": "PAGE-001", "needsColours": asked}]}
+
+
+def test_a_page_may_ask_for_a_colour_the_palette_lacks():
+    doc = _doc_with([{"name": "tableStripe", "value": "#F7F1FC", "why": "row wash"}])
+    assert component_kit.palette_of(doc)["tableStripe"] == "#F7F1FC"
+    assert "  --kit-table-stripe: #F7F1FC;" in component_kit.palette_vars(doc)
+
+
+def test_the_kit_wins_a_clash_because_it_is_the_app_wide_decision():
+    doc = _doc_with([{"name": "row", "value": "#000000", "why": "clash"}])
+    assert component_kit.palette_of(doc)["row"] == "#fbf1e4"
+
+
+def test_a_page_still_may_not_write_a_hex():
+    from services.blueprint.ui_engineer import _static_findings
+    said = _static_findings("", '"use client";\nconst c = "bg-[#f7f1fc]";')
+    assert any("hex colour" in f for f in said), said
+
+
+def test_a_token_that_resolves_to_nothing_is_caught():
+    """The property is written under the KEBAB of the declared name, so asking
+    for `tableStripe` and writing `--kit-tableStripe` drops the whole
+    declaration at computed time."""
+    doc = _doc_with([])
+    ask = [{"name": "tableStripe", "value": "#f7f1fc", "why": "w"}]
+    assert _page_kit_colours(' bg-[var(--kit-table-stripe)]', doc, ask) == []
+    assert _page_kit_colours(' bg-[var(--kit-row)]', doc, ask) == []
+    wrong = _page_kit_colours(' bg-[var(--kit-tableStripe)]', doc, ask)
+    assert len(wrong) == 1 and "--kit-table-stripe" in wrong[0], wrong
+    assert "nothing declares" in _page_kit_colours(' bg-[var(--kit-nope)]', doc, ask)[0]
+
+
+# --- the reviewer reads it as someone arriving cold --------------------------
+
+def test_the_reviewer_asks_the_three_questions():
+    from services.blueprint.page_review import reviewer_system
+    t = reviewer_system({"composition": {}, "designSystem": {"colors": {}}})
+    for q in ("WHAT IS THIS", "WHERE AM I", "WHAT CAN I DO"):
+        assert q in t, q
+
+
+def test_the_reviewer_is_asked_what_should_go():
+    from services.blueprint.page_review import reviewer_system
+    t = reviewer_system({"composition": {}, "designSystem": {"colors": {}}})
+    assert "SAY WHAT SHOULD GO" in t
+    assert "subtraction" in t
+
+
+def test_convention_governs_behaviour_and_character_governs_surface():
+    """The one real conflict in this work: a product must be unmistakable to
+    look at and unsurprising to use, and those pull opposite ways unless the
+    line is drawn."""
+    from services.blueprint.page_review import reviewer_system
+    t = reviewer_system({"composition": {}, "designSystem": {"colors": {}}})
+    assert "CONVENTION FOR BEHAVIOUR, CHARACTER FOR SURFACE" in t
+    assert "wins for BEHAVIOUR and PLACEMENT" in " ".join(DESIGN_PRINCIPLES.split())
+
+
+# --- the wheel is a calculator, not a vocabulary -----------------------------
+
+def test_every_harmony_on_the_wheel_is_offered():
+    from services.blueprint.executors import NODE_TASKS
+    t = NODE_TASKS["design_system"]
+    for harmony in ("complementary", "split-complementary", "analogous",
+                    "triadic", "tetradic", "monochromatic"):
+        assert harmony in t, harmony
+
+
+def test_the_harmony_is_stated_in_degrees_so_it_can_be_wrong():
+    from services.blueprint.executors import NODE_TASKS
+    t = NODE_TASKS["design_system"]
+    assert "SAY IT IN DEGREES" in t
+    for deg in ("180°", "150°", "120°", "90°", "60°"):
+        assert deg in t, deg
+
+
+def test_shade_tint_and_tone_are_told_apart():
+    from services.blueprint.executors import NODE_TASKS
+    t = NODE_TASKS["design_system"]
+    for word in ("a SHADE is", "a TINT is", "a TONE is"):
+        assert word in t, word
+
+
+# --- and a person sees the first page ----------------------------------------
+
+def test_the_gate_is_off_unless_asked():
+    import inspect
+    assert inspect.signature(orchestrator.run).parameters["show_first_page"].default is False
+
+
+def test_only_the_page_writer_is_gated():
+    """Seeing one page contract tells you nothing about the ten behind it."""
+    assert set(orchestrator.SHOWN_FIRST) == {"page_code"}
+
+
+def test_the_pause_carries_the_picture():
+    """`.forge` sits BESIDE the app tree — app_root is <output>/app — so the
+    obvious glob finds nothing."""
+    out = Path("/tmp/forge-v4-stay")
+    if not (out / ".forge/look/PAGE-001").is_dir():
+        pytest.skip("no built app on this machine to read a shot from")
+    assert orchestrator._shot_of(str(out / "app"), "PAGE-001").endswith("desktop.png")
+    assert orchestrator._shot_of(None, "PAGE-001") == ""

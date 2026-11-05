@@ -54,6 +54,54 @@ COMPILE_ROUNDS = 3
 _UI_KIT = Path(__file__).resolve().parents[2] / "templates/app-foundation/src/components/ui"
 _SDK_TEMPLATE = Path(__file__).resolve().parents[2] / "templates/app-foundation/src/sdk"
 
+#: WHAT A PAGE MAY SAY BACK ABOUT ITS OWN DESIGN. The writer is the one agent
+#: that sees the page as a page, and it could only implement what the
+#: direction and the plan decided: it had no way to say "not here", no way to
+#: leave something out, and nowhere to put a colour the palette lacked. These
+#: three make each of those a move it can make, on the record.
+_PAGE_JUDGEMENT: dict[str, Any] = {
+    "departures": {
+        "type": "array",
+        "description": (
+            "Each place you did NOT follow the direction or the planned sections, with why, in "
+            "terms of this page's job. The direction is this application's default and you may "
+            "depart from it where the page is better for it — say so here, every time."),
+        "items": {
+            "type": "object", "additionalProperties": False, "required": ["from", "why"],
+            "properties": {"from": {"type": "string", "description": "What you did not follow."},
+                           "why": {"type": "string", "description": "Why this page is better for it."}},
+        },
+    },
+    "removed": {
+        "type": "array",
+        "description": (
+            "What you deliberately left out, each with why it earns nothing HERE. Taking "
+            "something away is the commonest way to improve a crowded screen. Never something "
+            "this page's contract requires — a control that runs a workflow, a field a person "
+            "must fill, a section the page exists to show."),
+        "items": {
+            "type": "object", "additionalProperties": False, "required": ["what", "why"],
+            "properties": {"what": {"type": "string", "description": "The control, field or section."},
+                           "why": {"type": "string", "description": "Why it earns nothing on this page."}},
+        },
+    },
+    "needsColours": {
+        "type": "array",
+        "description": (
+            "Colours this page needs that no role and no kit entry gives it. You still never "
+            "write a hex in the markup: declare it here and reach it as "
+            "`bg-[var(--kit-<name>)]`, so it is themeable like every other colour."),
+        "items": {
+            "type": "object", "additionalProperties": False, "required": ["name", "value", "why"],
+            "properties": {"name": {"type": "string", "description": (
+                "camelCase. The property is written under its kebab: declare `tableStripe` and "
+                "write `bg-[var(--kit-table-stripe)]`.")},
+                           "value": {"type": "string", "description": "A `#rrggbb`."},
+                           "why": {"type": "string", "description": "The job it does."}},
+        },
+    },
+}
+
 PAGE_CODE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -63,6 +111,7 @@ PAGE_CODE_SCHEMA: dict[str, Any] = {
                       "description": "Two or three sentences: the layout you chose and why, for this page's users."},
         "load": {"type": "string", "description": "The full contents of load.ts."},
         "view": {"type": "string", "description": "The full contents of view.tsx."},
+        **_PAGE_JUDGEMENT,
     },
 }
 
@@ -109,6 +158,7 @@ PAGE_EDIT_SCHEMA: dict[str, Any] = {
                 "workflow is added first and the page is changed after."),
             "items": {"type": "string"},
         },
+        **_PAGE_JUDGEMENT,
     },
 }
 
@@ -135,6 +185,29 @@ def edit_schema(parts: Iterable[str] = ()) -> dict[str, Any]:
     schema["properties"]["edits"]["items"]["properties"]["file"]["enum"] = (
         ["load", "view"] + [f"part:{k}" for k in keys])
     return schema
+
+
+def _judgement(reply: dict) -> dict:
+    """What the page said about its own design, kept on its Blueprint row.
+
+    Dropped silently before: the writer could say it and nothing stored it,
+    so a departure could not be argued with and a removal could not be told
+    apart from a loss.
+    """
+    def rows(key: str, fields: tuple[str, ...]) -> list[dict]:
+        out = []
+        for row in (reply.get(key) or []):
+            if not isinstance(row, dict):
+                continue
+            got = {f: str(row.get(f) or "").strip() for f in fields}
+            if all(got.values()):
+                out.append(got)
+        return out
+
+    return {"departures": rows("departures", ("from", "why")),
+            "removed": rows("removed", ("what", "why")),
+            "needsColours": [c for c in rows("needsColours", ("name", "value", "why"))
+                             if re.fullmatch(r"#[0-9a-fA-F]{6}", c["value"])]}
 
 
 def _file_label(key: str) -> str:
@@ -687,6 +760,31 @@ What a finished page looks like:
   `text-2xl`/`text-3xl` and you have overridden the design with a number you picked,
   which is why every application's titles used to come out the same size. Tailwind's
   own sizes are still right for everything the ramp does not name.
+- THE DIRECTION IS THIS APPLICATION'S DEFAULT, NOT YOUR ORDERS. You are the only
+  one who sees this page as a page: the direction and the section plan were decided
+  for the whole app by someone looking at none of them. Follow them unless this page
+  is genuinely better for departing — then depart, and say so in `departures` with
+  the reason. A page that silently ignores the direction is a bug; a page that
+  departs and says why is a decision.
+- AND YOU MAY TAKE THINGS OUT. Cutting is the commonest way to make a crowded screen
+  readable, and a person reading this page is scanning it, not studying it: they will
+  take the first thing that looks right and ignore the rest. So anything that earns
+  nothing costs something. Put it in `removed` with why. What you may NEVER remove is
+  what the page is for: a control that runs one of its workflows, a field someone must
+  fill, the records it exists to show. Cut the second explanation, the restated title,
+  the button nobody would press, the column that repeats its neighbour.
+- A PAGE MUST ANSWER THREE QUESTIONS WITHOUT BEING STUDIED: what is this, where am I,
+  and what can I do here. A heading that names the page, a visible sense of where it
+  sits in the product, and the actions where a person would look for them. Convention
+  wins for BEHAVIOUR and PLACEMENT — a button looks like it does what it says, nav is
+  where nav lives, a form submits at its end — and this application's own character
+  belongs in its type, colour, depth and rhythm. Unmistakable to look at, unsurprising
+  to use.
+- AND IF YOU NEED A COLOUR THIS PALETTE DOES NOT HAVE, ask for it: `needsColours` with
+  a name, a `#rrggbb` and the job it does. It is projected beside the kit's own and you
+  reach it as `bg-[var(--kit-<kebab-name>)]` — declare `tableStripe`, write
+  `--kit-table-stripe`. You still never write a hex in the markup. Ask only when no
+  role and no kit entry does the job; a page that asks for five has not looked.
 - AND A CORNER IS CHOSEN TOO. `rounded-card` for a panel, `rounded-control` for a
   button or an input, `rounded-pill` for a chip, a tag or an avatar. The design cuts
   these differently on purpose; `rounded-lg` everywhere is the tell of a template.
@@ -1630,7 +1728,8 @@ def _control_labels(view: str) -> list[str]:
     return labels
 
 
-def _dropped_controls(before: str, after: str, brief: str) -> list[str]:
+def _dropped_controls(before: str, after: str, brief: str,
+                      declared: list[dict] | None = None) -> list[str]:
     """Controls the page had that the rewrite no longer has, when the brief
     did not ask for them to go.
 
@@ -1639,9 +1738,19 @@ def _dropped_controls(before: str, after: str, brief: str) -> list[str]:
     2026-09-28). A control disappears only when the ask says so — a word
     of the control's label beside a word for taking it away or renaming it."""
     asked = brief.lower()
+    # A REMOVAL THE PAGE DECLARED IS A DECISION, NOT A LOSS. Taking something
+    # away is the commonest way to improve a crowded screen, and this rule let
+    # a control vanish only when the USER's ask named it — so removal was
+    # something to be requested and never something a designer could propose.
+    # Said in `removed` with a reason, it is a move the page may make; the
+    # contract is still enforced elsewhere, so this never lets a required
+    # control go quietly.
+    said = " ".join(str(r.get("what") or "").lower() for r in (declared or []))
     out = []
     for label in _control_labels(before):
         if label in after:
+            continue
+        if label.lower() in said:
             continue
         stems = [w[:5] for w in re.findall(r"[a-z]{3,}", label.lower())]
         if _TAKE_AWAY.search(brief) and any(s in asked for s in stems):
@@ -1650,6 +1759,32 @@ def _dropped_controls(before: str, after: str, brief: str) -> list[str]:
     gone = sorted(set(re.findall(r"\bworkflows\.(\w+)", before)) - set(re.findall(r"\bworkflows\.(\w+)", after)))
     if gone and not _TAKE_AWAY.search(brief):
         out += [f"the control that runs workflows.{k}" for k in gone]
+    return out
+
+
+def _page_kit_colours(view: str, doc: dict, asked: list[dict]) -> list[str]:
+    """`var(--kit-*)` in a page that no palette entry declares.
+
+    A page may now ask for a colour (`needsColours`) and reach it as a token
+    — but the property is written under the KEBAB of the declared name, so
+    asking for `tableStripe` and writing `--kit-tableStripe` resolves to
+    nothing and the whole declaration is dropped at computed time. Same
+    failure the kit's own rule exists for, now that a page can make it.
+    """
+    from services.blueprint.component_kit import _kebab, _KIT_VAR, palette_of
+
+    named = {_kebab(k) for k in palette_of(doc)}
+    named |= {_kebab(str(c.get("name") or "")) for c in (asked or []) if isinstance(c, dict)}
+    out = []
+    for used in sorted(set(_KIT_VAR.findall(view))):
+        if used in named:
+            continue
+        if _kebab(used) in named:
+            out.append(f"view.tsx: uses `--kit-{used}`, but the property is written "
+                       f"`--kit-{_kebab(used)}` — this one resolves to nothing.")
+        else:
+            out.append(f"view.tsx: uses `--kit-{used}`, which nothing declares. Ask for it in "
+                       "`needsColours` or use a colour that exists.")
     return out
 
 
@@ -1972,7 +2107,10 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
                   + _unread_handoffs(doc, page, load, whole)
                   + typecheck(doc, app_root, str(page.get("id")), load, view, parts=parts))
         if original_view:
-            dropped = _dropped_controls(original_view, view, change or brief)
+            judged = _judgement(body)
+            errors += _page_kit_colours(view, doc, judged.get("needsColours") or [])
+            dropped = _dropped_controls(original_view, view, change or brief,
+                                        judged.get("removed"))
             if dropped:
                 errors.append("view.tsx: the rewrite took away what the page had and the ask did not "
                               "say to remove: " + "; ".join(f"`{d}`" for d in dropped[:6]) + " — keep "
@@ -1988,7 +2126,8 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
         if not errors:
             body = {"page": str(page.get("id")), "rationale": str(body.get("rationale") or ""),
                     "load": load, "view": view, **({"parts": parts} if parts else {}),
-                    "requirements": list(page.get("requirements") or [])}
+                    "requirements": list(page.get("requirements") or []),
+                    **_judgement(body)}
             if looks_left:
                 # LOOK BEFORE ACCEPTING. Rendered with sample data and judged
                 # on the screenshots; a `revise` is one more round with the
