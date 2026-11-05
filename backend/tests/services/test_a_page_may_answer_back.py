@@ -216,3 +216,65 @@ def test_a_stored_design_is_the_authority_on_colour():
     assert "Name the colours you read as hex" in READ_FOR["design_system"]
     from services.blueprint.executors import NODE_TASKS
     assert "If the description names colours, use those" in NODE_TASKS["design_system"]
+
+
+# --- a rule that refuses must say what passes -------------------------------
+
+def test_the_pretend_write_rule_names_the_shape_that_satisfies_it():
+    """Claimsdesk's Claim Intake took 30.3 MINUTES — three whole node attempts
+    and about twelve model calls — while eight other pages finished in 6.6,
+    oscillating between two rules: `Remove Attached Photo` must have a control
+    that runs its workflow, and a handler may not filter rows out of state
+    without one. Both are satisfied at once by running the workflow and
+    dropping the row only when it succeeded, and nothing said so. The page it
+    finally shipped does exactly that — and by then it had spent every compile
+    round, so it got ONE look and shipped at 4/10 (2026-11-05).
+    """
+    from services.blueprint.ui_engineer import _simulated_writes
+    pretend = ('async function h(u){ await new Promise((r) => setTimeout(r, 300)); '
+               'setRows((c) => c.filter((p) => p.id !== u)); }')
+    said = _simulated_writes(pretend)
+    assert said, "a handler that only pretends is still refused"
+    assert "if (ok)" in said[0] and "run(" in said[0], said[0]
+
+
+def test_the_shape_the_page_finally_found_is_accepted_first_time():
+    from services.blueprint.ui_engineer import _simulated_writes
+    real = ('async function handleRemovePhoto(photoUrl) { setRemovingUrl(photoUrl); '
+            'const { ok } = await removePhotoWorkflow.run({ photo: photoUrl }); '
+            'if (ok) { setPhotos((current) => current.filter((p) => p.url !== photoUrl)); } }')
+    assert _simulated_writes(real) == []
+
+
+# --- the industry's palette is a decision, not a background fact ------------
+
+def test_the_design_names_what_its_own_field_wears_before_choosing():
+    """The prompt said "the hue a domain reaches for first (teal for health,
+    blue for money, green for nature) ... find the colour that makes this one
+    recognisable" — three hard-coded examples and no way to know the herd for
+    any other domain. It already names two to four real products OF THAT FIELD
+    in `references`; what they wear is the answer, free."""
+    from services.blueprint.executors import NODE_TASKS
+    t = NODE_TASKS["design_system"]
+    assert "SAY WHAT COLOUR EACH OF THEM WEARS" in t
+    assert "`references`" in t
+
+
+def test_joining_the_cluster_is_as_valid_as_leaving_it():
+    """Departing is not always right: in some categories looking unlike the
+    category reads as untrustworthy. The agent chooses and says which."""
+    from services.blueprint.executors import NODE_TASKS
+    t = NODE_TASKS["design_system"]
+    assert "JOIN the" in t and "DEPART" in t
+    assert "Say which you did and why" in t
+
+
+def test_hue_meaning_is_offered_as_a_tiebreak_not_a_rule():
+    """Colour psychology is real, weak and cultural. As a rule it produces the
+    category default — which is the thing this is trying to avoid."""
+    from services.blueprint.executors import NODE_TASKS
+    t = NODE_TASKS["design_system"]
+    assert "decides between" in t and "near-equals" in t
+    for pair in ("red urgency", "blue trust", "green growth"):
+        assert pair in t, pair
+    assert "says least of all when" in t

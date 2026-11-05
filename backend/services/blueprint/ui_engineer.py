@@ -1694,9 +1694,10 @@ def _simulated_writes(view: str) -> list[str]:
         if _TIMED_PRETENCE.search(body) or _STATE_REMOVAL.search(body):
             out.append("view.tsx: a handler removes a row from the page's state or waits on a timer "
                        "without running a workflow — the records do not change and the row comes "
-                       "back on reload. Run the workflow that makes this change; when none of the "
-                       "application's workflows does, leave the control out and name the change "
-                       "in `needs`.")
+                       "back on reload. Run the workflow FIRST and only drop the row when it "
+                       "succeeded: `const { ok } = await workflows.x.run({…}); if (ok) "
+                       "setRows((r) => r.filter(…));`. When no workflow of this application makes "
+                       "the change, leave the control out and name the change in `needs`.")
             break
     return out
 
