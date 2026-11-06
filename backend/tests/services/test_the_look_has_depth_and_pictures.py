@@ -78,8 +78,9 @@ def test_the_gradient_is_projected_with_fallbacks(tmp_path):
     css = (tmp_path / "src/app/tokens.css").read_text()
     assert "--gradient-start:" in css and "--gradient-end:" in css and "--gradient-foreground:" in css
     tw = (ROOT / "templates/app-foundation/tailwind.config.ts").read_text()
-    assert '"gradient-start": "hsl(var(--gradient-start, var(--primary)))"' in tw
-    assert '"gradient-end": "hsl(var(--gradient-end, var(--accent)))"' in tw
+    # the fallback stays; the alpha placeholder lets `from-gradient-start/80` compile (2026-11-06)
+    assert '"gradient-start": "hsl(var(--gradient-start, var(--primary)) / <alpha-value>)"' in tw
+    assert '"gradient-end": "hsl(var(--gradient-end, var(--accent)) / <alpha-value>)"' in tw
 
 
 def test_text_on_the_gradient_is_checked_at_both_stops():

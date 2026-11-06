@@ -179,3 +179,12 @@ def test_the_kits_own_colour_wins_a_clash():
     doc = {"designSystem": {"colors": {"primary": "#1F5A7A"}},
            "componentKit": {"palette": {"primary": "#000000"}}}
     assert 'primary: "var(--kit-primary)"' in _palette_module(doc)
+
+
+def test_a_brand_surface_never_decides_the_width_of_what_it_holds():
+    """Stay's kit wrapped `children` in `max-w-sm`; the sign-in headline stacked
+    six lines high and five rounds of being told could not widen it (2026-11-06)."""
+    _, user = kit_prompts(_doc())
+    assert "NEVER decides the width of what it holds" in " ".join(user.split())
+    from services.blueprint import page_look
+    assert "build this section from the tokens instead of it" in page_look._MEASURE_JS

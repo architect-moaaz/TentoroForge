@@ -647,7 +647,11 @@ def _sign_in_ask(doc: dict) -> str:
         "with this product's depth and hover, a quiet secondary way in, a quiet note. And "
         "`BrandSurface` — the brand side of the sign-in and a landing hero, taking `children` and "
         "`className`: depth from the palette's own colours (the gradient, a soft radial glow, "
-        "thin geometric lines at low opacity), never a picture you were not given.\n\n")
+        "thin geometric lines at low opacity), never a picture you were not given. It paints the "
+        "ground and NEVER decides the width of what it holds: no max-width, no narrow centred "
+        "column around `children` — the page sets the measure. Stay's wrapped its children in "
+        "`max-w-sm`, and every sign-in built on it stacked its headline six lines high where "
+        "no page could widen it.\n\n")
 
 
 def kit_prompts(doc: dict) -> tuple[str, str]:

@@ -194,7 +194,8 @@ _MEASURE_JS = r"""(desk) => {
       if (lines > HEADLINE_LINES && !seen.has("h:" + said)) { seen.add("h:" + said);
         out.push(`headline: "${said}" breaks into ${lines} lines at ${window.innerWidth}px — a statement at ` +
           `${Math.round(px)}px reads in two or three. Its measure is set by the column's width, not the ` +
-          `75-character rule for prose: give it the panel's width, or fewer words.`); }
+          `75-character rule for prose: give it the panel's width, or fewer words. If a part you compose ` +
+          `sets that width, build this section from the tokens instead of it.`); }
     }
   }
   for (const [key, line] of found)
