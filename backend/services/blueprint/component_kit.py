@@ -316,9 +316,18 @@ def _palette_module(doc: dict) -> str:
     few places that cannot take a custom property: a canvas, a chart option, a
     `<meta name="theme-color">`.
     """
+    from services.blueprint.projection import role_css
+
     colours = palette_of(doc)
-    varred = "".join(f'  {k}: "var(--kit-{_kebab(k)})",\n' for k, v in sorted(colours.items()))
-    hexed = "".join(f'  {k}: "{v}",\n' for k, v in sorted(colours.items()))
+    # THE DESIGN'S ROLES TOO, beside the kit's own (which win a clash): a part
+    # reaching for `C.primary` meant the app's primary, and `C` did not have it.
+    roles = {k: v for k, v in role_css(doc).items() if k not in colours}
+    stated = (doc.get("designSystem") or {}).get("colors") or {}
+    varred = "".join(f'  {k}: "{v}",\n' for k, v in sorted(roles.items())) + "".join(
+        f'  {k}: "var(--kit-{_kebab(k)})",\n' for k, v in sorted(colours.items()))
+    hexed = "".join(f'  {k}: "{stated[k]}",\n' for k in sorted(roles)
+                    if isinstance(stated.get(k), str) and stated[k].startswith("#")) + "".join(
+        f'  {k}: "{v}",\n' for k, v in sorted(colours.items()))
     return (f"{KIT_MARKER}\n"
             "// This application's own colours, written from the Blueprint's\n"
             "// `componentKit.palette` and projected as `--kit-*` in tokens.css.\n"
@@ -775,7 +784,9 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "and falls back to `CURRENCY` from \"@/lib/money\" — never a code or a sign written in. A "
         "formatter that says £ where the app is kept in dollars puts two currencies on one screen.\n"
         f"- `{PALETTE_FILE}` is written for you from `palette` — do not author it. It exports "
-        "`C` (the themeable form, `C.wash` === `var(--kit-wash)`) and `HEX` (the literal, for "
+        "`C` — the design's own colour roles (`C.primary`, `C.surface`, `C.inkFaint`, "
+        "`C.gradientStart`, `C.danger`…) and your `palette` beside them (`C.wash` === "
+        "`var(--kit-wash)`), each as the CSS that draws it — and `HEX` (the literal, for "
         "a canvas or a chart option) and a `KitColour` type.\n"
         "- A part that uses a hook starts with \"use client\".\n"
         "- Real <button>/<a>, labels, `aria-label` on an icon-only control, visible focus.\n"

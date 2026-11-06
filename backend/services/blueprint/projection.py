@@ -1859,6 +1859,44 @@ def _project_contract_colors(colors: dict) -> list[str]:
     return lines
 
 
+def role_css(doc: dict) -> dict[str, str]:
+    """Each colour role the design names, as the CSS that draws it — the same
+    variables `_project_contract_colors` writes: a contract token's role as
+    `hsl(var(--token))`, a role the contract does not claim under its own name.
+
+    For the kit's `C`, which held only the kit's own colours: Claimsdesk's kit
+    wrote `C.primary`, `C.inkFaint`, `C.gradientStart` and eight of its fourteen
+    parts — the sign-in's among them — did not compile (2026-11-06)."""
+    colors = (doc.get("designSystem") or {}).get("colors") or {}
+    if not colors:
+        return {}
+    out: dict[str, str] = {}
+    consumed: set[str] = set()
+    specs = _token_contract().get("colorTokens") or []
+    # A token's `role` list is a fallback chain, so the token a role BELONGS to
+    # is the one named for it (`--primary`, not `--ring`, which also reads it),
+    # else the one that reads it first (`--card` for surface, where
+    # `--background` only falls back to it), else any that reads it.
+    def belongs(spec: dict, role: str, rank: int) -> bool:
+        roles = spec.get("role") or []
+        return (_kebab(role) == str(spec.get("token")) if rank == 0
+                else roles[:1] == [role] if rank == 1 else True)
+
+    for rank in (0, 1, 2):
+        for spec in specs:
+            for role in spec.get("role") or []:
+                consumed.add(_kebab(role))
+                if belongs(spec, role, rank) and _resolve_role(colors, [role]) is not None:
+                    out.setdefault(str(role), f"hsl(var(--{spec['token']}))")
+    contract_names = {str(spec.get("token")) for spec in _token_contract().get("colorTokens") or []}
+    for role, value in colors.items():
+        name = _kebab(role)
+        if not (isinstance(value, str) and value) or name in consumed or name in contract_names:
+            continue
+        out[str(role)] = f"hsl(var(--{name}))" if role in _WRAPPED_ROLES else f"var(--{name})"
+    return out
+
+
 #: shadcn names the scaffold wraps in `hsl()`, so a passthrough role among them
 #: must be a triplet. The contract covers these already; this only matters for a
 #: legacy tree whose Blueprint names one directly.

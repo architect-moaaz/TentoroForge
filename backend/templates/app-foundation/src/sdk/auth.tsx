@@ -125,6 +125,12 @@ export interface AuthLook {
 }
 
 const LookContext = React.createContext<AuthLook>({});
+
+/** WHAT A BUTTON IS, WHICHEVER LOOK IT WEARS. `look.button` replaces the
+ *  style whole, and the first kit to use it left out `inline-flex items-center`
+ *  as if it were styling, so the action's arrow fell below its words (Stay,
+ *  2026-11-06). The layout is the platform's; the look is everything else. */
+const BUTTON_BONES = "inline-flex w-full items-center justify-center gap-2 ";
 const useLook = () => React.useContext(LookContext);
 
 function Spinner() {
@@ -252,7 +258,7 @@ export function SignInMethods({ methods, email, className }: { methods?: SignInM
   const back = "/login" + (callbackUrl ? `?callbackUrl=${encodeURIComponent(callbackUrl)}` : "");
   const look = useLook();
   // WHEN THERE IS NO PASSWORD, THE PROVIDER IS THE WAY IN, and it is drawn as the one action.
-  const way = m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass);
+  const way = BUTTON_BONES + (m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass));
   if (!m.magicLink && m.sso.length === 0) return null;
   return (
     <div className={"grid gap-3 " + (className ?? "")}>
@@ -272,7 +278,7 @@ export function SignInMethods({ methods, email, className }: { methods?: SignInM
                 value={address} onChange={(e) => setAddress(e.target.value)} />
             </Field>
           )}
-          <button type="button" disabled={magic.pending} className={m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass)}
+          <button type="button" disabled={magic.pending} className={BUTTON_BONES + (m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass))}
             onClick={() => void magic.request(email || address)}>
             {magic.pending && <Spinner />}Email me a sign-in link
           </button>
@@ -337,7 +343,7 @@ export function SignInForm({ submitLabel = "Sign in", className, look = {}, subm
       )}
       {shown && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{shown}</p>}
       {beforeSubmit}
-      {methods.password && <button type="submit" disabled={pending} className={look.button ?? buttonClass}>{pending && <Spinner />}{submitLabel}{!pending && submitIcon}</button>}
+      {methods.password && <button type="submit" disabled={pending} className={BUTTON_BONES + (look.button ?? buttonClass)}>{pending && <Spinner />}{submitLabel}{!pending && submitIcon}</button>}
       {others && (
         <>
           {methods.password && <p className={"text-center " + (look.note ?? "text-xs text-muted-foreground")}>or</p>}
@@ -414,7 +420,7 @@ export function SignUpForm({ submitLabel = "Create account", className, columns 
       </div>
       {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
       {beforeSubmit}
-      <button type="submit" disabled={pending} className={look.button ?? buttonClass}>{pending && <Spinner />}{submitLabel}{!pending && submitIcon}</button>
+      <button type="submit" disabled={pending} className={BUTTON_BONES + (look.button ?? buttonClass)}>{pending && <Spinner />}{submitLabel}{!pending && submitIcon}</button>
     </form>
     </LookContext.Provider>
   );

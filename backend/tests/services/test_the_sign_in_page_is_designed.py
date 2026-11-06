@@ -96,7 +96,14 @@ def test_every_part_of_the_form_takes_the_apps_look():
 
 
 def test_the_only_way_in_is_drawn_as_the_action():
-    assert "const way = m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass);" in AUTH
+    assert "const way = BUTTON_BONES + (m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass));" in AUTH
+
+
+def test_a_look_cannot_take_away_what_a_button_is():
+    """Stay's kit wrote `button` without `inline-flex items-center`, and the
+    arrow fell below the words (2026-11-06)."""
+    assert AUTH.count("className={BUTTON_BONES + (look.button ?? buttonClass)}") == 2
+    assert 'const BUTTON_BONES = "inline-flex w-full items-center justify-center gap-2 ";' in AUTH
 
 
 def test_the_form_never_offers_what_the_platform_does_not_run():
@@ -147,3 +154,28 @@ def test_the_picture_places_the_real_form():
     assert page_picture.wanted(LOGIN, reference=None, brief="", current=None,
                                critic=type("C", (), {"accepts_images": True})())
     assert "places the real `<SignInForm />`" in page_picture.ASK
+
+
+# --- the kit's colours include the design's ------------------------------------
+
+def test_the_kits_c_carries_the_designs_roles():
+    """Claimsdesk's kit wrote `C.primary`, `C.gradientStart`, `C.inkFaint`, and
+    eight of fourteen parts — the sign-in's among them — did not compile: `C`
+    held only the kit's own four colours (2026-11-06)."""
+    from services.blueprint.component_kit import _palette_module
+    doc = {"designSystem": {"colors": {"primary": "#1F5A7A", "background": "#F4F7F8", "surface": "#FFFFFF",
+                                       "inkFaint": "#8599A1", "gradientStart": "#17344A"}},
+           "componentKit": {"palette": {"rowHover": "#EEF3F5"}}}
+    module = _palette_module(doc)
+    assert 'primary: "hsl(var(--primary))"' in module          # not --ring, which also reads it
+    assert 'surface: "hsl(var(--card))"' in module             # not --background, which falls back to it
+    assert 'inkFaint: "var(--ink-faint)"' in module            # a role the contract does not claim
+    assert 'rowHover: "var(--kit-row-hover)"' in module        # and the kit's own
+    assert 'primary: "#1F5A7A"' in module                      # in HEX too
+
+
+def test_the_kits_own_colour_wins_a_clash():
+    from services.blueprint.component_kit import _palette_module
+    doc = {"designSystem": {"colors": {"primary": "#1F5A7A"}},
+           "componentKit": {"palette": {"primary": "#000000"}}}
+    assert 'primary: "var(--kit-primary)"' in _palette_module(doc)
