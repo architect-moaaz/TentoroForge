@@ -83,7 +83,7 @@ def worth_another_look(verdict: dict, best_score: int | None) -> bool:
     # fix. Stay's booking page scored 1 twice while throwing `Cannot read
     # properties of undefined (reading 'tone')` and was let go as stalled
     # (2026-11-04). What the browser proved broken keeps its looks.
-    if verdict.get("broken"):
+    if verdict.get("broken") or verdict.get("measured"):
         return True
     score = verdict.get("score")
     if not isinstance(score, (int, float)):
@@ -131,6 +131,81 @@ def frame_html(css: str, vendor_js: str, page_js: str) -> str:
             'var d=e.data;if(d&&d.type==="forge-editor:error"&&d.payload)window.__forgeLookErrors.push('
             'String(d.payload.file||"")+": "+String(d.payload.message||""));});</script>'
             f'<script>{vendor_js}</script><script>{page_js}</script></body></html>')
+
+
+#: Text below this ratio against what is behind it is unreadable at any size:
+#: WCAG's floor for LARGE text. Held lower than body text's 4.5 on purpose —
+#: muted secondary ink sits near 4 on most palettes and is not what this is for.
+#: Claimsdesk's sign-in subhead was dark blue on its dark brand band and no
+#: check saw it (2026-11-06).
+UNREADABLE_BELOW = 3.0
+#: A headline at least this large (px) that wraps past this many lines at a
+#: desk has been squeezed: Stay's sign-in statement ran to five lines in a
+#: narrow centred column, set by the 75-character rule that is for prose.
+HEADLINE_PX, HEADLINE_LINES = 40, 3
+
+#: Measured in the page as it renders — what the markup cannot show. Returns
+#: one plain sentence per fault, with the text, the colours and the numbers.
+_MEASURE_JS = r"""(desk) => {
+  const out = [], seen = new Set(), found = [], more = {};
+  const rgb = (s) => { const m = /rgba?\(([^)]+)\)/.exec(s || ""); if (!m) return null;
+    const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(parseFloat);
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const lum = (c) => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const over = (f, b) => ({ r: f.r * f.a + b.r * (1 - f.a), g: f.g * f.a + b.g * (1 - f.a), b: f.b * f.a + b.b * (1 - f.a), a: 1 });
+  const hex = (c) => "#" + [c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  const behind = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const cs = getComputedStyle(e), img = cs.backgroundImage || "";
+      if (/url\(/.test(img)) return null;                       // a photograph: not measurable here
+      if (/gradient/.test(img)) { const st = (img.match(/rgba?\([^)]+\)/g) || []).map(rgb).filter((c) => c && c.a > 0.5);
+        if (st.length) return { stops: st, gradient: true }; }
+      const bg = rgb(cs.backgroundColor); if (bg && bg.a > 0.5) return { stops: [bg], gradient: false };
+    }
+    return { stops: [{ r: 255, g: 255, b: 255, a: 1 }], gradient: false };
+  };
+  const els = Array.from(document.querySelectorAll("#root *")).slice(0, 4000);
+  for (const el of els) {
+    if (el.closest("svg,[disabled],[aria-disabled=true],[aria-hidden=true]")) continue;
+    const text = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+    if (!text) continue;
+    const box = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    if (box.width < 2 || box.height < 2 || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.1) continue;
+    const said = text.length > 48 ? text.slice(0, 45) + "…" : text, px = parseFloat(cs.fontSize);
+    const back = behind(el), fg = rgb(cs.color);
+    if (back && fg) {
+      const worst = Math.min(...back.stops.map((b) => ratio(over(fg, b), b)));
+      const key = hex(fg) + back.stops.map(hex).join();
+      if (worst < UNREADABLE) {
+        if (seen.has(key)) { more[key] = (more[key] || 0) + 1; continue; }
+        seen.add(key); more[key] = 0;
+        const dark = back.gradient || lum(back.stops[0]) < 0.2;
+        found.push([key, `contrast: "${said}" (${Math.round(px)}px) is ${hex(over(fg, back.stops[0]))} on ` +
+          (back.gradient ? `a gradient (${back.stops.map(hex).join(" to ")})` : hex(back.stops[0])) +
+          ` — ${(Math.floor(worst * 100) / 100).toFixed(2)}:1, below the ${UNREADABLE}:1 anything must reach to be read. ` +
+          (dark ? "Text over a brand surface or a dark card takes that surface's own light ink, never the page's muted ink."
+                : "This ink is too pale for its ground: anything a person must read takes the muted ink, not the faint one.")]);
+      }
+    }
+    if (desk && px >= HEADLINE_PX) {
+      const lh = parseFloat(cs.lineHeight) || px * 1.2, lines = Math.round(box.height / lh);
+      if (lines > HEADLINE_LINES && !seen.has("h:" + said)) { seen.add("h:" + said);
+        out.push(`headline: "${said}" breaks into ${lines} lines at ${window.innerWidth}px — a statement at ` +
+          `${Math.round(px)}px reads in two or three. Its measure is set by the column's width, not the ` +
+          `75-character rule for prose: give it the panel's width, or fewer words.`); }
+    }
+  }
+  for (const [key, line] of found)
+    out.unshift(more[key] ? line + ` (And ${more[key]} more text in the same colours.)` : line);
+  return out.slice(0, 8);
+}"""
+
+
+def _measure_script() -> str:
+    return (_MEASURE_JS.replace("UNREADABLE", str(UNREADABLE_BELOW))
+            .replace("HEADLINE_PX", str(HEADLINE_PX)).replace("HEADLINE_LINES", str(HEADLINE_LINES)))
 
 
 def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir: Path,
@@ -192,6 +267,7 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
     out_dir.mkdir(parents=True, exist_ok=True)
     shots: dict[str, str] = {}
     errors: list[str] = []
+    measured: list[str] = []
     with _RENDERS:
         try:
             with sync_playwright() as pw:
@@ -214,6 +290,10 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
                                        clip={"x": 0, "y": 0, "width": w, "height": min(max(tall, h), MAX_SHOT_PX)})
                         shots[name] = str(file)
                         errors.extend(str(e) for e in (tab.evaluate("window.__forgeLookErrors") or []))
+                        try:
+                            measured.extend(f"{name}: {m}" for m in (tab.evaluate(_measure_script(), name == "desktop") or []))
+                        except Exception as exc:  # noqa: BLE001 — a measure never costs the look
+                            logger.info("[page_look] could not measure %s: %s", name, exc)
                         tab.close()
                 finally:
                     browser.close()
@@ -225,7 +305,11 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
     for e in errors:
         if e not in seen:
             seen.append(e)
-    return {"shots": shots, "errors": seen[:12], "viewports": dict(viewports or VIEWPORTS)}
+    said: list[str] = []
+    for m in measured:
+        if m.split(": ", 1)[1] not in [x.split(": ", 1)[1] for x in said]:
+            said.append(m)
+    return {"shots": shots, "errors": seen[:12], "measured": said[:8], "viewports": dict(viewports or VIEWPORTS)}
 
 
 def change_review_schema() -> dict[str, Any]:
@@ -354,6 +438,9 @@ def judge(doc: dict, page: dict, look: dict, client: Any, *, references: list[Pa
     from services.blueprint.ui_engineer import _page_brief
 
     proved = "\n".join(f"- {e}" for e in look.get("errors") or []) or "(none)"
+    if look.get("measured"):
+        proved += ("\n\nWhat the browser MEASURED (facts, not opinions — each is a high-severity "
+                   "issue):\n" + "\n".join(f"- {m}" for m in look["measured"]))
     names = list(look.get("shots") or {})
     widths = look.get("viewports") or VIEWPORTS
     user = ("The page's contract:\n```json\n" + prompt_json(_page_brief(doc, page), indent=1)
@@ -426,6 +513,9 @@ def look_brief(verdict: dict, *, change_only: bool = False) -> str:
     if verdict.get("broken"):
         lines.append("BROKEN — proved in the browser, fix every one first:")
         lines += [f"  ! {b}" for b in verdict["broken"]]
+    if verdict.get("measured"):
+        lines.append("MEASURED IN THE BROWSER — fix every one:")
+        lines += [f"  ! {m}" for m in verdict["measured"]]
     for i in (caused_by_change(verdict) if change_only else verdict.get("issues") or []):
         lines.append(f"  - [{i.get('severity')}] {i.get('where')}: {i.get('problem')} → {i.get('fix')}")
     return "\n".join(lines)
@@ -435,9 +525,10 @@ def rank(verdict: dict) -> tuple[int, int]:
     """Nothing proven broken first, then the score — the order `page_review`
     keeps the best version by. A reproduced page by its likeness, judged and
     measured."""
+    clean = 0 if verdict.get("broken") else 2 if not verdict.get("measured") else 1
     if "likeness" in verdict:
-        return (0 if verdict.get("broken") else 1, int(float(verdict["likeness"]) * 10))
-    return (0 if verdict.get("broken") else 1, int(verdict.get("score") or 0))
+        return (clean, int(float(verdict["likeness"]) * 10))
+    return (clean, int(verdict.get("score") or 0))
 
 
 def look_at(doc: dict, page: dict, app_root: Path, load: str, view: str, client: Any, *,
@@ -458,6 +549,11 @@ def look_at(doc: dict, page: dict, app_root: Path, load: str, view: str, client:
     verdict, spent = judge(doc, page, look, client, references=shown, change=change, drawing=drawing)
     verdict["shots"] = look["shots"]
     verdict["attempt"] = attempt
+    # MEASURED, NOT JUDGED: unreadable text or a squeezed headline is a fact the
+    # browser proved, so a page carrying one does not pass whatever the score.
+    verdict["measured"] = list(look.get("measured") or [])
+    if verdict["measured"] and verdict.get("verdict") == "pass":
+        verdict["verdict"] = "revise"
     # WHAT WAS LOOKED AT AND WHAT WAS SAID, KEPT BESIDE THE SCREENSHOTS. The
     # accepted version is the only code the Blueprint keeps; without these a
     # reader cannot tell what the reviewer asked for or whether the rewrite

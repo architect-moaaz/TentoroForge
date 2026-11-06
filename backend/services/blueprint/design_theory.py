@@ -45,7 +45,14 @@ PERCEPTION = """\
 - WHITESPACE IS STRUCTURE, NOT WHAT IS LEFT OVER. A dense screen needs more of it, not
   less: the room around a group is what makes it a group. And keep a line of prose
   near 50-75 characters (on the web, `max-w-prose` or a column that reaches it),
-  because a line spanning a wide screen loses the reader on the way back."""
+  because a line spanning a wide screen loses the reader on the way back. That is
+  for PROSE: a headline at display or hero size is measured in lines — two or
+  three — so it takes the width of its column, and a statement squeezed into a
+  narrow one stacks five words high and stops reading as one thought.
+- TEXT IS READ AGAINST WHAT IS BEHIND IT. On a brand surface, a gradient, a dark
+  card or a photograph, every word takes that surface's own ink — its light
+  foreground at full strength for what matters, at most a little softer for what
+  supports it — never the page's muted ink, which was chosen for the page's ground."""
 
 #: How a person actually uses a screen — Steve Krug, "Don't Make Me Think".
 USABILITY = """\

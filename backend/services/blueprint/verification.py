@@ -511,7 +511,8 @@ PALETTE_ROLES: dict[str, str] = {
     # from its structural border, which is its single most-used value — 77
     # uses of one `border-[#ece7f2]` (CARES, 2026-11-04).
     "inkFaint": "a THIRD level of ink, quieter than textSecondary: timestamps, units, "
-                "counts, the line a reader skips",
+                "counts, the line a reader skips — still at least 3:1 on the ground and the "
+                "surface, or it is not ink",
     "inkBrand": "the primary's hue at ink darkness, for a heading or a figure that should "
                 "carry the brand without becoming a button",
     "hairline": "the line INSIDE a component — a table's row rules, a panel's internal "
@@ -705,7 +706,28 @@ def check_palette_contrast(doc: dict) -> list[Finding]:
                         f"one until they meet, or restate the role so the projector "
                         f"derives a foreground that does."),
             ))
+    # THE FAINTEST INK IS STILL READ. `inkFaint` — timestamps, units, counts,
+    # the field labels a quiet form sets in it — is passed through raw, so it
+    # was in no pair above and nothing checked it: Stay's was 2.9:1 on its own
+    # cards, and its sign-in's "Email" label with it (2026-11-06). Held to the
+    # floor below which nothing reads at any size.
+    from services.blueprint.projection import _as_triplet
+
+    faint = _as_triplet(str(((doc.get("designSystem") or {}).get("colors") or {}).get("inkFaint") or ""))
+    for bg in ("background", "card"):
+        if faint and bg in palette:
+            ratio = _contrast_ratio(faint, palette[bg])
+            if ratio is not None and ratio < _FAINT_FLOOR:
+                out.append(Finding(
+                    "Design↔DesignSystem", section="designSystem", artifact_id="colors.inkFaint",
+                    detail=(f"colors.inkFaint on {bg} is {int(ratio * 100) / 100:.2f}:1, below the {_FAINT_FLOOR:.1f}:1 "
+                            f"nothing reads under — the faintest ink is quieter than textSecondary, "
+                            f"never too pale to read. Darken it until it meets {bg}.")))
     return out
+
+
+#: Below this nothing is legible at any size: WCAG's floor for large text.
+_FAINT_FLOOR = 3.0
 
 
 def check_requirement_code(doc: dict) -> list[Finding]:
