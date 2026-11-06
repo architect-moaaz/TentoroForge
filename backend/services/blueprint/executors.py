@@ -64,6 +64,7 @@ from services.blueprint.design_theory import (
     COLOUR_THEORY, HUE_MEANINGS, PERCEPTION, USABILITY,
 )
 from services.blueprint.service import ARTIFACT_SECTIONS, BlueprintService
+from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
 
@@ -1273,7 +1274,7 @@ def page_part_own(doc: dict, subject: str, slots: list[dict]) -> str:
     out = ""
     if mine:
         out += ("\n\nThe pages this part declared before:\n\n```json\n"
-                + json.dumps(mine, indent=2, sort_keys=True) + "\n```")
+                + prompt_json(mine, indent=2, sort_keys=True) + "\n```")
     if names:
         out += ("\n\nFrames these slots link to, placed by other parts:\n"
                 + "\n".join(f"{k}: {v}" for k, v in sorted(names.items())))
@@ -2746,7 +2747,7 @@ def _build_prompt(
         shapes = {k: v for k, v in writable_shapes(agent).items() if k in writes}
         if shapes:
             system += SHAPE_ADDENDUM.format(
-                shapes=json.dumps(shapes, indent=2)[:12000]
+                shapes=prompt_json(shapes, indent=2)[:12000]
             )
     system += reference_addendum(references, node)
     if agent == "a2ui_pages":
@@ -2794,7 +2795,7 @@ def _build_prompt(
                 "\n\nTHE DESIGN LANGUAGE, decided once for this application "
                 "and inherited by every page. Compose within it rather than "
                 "restating or re-deciding it.\n\n```json\n"
-                + json.dumps(design, indent=2, sort_keys=True)
+                + prompt_json(design, indent=2, sort_keys=True)
                 + "\n```"
             )
         user = (
@@ -2884,7 +2885,7 @@ def _build_prompt(
             + sketch_note +
             "Return one `pageLayouts` artifact whose `page` is "
             f"{subject!r}.\n\n```json\n"
-            + json.dumps(brief, indent=2, sort_keys=True)
+            + prompt_json(brief, indent=2, sort_keys=True)
             + "\n```"
         )
         if feedback:
@@ -2905,11 +2906,11 @@ def _build_prompt(
         # The people, the screens and what each starts — what a path is made
         # of — rather than the agent's whole slice.
         from services.blueprint.app_flows import flows_brief
-        user = ("What the flows are made of:\n\n```json\n" + json.dumps(flows_brief(doc), indent=1, default=str)
+        user = ("What the flows are made of:\n\n```json\n" + prompt_json(flows_brief(doc), indent=1, default=str)
                 + "\n```")
         if doc.get("flows"):
             user += ("\n\nThe flows as they stand — keep each one's `name` when you change it:\n```json\n"
-                     + json.dumps(doc.get("flows"), indent=1, default=str)[:20000] + "\n```")
+                     + prompt_json(doc.get("flows"), indent=1, default=str)[:20000] + "\n```")
         if brief:
             user += "\n\nSmith's brief for this call — what to change and what to keep:\n\n" + brief
         if feedback:
@@ -2942,7 +2943,7 @@ def _build_prompt(
         slots = workflow_slots(doc)
         user = (
             "Here is the Blueprint.\n\n```json\n"
-            + json.dumps(context_for(doc, agent), indent=2, sort_keys=True)
+            + prompt_json(context_for(doc, agent), indent=2, sort_keys=True)
             + "\n```"
         )
         said = workflow_slot_prompt(doc)    # the screens' actions, then the pages
@@ -2983,10 +2984,10 @@ def _build_prompt(
             slots = page_set_parts(doc).get(subject, [])
             user = (
                 "Here is the Blueprint the page set is derived from.\n\n```json\n"
-                + json.dumps(page_part_context(doc, agent), indent=2, sort_keys=True)
+                + prompt_json(page_part_context(doc, agent), indent=2, sort_keys=True)
                 + "\n```" + CACHE_BREAK
                 + page_set_part_prompt(doc, subject) + "\n\n```json\n"
-                + json.dumps(slots, indent=2) + "\n```"
+                + prompt_json(slots, indent=2) + "\n```"
                 + page_part_own(doc, subject, slots)
             )
             if subject != FEATURES_PART:
@@ -3001,9 +3002,9 @@ def _build_prompt(
 
         user = (
             page_slot_prompt(doc) + "\n\n```json\n"
-            + json.dumps(page_slots(doc), indent=2) + "\n```\n\n"
+            + prompt_json(page_slots(doc), indent=2) + "\n```\n\n"
             "Here is the Blueprint the features were derived from.\n\n```json\n"
-            + json.dumps(context_for(doc, agent), indent=2, sort_keys=True)
+            + prompt_json(context_for(doc, agent), indent=2, sort_keys=True)
             + "\n```"
         )
         # NAME THE FRAME A PAGE IS. `pages[].figmaFrame` has been in the
@@ -3091,7 +3092,7 @@ def _build_prompt(
             "listed gaps are questions the user will be asked, not holes for "
             "you to fill.\n\n"
             "```json\n"
-            + json.dumps(brief, indent=2, sort_keys=True)
+            + prompt_json(brief, indent=2, sort_keys=True)
             + "\n```"
         )
         if feedback:
@@ -3101,7 +3102,7 @@ def _build_prompt(
     user = (
         "Here is the Blueprint as it stands. Propose the artifacts your stage "
         "owns.\n\n```json\n"
-        + json.dumps(context_for(doc, agent), indent=2, sort_keys=True)
+        + prompt_json(context_for(doc, agent), indent=2, sort_keys=True)
         + "\n```"
     )
     # WHAT THE USER HANDED OVER. A specification uploaded instead of typed is
@@ -3527,13 +3528,13 @@ def _workflow_steps_prompt(doc: dict, system: str, subject: str,
     natural_key = _declared_key(output_dir, subject) or str(row.get("name") or subject)
     user = (
         "The Blueprint slice a workflow's steps may name.\n\n```json\n"
-        + json.dumps(context, indent=2, sort_keys=True)
+        + prompt_json(context, indent=2, sort_keys=True)
         + "\n```" + CACHE_BREAK
         + f"Author the steps of workflow {subject} ({row.get('name', '')!s}). "
         f"Its proposal's `natural_key` is exactly: {natural_key}\n\n"
         "Here is the workflow as declared, and the requirements it answers."
         "\n\n```json\n"
-        + json.dumps({"workflows": [row], "requirements": requirements},
+        + prompt_json({"workflows": [row], "requirements": requirements},
                      indent=2, sort_keys=True)
         + "\n```"
     )
@@ -3615,16 +3616,16 @@ def _entity_fields_prompt(doc: dict, system: str, subject: str,
            "requirements": requirements}
     user = (
         "Every entity by name, and the Blueprint slice a field may name.\n\n```json\n"
-        + json.dumps(context, indent=2, sort_keys=True)
+        + prompt_json(context, indent=2, sort_keys=True)
         + "\n```" + CACHE_BREAK
         + f"Author the fields of entity {subject} ({row.get('name', '')!s}, "
         f"table {row.get('table', '')!s}). Return one entry in `entities`, "
         f"named exactly {row.get('name', '')!s}.\n\n"
         "Here is the entity as declared.\n\n```json\n"
-        + json.dumps(row, indent=2, sort_keys=True)
+        + prompt_json(row, indent=2, sort_keys=True)
         + "\n```\n\nThe relationships that touch this entity, and the "
         "requirements it answers.\n\n```json\n"
-        + json.dumps(own, indent=2, sort_keys=True)
+        + prompt_json(own, indent=2, sort_keys=True)
         + "\n```"
     )
     if brief:
@@ -3809,11 +3810,11 @@ def _page_details_prompt(doc: dict, system: str, subject: str,
     user = (
         "The whole page set, by id — `navigatesTo` names any of these — and "
         "the Blueprint slice a contract may name.\n\n```json\n"
-        + json.dumps(context, indent=2, sort_keys=True)
+        + prompt_json(context, indent=2, sort_keys=True)
         + "\n```" + CACHE_BREAK
         + f"Write the contracts for {what}: the {len(mine)} page(s) "
         "below, each under the `natural_key` listed for it.\n\n```json\n"
-        + json.dumps({"pages": mine, "naturalKeys": keys}, indent=2, sort_keys=True)
+        + prompt_json({"pages": mine, "naturalKeys": keys}, indent=2, sort_keys=True)
         + "\n```"
     )
     if feedback:

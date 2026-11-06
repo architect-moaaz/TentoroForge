@@ -28,6 +28,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from services.blueprint.prompt_json import prompt_json
+
 logger = logging.getLogger(__name__)
 
 #: Rounds a picture may take while it is still climbing (`page_look.worth_another_look`).
@@ -136,7 +138,7 @@ def draw(doc: dict, page: dict, output_dir: str | Path, writer: Any, critic: Any
         app_root = Path(output_dir) / "app"
         system = system_prompt(doc)
         ask = ASK + ("The page's contract — what the screen must show and do:\n```json\n"
-                     + json.dumps(_page_brief(doc, page), indent=1) + "\n```\n")
+                     + prompt_json(_page_brief(doc, page), indent=1) + "\n```\n")
         best: tuple[int, str, Path] | None = None
         note, view = "", ""
         for attempt in range(1, max(1, rounds) + 1):

@@ -31,6 +31,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from services.blueprint.prompt_json import prompt_json
+
 logger = logging.getLogger(__name__)
 
 #: THE CEILING, NOT THE ALLOWANCE. This was a flat 2 — one look at the
@@ -354,7 +356,7 @@ def judge(doc: dict, page: dict, look: dict, client: Any, *, references: list[Pa
     proved = "\n".join(f"- {e}" for e in look.get("errors") or []) or "(none)"
     names = list(look.get("shots") or {})
     widths = look.get("viewports") or VIEWPORTS
-    user = ("The page's contract:\n```json\n" + json.dumps(_page_brief(doc, page), indent=1)
+    user = ("The page's contract:\n```json\n" + prompt_json(_page_brief(doc, page), indent=1)
             + "\n```\nIt is rendered with sample data in place of the database — judge the design, "
             "the hierarchy and the behaviour it implies, not the rows.\n\n"
             f"What the browser proved broken:\n{proved}\n\n"

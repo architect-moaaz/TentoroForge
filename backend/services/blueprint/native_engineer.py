@@ -35,6 +35,7 @@ from typing import Any
 
 from services.blueprint.native_projection import TEMPLATE_DIR
 from services.blueprint.design_theory import COLOUR_IN_USE, PERCEPTION, USABILITY
+from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ def user_prompt(doc: dict, page: dict, *, feedback: str = "", brief: str = "", c
     out = ["Write this page as a native screen. The brief below is the web page's; its `load.ts`, `searchParams`, "
            "`useSearchParams` and `view.tsx` are the web's words — on the phone a hook reads the data, `useParams` "
            "gives the route's id and query, and the screen is one component.\n\n```json\n"
-           + json.dumps(_page_brief(doc, page), indent=2) + "\n```"]
+           + prompt_json(_page_brief(doc, page), indent=2) + "\n```"]
     kind = auth_kind(page)
     if kind:
         form = "<SignInForm />" if kind == "signin" else "<SignUpForm />"

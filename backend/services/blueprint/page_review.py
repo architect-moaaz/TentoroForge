@@ -44,6 +44,7 @@ from typing import Any
 
 from services.preview_session import Session, boot_env, cookies
 from services.build_usage import carrying
+from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
 
@@ -723,7 +724,7 @@ def critique(doc: dict, page: dict, shot: dict, client: Any) -> tuple[dict, Any]
     broken = "\n".join(f"- {h}" for h in hard) or "(none)"
     pressed = "\n".join(f"- {c.get('kind')} \"{c.get('label')}\": {c.get('outcome')} — {c.get('detail')}"
                         for c in shot.get("controls") or []) or "(no controls)"
-    user = ("The page's contract:\n```json\n" + json.dumps(_page_brief(doc, page), indent=1)
+    user = ("The page's contract:\n```json\n" + prompt_json(_page_brief(doc, page), indent=1)
             + f"\n```\nIt was opened at {shot.get('url')} (HTTP {shot.get('status')}).\n\n"
             f"What the browser proved broken:\n{broken}\n\n"
             f"Every control was pressed; what each did:\n{pressed}\n\n"

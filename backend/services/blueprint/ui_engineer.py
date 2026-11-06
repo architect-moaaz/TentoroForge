@@ -43,6 +43,7 @@ from services.blueprint.app_sdk import (
 from services.blueprint.design_theory import COLOUR_IN_USE, PERCEPTION, USABILITY
 from services.blueprint.repeated_sections import drop_repeated_sections
 from services.build_usage import carrying
+from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
 
@@ -1185,7 +1186,7 @@ def plan_prompt(doc: dict, page: dict, brief: str = "") -> str:
     """Ask for the decisions, not the code."""
     wanted = (f"\n\nWhat is wanted of it — this decides the layout:\n{brief}" if brief else "")
     return ("Decide how to build this page — do not write it yet.\n\n```json\n"
-            + json.dumps(_page_brief(doc, page), indent=2) + "\n```" + wanted + "\n\n"
+            + prompt_json(_page_brief(doc, page), indent=2) + "\n```" + wanted + "\n\n"
             "Answer with its state, its sections in order, and one line per behaviour the code must "
             "satisfy. Short lines. You will be asked for the code next, with this plan in front of you, "
             "so decide here and write there.")
@@ -1445,7 +1446,7 @@ def _icon_rule(html: str) -> str:
 def user_prompt(doc: dict, page: dict, *, feedback: str = "", brief: str = "",
                 current: dict | None = None, plan: dict | None = None,
                 relayout_of: dict | None = None, reference: dict | None = None) -> str:
-    out = ["Write this page.\n\n```json\n" + json.dumps(_page_brief(doc, page), indent=2) + "\n```"]
+    out = ["Write this page.\n\n```json\n" + prompt_json(_page_brief(doc, page), indent=2) + "\n```"]
     if reference and not current:
         out.append(reference_block(reference))
     if plan:
@@ -1453,7 +1454,7 @@ def user_prompt(doc: dict, page: dict, *, feedback: str = "", brief: str = "",
         # writer has little left to weigh — which is the point: the budget
         # below is for the page, not for making up its mind again.
         out.append("\nYour plan for it — follow it, and write the code now:\n```json\n"
-                   + json.dumps(plan, indent=2) + "\n```")
+                   + prompt_json(plan, indent=2) + "\n```")
     if brief:
         out.append(f"\nWhat is wanted of it now:\n{brief}")
     if current:
@@ -2372,7 +2373,7 @@ def frame_prompt(doc: dict, page: dict, parts: list[dict], *, plan: dict | None 
 
     keys = workflow_keys(doc)
     mine = [f"workflows.{keys.get(w)}" for w in frame_workflows(doc, page, parts) if keys.get(w)]
-    out = ["Write this SCREEN's data and its frame.\n\n```json\n" + json.dumps(_page_brief(doc, page), indent=2)
+    out = ["Write this SCREEN's data and its frame.\n\n```json\n" + prompt_json(_page_brief(doc, page), indent=2)
            + "\n```",
            "\nTHIS SCREEN IS WRITTEN IN PARTS, each its own file written separately against what your "
            "load.ts returns:\n" + _part_names(parts) + "\n\n"
@@ -2391,7 +2392,7 @@ def frame_prompt(doc: dict, page: dict, parts: list[dict], *, plan: dict | None 
         # where its regions sit; each part is then written from the region it draws.
         out.append(reference_block(reference))
     if plan:
-        out.append("\nYour plan for the screen:\n```json\n" + json.dumps(plan, indent=2) + "\n```")
+        out.append("\nYour plan for the screen:\n```json\n" + prompt_json(plan, indent=2) + "\n```")
     if brief:
         out.append(f"\nWhat is wanted of it now:\n{brief}")
     if current:
@@ -2412,9 +2413,9 @@ def part_prompt(doc: dict, page: dict, part: dict, load: str, *, feedback: str =
     runs = [f"workflows.{keys.get(w)}" for w in part["workflows"] if keys.get(w)]
     screen = {k: v for k, v in _page_brief(doc, page).items() if k in ("page", "primaryEntity", "roles", "content")}
     out = [f"Write ONE PART of a screen: parts/{part['key']}.tsx — {part['label']}.",
-           "\nThe screen:\n```json\n" + json.dumps(screen, indent=2) + "\n```",
+           "\nThe screen:\n```json\n" + prompt_json(screen, indent=2) + "\n```",
            "\nThis part draws these sections — its list, the panel a chosen record opens in, its "
-           "dialogs:\n```json\n" + json.dumps(sections, indent=2) + "\n```",
+           "dialogs:\n```json\n" + prompt_json(sections, indent=2) + "\n```",
            ("\nThis part runs: " + ", ".join(runs) + " — each needs its control here." if runs
             else "\nThis part runs no workflow of its own."),
            "\nThe screen's load.ts — your data is exactly what it returns:\n```ts\n" + load + "\n```",
@@ -2812,9 +2813,9 @@ def direction_prompts(doc: dict) -> tuple[str, str]:
             # `visualPersonality`): the director saw the fonts and the radius
             # and nothing of what the product is like (2026-10-02).
             f"Its design system (personality, density, frame, type, radius):\n"
-            f"{json.dumps({k: ds.get(k) for k in ('visualPersonality', 'informationDensity', 'shell', 'navigationApproach', 'typography', 'radius') if ds.get(k)}, indent=1)[:3000]}\n\n"
+            f"{prompt_json({k: ds.get(k) for k in ('visualPersonality', 'informationDensity', 'shell', 'navigationApproach', 'typography', 'radius') if ds.get(k)}, indent=1)[:3000]}\n\n"
             + _references_brief(ds) +
-            f"Its pages:\n{json.dumps(pages, indent=1)[:12000]}\n\n"
+            f"Its pages:\n{prompt_json(pages, indent=1)[:12000]}\n\n"
             "Return `vision` — one paragraph a page author reads before every page — and "
             "8 to 14 `conventions`, each a topic and a precise rule.\n\n"
             "CHARTS GO WHERE THE ANALYTICS PUTS THEM. The application's analytics "

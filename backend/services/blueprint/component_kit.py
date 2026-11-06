@@ -40,6 +40,7 @@ from typing import Any
 from services.blueprint.design_theory import (
     COLOUR_IN_USE, COLOUR_THEORY, HUE_MEANINGS, PERCEPTION, USABILITY,
 )
+from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
 
@@ -710,7 +711,7 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
 
     user = (
         f"The product: {app.get('name')}\n{str(app.get('description') or '')[:1500]}\n\n"
-        f"Its design:\n{json.dumps(look, indent=1)[:3500]}\n\n"
+        f"Its design:\n{prompt_json(look, indent=1)[:3500]}\n\n"
         f"Its direction:\n{str(comp.get('vision') or '')[:1500]}\n\n"
         "THE RHYTHM YOUR PARTS MUST IMPLEMENT — decided for the whole app; the pages are "
         "told to build to it, and from now on your parts are how they do:\n"
