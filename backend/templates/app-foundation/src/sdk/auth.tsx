@@ -105,18 +105,41 @@ const buttonClass =
   "inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 text-sm font-medium " +
   "text-primary-foreground shadow-sm transition hover:bg-primary/90 disabled:opacity-60";
 
+/** HOW THE FORM LOOKS IS THE APPLICATION'S; WHAT IT DOES IS THE PLATFORM'S.
+ *  Every Forge sign-in was the same 40px inputs and flat button, because the
+ *  classes were fixed here and a page may not hand-roll the form (a hand-rolled
+ *  one once sent every role to two fixed addresses). A page passes its own kit's
+ *  classes as `look`; each one given REPLACES the default for that part. The
+ *  behaviour — the session, where each role lands, every way in — is untouched. */
+export interface AuthLook {
+  /** the wrapper of a label, its control and its help */
+  field?: string;
+  label?: string;
+  input?: string;
+  /** the one action: sign in, create the account, or the only way in */
+  button?: string;
+  /** another way in, beside the main one */
+  secondary?: string;
+  /** helper and "or" lines */
+  note?: string;
+}
+
+const LookContext = React.createContext<AuthLook>({});
+const useLook = () => React.useContext(LookContext);
+
 function Spinner() {
   return <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />;
 }
 
 function Field({ id, label, required, children, help }: { id: string; label: string; required?: boolean; children: React.ReactNode; help?: string }) {
+  const look = useLook();
   return (
-    <div className="grid gap-2">
-      <label htmlFor={id} className={labelClass}>
+    <div className={look.field ?? "grid gap-2"}>
+      <label htmlFor={id} className={look.label ?? labelClass}>
         {label}{required && <span aria-hidden="true" className="ml-0.5 text-destructive">*</span>}
       </label>
       {children}
-      {help && <p className="text-xs text-muted-foreground">{help}</p>}
+      {help && <p className={look.note ?? "text-xs text-muted-foreground"}>{help}</p>}
     </div>
   );
 }
@@ -227,26 +250,29 @@ export function SignInMethods({ methods, email, className }: { methods?: SignInM
   const [address, setAddress] = React.useState("");
   const callbackUrl = search?.get("callbackUrl") || "";
   const back = "/login" + (callbackUrl ? `?callbackUrl=${encodeURIComponent(callbackUrl)}` : "");
+  const look = useLook();
+  // WHEN THERE IS NO PASSWORD, THE PROVIDER IS THE WAY IN, and it is drawn as the one action.
+  const way = m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass);
   if (!m.magicLink && m.sso.length === 0) return null;
   return (
     <div className={"grid gap-3 " + (className ?? "")}>
       {m.sso.map((p) => p.connected ? (
-        <button key={p.id} type="button" className={secondaryButtonClass}
+        <button key={p.id} type="button" className={way}
           onClick={() => void signIn(p.id, { callbackUrl: apiPath(back) })}>
           Continue with {p.name}
         </button>
       ) : (
-        <p key={p.id} className="text-xs text-muted-foreground">Sign-in through {p.name} is not connected here yet.</p>
+        <p key={p.id} className={look.note ?? "text-xs text-muted-foreground"}>Sign-in through {p.name} is not connected here yet.</p>
       ))}
       {m.magicLink && (
         <div className="grid gap-2">
           {!m.password && (
             <Field id="auth-magic-email" label="Email" required>
-              <input id="auth-magic-email" type="email" autoComplete="email" className={inputClass}
+              <input id="auth-magic-email" type="email" autoComplete="email" className={look.input ?? inputClass}
                 value={address} onChange={(e) => setAddress(e.target.value)} />
             </Field>
           )}
-          <button type="button" disabled={magic.pending} className={secondaryButtonClass}
+          <button type="button" disabled={magic.pending} className={m.password ? (look.secondary ?? secondaryButtonClass) : (look.button ?? buttonClass)}
             onClick={() => void magic.request(email || address)}>
             {magic.pending && <Spinner />}Email me a sign-in link
           </button>
@@ -261,7 +287,29 @@ export function SignInMethods({ methods, email, className }: { methods?: SignInM
 /** The sign-in form: every way in this application offers — email and
  *  password, a link by email, the organisation's identity provider. Place
  *  it; style the page around it. */
-export function SignInForm({ submitLabel = "Sign in", className }: { submitLabel?: string; className?: string }) {
+export interface AuthWords {
+  email?: string;
+  password?: string;
+  emailPlaceholder?: string;
+  passwordPlaceholder?: string;
+}
+
+export interface AuthFormProps {
+  submitLabel?: string;
+  className?: string;
+  /** this application's classes for the form's parts (`AuthLook`) */
+  look?: AuthLook;
+  /** an icon after the action's words — an arrow, a lock */
+  submitIcon?: React.ReactNode;
+  /** labels and placeholders in the product's own words ("Work email") */
+  words?: AuthWords;
+  /** something real placed just above the action — a line on who may sign in. Never a
+   *  control the platform does not run: there is no "remember me" and no password reset. */
+  beforeSubmit?: React.ReactNode;
+}
+
+export function SignInForm({ submitLabel = "Sign in", className, look = {}, submitIcon, words = {},
+                             beforeSubmit }: AuthFormProps) {
   const { signIn: go, pending, error } = useSignIn();
   const methods = useSignInMethods();
   const [email, setEmail] = React.useState("");
@@ -272,55 +320,60 @@ export function SignInForm({ submitLabel = "Sign in", className }: { submitLabel
   if (finishing) return <p className={"text-sm text-muted-foreground " + (className ?? "")}>Signing you in…</p>;
   const others = methods.magicLink || methods.sso.length > 0;
   return (
+    <LookContext.Provider value={look}>
     <form className={"grid gap-5 " + (className ?? "")}
       onSubmit={(e) => { e.preventDefault(); if (methods.password) void go(email, password); }}>
       {methods.password && (
         <>
-          <Field id="auth-email" label="Email" required>
-            <input id="auth-email" type="email" autoComplete="email" required className={inputClass}
-              value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Field id="auth-email" label={words.email ?? "Email"} required>
+            <input id="auth-email" type="email" autoComplete="email" required className={look.input ?? inputClass}
+              placeholder={words.emailPlaceholder} value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
-          <Field id="auth-password" label="Password" required>
-            <input id="auth-password" type="password" autoComplete="current-password" required className={inputClass}
-              value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Field id="auth-password" label={words.password ?? "Password"} required>
+            <input id="auth-password" type="password" autoComplete="current-password" required className={look.input ?? inputClass}
+              placeholder={words.passwordPlaceholder} value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
         </>
       )}
       {shown && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{shown}</p>}
-      {methods.password && <button type="submit" disabled={pending} className={buttonClass}>{pending && <Spinner />}{submitLabel}</button>}
+      {beforeSubmit}
+      {methods.password && <button type="submit" disabled={pending} className={look.button ?? buttonClass}>{pending && <Spinner />}{submitLabel}{!pending && submitIcon}</button>}
       {others && (
         <>
-          {methods.password && <p className="text-center text-xs text-muted-foreground">or</p>}
+          {methods.password && <p className={"text-center " + (look.note ?? "text-xs text-muted-foreground")}>or</p>}
           <SignInMethods methods={methods} email={email} />
         </>
       )}
     </form>
+    </LookContext.Provider>
   );
 }
 
 function AccountInput({ f, value, onChange }: { f: AccountField; value: unknown; onChange: (v: unknown) => void }) {
   const id = `auth-${f.name}`;
+  const look = useLook();
+  const input = look.input ?? inputClass;
   if (f.kind === "checkbox") {
     return (
       <div className="flex items-start gap-3">
         <input id={id} type="checkbox" className="mt-0.5 h-4 w-4" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
-        <label htmlFor={id} className={labelClass}>{f.label}</label>
+        <label htmlFor={id} className={look.label ?? labelClass}>{f.label}</label>
       </div>
     );
   }
   let control: React.ReactNode;
   if (f.kind === "textarea") {
-    control = <textarea id={id} rows={3} required={f.required} className={inputClass + " h-auto min-h-[80px]"}
+    control = <textarea id={id} rows={3} required={f.required} className={input + " h-auto min-h-[80px]"}
       value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value)} />;
   } else if (f.kind === "select") {
     control = (
-      <select id={id} required={f.required} className={inputClass} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} required={f.required} className={input} value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value)}>
         <option value="">Choose…</option>
         {(f.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     );
   } else {
-    control = <input id={id} type={f.kind} required={f.required} className={inputClass}
+    control = <input id={id} type={f.kind} required={f.required} className={input}
       value={value === undefined || value === null ? "" : String(value)} onChange={(e) => onChange(e.target.value)} />;
   }
   return <Field id={id} label={f.label} required={f.required}>{control}</Field>;
@@ -328,7 +381,8 @@ function AccountInput({ f, value, onChange }: { f: AccountField; value: unknown;
 
 /** The sign-up form: the person's own details (the account entity's fields),
  *  then email and password. Place it; style the page around it. */
-export function SignUpForm({ submitLabel = "Create account", className, columns = 1 }: { submitLabel?: string; className?: string; columns?: 1 | 2 }) {
+export function SignUpForm({ submitLabel = "Create account", className, columns = 1, look = {}, submitIcon, words = {},
+                             beforeSubmit }: AuthFormProps & { columns?: 1 | 2 }) {
   const { signUp, pending, error } = useSignUp();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -336,29 +390,32 @@ export function SignUpForm({ submitLabel = "Create account", className, columns 
   const [account, setAccount] = React.useState<Record<string, unknown>>({});
   const askName = !ACCOUNT;
   return (
+    <LookContext.Provider value={look}>
     <form className={"grid gap-5 " + (className ?? "")}
       onSubmit={(e) => { e.preventDefault(); void signUp({ email, password, name, account }); }}>
       <div className={"grid gap-5 " + (columns === 2 ? "sm:grid-cols-2" : "")}>
         {askName && (
           <Field id="auth-name" label="Name" required>
-            <input id="auth-name" autoComplete="name" required className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
+            <input id="auth-name" autoComplete="name" required className={look.input ?? inputClass} value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
         )}
         {signupFields.map((f) => (
           <AccountInput key={f.name} f={f} value={account[f.name]}
             onChange={(v) => setAccount((cur) => ({ ...cur, [f.name]: v }))} />
         ))}
-        <Field id="auth-email" label="Email" required>
-          <input id="auth-email" type="email" autoComplete="email" required className={inputClass}
-            value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field id="auth-email" label={words.email ?? "Email"} required>
+          <input id="auth-email" type="email" autoComplete="email" required className={look.input ?? inputClass}
+            placeholder={words.emailPlaceholder} value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Field id="auth-password" label="Password" required help="At least 6 characters.">
-          <input id="auth-password" type="password" autoComplete="new-password" required minLength={6} className={inputClass}
-            value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Field id="auth-password" label={words.password ?? "Password"} required help="At least 6 characters.">
+          <input id="auth-password" type="password" autoComplete="new-password" required minLength={6} className={look.input ?? inputClass}
+            placeholder={words.passwordPlaceholder} value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
       </div>
       {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
-      <button type="submit" disabled={pending} className={buttonClass}>{pending && <Spinner />}{submitLabel}</button>
+      {beforeSubmit}
+      <button type="submit" disabled={pending} className={look.button ?? buttonClass}>{pending && <Spinner />}{submitLabel}{!pending && submitIcon}</button>
     </form>
+    </LookContext.Provider>
   );
 }

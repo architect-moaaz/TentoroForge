@@ -111,6 +111,10 @@ const config: Config = {
       // page author asks for the ROLE and the design decides the size.
       // Each var carries a fallback: a tree with no projected tokens still renders.
       fontSize: {
+        // The brand's one statement — a sign-in panel, a landing hero. Never a page title.
+        hero: ["var(--text-hero, 4.5rem)", {
+          lineHeight: "0.98", letterSpacing: "var(--tracking-hero, -0.045em)",
+        }],
         display: ["var(--text-display, 3rem)", {
           lineHeight: "1.03", letterSpacing: "var(--tracking-display, -0.028em)",
         }],
@@ -138,6 +142,7 @@ const config: Config = {
       letterSpacing: {
         tight: "var(--tracking-tight, -0.025em)",
         display: "var(--tracking-display, -0.035em)",
+        hero: "var(--tracking-hero, -0.045em)",
         // The only positive track. Every other one pulls in; a small-caps label
         // is the one thing that must be let out, and had no token at all.
         label: "var(--tracking-label, 0.08em)",

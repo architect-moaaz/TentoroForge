@@ -494,8 +494,14 @@ useWorkflow(workflows.x, { successMessage?, redirectTo?, silent? })
    When the workflow's own rules refuse the input, `ok` is false and `error` is the workflow's
    sentence, shown as an error toast — `successMessage` is only ever shown for a real success.
 
-<SignInForm submitLabel? className? />          // an `auth` login page: email, password, signs in, goes home
-<SignUpForm submitLabel? className? columns?={1 | 2} />   // an `auth` signup page: the person's details + login,
+<SignInForm submitLabel? className? look? submitIcon? words? beforeSubmit? />   // an `auth` login page: every way
+   in this app offers (password, a link by email, the organisation's provider), signs in, sends each role home.
+   `look`: AuthLook = { field?, label?, input?, button?, secondary?, note? } — this application's classes for the
+   form's parts; each one given REPLACES the default, so write it whole (size, corner, border, focus, hover).
+   `submitIcon` an icon after the action's words; `words` = { email?, password?, emailPlaceholder?,
+   passwordPlaceholder? } in the product's own words; `beforeSubmit` something real above the action.
+<SignUpForm submitLabel? className? columns?={1 | 2} look? submitIcon? words? beforeSubmit? />   // an `auth`
+   signup page: the person's details + login,
    creates both, signs in, and sends them where a new account goes first. `signupFields` lists what it asks.
    `useSignIn()` / `useSignUp()` give the same with your own inputs, if the design needs them.
 
@@ -618,16 +624,23 @@ DESIGN_PRINCIPLES = """\
 What a finished page looks like:
 
 - AN `auth` PAGE IS THE WHOLE SCREEN, and the one exception to the frame below:
-  nothing wraps it, so it carries the product itself — its name, a line on what
-  it is for, the brand's colour — beside or above the form. The page hands the
-  view one full-height cell: fill it (`min-h-full`, or `min-h-dvh`) and centre
-  the form in it, so a short form does not sit at the top of an empty screen.
-  A `login` page places
-  <SignInForm /> and links to the signup page; a `signup` page places
-  <SignUpForm /> (it already asks for the person's own details and the login)
-  and links to sign in. Both from "@/sdk/client". Never hand-roll the sign-in or
-  the signup request, and never ask again for what the form asks. Its `load`
-  returns `{}` or what the page shows beside the form.
+  nothing wraps it, so it carries the product itself — beside or above the form.
+  The page hands the view one full-height cell: fill it (`min-h-full`, or
+  `min-h-dvh`). It is the first screen anyone sees, so it is DESIGNED, not framed:
+  follow the brief's `signIn` — the design's own layout, words and trust marks.
+  Its headline is the brand's one statement, set in `text-hero` (the size above
+  display, kept for this and a landing hero), heavy and tight, with room around
+  it; an eyebrow in `text-label` above it; the brand side given depth (the kit's
+  brand surface when it has one, `bg-brand-gradient` otherwise).
+  A `login` page places <SignInForm /> and links to the signup page; a `signup`
+  page places <SignUpForm /> (it already asks for the person's own details and
+  the login) and links to sign in. Both from "@/sdk/client". Never hand-roll the
+  sign-in or the signup request, and never ask again for what the form asks — but
+  THE FORM'S LOOK IS YOURS: pass the kit's `authLook` as `look` (or your own
+  classes in the same shape), a `submitIcon`, the product's own `words`. Generous
+  inputs, a confident action. Never a control the platform does not run: there is
+  no "remember me" and no password reset to link to. Its `load` returns `{}` or
+  what the page shows beside the form.
 - THE FRAME IS NOT YOURS. The application wraps every page in its own frame —
   the sidebar for signed-in pages, the top bar for public ones — with the
   app's name or logo, the menu, and sign-in. Never draw a sidebar, a top
@@ -1130,7 +1143,19 @@ def _page_brief(doc: dict, page: dict) -> dict:
         **({"requirements": reqs} if (reqs := page_requirements(doc, page)) else {}),
         **_content_part(doc, page),
         **_same_facts_part(doc, page),
+        **_sign_in_part(doc, page),
     }
+
+
+def _sign_in_part(doc: dict, page: dict) -> dict:
+    """The design's sign-in (`sign_in_page`): its layout, words, logo and the
+    true things the page may claim — once read only by the template this page
+    replaces."""
+    if str(page.get("pattern") or "") != "auth":
+        return {}
+    from services.blueprint.sign_in_page import direction
+
+    return {"signIn": direction(doc)}
 
 
 def _same_facts_part(doc: dict, page: dict) -> dict:

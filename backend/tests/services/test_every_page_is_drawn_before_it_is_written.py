@@ -37,9 +37,10 @@ def test_when_a_page_is_not_drawn_first(why, kw):
     assert not page_picture.wanted(PAGE, **args), why
 
 
-def test_a_sign_in_page_is_the_kits_form():
-    assert not page_picture.wanted({**PAGE, "pattern": "auth"}, reference=None, brief="",
-                                   current=None, critic=SEES)
+def test_a_sign_in_page_is_drawn_too():
+    """Left out as "the kit's form", it stayed the plainest screen in every app."""
+    assert page_picture.wanted({**PAGE, "pattern": "auth"}, reference=None, brief="",
+                               current=None, critic=SEES)
 
 
 def test_the_picture_reaches_the_writer_as_a_picture_in_the_apps_own_classes():

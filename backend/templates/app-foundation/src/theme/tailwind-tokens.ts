@@ -55,6 +55,7 @@ const boxShadow: Record<string, string> = Object.fromEntries(
 // look_scale.type_scale_vars; see the note in standalone-app/tailwind.config.ts
 // for why nothing read them until now.
 const typeSteps: Record<string, [string, { lineHeight: string; letterSpacing?: string }]> = {
+  hero: ["var(--text-hero, 4.5rem)", { lineHeight: "0.98", letterSpacing: "var(--tracking-hero, -0.045em)" }],
   display: ["var(--text-display, 3rem)", { lineHeight: "1.03", letterSpacing: "var(--tracking-display, -0.028em)" }],
   h1: ["var(--text-h1, 2rem)", { lineHeight: "1.15", letterSpacing: "var(--tracking-tight, -0.018em)" }],
   h2: ["var(--text-h2, 1.6rem)", { lineHeight: "1.2", letterSpacing: "var(--tracking-tight, -0.018em)" }],
@@ -105,6 +106,7 @@ export const tailwindTokens: {
   letterSpacing: {
     tight: "var(--tracking-tight, -0.025em)",
     display: "var(--tracking-display, -0.035em)",
+    hero: "var(--tracking-hero, -0.045em)",
     label: "var(--tracking-label, 0.08em)",
   },
 };

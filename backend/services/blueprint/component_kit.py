@@ -620,6 +620,27 @@ def _states(doc: dict) -> str:
     return "\n".join(lines[:24])
 
 
+def _sign_in_ask(doc: dict) -> str:
+    """The sign-in, which every person sees first — asked of the kit only when
+    the application has one. The platform's form used to be the same 40px
+    inputs and flat button in every app, and its brand side a flat two-stop
+    gradient; the hand-designed CARES sign-in is neither (2026-11-06)."""
+    if not any(str(p.get("pattern") or "") == "auth" for p in doc.get("pages") or []):
+        return ""
+    return (
+        "AND THE SIGN-IN, WHICH EVERY PERSON SEES FIRST. The platform's `SignInForm` and "
+        "`SignUpForm` run the session and decide where each person lands; how they LOOK is "
+        "yours. Export `authLook` — `import type { AuthLook } from \"@/sdk/client\"`, then "
+        "`export const authLook: AuthLook = { field, label, input, button, secondary, note }` — "
+        "each a complete class string, because each one replaces the default whole: a generous "
+        "input (tall, this product's control corner, a hairline edge, a visible focus ring in the "
+        "brand's colour), a label set as this product sets labels, a confident full-width action "
+        "with this product's depth and hover, a quiet secondary way in, a quiet note. And "
+        "`BrandSurface` — the brand side of the sign-in and a landing hero, taking `children` and "
+        "`className`: depth from the palette's own colours (the gradient, a soft radial glow, "
+        "thin geometric lines at low opacity), never a picture you were not given.\n\n")
+
+
 def kit_prompts(doc: dict) -> tuple[str, str]:
     """What the kit engineer is told. Deliberately not a template to fill: it is
     given the product, its register and its rhythm, and asked to design."""
@@ -732,7 +753,8 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "product, add what it needs and leave out what it does not. Each line names a JOB, "
         "not a shape: two products' panels hold the same kind of thing and should not look "
         "the same. Decide what each one is, in this product's language, before you write it.\n\n"
-        "AND THE WORDS AND NUMBERS, which matter as much. In that same application the "
+        + _sign_in_ask(doc)
+        + "AND THE WORDS AND NUMBERS, which matter as much. In that same application the "
         "formatters were imported as often as the components, because what makes a product "
         "feel made is every screen saying the same thing the same way: its money, its dates "
         "and relative times, its reference numbers, the plain-English word for each status "

@@ -61,16 +61,20 @@ ASK = (
     "The real page will be built to this picture, beside it, so draw the best version of this "
     "screen you can: the composition, the hierarchy, the one thing that is largest, the "
     "grouping, the quiet parts. Reply with `view` (the whole file, starting \"use client\") and "
-    "a `rationale` naming the layout decisions.\n\n")
+    "a `rationale` naming the layout decisions.\n"
+    "A sign-in or sign-up page places the real `<SignInForm />` or `<SignUpForm />` from "
+    "\"@/sdk/client\" — the form is the platform's and works in the picture — styled through "
+    "its `look`, with the brief's `signIn` words, layout and trust marks around it.\n\n")
 
 
 def wanted(page: dict, *, reference: dict | None, brief: str, current: Any, critic: Any) -> bool:
     """Is this page drawn as a picture first? A page written from scratch,
     with no designer's drawing to follow, by a build that can look. A page
-    being changed keeps its own look; a sign-in page is the kit's form."""
+    being changed keeps its own look. A sign-in page is drawn too: it was left
+    out as "the kit's form", which is how the first screen anyone sees stayed
+    the plainest in every app (2026-11-06)."""
     return (reference is None and not (brief or "").strip() and current is None
-            and critic is not None and getattr(critic, "accepts_images", False)
-            and str(page.get("pattern") or "") != "auth")
+            and critic is not None and getattr(critic, "accepts_images", False))
 
 
 def _home(output_dir: str | Path, page: dict) -> Path:
