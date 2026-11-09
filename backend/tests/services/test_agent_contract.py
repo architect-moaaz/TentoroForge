@@ -105,9 +105,12 @@ def test_figma_intelligence_is_registered_from_section_101():
     # page design wrote them one feature at a time.
     # native_engineer writes one native screen per page, beside ui_engineer, for
     # an application whose `mobile.native` is on (and nothing otherwise).
+    # kit_engineer writes the application's own parts and palette, once,
+    # between the direction and the pages that are built from them.
     assert extra == {"figma_intelligence", "page_template", "a2ui_pages",
                      "memory", "smith", "observer",
-                     "ui_director", "ui_engineer", "native_engineer", "page_reviewer", "analytics"}
+                     "ui_director", "ui_engineer", "native_engineer", "page_reviewer", "analytics",
+                     "kit_engineer"}
     cap = capability_for("figma_intelligence")
     assert "mcp:figma" in cap.tools
     # §48 — Figma is design evidence, not confirmed requirements; it may not

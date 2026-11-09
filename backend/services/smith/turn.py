@@ -47,6 +47,7 @@ from services.blueprint.executors import ModelReply
 from services.blueprint.ids import is_valid_id
 from services.smith.clarification import Question
 from services.smith.context import Context
+from services.blueprint.prompt_json import prompt_json
 
 #: What a turn can be. Narrow on purpose — an intent set that grows a category
 #: per phrasing stops being a decision and becomes a synonym table.
@@ -419,7 +420,7 @@ def build_interpret_prompt(
     shapes = shapes_for(agent, state)
     if shapes:
         system += SHAPE_ADDENDUM.format(
-            shapes=json.dumps(shapes, indent=2)[:12000]
+            shapes=prompt_json(shapes, indent=2)[:12000]
         )
     if inline_schema:
         system += (
@@ -428,7 +429,7 @@ def build_interpret_prompt(
         )
 
     parts = ["The application, sliced to what looks relevant to this request:",
-             "```json", json.dumps(context.blueprint, indent=2, sort_keys=True), "```"]
+             "```json", prompt_json(context.blueprint, indent=2, sort_keys=True), "```"]
     if context.truncated:
         parts.append(
             "This slice is capped and does not contain every artifact that "
@@ -848,11 +849,11 @@ def explain(client: Any, context: Context, subject: str, *, agent: str = "smith"
         f"Subject: {subject}",
         "",
         "```json",
-        json.dumps(context.blueprint, indent=2, sort_keys=True),
+        prompt_json(context.blueprint, indent=2, sort_keys=True),
         "```",
         "",
         "Implementation:",
-        json.dumps(context.code, indent=2, sort_keys=True) or "(not yet generated)",
+        prompt_json(context.code, indent=2, sort_keys=True) or "(not yet generated)",
         "",
         f"The user asks: {context.request}",
     ])

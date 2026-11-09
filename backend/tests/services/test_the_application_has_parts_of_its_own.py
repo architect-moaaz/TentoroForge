@@ -49,7 +49,10 @@ KIT = {
          "exports": ["Panel"], "code": PANEL},
         {"file": "format.ts", "purpose": "this product's words and numbers",
          "exports": ["money", "statusWord"],
-         "code": "export const money = (n: number) => `£${n.toFixed(2)}`;\n"
+         # In the application's currency, never a sign of its own (2026-11-06).
+         "code": "import { CURRENCY } from \"@/lib/money\";\n"
+                 "export const money = (n: number, currency: string = CURRENCY) =>\n"
+                 "  new Intl.NumberFormat(undefined, { style: \"currency\", currency }).format(n);\n"
                  "export const statusWord = (s: string) => s.replace(/([A-Z])/g, ' $1');\n"},
     ],
 }

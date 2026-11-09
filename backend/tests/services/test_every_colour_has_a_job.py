@@ -27,7 +27,7 @@ FOREST = {
     "primary": "#24382F", "accent": "#B4623F", "accentSubtle": "#F6E3D9", "inverse": "#24382F",
     "border": "#E4E0D8",
     # The quiet three a dense page is mostly made of; required since 2026-11-04.
-    "inkFaint": "#8C958F", "inkBrand": "#2F5343", "hairline": "#EDE9E1",
+    "inkFaint": "#7D8680", "inkBrand": "#2F5343", "hairline": "#EDE9E1",
 }
 
 

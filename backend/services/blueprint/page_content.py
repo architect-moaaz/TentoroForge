@@ -460,3 +460,70 @@ def process_grounding(doc: dict, page: dict) -> list[str]:
 
 __all__ = ["FIELD_TYPES", "content_brief", "content_findings", "drop_unresolved_content", "entity_bodies_with_requested_fields",
            "item_findings", "process_grounding", "requested_fields"]
+
+
+# ---------------------------------------------------------------------------
+# ONE FACT, ONE PLACE
+# ---------------------------------------------------------------------------
+
+#: Said once in the brief, above the facts it is about.
+SAME_FACTS_RULE = (
+    "Each line below is ONE fact that the content plan, the analytics and the screen's "
+    "sections each ask for. Draw it ONCE, at the prominence the content plan gives it, "
+    "reading it through its widget (`runWidget`) — that one drawing is the content fact, "
+    "the widget and the section all at once. Never a tile, a card and a strip for the same "
+    "number: a figure shown twice reads as two different figures, and a reader looks for "
+    "the difference.")
+
+
+def _same_where(a: dict | None, b: dict | None) -> bool:
+    return {str(k): str(v) for k, v in (a or {}).items()} == {str(k): str(v) for k, v in (b or {}).items()}
+
+
+def _computes(widget: dict, src: dict) -> bool:
+    """Does this widget compute exactly what this content fact reads — the same
+    record type, the same filter, one undivided measure doing the same sum?"""
+    ds = widget.get("dataSource") or {}
+    measures = ds.get("measures") or []
+    if (str(ds.get("entity")) != str(src.get("entity")) or ds.get("dimensions")
+            or len(measures) != 1 or not _same_where(ds.get("filter"), src.get("where"))):
+        return False
+    m = measures[0]
+    if src.get("kind") == "count":
+        return m.get("aggregation") == "count"
+    if src.get("kind") == "total":
+        return m.get("aggregation") == src.get("fn") and str(m.get("field")) == str(src.get("field"))
+    return False
+
+
+def same_facts(doc: dict, page: dict) -> list[dict]:
+    """The facts this page is asked for more than once. Claimsdesk's dashboard
+    was asked for "Overdue Claims" by its content plan (the lead), by a section
+    (`overdueSummary`) and by a widget counting the same rows, and was told
+    every one of them must be on the page — so it drew a band, a dark card and
+    a strip, each saying 3 (2026-11-06).
+
+    A widget is the same fact when it computes the same query; a `summary`
+    section when it has the fact's name and record type. Nothing is matched
+    on a name alone across record types."""
+    from services.blueprint.app_sdk import widget_keys
+
+    keys = widget_keys(doc)
+    widgets = [w for w in doc.get("widgets") or []
+               if str(w.get("page")) == str(page.get("id")) and w.get("status") != "DEPRECATED"]
+    sections = [s for s in page.get("sections") or [] if isinstance(s, dict) and s.get("shows") == "summary"]
+    out = []
+    for item in page.get("content") or []:
+        if not isinstance(item, dict):
+            continue
+        src = item.get("source") or {}
+        widget = next((w for w in widgets if _computes(w, src)), None)
+        label = str(item.get("label") or "").strip().lower()
+        section = next((s for s in sections if str(s.get("label") or "").strip().lower() == label
+                        and str(s.get("entity")) == str(src.get("entity"))), None)
+        if widget is None and section is None:
+            continue
+        out.append({"label": item.get("label"), "prominence": item.get("prominence") or "key",
+                    **({"widget": f"widgets.{keys.get(str(widget.get('id')))}"} if widget else {}),
+                    **({"section": section.get("key")} if section else {})})
+    return out
