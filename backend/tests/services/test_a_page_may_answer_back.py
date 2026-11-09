@@ -185,13 +185,22 @@ def test_only_the_page_writer_is_gated():
     assert set(orchestrator.SHOWN_FIRST) == {"page_code"}
 
 
-def test_the_pause_carries_the_picture():
+def test_the_pause_carries_the_picture(tmp_path):
     """`.forge` sits BESIDE the app tree — app_root is <output>/app — so the
-    obvious glob finds nothing."""
-    out = Path("/tmp/forge-v4-stay")
-    if not (out / ".forge/look/PAGE-001").is_dir():
-        pytest.skip("no built app on this machine to read a shot from")
-    assert orchestrator._shot_of(str(out / "app"), "PAGE-001").endswith("desktop.png")
+    obvious glob finds nothing.
+
+    It read a real build in /tmp once, and failed the release suite
+    (2026-11-09) when that build's look folders had been emptied: a test of a
+    path rule builds the path it is about."""
+    for n in (1, 2, 10):
+        look = tmp_path / ".forge/look/PAGE-001" / f"look-{n}"
+        look.mkdir(parents=True)
+        (look / "desktop.png").write_bytes(b"")
+    (tmp_path / "app").mkdir()
+    # The newest round, counted: as text, look-10 sorts before look-2.
+    assert orchestrator._shot_of(str(tmp_path / "app"), "PAGE-001") == \
+        str(tmp_path / ".forge/look/PAGE-001/look-10/desktop.png")
+    assert orchestrator._shot_of(str(tmp_path / "app"), "PAGE-002") == ""
     assert orchestrator._shot_of(None, "PAGE-001") == ""
 
 

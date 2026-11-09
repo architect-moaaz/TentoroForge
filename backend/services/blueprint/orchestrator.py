@@ -1692,7 +1692,11 @@ def _shot_of(app_root: str | None, subject: str) -> str:
         return ""
     # `.forge` sits BESIDE the app tree, not in it: app_root is <output>/app.
     out = Path(app_root).parent
-    shots = sorted(out.glob(f".forge/look/{subject}/look-*/desktop.png"))
+    # By the round's number: as text, look-10 sorts before look-2.
+    def round_of(shot: Path) -> int:
+        tail = shot.parent.name.rpartition("-")[2]
+        return int(tail) if tail.isdigit() else -1
+    shots = sorted(out.glob(f".forge/look/{subject}/look-*/desktop.png"), key=round_of)
     return str(shots[-1]) if shots else ""
 
 
