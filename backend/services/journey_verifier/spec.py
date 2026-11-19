@@ -46,6 +46,9 @@ StepKind = Literal[
     "assert_route",      # URL matches
     "assert_entity",     # DB row matches filter + field value
     "assert_no_console_errors",  # no JS errors since last checkpoint
+    # Effect of an action: the table's row count before, then by how much it moved
+    "remember_count",        # note COUNT(*) of entity_filter.entity
+    "assert_count_change",   # COUNT(*) is now `value` (+n / -n) from the remembered one
 ]
 
 
@@ -111,9 +114,19 @@ class Step:
     entity_filter: EntityFilter | None = None
     workflow_filter: WorkflowFilter | None = None
     timeout_ms: int = 15_000
+    # A `click` the data may not offer (a per-row button no row has). Absent, the
+    # step is skipped and annotated — not failed — and the count check after it
+    # is skipped too.
+    optional: bool = False
+    # A `click` that may open a "are you sure?" dialog (Gather's "Cancel plan"
+    # asks "Cancel this plan?"): confirm it, as the person would, so the
+    # workflow behind the button actually runs.
+    confirms: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"kind": self.kind, "timeout_ms": self.timeout_ms}
+        if self.optional: d["optional"] = True
+        if self.confirms: d["confirms"] = True
         if self.name: d["name"] = self.name
         if self.route: d["route"] = self.route
         if self.email: d["email"] = self.email

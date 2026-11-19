@@ -94,6 +94,8 @@ type Step = {
   entity_filter?: EntityFilter;
   workflow_filter?: WorkflowFilter;
   timeout_ms: number;
+  optional?: boolean;
+  confirms?: boolean;
 };
 
 type Journey = {
@@ -151,7 +153,13 @@ async function countFiles(): Promise<number> {
 // Priority: data-journey → role+label → label as text → CSS. Emitters SHOULD
 // stamp `data-journey` on plan-referenced controls; the fallbacks keep the
 // driver useful on apps that haven't opted into the attribute yet.
+// `.first()`: a journey names "the Cancel plan button" or "an event link", and
+// a list shows one per row. Playwright refuses to click or wait on a locator
+// that matches several (strict mode), which failed the journey for the data.
 function resolveLocator(page: Page, loc: Locator) {
+  return locate(page, loc).first();
+}
+function locate(page: Page, loc: Locator) {
   if (loc.journey_slug) return page.locator(`[data-journey="${loc.journey_slug}"]`);
   if (loc.role && loc.label) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -224,13 +232,55 @@ async function pollWorkflow(f: WorkflowFilter) {
 }
 
 // ── step dispatcher ───────────────────────────────────────────────────────
-async function runStep(page: Page, step: Step, ctx: { errors: string[] }) {
+// ── row counts ────────────────────────────────────────────────────────────
+// An action's effect, proven on the table the workflow writes to: the count
+// before the click, then how far it moved. Quoted: the name comes from the
+// Blueprint, not from this file.
+async function countRows(table: string): Promise<number> {
+  const { rows } = await db.query(
+    `SELECT COUNT(*)::int AS n FROM "${table.replace(/"/g, '""')}"`,
+  );
+  return rows[0]?.n ?? 0;
+}
+
+type Ctx = { errors: string[]; counts: Record<string, number>; skipped: boolean };
+
+// If the click opened an "are you sure?" dialog, answer it the way a person
+// would: the dialog's button named like the action ("Cancel plan" asks "Cancel
+// this plan?" and offers "Cancel" / "Cancel plan"), else a plain yes. Nothing
+// else is pressed: a dialog with no such button is left alone.
+async function confirmIfAsked(page: Page, action?: string) {
+  const dialog = page.getByRole("alertdialog").or(page.getByRole("dialog")).first();
+  try {
+    await dialog.waitFor({ state: "visible", timeout: 2_000 });
+  } catch {
+    return; // nothing asked
+  }
+  const buttons = dialog.getByRole("button");
+  const names = (await buttons.allInnerTexts()).map((t) => t.trim());
+  const same = action ? names.findIndex((n) => n.toLowerCase() === action.toLowerCase()) : -1;
+  const yes = names.findIndex((n) => /^(confirm|yes|ok|delete|remove|continue|proceed)\b/i.test(n));
+  const pick = same >= 0 ? same : yes;
+  if (pick >= 0) await buttons.nth(pick).click();
+}
+
+// Let a page become interactive before the next step acts on it. A click made
+// the instant a Next page loads can land before it is hydrated and be lost
+// (Gather: the click on an event did nothing; "Count me in" ran no workflow).
+// Capped, not awaited to the end: a page holding an event stream open never
+// goes idle.
+async function settle(page: Page) {
+  await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
+}
+
+async function runStep(page: Page, step: Step, ctx: Ctx) {
   const label = step.name || step.kind;
   await test.step(label, async () => {
     switch (step.kind) {
       case "visit": {
         if (!step.route) throw new Error("visit needs route");
         await page.goto(step.route);
+        await settle(page);
         break;
       }
       case "login_as": {
@@ -308,7 +358,50 @@ async function runStep(page: Page, step: Step, ctx: { errors: string[] }) {
       }
       case "click": {
         if (!step.locator) throw new Error("click needs locator");
-        await resolveLocator(page, step.locator).click({ timeout: step.timeout_ms });
+        const target = resolveLocator(page, step.locator);
+        ctx.skipped = false;
+        if (step.optional) {
+          // A control the data may not offer (a per-row button no row has).
+          // Give the page a moment to draw, then skip and say so — not fail.
+          await target.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {});
+          if ((await target.count()) === 0) {
+            ctx.skipped = true;
+            test.info().annotations.push({
+              type: "skipped-step",
+              description: `${label}: no matching control on the page`,
+            });
+            break;
+          }
+        }
+        await target.click({ timeout: step.timeout_ms });
+        if (step.confirms) await confirmIfAsked(page, step.locator.label);
+        break;
+      }
+      case "remember_count": {
+        if (!step.entity_filter) throw new Error("remember_count needs entity_filter");
+        ctx.counts[step.entity_filter.entity] = await countRows(step.entity_filter.entity);
+        break;
+      }
+      case "assert_count_change": {
+        if (!step.entity_filter || typeof step.value !== "number") {
+          throw new Error("assert_count_change needs entity_filter + numeric value");
+        }
+        if (ctx.skipped) break; // the click before it never happened
+        const table = step.entity_filter.entity;
+        const before = ctx.counts[table];
+        if (before === undefined) throw new Error(`no remembered count for ${table}`);
+        const want = before + step.value;
+        const deadline = Date.now() + step.timeout_ms;
+        let now = await countRows(table);
+        while (now !== want && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 400));
+          now = await countRows(table);
+        }
+        if (now !== want) {
+          throw new Error(
+            `${table}: expected ${before} -> ${want} (${step.value >= 0 ? "+" : ""}${step.value}), found ${now}`,
+          );
+        }
         break;
       }
       case "select": {
@@ -321,6 +414,7 @@ async function runStep(page: Page, step: Step, ctx: { errors: string[] }) {
         await page.waitForURL(new RegExp(step.route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), {
           timeout: step.timeout_ms,
         });
+        await settle(page);
         break;
       }
       case "wait_for_element": {
@@ -378,8 +472,9 @@ for (const journey of spec.journeys) {
       if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
     });
 
+    const ctx: Ctx = { errors, counts: {}, skipped: false };
     for (const step of journey.steps) {
-      await runStep(page, step, { errors });
+      await runStep(page, step, ctx);
     }
   });
 }

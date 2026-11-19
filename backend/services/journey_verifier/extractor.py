@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .blueprint_journeys import journeys_from_blueprint, load_blueprint
 from .spec import (
     EntityFilter,
     Journey,
@@ -551,7 +552,15 @@ def extract(output_dir: Path | str, base_url: str = "http://localhost:3000") -> 
             archetype = detected
 
     journeys: list[Journey] = []
-    if archetype and archetype in ARCHETYPE_EXTRACTORS:
+    # The Blueprint's own flows first: an application built from one has no
+    # plan.json, so everything below found nothing and it got the one
+    # "home page opens" test. Its journeys are what the app was defined to do.
+    blueprint = load_blueprint(output_dir)
+    if blueprint:
+        journeys = journeys_from_blueprint(blueprint)
+        if journeys:
+            archetype = "blueprint"
+    if not journeys and archetype and archetype in ARCHETYPE_EXTRACTORS:
         journeys = ARCHETYPE_EXTRACTORS[archetype](plan, app_slug)
     if not journeys:
         journeys = _extract_crud(plan, app_slug)
