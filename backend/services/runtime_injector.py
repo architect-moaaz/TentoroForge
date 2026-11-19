@@ -2594,7 +2594,12 @@ DB_NAME="app_$(printf '%s' "$(basename "$(dirname "$PWD")")" | tr -c 'a-z0-9' '_
 # 5432 and collides the moment a second app is already running.
 is_free() {
   if command -v lsof >/dev/null 2>&1; then ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
-  else ! nc -z localhost "$1" >/dev/null 2>&1; fi
+  elif command -v nc >/dev/null 2>&1; then ! nc -z localhost "$1" >/dev/null 2>&1
+  # Git Bash on Windows has neither lsof nor nc. Without this branch the check
+  # ran `! nc` ("command not found" is a failure, so ! made it succeed), called
+  # every port free, and an app took 5432 from whatever already held it.
+  # bash opens a TCP connection itself: if it connects, something is listening.
+  else ! (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; fi
 }
 DB_PORT="${DB_PORT:-5432}"
 if ! is_free "$DB_PORT"; then

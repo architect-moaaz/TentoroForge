@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from services.proc_compat import tool
+
 
 @dataclass
 class JourneyResult:
@@ -80,7 +82,8 @@ def run_journey_suite(
     started = time.monotonic()
     proc = subprocess.run(
         [
-            "npx", "playwright", "test",
+            # `tool` resolves npx.cmd on Windows; a bare "npx" raises WinError 2.
+            tool("npx"), "playwright", "test",
             "--config", str(journeys_dir / "playwright.config.ts"),
         ],
         cwd=cwd,
@@ -148,7 +151,7 @@ def _parse_results(
         )
 
     try:
-        report = json.loads(results_path.read_text())
+        report = json.loads(results_path.read_text(encoding="utf-8"))
     except Exception as exc:
         return SuiteResult(
             ok=False, total=0, passed=0, failed=0, duration_ms=duration_ms,

@@ -16,6 +16,7 @@ The generic fallback catches "the app doesn't even boot".
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -448,13 +449,74 @@ def _label(name: str) -> str:
 
 
 def _default_seed_users() -> list[dict[str, str]]:
-    # Placeholder — real implementation should read from the app's seed
-    # output. Every generated app currently ships with these two seeded
-    # by the platform's `seed.ts`, so this is a safe default for now.
+    # The fallback when the app's own seed cannot be read. `seed.ts` seeds the
+    # admin and nothing called test@test.com; a login step that used it got
+    # "Invalid email or password" on a freshly built app (Gather, 8a74dt4a).
     return [
         {"email": "admin@example.com", "password": "admin1234", "role": "admin"},
-        {"email": "test@test.com", "password": "admin1234", "role": "member"},
     ]
+
+
+_SEED_ENV = {
+    "SEED_ADMIN_EMAIL": re.compile(r'^\s*SEED_ADMIN_EMAIL\s*=\s*"?([^"\r\n#]+?)"?\s*$', re.M),
+    "SEED_ADMIN_PASSWORD": re.compile(r'^\s*SEED_ADMIN_PASSWORD\s*=\s*"?([^"\r\n#]+?)"?\s*$', re.M),
+}
+_SEED_DEFAULT = {
+    "SEED_ADMIN_EMAIL": re.compile(r'process\.env\.SEED_ADMIN_EMAIL\s*\|\|\s*"([^"]+)"'),
+    "SEED_ADMIN_PASSWORD": re.compile(r'process\.env\.SEED_ADMIN_PASSWORD\s*\|\|\s*"([^"]+)"'),
+}
+
+
+def _seed_users(output_dir: Path) -> list[dict[str, str]]:
+    """The login the app's seed really creates, read from the app itself.
+
+    The seed takes its admin from ``SEED_ADMIN_EMAIL`` / ``SEED_ADMIN_PASSWORD``
+    when the environment sets them, else from the defaults written in
+    ``src/db/seed.ts``. Both are read, in that order, so a journey signs in as
+    someone who exists. Falls back to the platform default when neither is
+    readable — the old behaviour, not a new failure.
+    """
+    found: dict[str, str] = {}
+    for name in (".env.local", ".env"):
+        try:
+            text = (output_dir / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for key, rx in _SEED_ENV.items():
+            m = rx.search(text)
+            if m and key not in found:
+                found[key] = m.group(1).strip()
+    try:
+        seed_ts = (output_dir / "src" / "db" / "seed.ts").read_text(encoding="utf-8")
+    except OSError:
+        seed_ts = ""
+    for key, rx in _SEED_DEFAULT.items():
+        m = rx.search(seed_ts)
+        if m and key not in found:
+            found[key] = m.group(1)
+    email = found.get("SEED_ADMIN_EMAIL")
+    password = found.get("SEED_ADMIN_PASSWORD")
+    if not email or not password:
+        return _default_seed_users()
+    return [{"email": email, "password": password, "role": "admin"}]
+
+
+def _sign_in_as_a_seeded_user(journeys: list[Journey], users: list[dict[str, str]]) -> None:
+    """Point every ``login_as`` step at a user the seed creates.
+
+    The archetype extractors write the platform default credentials into their
+    steps. When the app's seed uses others, those steps would fail at the login
+    page, and the failure would be filed as an app fault when it is the test's.
+    """
+    if not users:
+        return
+    known = {u["email"] for u in users}
+    admin = users[0]
+    for journey in journeys:
+        for step in journey.steps:
+            if step.kind == "login_as" and step.email not in known:
+                step.email = admin["email"]
+                step.password = admin["password"]
 
 
 # ---------------------------------------------------------------------------
@@ -507,11 +569,14 @@ def extract(output_dir: Path | str, base_url: str = "http://localhost:3000") -> 
             ],
         )]
 
+    seed_users = _seed_users(output_dir)
+    _sign_in_as_a_seeded_user(journeys, seed_users)
+
     return JourneySpec(
         app_slug=app_slug,
         archetype=archetype or "unknown",
         base_url=base_url,
-        seed_users=_default_seed_users(),
+        seed_users=seed_users,
         fixtures={},           # populated by the caller (fixture resolver)
         journeys=journeys,
     )

@@ -33,6 +33,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="Emit JSON result to stdout instead of the text summary.")
     args = p.parse_args(argv)
 
+    # The summary prints arrows and ticks. A Windows console defaults to a code
+    # page that cannot encode them, and the run died on its first print.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
     output_dir = args.output_dir.resolve()
     if not output_dir.exists():
         print(f"error: {output_dir} does not exist", file=sys.stderr)
