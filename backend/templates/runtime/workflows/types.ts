@@ -53,7 +53,9 @@ export type ActionType =
   | "create_checkout"
   | "refund_payment"
   | "payment_status"
-  | "connect_account";
+  | "connect_account"
+  | "invite_account"
+  | "set_account_role";
 
 export type NodeType =
   | "trigger"

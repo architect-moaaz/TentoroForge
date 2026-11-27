@@ -2236,7 +2236,8 @@
                         "type": "string",
                         "enum": [
                           "in_app",
-                          "push"
+                          "push",
+                          "email"
                         ]
                       }
                     }
@@ -3116,6 +3117,12 @@
           "description": "Stable ROLE identifier (§12)"
         },
         "signupRoles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/properties/roles/items/properties/id"
+          }
+        },
+        "accountRoles": {
           "type": "array",
           "items": {
             "$ref": "#/properties/roles/items/properties/id"

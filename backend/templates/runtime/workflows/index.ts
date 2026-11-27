@@ -700,6 +700,22 @@ async function stampGuest(tableName: string, values: Record<string, unknown>,
 
 // A config value is either a process-variable name, a special token, or a
 // literal. `{{var}}` templates interpolate from the workflow variables.
+/** Where a notification is emailed: the person's own login, or every active
+ *  login in the role. The role is the login's (`role` or `accountType`). */
+async function notificationAddresses(userId: string | null, role: string | null): Promise<string[]> {
+  const users = (schema as any).users;
+  if (!users || (!userId && !role)) return [];
+  try {
+    const roleColumn = "role" in users ? users.role : "accountType" in users ? users.accountType : null;
+    const where = userId ? eq(users.id, userId) : roleColumn ? eq(roleColumn, role) : null;
+    if (!where) return [];
+    const rows: any[] = await (db as any).select().from(users).where(where).limit(50);
+    return Array.from(new Set(rows.filter((u) => u?.email && u.isActive !== false).map((u) => String(u.email).trim().toLowerCase())));
+  } catch {
+    return [];
+  }
+}
+
 export function _resolveRef(ref: unknown, ctx: WorkflowExecutionContext): unknown {
   if (typeof ref !== "string") return ref;
   // Canonical runtime sentinels — kept in sync with services/proof_auto_heal.py.
@@ -2236,7 +2252,12 @@ export function registerDefaultActions(): void {
     const who = (config as any).to ?? (config as any).userId ?? (config as any).recipient
       ?? (config as any).recipientId ?? (config as any).recipientUserId ?? null;
     const userId = _resolveRef(who, ctx);
-    const role = (config as any).toRole ?? (config as any).assigneeRole ?? (config as any).recipientRole ?? null;
+    // THE ROLE MAY BE WORKED OUT (CARES, 2026-11-24): the stage a case enters
+    // names whose decision it waits for — `{{if stage = "gm_decision" then
+    // "GeneralManager" else …}}` — and was stored as that text, for nobody.
+    const roleRaw = (config as any).toRole ?? (config as any).assigneeRole ?? (config as any).recipientRole ?? null;
+    const roleOut = roleRaw == null ? null : _resolveRef(roleRaw, ctx);
+    const role = roleOut == null || String(roleOut).trim() === "" ? null : String(roleOut).trim();
     const type = String((config as any).notificationType ?? (config as any).type ?? "info");
     const entityId = _resolveRef((config as any).entityId ?? null, ctx);
     // WHERE IT OPENS: the address of the record it is about, filled when the
@@ -2270,9 +2291,34 @@ export function registerDefaultActions(): void {
                                 { title, body: message, link });
       } catch (e) { pushed = { sent: 0, pruned: 0, notice: `push failed: ${e instanceof Error ? e.message : String(e)}` }; }
     }
+    // BY EMAIL TOO, when the step says `email` (CARES, 2026-11-24: approvers and
+    // requesters heard of a case only from the bell, and testers read that as
+    // "email is not implemented"). The person's own address, or the address of
+    // every login in the role, through the application's declared mail service
+    // and under the test version's rules — `send_email` decides both. The bell
+    // already holds the notification, so the message is not kept a second time.
+    let emailed: { sent: number; held: number; notice?: string } | null = null;
+    if (channels.includes("email")) {
+      emailed = { sent: 0, held: 0 };
+      const addresses = await notificationAddresses(userId ? String(userId) : null, role ? String(role) : null);
+      const originRaw = (ctx.variables as any).__origin ?? process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL ?? "";
+      const origin = String(originRaw).replace(/\/$/, "");
+      const base = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
+      const href = link && origin ? `${origin}${base}${link}` : "";
+      const mail = getActionHandler("send_email");
+      if (!addresses.length) emailed.notice = "nobody to email: no login with an address for this notification";
+      for (const to of addresses) {
+        const out: any = mail ? await mail({ actionType: "send_email", to, subject: title,
+          body: `${message}${href ? `</p><p><a href="${href}">Open it</a>` : ""}`, __private: true } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
+        if (out?.sent) emailed.sent += 1;
+        else { emailed.held += 1; emailed.notice = out?.notice ?? emailed.notice; }
+      }
+    }
     // Contract-declared `notificationId` — was always null before.
-    return { sent: true, channel: pushed && pushed.sent > 0 ? "in_app+push" : "in_app", notificationId,
-             ...(pushed ? { pushed: pushed.sent, pushNotice: pushed.notice } : {}) };
+    const by = ["in_app", ...(pushed && pushed.sent > 0 ? ["push"] : []), ...(emailed && emailed.sent > 0 ? ["email"] : [])];
+    return { sent: true, channel: by.join("+"), notificationId,
+             ...(pushed ? { pushed: pushed.sent, pushNotice: pushed.notice } : {}),
+             ...(emailed ? { emailed: emailed.sent, ...(emailed.notice ? { emailNotice: emailed.notice } : {}) } : {}) };
   });
 
   // Real email. THE APPLICATION KNOWS WHICH SERVICE IT IS MEANT TO SEND
@@ -2332,35 +2378,53 @@ export function registerDefaultActions(): void {
     if (!to) {
       const roleRef = (config as any).recipientRole ?? (config as any).toRole ?? (config as any).assigneeRole;
       const role = roleRef ? String(_resolveRef(roleRef, ctx) ?? "") : "";
-      if (role) {
-        try {
-          const { sql } = await import("drizzle-orm");
-          const res: any = await (db as any).execute(
-            sql`SELECT email FROM users WHERE role = ${role} AND email IS NOT NULL LIMIT 1`,
-          );
-          const rows = Array.isArray(res) ? res : (res?.rows ?? []);
-          const email = rows[0]?.email;
-          if (email) to = String(email);
-        } catch {
-          // users table absent or no role/email column — fall through to
-          // the in-app persist with a warning in the return value.
-        }
-      }
+      // EVERY ACTIVE LOGIN IN THE ROLE, whichever column holds it: the SQL here
+      // read `users.role` only, so an application whose logins keep the role in
+      // `account_type` found nobody — CARES's exception mail to the CFO said
+      // "no email address could be worked out" (2026-11-24).
+      if (role) to = (await notificationAddresses(null, role)).join(",");
     }
     // THE TEST VERSION EMAILS ONLY THE ORGANISATION'S OWN PEOPLE. Published
     // to Test, the app carries FORGE_ENVIRONMENT=test and the members'
     // addresses; a message to anybody else is held back and saved as a
     // notification, so a tester never emails a real customer.
     let heldForTest = "";
+    let testDropped = "";
     // A CODE TO THE PERSON'S OWN ADDRESS goes out on the test version too: it
     // is the tester's own sign-up, and held back no tester could ever verify
     // (DITANS QA DIT-005, 2026-11-05). Only the platform's sign-in routes set it.
-    if (to && process.env.FORGE_ENVIRONMENT === "test" && !(config as any).toTheirOwnAddress) {
+    // AN INVITATION goes out on the test version too (invite_account): the
+    // account was made for that address, and held back the person could never
+    // set a password — testers could not add a member of staff (DITANS,
+    // 2026-11-22; the owner chose to let invitations through).
+    if (to && process.env.FORGE_ENVIRONMENT === "test" && !(config as any).toTheirOwnAddress && !(config as any).__invitation) {
       const allowed = String(process.env.FORGE_TEST_RECIPIENTS ?? "").toLowerCase().split(",")
         .map((s) => s.trim()).filter(Boolean);
       const recipients = to.toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
-      if (!recipients.every((r) => allowed.includes(r))) {
-        heldForTest = `This is the test version, which emails only your organisation's members — the message to ${to} was not sent, and was saved as a notification instead.`;
+      // AND THE PEOPLE THIS APPLICATION INVITED (CARES, 2026-11-24): a tester the
+      // administrator brought in got the invitation and then nothing else — every
+      // approval, every decision held back. An address with an invitation on
+      // record was given to the application by its own administrator.
+      const rest = recipients.filter((r) => !allowed.includes(r));
+      let invited = new Set<string>();
+      if (rest.length) {
+        try {
+          const inv = (schema as any).forgeInvites;
+          if (inv) {
+            const rows: any[] = await (db as any).select().from(inv).where(inArray(inv.email, rest));
+            invited = new Set(rows.map((r) => String(r.email ?? "").toLowerCase()));
+          }
+        } catch { invited = new Set(); }
+      }
+      const out = rest.filter((r) => !invited.has(r));
+      const kept = recipients.filter((r) => !out.includes(r));
+      if (out.length && !kept.length) {
+        heldForTest = `This is the test version, which emails only your organisation's members and the people this application invited — the message to ${to} was not sent, and was saved as a notification instead.`;
+      } else if (out.length) {
+        // SOME OF A ROLE'S PEOPLE MAY BE EMAILED: the message goes to them, and the
+        // others (demo or outside addresses) are left off rather than the whole message held.
+        to = kept.join(",");
+        testDropped = `The test version left ${out.join(", ")} off this email: it emails only your organisation's members and the people this application invited.`;
       }
     }
     const sendTo = heldForTest ? "" : to;
@@ -2380,7 +2444,7 @@ export function registerDefaultActions(): void {
     const fromNotice = ownFrom || from === smtpUser
       ? undefined
       : `sent from ${from} — set FORGE_EMAIL_FROM to the address you want people to see`;
-    const sentNotice = [fromNotice, attachNotice].filter(Boolean).join("; ") || undefined;
+    const sentNotice = [fromNotice, attachNotice, testDropped].filter(Boolean).join("; ") || undefined;
 
     // 1. SMTP: the declared provider, or an SMTP_HOST in the environment when
     //    nothing is declared. A DECLARED provider is never overridden by the
@@ -2448,8 +2512,12 @@ export function registerDefaultActions(): void {
     // send to, or the provider itself refused. `sent` is false for all four
     // — it used to be true, with `channel: "in_app"`, which is why an owner
     // could watch a workflow report success while no email existed.
+    // A PRIVATE MESSAGE IS NEVER KEPT. A one-time set-up link (invite_account)
+    // saved as a notification would sit in the database in plain text for
+    // whoever reads notifications; unsent, it is simply not sent.
+    const isPrivate = Boolean((config as any).__private);
     const table = (schema as any).forgeNotifications;
-    if (table) {
+    if (table && !isPrivate) {
       try {
         await (db as any).insert(table).values({ title: subject || "Email", message: body, userId: null, role: null, type: "email", entityId: null, read: false });
       } catch { /* ignore */ }
@@ -2467,15 +2535,133 @@ export function registerDefaultActions(): void {
       : service
         ? `Email is set up to go through ${service.name}, but its credential (${service.liveKey}) is not set in this environment — nothing was sent, and the message was saved as a notification instead.`
         : "No email service is connected to this application, so the email was not sent — it was saved as a notification instead. Ask Forge to connect one.";
+    const said = isPrivate
+      ? notice.replace(/,? and (?:the message )?was saved as a notification instead/, "").replace(/ — it was saved as a notification instead/, "")
+      : notice;
     return {
       sent: false,
       channel: "in_app",
       // A0-7: `messageId` is contract-declared, so the path stays resolvable
       // on this branch too; null says no provider issued one.
       messageId: null,
-      notice,
-      warning: notice,
+      notice: said,
+      warning: said,
     };
+  });
+
+  // invite_account — A LOGIN FOR SOMEONE ELSE. A process that brings a person
+  // into the application in a role (DITANS operations inviting a member of
+  // staff) used to stop at a record and an email saying "sign in with this
+  // work email": there was no account to sign in to, and nothing a workflow
+  // may write could make one, because a password is never a workflow's to
+  // hold. Now the step makes the account itself, inactive, with a password
+  // nobody knows, and emails a one-time link to the set-password page — the
+  // one place an account gets a password besides sign-up. Only the link's
+  // digest is kept (`forge_invites`), exactly as an organisation's member
+  // invites and the owner's roster do.
+  //
+  //   config: { email, name?, role, subject?, body?, orgId?, orgRole? }
+  //   output: { invited: true, userId, email } — or, for an address that
+  //           already has a login, { invited: false, existing: true, userId }
+  //           and nothing about that account changes.
+  //
+  // THE ROLE IS ONE THE APPLICATION DECLARES (`ROLES`, projected from the
+  // Blueprint's roles); anything else is refused, never stored.
+  registerActionHandler("invite_account", async (config, ctx) => {
+    const cfg = config as Record<string, unknown>;
+    const email = String(_resolveRef(cfg.email ?? cfg.to ?? "", ctx) ?? "").trim().toLowerCase();
+    const name = String(_resolveRef(cfg.name ?? "", ctx) ?? "").trim() || email;
+    const role = String(_resolveRef(cfg.role ?? "", ctx) ?? "").trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { error: `invite_account: ${email || "no email"} is not an email address`, invited: false };
+    let roles: string[] = [];
+    try { roles = ((await import("@/lib/account")) as any).ROLES ?? []; } catch { roles = []; }
+    if (!role || !roles.includes(role)) {
+      return { error: `invite_account: "${role}" is not one of this application's roles (${roles.join(", ") || "none declared"})`, invited: false };
+    }
+    const users = (schema as any).users;
+    const invites = (schema as any).forgeInvites;
+    if (!users || !invites) return { error: "invite_account: this application has no accounts table", invited: false };
+    const roleColumn = "role" in users ? "role" : "accountType" in users ? "accountType" : null;
+    if (!roleColumn) return { error: "invite_account: the accounts table carries no role", invited: false };
+
+    const [existing] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
+    if (existing) return { invited: false, existing: true, userId: String((existing as any).id), email };
+
+    const unusable = await (await import("bcryptjs")).default.hash(crypto.randomUUID(), 12);
+    const row: Record<string, unknown> = { email, password: unusable, [roleColumn]: role };
+    if ("name" in users) row.name = name;
+    if ("isActive" in users) row.isActive = false;
+    const orgId = String(_resolveRef(cfg.orgId ?? "", ctx) ?? "").trim();
+    if (orgId && "activeOrgId" in users) row.activeOrgId = orgId;
+    const [made] = await db.insert(users).values(row as any).onConflictDoNothing().returning();
+    if (!made) return { error: "invite_account: the account could not be made", invited: false };
+
+    const token = crypto.randomBytes(24).toString("base64url");
+    const tokenHash = crypto.createHash("sha256").update(token, "utf8").digest("hex");
+    const expiresAt = new Date(Date.now() + 7 * 86_400_000);
+    const invite: Record<string, unknown> = { email, tokenHash, issue: crypto.randomUUID(), purpose: "invite", expiresAt, usedAt: null };
+    if (orgId && "orgId" in invites) { invite.orgId = orgId; invite.role = String(_resolveRef(cfg.orgRole ?? role, ctx) ?? role); }
+    await db.insert(invites).values(invite as any).onConflictDoUpdate({
+      target: invites.email,
+      set: { tokenHash, issue: invite.issue, expiresAt, usedAt: null, ...(invite.orgId ? { orgId: invite.orgId, role: invite.role } : {}) } as any,
+    });
+
+    const origin = String((ctx.variables as any).__origin ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+    const base = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
+    const link = `${origin}${base}/set-password?token=${token}`;
+    const subject = String(_resolveRef(cfg.subject ?? "", ctx) ?? "").trim() || "Set up your account";
+    const said = String(_resolveRef(cfg.body ?? cfg.message ?? "", ctx) ?? "").trim();
+    // send_email puts the body inside one <p>: the link is its own paragraph.
+    const body = `${said ? `${said}</p><p>` : ""}Choose your password here — the link works once, for 7 days:<br><a href="${link}">${link}</a>`;
+    const mail = getActionHandler("send_email");
+    const sent: any = mail ? await mail({ actionType: "send_email", to: email, subject, body, __private: true, __invitation: true } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
+    // NOT SENT IS SAID, never hidden: without a mail service the person has no
+    // way in until the link reaches them, so the run's notices carry it.
+    const notice = sent?.sent ? undefined
+      : `${email} has an account now, but the email with their set-up link was not sent${sent?.notice ? `: ${String(sent.notice).replace(/\.$/, "")}` : ""}. The link was not kept anywhere.`;
+    return { invited: true, userId: String((made as any).id), email, emailed: Boolean(sent?.sent), ...(notice ? { notice } : {}) };
+  });
+
+  // set_account_role — A PERSON'S ROLE, CHANGED BY THE PROCESS. The role a
+  // login holds is the platform's (`users`), which no workflow may write, so
+  // an administrator could invite someone in a role and never move them to
+  // another (CARES Users & Roles, 2026-11-24). The step changes it to a role
+  // the application declares and ends the person's open sessions, so the new
+  // role — more access or less — holds from their next sign-in, never a
+  // session later. Nobody changes their own role: the last administrator
+  // could otherwise take themselves out.
+  //
+  //   config: { userId | email, role }
+  //   output: { changed, userId, role, previous } — `changed: false` when the
+  //           login already holds that role, and then nothing is touched.
+  registerActionHandler("set_account_role", async (config, ctx) => {
+    const cfg = config as Record<string, unknown>;
+    const userId = String(_resolveRef(cfg.userId ?? cfg.user ?? "", ctx) ?? "").trim();
+    const email = String(_resolveRef(cfg.email ?? "", ctx) ?? "").trim().toLowerCase();
+    const role = String(_resolveRef(cfg.role ?? "", ctx) ?? "").trim();
+    let roles: string[] = [];
+    try { roles = ((await import("@/lib/account")) as any).ROLES ?? []; } catch { roles = []; }
+    if (!role || !roles.includes(role)) {
+      return { error: `set_account_role: "${role}" is not one of this application's roles (${roles.join(", ") || "none declared"})`, changed: false };
+    }
+    const users = (schema as any).users;
+    if (!users) return { error: "set_account_role: this application has no accounts table", changed: false };
+    const roleColumn = "role" in users ? "role" : "accountType" in users ? "accountType" : null;
+    if (!roleColumn) return { error: "set_account_role: the accounts table carries no role", changed: false };
+    if (!userId && !email) return { error: "set_account_role: name the person's `userId` or `email`", changed: false };
+    const [row] = await db.select().from(users)
+      .where(userId ? eq(users.id, userId) : sql`lower(${users.email}) = ${email}`).limit(1);
+    if (!row) return { error: `set_account_role: there is no login for ${userId || email}`, changed: false };
+    const id = String((row as any).id);
+    const me = String(_resolveRef("$user.id", ctx) ?? "");
+    if (me && me === id) return { error: "set_account_role: a person cannot change their own role", changed: false };
+    const previous = String((row as any)[roleColumn] ?? "");
+    if (previous === role) return { changed: false, userId: id, role, previous };
+    const set: Record<string, unknown> = { [roleColumn]: role };
+    if (roleColumn === "role" && "accountType" in users) set.accountType = role;
+    if ("sessionVersion" in users) set.sessionVersion = sql`coalesce(${users.sessionVersion}, 0) + 1`;
+    await db.update(users).set(set as any).where(eq(users.id, id));
+    return { changed: true, userId: id, role, previous };
   });
 
   // custom — a design-time compute step. Evaluates config.expression (or code)
