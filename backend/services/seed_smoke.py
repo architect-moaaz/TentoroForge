@@ -27,6 +27,7 @@ import logging
 import os
 import re
 import subprocess
+from services.proc_compat import bash
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ def run_seed_smoke(output_dir: str, timeout: int = _DEFAULT_TIMEOUT) -> dict:
         return pre
     try:
         proc = subprocess.run(
-            ["bash", "start.sh", "--seed-only"],
+            [bash(), "start.sh", "--seed-only"],
             cwd=str(output_dir),
             capture_output=True,
             text=True,

@@ -76,12 +76,15 @@ export interface CardProps extends ViewProps {
   /** Pressable: the whole card is one button. */
   onPress?: () => void;
   accessibilityLabel?: string;
+  /** Buttons that belong to a pressable card (Cancel, Publish…). They go HERE, not inside `children`: a button
+   *  nested in a pressable is a button inside a button, and on the web the card takes the tap (the action never runs). */
+  footer?: React.ReactNode;
   /** `filled` (default) is a surface with a hairline; `muted` a quiet one; `inverse` a dark one. */
   variant?: "filled" | "muted" | "inverse";
   padding?: Gap;
 }
 
-export function Card({ onPress, variant = "filled", padding = "lg", style, accessibilityLabel, children, ...rest }: CardProps) {
+export function Card({ onPress, variant = "filled", padding = "lg", style, accessibilityLabel, footer, children, ...rest }: CardProps) {
   const theme = useTheme();
   const c = theme.colors;
   const surface: ViewStyle = {
@@ -89,9 +92,22 @@ export function Card({ onPress, variant = "filled", padding = "lg", style, acces
     borderColor: theme.alpha("border", 0.7), borderWidth: variant === "inverse" ? 0 : theme.borderWidth, borderRadius: theme.radii.lg, padding: px(theme, padding),
     ...(variant === "filled" ? theme.shadow(1) : {}),
   };
+  if (onPress && footer) {
+    // The surface holds the tappable part and the footer side by side: the footer's buttons are not inside the press.
+    return (
+      <View {...rest} style={[surface, style]}>
+        <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
+          testID="open-record" style={({ pressed }) => ({ minHeight: theme.touch, opacity: pressed ? 0.85 : 1 })}>
+          {children}
+        </Pressable>
+        {footer}
+      </View>
+    );
+  }
   if (onPress) {
     return (
       <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
+        testID="open-record"
         style={({ pressed }) => [surface, { minHeight: theme.touch, transform: [{ scale: pressed ? 0.985 : 1 }] }, style as StyleProp<ViewStyle>]}>
         {children}
       </Pressable>

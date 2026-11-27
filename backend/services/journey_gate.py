@@ -261,6 +261,7 @@ async def run_journey_gate(
             "name": j.name,
             "status": j.status,
             "duration_ms": j.duration_ms,
+            "viewport": j.viewport,
             "failing_step": j.failing_step,
             "failure": (j.failure or "")[:800],
             # JV-13 — Playwright traces / videos / screenshots. On disk
@@ -290,6 +291,7 @@ async def run_journey_gate(
     failed_dicts = [
         {
             "slug": j.slug, "name": j.name, "status": j.status,
+            "viewport": j.viewport,
             "failing_step": j.failing_step, "failure": j.failure,
         }
         for j in result.journeys if j.status != "passed"

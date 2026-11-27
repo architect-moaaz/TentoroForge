@@ -93,6 +93,18 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(status_code=429, content={"error": {"code": "RATE_LIMIT_EXCEEDED", "message": "Too many requests."}},
                                     headers={"Retry-After": "5"})
             return await call_next(request)
+        # A run handed to the person's computer: its browser loads a page as dozens of files and every one comes through here.
+        # Keyed by the run's token (one run, one bucket), larger than the general limit, and still a limit.
+        if p.startswith("/api/remote-verify/"):
+            key = f"remote-verify:{p.split('/')[3]}"
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                bucket = self._buckets[key] = TokenBucket(rate=PICTURE_PER_MINUTE / 60.0, capacity=PICTURE_BURST)
+            if not bucket.consume():
+                logger.warning("Rate limit exceeded for a remote verify run: %s", key[:30])
+                return JSONResponse(status_code=429, content={"error": {"code": "RATE_LIMIT_EXCEEDED", "message": "Too many requests."}},
+                                    headers={"Retry-After": "2"})
+            return await call_next(request)
         if p.endswith("/events") or p.endswith("/verify/events") or p.endswith("/stream"):
             return await call_next(request)
         # A template's screenshots: one per card on the Templates page, so a

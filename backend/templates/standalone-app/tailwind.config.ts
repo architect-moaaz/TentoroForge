@@ -64,9 +64,9 @@ const config: Config = {
           DEFAULT: "hsl(var(--inverse, 222 47% 11%))",
           foreground: "hsl(var(--inverse-foreground, 210 20% 98%))",
         },
-        "gradient-start": "hsl(var(--gradient-start, var(--primary)))",
-        "gradient-end": "hsl(var(--gradient-end, var(--accent)))",
-        "gradient-foreground": "hsl(var(--gradient-foreground, var(--primary-foreground)))",
+        "gradient-start": "hsl(var(--gradient-start, var(--primary)) / <alpha-value>)",
+        "gradient-end": "hsl(var(--gradient-end, var(--accent)) / <alpha-value>)",
+        "gradient-foreground": "hsl(var(--gradient-foreground, var(--primary-foreground)) / <alpha-value>)",
         popover: { DEFAULT: "hsl(var(--popover))", foreground: "hsl(var(--popover-foreground))" },
         card: { DEFAULT: "hsl(var(--card))", foreground: "hsl(var(--card-foreground))" },
         // A THIRD INK, A BRAND INK AND A HAIRLINE. The palette had `foreground`

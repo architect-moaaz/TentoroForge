@@ -348,7 +348,8 @@ def test_the_offered_option_is_the_consent_the_next_turn_accepts():
     # recognises when the user clicks it (the frontend sends the label back).
     from routers import blueprint_generate as bg
     assert bg._is_verify_consent(bg._VERIFY_OFFER_OPTIONS[0]) is True
-    assert bg._is_verify_consent(bg._VERIFY_OFFER_OPTIONS[1]) is False
+    assert bg._is_verify_consent(bg._VERIFY_OFFER_OPTIONS[-1]) is False
+    assert bg._is_verify_consent(bg.REMOTE_VERIFY_OPTION) is False   # its own run, on the person's computer
 
 
 # --- the Verify & Fix chip's own sentences are consent; questions are not -----
@@ -450,29 +451,21 @@ def test_the_go_ahead_to_build_is_the_whole_message_not_a_word_in_it():
         assert not _is_build_consent(said), said
 
 
-def test_a_typed_verify_is_told_what_it_costs_and_asked_how_much():
-    """The chip asks the scope; a typed "verify" named none and ran the whole
-    application — fifteen to twenty-five minutes of composing."""
-    from routers.blueprint_generate import (_DECLINED, _VERIFY_SCOPES,
-                                            _is_verify_consent,
-                                            _scope_was_chosen,
-                                            _verify_scope_question)
+def test_a_typed_verify_runs_at_once_and_the_paid_look_review_has_its_own_door():
+    """Verify & fix is free and quick now (journeys and the browser's checks, on a copy of the
+    data), so a typed "verify" is not asked how much to spend. What costs model calls — the
+    reviewer's look at each page — is a separate ask, taken from the offer after a verify."""
+    from routers.blueprint_generate import _DECLINED, _is_look_consent, _is_verify_consent
 
-    doc = {"pages": [{"route": f"/p{i}"} for i in range(8)]}
-    said = _verify_scope_question(doc)
-    assert "fifteen to twenty-five minutes" in said and "8 screen(s)" in said
-    assert said.rstrip().endswith("How much should I look at?")
-    # Small applications are not told a big number.
-    assert "several minutes" in _verify_scope_question({"pages": [{"route": "/a"}]})
-
-    # A bare consent has no scope, so it is asked; an answer to the question
-    # is not asked again.
-    assert _is_verify_consent("verify") and not _scope_was_chosen("verify")
-    for scope in _VERIFY_SCOPES[:2]:
-        assert _scope_was_chosen(scope), scope
-    # Turning it down is an answer, not a change to interpret.
+    assert _is_verify_consent("verify") and _is_verify_consent("Verify & fix")
+    for look in ("Rate how it looks", "rate how it looks.", "Review how it looks"):
+        assert _is_look_consent(look), look
+        assert not _is_verify_consent(look), look       # it must not start the free run instead
+    for said in ("how does it look?", "the look is wrong on the home page", "Not now", "verify", ""):
+        assert not _is_look_consent(said), said
+    # Turning an offer down is an answer, not a change to interpret.
     assert "not now" in _DECLINED and "no thanks" in _DECLINED
-    assert not _is_verify_consent("Not now")
+    assert not _is_verify_consent("Not now") and not _is_look_consent("Not now")
 
 
 def test_an_approved_first_build_keeps_the_supplied_documents(tmp_path, monkeypatch):

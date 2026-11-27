@@ -183,6 +183,8 @@ export interface ReviewState {
   converged?: boolean;
   recomposed?: string[];
   remaining?: string[];
+  /** The address of the live picture of the server's browser while the journeys are walked (pictures in a row), else unset. */
+  live?: string;
 }
 
 export interface BlueprintRun {
@@ -293,6 +295,18 @@ export interface StartOptions {
   attachmentIds?: string[];
 }
 
+/**
+ * The live picture after a reload. The stream said where the picture is once; a page that was reloaded (or whose stream
+ * dropped) never heard it, so the run's snapshot says it again. `live` is the address path the server gives while the
+ * picture exists, none when it does not: the picture is put back, or taken away when it has ended.
+ */
+export function foldLive(prev: BlueprintRun, live: string | undefined): BlueprintRun {
+  if (live) {
+    return prev.review?.live?.endsWith(live) ? prev : reduce(prev, "review", { phase: "live", view: live });
+  }
+  return prev.review?.live ? reduce(prev, "review", { phase: "live_ended" }) : prev;
+}
+
 export function useBlueprintRun(projectId: string | null) {
   const [run, setRun] = useState<BlueprintRun>(EMPTY);
   const abortRef = useRef<AbortController | null>(null);
@@ -338,8 +352,10 @@ export function useBlueprintRun(projectId: string | null) {
         status?: string;
         error?: string | null;
         checks?: RunChecks | null;
+        live?: string;
       }>(`/api/projects/${projectId}/run`);
       if (pollCancelRef.current || ownStreamRef.current) return;
+      setRun((prev) => foldLive(prev, snap.live));
 
       // THE APPLICATION IS HANDED OVER; THE CHECKS GO ON. Either worker says so
       // — the one that ran the build through its registry (`checks`), the other
@@ -704,8 +720,9 @@ export function useBlueprintRun(projectId: string | null) {
  *  forever even though the turn ended. When the run itself completes, settle the
  *  window: stop the spinner, mark it done, keep it up only if it did work. */
 export function finalizeReview(review: ReviewState | null): ReviewState | null {
-  if (!review || review.phase === "done") return review;
-  return { ...review, phase: "done", fixing: [], active: review.round > 0 };
+  if (!review || (review.phase === "done" && !review.live)) return review;
+  // A live picture of a run that is over is a picture of nothing: it goes with the run.
+  return { ...review, phase: "done", fixing: [], live: undefined, active: review.round > 0 };
 }
 
 /** One event → the next run state. Pure, so the reducer is testable alone. */
@@ -790,6 +807,14 @@ export function reduce(
           phase: "start", active: true, round: 0,
           shots: [], findings: [], fixing: [] } };
       }
+      if (phase === "live") {
+        // The browser's own picture, from the server, while the journeys are walked. It is not a phase of its own.
+        const path = String(data.view ?? "");
+        return { ...prev, review: { ...cur, active: true, live: path ? `${API_BASE}${path}` : undefined } };
+      }
+      if (phase === "live_ended") {
+        return { ...prev, review: { ...cur, live: undefined } };
+      }
       if (phase === "shots") {
         return { ...prev, review: {
           ...cur, phase: "shots", active: true, fixing: [],
@@ -808,7 +833,7 @@ export function reduce(
       }
       if (phase === "done") {
         return { ...prev, review: {
-          ...cur, phase: "done",
+          ...cur, phase: "done", live: undefined,
           // A review that found nothing, or could not run, closes itself; one
           // that did work stays up so the user can see what changed.
           active: !data.skipped && (cur.round > 0),

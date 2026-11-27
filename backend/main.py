@@ -64,6 +64,8 @@ from routers.phone_live import router as phone_live_router
 from routers.deployments import router as deployments_router
 from routers.domains import router as domains_router
 from routers.verify import router as verify_router
+from routers.remote_verify import router as remote_verify_router
+from routers.live_view import router as live_view_router
 from routers.generate import router as generate_router
 from routers.blueprint_generate import router as blueprint_generate_router
 from routers.templates import router as templates_router
@@ -239,6 +241,8 @@ app.include_router(deployments_router)
 app.include_router(app_mcp_router)
 app.include_router(domains_router)
 app.include_router(verify_router)
+app.include_router(remote_verify_router)
+app.include_router(live_view_router)
 app.include_router(generate_router)
 # §115 — generation through the Living Blueprint, registered beside the legacy
 # chain rather than replacing it, so the old path keeps working while the new

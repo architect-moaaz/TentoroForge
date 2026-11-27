@@ -499,32 +499,69 @@ def _seed_users(output_dir: Path) -> list[dict[str, str]]:
     password = found.get("SEED_ADMIN_PASSWORD")
     if not email or not password:
         return _default_seed_users()
-    return [{"email": email, "password": password, "role": "admin"}]
+    admin_role, roles = _account_roles(output_dir)
+    users = [{"email": email, "password": password, "role": admin_role or "admin"}]
+    # EVERY OTHER ROLE HAS A DEMO LOGIN, WITH THE ADMINISTRATOR'S PASSWORD: the
+    # seed makes one per role (`seedRoleLogins`, address from `demoEmail`) so a
+    # person can try the app as each kind of user. A Member's journey signs in as
+    # that Member — as the administrator it is a different person, and the app
+    # answers it differently (Gather: "You can only cancel your own plans").
+    for role in roles:
+        if role and role != admin_role:
+            users.append({"email": _demo_email(role), "password": password, "role": role})
+    return users
+
+
+_ACCOUNT_ADMIN_ROLE = re.compile(r'export const ADMIN_ROLE\s*:\s*string \| null\s*=\s*"([^"]*)"')
+_ACCOUNT_ROLES = re.compile(r'export const ROLES\s*:\s*string\[\]\s*=\s*\[([^\]]*)\]')
+
+
+def _account_roles(output_dir: Path) -> tuple[str | None, list[str]]:
+    """(the administrator's role, every role) as the app's `src/lib/account.ts` states them."""
+    try:
+        text = (output_dir / "src" / "lib" / "account.ts").read_text(encoding="utf-8")
+    except OSError:
+        return None, []
+    admin = _ACCOUNT_ADMIN_ROLE.search(text)
+    roles = _ACCOUNT_ROLES.search(text)
+    names = re.findall(r'"([^"]+)"', roles.group(1)) if roles else []
+    return (admin.group(1) if admin else None), names
+
+
+def _demo_email(role: str) -> str:
+    """`member@example.com` for the role "Member" — the seed's own `demoEmail` rule."""
+    local = re.sub(r"[^a-z0-9]+", ".", role.lower()).strip(".") or "user"
+    email = f"{local}@example.com"
+    return f"{local}.role@example.com" if email == "admin@example.com" else email
 
 
 def _sign_in_as_a_seeded_user(journeys: list[Journey], users: list[dict[str, str]]) -> None:
-    """Point every ``login_as`` step at a user the seed creates.
+    """Point every ``login_as`` step at a user the seed creates, as the journey's role.
 
     The archetype extractors write the platform default credentials into their
     steps. When the app's seed uses others, those steps would fail at the login
     page, and the failure would be filed as an app fault when it is the test's.
+    A step with no address, or one the seed does not make, signs in as the person
+    holding the journey's actor role, else as the administrator.
     """
     if not users:
         return
     known = {u["email"] for u in users}
     admin = users[0]
+    by_role = {str(u.get("role") or "").lower(): u for u in users}
     for journey in journeys:
+        who = by_role.get(str(journey.actor or "").lower(), admin)
         for step in journey.steps:
             if step.kind == "login_as" and step.email not in known:
-                step.email = admin["email"]
-                step.password = admin["password"]
+                step.email = who["email"]
+                step.password = who["password"]
 
 
 # ---------------------------------------------------------------------------
 # Public entry
 # ---------------------------------------------------------------------------
 
-def extract(output_dir: Path | str, base_url: str = "http://localhost:3000") -> JourneySpec:
+def extract(output_dir: Path | str, base_url: str = "http://localhost:3000", target: str = "web") -> JourneySpec:
     """Read plan.json + resolve archetype → return a JourneySpec.
 
     Never raises on a missing plan or unknown archetype — falls back to a
@@ -557,9 +594,25 @@ def extract(output_dir: Path | str, base_url: str = "http://localhost:3000") -> 
     # "home page opens" test. Its journeys are what the app was defined to do.
     blueprint = load_blueprint(output_dir)
     if blueprint:
-        journeys = journeys_from_blueprint(blueprint)
+        journeys = journeys_from_blueprint(blueprint, target)
         if journeys:
             archetype = "blueprint"
+            # THE BLUEPRINT SAYS WHAT IS DONE; THE WRITTEN SCREEN SAYS WHICH CONTROL DOES IT. A screen that words a button
+            # differently from the Blueprint failed the journey on the name (see `control_resolver`). Never a reason to stop.
+            try:
+                from .control_resolver import resolve_controls
+                resolve_controls(blueprint, journeys, target, cache_path=output_dir / ".forge" / "verify" / "controls.json")
+            except Exception as exc:  # noqa: BLE001
+                import logging as _logging
+                _logging.getLogger(__name__).warning("[extractor] controls were not resolved: %s", exc)
+    if target == "native":
+        # The phone app has only the Blueprint's flows: no plan, no archetype, and no
+        # "home page opens" floor (a web page check says nothing about a phone screen).
+        seed_users = _seed_users(output_dir)
+        _sign_in_as_a_seeded_user(journeys, seed_users)
+        return JourneySpec(app_slug=app_slug, archetype="blueprint" if journeys else "none",
+                           base_url=base_url, seed_users=seed_users, fixtures={},
+                           journeys=journeys, target="native")
     if not journeys and archetype and archetype in ARCHETYPE_EXTRACTORS:
         journeys = ARCHETYPE_EXTRACTORS[archetype](plan, app_slug)
     if not journeys:

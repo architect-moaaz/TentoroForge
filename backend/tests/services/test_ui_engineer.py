@@ -255,9 +255,9 @@ def test_a_rewrite_that_scores_lower_is_undone(monkeypatch, tmp_path):
     assert [r["rationale"] for r in svc.doc["pageCode"]] == ["first"], "the better version is kept"
 
 
-def test_verify_and_fix_reviews_coded_pages(monkeypatch, tmp_path):
-    """The page review is the user's choice after the build: Verify & fix on an
-    app with coded pages runs it, scoped, and says what happened."""
+def test_the_look_review_reviews_coded_pages(monkeypatch, tmp_path):
+    """The reviewer model's look at each page is the user's choice, offered at the end of a
+    Verify & fix: on an app with coded pages it runs, scoped, and says what happened."""
     from routers import blueprint_generate as bg
     from services.blueprint import orchestrator
 
@@ -274,8 +274,8 @@ def test_verify_and_fix_reviews_coded_pages(monkeypatch, tmp_path):
                                        "review": {"broken": ['the button "Export" does nothing']}}}}
     monkeypatch.setattr(orchestrator, "review_coded_pages", review)
     events = []
-    bg._run_smith_review(str(tmp_path), str(tmp_path / "app"), emit=lambda k, p: events.append((k, p)),
-                         routes=["/cases"])
+    bg._run_look_review(str(tmp_path), str(tmp_path / "app"), emit=lambda k, p: events.append((k, p)),
+                        routes=["/cases"])
     assert seen["only"] == {"PAGE-001"}
     said = [p["text"] for k, p in events if k == "message"][-1]
     assert "/cases" in said and "rewrote 1" in said and '"Export" does nothing' in said

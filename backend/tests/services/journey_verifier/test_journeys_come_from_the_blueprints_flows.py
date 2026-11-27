@@ -77,7 +77,7 @@ def test_a_record_page_is_opened_from_its_list_and_not_reopened_by_the_next_step
     visits = [s.route for s in join.steps if s.kind == "visit"]
     assert visits == ["/discover", "/my-plans"]  # not /discover twice
     opened = [s for s in join.steps if s.kind == "click" and s.locator.css]
-    assert [s.locator.css for s in opened] == ['a[href^="/events/"]']
+    assert [s.locator.css for s in opened] == ['a[href^="/events/"]:not([data-nav-item])']
 
 
 def test_a_button_that_inserts_a_row_must_add_exactly_one_and_may_ask_to_confirm():
@@ -101,18 +101,28 @@ def test_a_per_row_button_is_optional_and_a_delete_must_remove_one():
     assert check.value == -1
 
 
-def test_a_workflow_that_needs_a_form_is_not_confirmed_and_asserts_no_count():
+def test_a_workflow_that_needs_a_form_gets_it_filled_submitted_and_counted():
+    """"New event" opens a form and the workflow runs when it is submitted. The test
+    used to press the opener and stand in front of the open form, which then blocked
+    the next click (Gather: "Publish" timed out behind the drawer)."""
     run = journeys_from_blueprint(DOC)[2]
 
-    new_event = next(s for s in run.steps if s.kind == "click" and s.locator.label == "New event")
-    assert new_event.confirms is False   # its dialog is the form, not a question
-    assert "remember_count" not in _kinds(run)   # nothing could have changed the count
+    kinds = _kinds(run)
+    opener = next(s for s in run.steps if s.kind == "click" and s.locator.label == "New event")
+    assert opener.confirms is False          # its dialog is the form, not a question
+    i = kinds.index("remember_count")
+    assert kinds[i:i + 4] == ["remember_count", "click", "fill_form", "assert_count_change"]
+    form = run.steps[i + 2]
+    assert form.submit is True
+    check = run.steps[i + 3]
+    assert (check.entity_filter.entity, check.value) == ("events", 1)
 
 
 def test_an_update_changes_a_value_not_a_count_so_it_asserts_no_count():
     run = journeys_from_blueprint(DOC)[2]
 
-    assert [s.entity_filter.entity for s in run.steps if s.kind == "assert_count_change"] == []
+    publish = next(i for i, s in enumerate(run.steps) if s.kind == "click" and s.locator.label == "Publish")
+    assert "assert_count_change" not in _kinds(run)[publish:]
 
 
 def test_a_flow_whose_pages_are_all_missing_makes_no_journey():
@@ -171,3 +181,89 @@ def test_the_driver_understands_the_new_steps():
     for needle in ('case "remember_count"', 'case "assert_count_change"',
                    "confirmIfAsked", "async function settle", ".first()"):
         assert needle in DRIVER_SPEC_TS, needle
+
+
+def test_a_workflow_button_is_pressed_again_only_while_the_app_has_sent_nothing():
+    """A first press on a page still compiling sends nothing and is lost; once any
+    request has gone out, a second press would do the action twice."""
+    body = DRIVER_SPEC_TS.split("async function pressUntilAnswered", 1)[1].split("\n}\n", 1)[0]
+
+    assert "ctx.mutations > before) return" in body     # an answer ends the loop
+    assert "attempt < 3" in body                         # and it is bounded
+    assert 'req.method() !== "GET"' in DRIVER_SPEC_TS    # what counts as an answer
+
+
+def test_the_sign_in_waits_long_enough_for_a_cold_dev_server():
+    """First request to an app that has compiled nothing: 15s failed "at Sign in"."""
+    for journey in journeys_from_blueprint(DOC):
+        assert journey.steps[0].kind == "login_as" and journey.steps[0].timeout_ms >= 45_000
+
+
+ROLE_ACCOUNT = (
+    'export const SIGNUP_ROLE: string | null = "Member";\n'
+    'export const ADMIN_ROLE: string | null = "Organiser";\n'
+    'export const ROLES: string[] = ["Member", "Organiser"];\n'
+)
+
+
+def _app_with_roles(tmp_path: Path) -> Path:
+    app = _app_with_blueprint(tmp_path)
+    (app / "src" / "lib").mkdir(parents=True)
+    (app / "src" / "lib" / "account.ts").write_text(ROLE_ACCOUNT, encoding="utf-8")
+    return app
+
+
+def _login_of(spec, slug):
+    journey = next(j for j in spec.journeys if j.slug == slug)
+    step = next(s for s in journey.steps if s.kind == "login_as")
+    return step.email, step.password
+
+
+def test_each_journey_signs_in_as_the_person_holding_its_role():
+    """Gather's "Cancel a plan" is a Member flow; it ran as the administrator and the
+    app answered "You can only cancel your own plans". The seed makes one demo
+    login per role, with the administrator's password."""
+    spec = extract(_app_with_roles(Path(__import__("tempfile").mkdtemp())))
+
+    assert [(u["email"], u["role"]) for u in spec.seed_users] == [
+        ("boss@gather.test", "Organiser"), ("member@example.com", "Member")]
+    assert _login_of(spec, "join-an-event") == ("member@example.com", "pw-123")
+    assert _login_of(spec, "cancel-a-plan") == ("member@example.com", "pw-123")
+    assert _login_of(spec, "run-an-event") == ("boss@gather.test", "pw-123")   # the Organiser is the admin
+
+
+def test_a_role_with_no_login_falls_back_to_the_administrator(tmp_path):
+    app = _app_with_roles(tmp_path)
+    (app / "src" / "lib" / "account.ts").write_text(
+        'export const ADMIN_ROLE: string | null = "Boss";\nexport const ROLES: string[] = ["Boss"];\n',
+        encoding="utf-8")
+
+    spec = extract(app)
+
+    assert _login_of(spec, "join-an-event") == ("boss@gather.test", "pw-123")   # Member not in this app
+
+
+def test_the_demo_address_follows_the_seeds_own_rule():
+    from services.journey_verifier.extractor import _demo_email
+
+    assert _demo_email("Member") == "member@example.com"
+    assert _demo_email("Store Owner") == "store.owner@example.com"
+    assert _demo_email("Admin") == "admin.role@example.com"     # never the administrator's own address
+
+
+def test_the_driver_can_fill_a_form_by_what_each_control_is():
+    for needle in ('case "fill_form"', "async function fillForm", "[data-forge-field]",
+                   'type === "datetime-local"', "selectOption(first)", 'button[type="submit"]'):
+        assert needle in DRIVER_SPEC_TS, needle
+
+
+def test_running_two_journeys_does_not_hand_the_windows_shell_a_pipe(tmp_path):
+    from services.journey_verifier.harness import grep_args, playwright_command
+    assert grep_args(["a", "b"], via_cmd=True) == ["--grep", "a^|b"]      # the shell reads a bare | as a pipe
+    assert grep_args(["a", "b"]) == ["--grep", "a|b"]
+    # Playwright's own program is run with Node when it is installed: no shell, nothing rewritten.
+    cli = tmp_path / "node_modules" / "playwright" / "cli.js"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("", encoding="utf-8")
+    cmd, via_cmd = playwright_command(tmp_path)
+    assert cmd[1:] == [str(cli), "test"] and via_cmd is False

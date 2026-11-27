@@ -24,7 +24,17 @@ export function Loading({ label = "Loading" }: { label?: string }) {
   );
 }
 
-export function Empty({ title, message, action, icon }: { title: string; message?: string; action?: React.ReactNode; icon?: IconName }) {
+/** What an empty state offers to do: a ready-made button, or just its words and what pressing it does. */
+export type EmptyAction = React.ReactNode | { label: string; onPress: () => void };
+
+// A screen written against `action` often passes `{ label, onPress }` (the way a page's empty state is described) and not an
+// element. React cannot draw a plain object, so the whole screen crashed ("Objects are not valid as a React child (found:
+// object with keys {label, onPress})", Tasklane's board screen, 2026-11-26). Both are drawn.
+function isActionObject(a: unknown): a is { label: string; onPress: () => void } {
+  return typeof a === "object" && a !== null && !React.isValidElement(a) && "label" in a && "onPress" in a;
+}
+
+export function Empty({ title, message, action, icon }: { title: string; message?: string; action?: EmptyAction; icon?: IconName }) {
   const theme = useTheme();
   return (
     <View style={{ flex: 1, minHeight: 200, alignItems: "center", justifyContent: "center", padding: theme.space.xl, gap: theme.space.sm }}>
@@ -35,7 +45,11 @@ export function Empty({ title, message, action, icon }: { title: string; message
       ) : null}
       <Text variant="heading" align="center">{title}</Text>
       {message ? <Text tone="muted" align="center">{message}</Text> : null}
-      {action ? <View style={{ marginTop: theme.space.md }}>{action}</View> : null}
+      {action ? (
+        <View style={{ marginTop: theme.space.md }}>
+          {isActionObject(action) ? <Button variant="outline" onPress={action.onPress}>{action.label}</Button> : (action as React.ReactNode)}
+        </View>
+      ) : null}
     </View>
   );
 }

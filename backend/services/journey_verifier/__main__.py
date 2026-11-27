@@ -29,6 +29,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--emit-only", action="store_true",
                    help="Extract + emit files; skip running Playwright.")
     p.add_argument("--boot-timeout", type=int, default=30)
+    p.add_argument("--db-url", default=None,
+                   help="Database the row-count checks read: the COPY the app runs on, not the person's own.")
+    p.add_argument("--viewports", default=None,
+                   help='"desktop", "mobile" or "desktop,mobile" (default: both, desktop first).')
+    p.add_argument("--chromium", default=None,
+                   help="A Chrome to use instead of the build Playwright expects (found automatically when missing).")
     p.add_argument("--json", action="store_true",
                    help="Emit JSON result to stdout instead of the text summary.")
     args = p.parse_args(argv)
@@ -67,6 +73,9 @@ def main(argv: list[str] | None = None) -> int:
         base_url=args.base_url,
         boot_timeout_s=args.boot_timeout,
         playwright_cwd=args.repo_root,
+        db_url=args.db_url,
+        viewports=args.viewports,
+        chromium=args.chromium,
     )
 
     if args.json:
@@ -80,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             "journeys": [
                 {
                     "slug": j.slug, "name": j.name, "status": j.status,
+                    "viewport": j.viewport,
                     "duration_ms": j.duration_ms, "failure": j.failure,
                     "failing_step": j.failing_step,
                 } for j in result.journeys
@@ -90,7 +100,8 @@ def main(argv: list[str] | None = None) -> int:
         print("─" * 60)
         for j in result.journeys:
             mark = "✓" if j.status == "passed" else "✗"
-            print(f" {mark}  [{j.status:8}] {j.slug} · {j.name} ({j.duration_ms} ms)")
+            size = f"{j.viewport:7} " if j.viewport else ""
+            print(f" {mark}  [{j.status:8}] {size}{j.slug} · {j.name} ({j.duration_ms} ms)")
             if j.failing_step:
                 print(f"      ↳ failed at: {j.failing_step}")
             if j.failure:

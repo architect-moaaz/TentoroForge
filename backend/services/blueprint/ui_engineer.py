@@ -632,7 +632,17 @@ What a finished page looks like:
   comparison or a sparkline, laid out as the rhythm's `figures` says. Money is
   formatted with its currency; dates with
   Intl.DateTimeFormat (en-GB unless the app says otherwise); relative times for
-  recent events.
+  recent events. EVERY date or time is formatted with an explicit locale AND an
+  explicit `timeZone` (`"UTC"` unless the app says otherwise) — never
+  `toLocaleString()`, `toLocaleDateString()` or `Intl.DateTimeFormat(undefined, …)`.
+  The server and the person's browser differ in both, so the text rendered on
+  the server never equals the text the browser renders, React reports "Hydration
+  failed", and every control on the page then reads as broken. A date whose text
+  carries a WEEKDAY or MONTH NAME is not safe even then: the server's Node and the
+  browser carry different locale data (en-GB writes "Sun, 21 Jun" in one and
+  "Sun 21 Jun" in the other), so build that text from `getUTCDay()`,
+  `getUTCDate()`, `getUTCMonth()` and fixed arrays of names; a numeric date
+  (`21/06/2026`) may use `toLocaleDateString("en-GB", { timeZone: "UTC" })`.
 - STATUS AS A SYSTEM. Map each enum value to one tone once (a Record<Enum, string> of
   classes) and use it everywhere on the page: bg-success-subtle text-success-subtle-foreground,
   bg-warning-subtle text-warning-subtle-foreground, bg-destructive/10 text-destructive,

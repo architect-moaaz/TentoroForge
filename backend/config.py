@@ -87,6 +87,12 @@ SENTRY_DSN = os.getenv("SENTRY_DSN", "")
 
 RATE_LIMIT_REQUESTS_PER_MINUTE = int(os.getenv("RATE_LIMIT_REQUESTS_PER_MINUTE", "120"))
 RATE_LIMIT_BURST = int(os.getenv("RATE_LIMIT_BURST", "20"))
+#: The address a person's own computer uses to reach this server. "Verify on my computer" tells them to run
+#: a command against it, so it must be the address THEY can reach (not a docker-internal name).
+FORGE_PUBLIC_URL = os.getenv("FORGE_PUBLIC_URL", "http://127.0.0.1:6500").rstrip("/")
+# THE MOST ONE "Fix these" MAY SPEND, in US dollars (the model calls it makes, priced from the usage ledger). The fix stops
+# before a call that would pass it and says so. 0 turns the ceiling off.
+FORGE_FIX_BUDGET_USD = float(os.getenv("FORGE_FIX_BUDGET_USD", "1.00"))
 
 # ---------------------------------------------------------------------------
 # App

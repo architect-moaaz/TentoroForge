@@ -45,7 +45,9 @@ def test_the_runner_starts_the_resolved_npx_not_a_bare_name(tmp_path, monkeypatc
     monkeypatch.setattr(harness.subprocess, "run", fake_run)
     harness.run_journey_suite(tmp_path, base_url="http://localhost:3000")
 
-    assert seen["argv"][0] == "C:/node/npx.cmd"
+    # Resolved, never a bare name (a bare "npx" raises WinError 2): Playwright's own program under Node when it is
+    # installed, `npx` otherwise.
+    assert seen["argv"][0] in ("C:/node/node.cmd", "C:/node/npx.cmd")
 
 
 def _app(tmp_path: Path, *, env: str | None = None, seed: str | None = None) -> Path:

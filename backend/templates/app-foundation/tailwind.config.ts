@@ -53,9 +53,9 @@ const config: Config = {
           foreground: "hsl(var(--inverse-foreground, 210 20% 98%))",
         },
         // The brand gradient's stops, for `from-gradient-start to-gradient-end`.
-        "gradient-start": "hsl(var(--gradient-start, var(--primary)))",
-        "gradient-end": "hsl(var(--gradient-end, var(--accent)))",
-        "gradient-foreground": "hsl(var(--gradient-foreground, var(--primary-foreground)))",
+        "gradient-start": "hsl(var(--gradient-start, var(--primary)) / <alpha-value>)",
+        "gradient-end": "hsl(var(--gradient-end, var(--accent)) / <alpha-value>)",
+        "gradient-foreground": "hsl(var(--gradient-foreground, var(--primary-foreground)) / <alpha-value>)",
         destructive: {
           DEFAULT: "hsl(var(--destructive))",
           foreground: "hsl(var(--destructive-foreground))",

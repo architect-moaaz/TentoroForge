@@ -2727,7 +2727,10 @@ say ""
 npx next dev
 '''
     script_path = output_path / "start.sh"
-    script_path.write_text(script, encoding="utf-8")
+    # LF, always: on Windows `write_text` turns every newline into CR+LF and bash then fails on the
+    # first line ("command not found" for the carriage return), so a freshly built app could not be started.
+    with open(script_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(script)
     script_path.chmod(0o755)  # Make executable
 
 

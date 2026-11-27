@@ -39,6 +39,87 @@ function findingsByRoute(findings: ReviewFinding[]): Map<string, ReviewFinding[]
   return m;
 }
 
+type LiveNow = { journey?: string; step?: string; n?: number; of?: number };
+
+/**
+ * What the server's browser is showing right now, as pictures in a row (a plain `<img>` on a
+ * multipart stream: no script, no install), with the journey and step under it. The step is asked
+ * for once a second; if it cannot be reached the picture still plays.
+ */
+export function LiveBrowser({ address }: { address: string }) {
+  const [now, setNow] = useState<LiveNow>({});
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      try {
+        const r = await fetch(`${address}/now`, { cache: "no-store" });
+        if (r.ok && !stop) setNow(await r.json());
+      } catch { /* the picture still plays */ }
+    };
+    void tick();
+    const id = setInterval(tick, 1000);
+    return () => { stop = true; clearInterval(id); };
+  }, [address]);
+  const [full, setFull] = useState(false);
+
+  // Escape closes the full screen.
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setFull(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full]);
+
+  const caption = now.journey ? (
+    <>
+      <span className="font-medium">{now.journey}</span>
+      {now.step ? ` — ${now.step}` : ""}
+      {now.n && now.of ? ` (${now.n}/${now.of})` : ""}
+    </>
+  ) : "Getting the app ready…";
+
+  return (
+    <>
+      {full && (
+        <div
+          className="fixed inset-0 z-[80] flex flex-col bg-black/90"
+          role="dialog"
+          aria-label="The app, full screen"
+        >
+          <div className="flex items-center gap-3 px-4 py-2 text-[13px] text-slate-200">
+            <span className="min-w-0 flex-1 truncate">{caption}</span>
+            <button
+              onClick={() => setFull(false)}
+              className="rounded-md bg-white/10 px-3 py-1 text-[12px] hover:bg-white/20"
+            >
+              Close (Esc)
+            </button>
+          </div>
+          <div className="flex min-h-0 flex-1 items-center justify-center p-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`${address}/stream`} alt="The app, as the test uses it, full screen" className="max-h-full max-w-full rounded-lg bg-slate-900 object-contain shadow-2xl" />
+          </div>
+        </div>
+      )}
+      <div className="border-b border-slate-100 dark:border-slate-800">
+        <div className="relative min-h-9">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {!full && <img src={`${address}/stream`} alt="The app, as the test uses it" className="block w-full bg-slate-100 dark:bg-slate-800" />}
+          <button
+            onClick={() => setFull(true)}
+            title="Full screen"
+            aria-label="Full screen"
+            className="absolute right-2 top-2 rounded-md bg-black/55 px-2 py-1 text-[11px] text-white hover:bg-black/75"
+          >
+            ⛶ Full screen
+          </button>
+        </div>
+        <div className="px-3 py-1.5 text-[11px] text-slate-500 dark:text-slate-400">{caption}</div>
+      </div>
+    </>
+  );
+}
+
 export function ReviewWindow({ review }: { review: ReviewState | null }) {
   const [dismissed, setDismissed] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
@@ -81,7 +162,7 @@ export function ReviewWindow({ review }: { review: ReviewState | null }) {
           </span>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-semibold text-slate-800 dark:text-slate-100">
-              Smith is reviewing the build
+              {review.live ? "Trying out your app" : "Smith is reviewing the build"}
             </div>
             <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
               {PHASE_LABEL[review.phase]}
@@ -98,9 +179,12 @@ export function ReviewWindow({ review }: { review: ReviewState | null }) {
           )}
         </div>
 
+        {/* The live picture of the browser while the journeys are walked */}
+        {review.live && <LiveBrowser address={review.live} />}
+
         {/* Body */}
         <div className="max-h-[52vh] overflow-y-auto px-3 py-2.5">
-          {review.shots.length === 0 && working && (
+          {review.shots.length === 0 && working && !review.live && (
             <div className="py-6 text-center text-[12px] text-slate-400">
               Capturing the pages…
             </div>

@@ -27,6 +27,36 @@ def tool(name: str) -> str:
     return shutil.which(name) or name
 
 
+def bash() -> str:
+    """The bash to run a shell script with.
+
+    On Windows a bare ``"bash"`` is found by ``CreateProcess`` in System32 before anywhere on PATH, and
+    that is the WSL launcher: it has no Docker, so ``start.sh`` of a NEW app (the first thing that runs it:
+    an app whose database is already up never does) failed with "docker could not be found in this WSL 2
+    distro". Git's bash is the one that runs these scripts, so it is looked for first, and a WSL or Store
+    launcher is never taken. Anywhere else it is just ``bash``.
+    """
+    if not IS_WINDOWS:
+        return "bash"
+    candidates: list[str] = []
+    git = shutil.which("git")
+    if git:
+        root = os.path.dirname(os.path.dirname(os.path.realpath(git)))
+        candidates += [os.path.join(root, "bin", "bash.exe"), os.path.join(root, "usr", "bin", "bash.exe")]
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            candidates += [os.path.join(base, "Git", "bin", "bash.exe"), os.path.join(base, "Programs", "Git", "bin", "bash.exe")]
+    found = shutil.which("bash")
+    if found and not _is_wsl_launcher(found):
+        candidates.append(found)
+    return next((c for c in candidates if os.path.isfile(c) and not _is_wsl_launcher(c)), "bash")
+
+
+def _is_wsl_launcher(path: str) -> bool:
+    low = os.path.normcase(os.path.realpath(path))
+    return (os.sep + "system32" + os.sep) in low or (os.sep + "windowsapps" + os.sep) in low
+
+
 def resolve(argv: list[str]) -> list[str]:
     """``argv`` with its program resolved."""
     return [tool(argv[0]), *argv[1:]] if argv else argv

@@ -78,8 +78,13 @@ def test_the_gradient_is_projected_with_fallbacks(tmp_path):
     css = (tmp_path / "src/app/tokens.css").read_text()
     assert "--gradient-start:" in css and "--gradient-end:" in css and "--gradient-foreground:" in css
     tw = (ROOT / "templates/app-foundation/tailwind.config.ts").read_text()
-    assert '"gradient-start": "hsl(var(--gradient-start, var(--primary)))"' in tw
-    assert '"gradient-end": "hsl(var(--gradient-end, var(--accent)))"' in tw
+    # `/ <alpha-value>`: without it Tailwind cannot apply `/25` to a colour written with a
+    # nested `var(--x, var(--y))` fallback, and silently drops `from-gradient-start/25` —
+    # every card's picture band then renders as nothing (Gather, 2026-11-20).
+    assert '"gradient-start": "hsl(var(--gradient-start, var(--primary)) / <alpha-value>)"' in tw
+    assert '"gradient-end": "hsl(var(--gradient-end, var(--accent)) / <alpha-value>)"' in tw
+    standalone = (ROOT / "templates/standalone-app/tailwind.config.ts").read_text()
+    assert '"gradient-start": "hsl(var(--gradient-start, var(--primary)) / <alpha-value>)"' in standalone
 
 
 def test_text_on_the_gradient_is_checked_at_both_stops():

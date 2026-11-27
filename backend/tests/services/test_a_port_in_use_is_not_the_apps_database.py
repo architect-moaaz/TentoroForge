@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from services import proc_compat
+
 from services.blueprint import page_review
 
 
@@ -33,14 +35,14 @@ def test_a_port_another_postgres_answers_on_starts_the_apps_own(app, monkeypatch
     root, ran = app
     monkeypatch.setattr(page_review, "_database_container", lambda port: "")
     running = page_review.RunningApp(root).__enter__()
-    assert ["bash", "start.sh", "--seed-only"] in ran and running.started_db
+    assert [proc_compat.bash(), "start.sh", "--seed-only"] in ran and running.started_db
 
 
 def test_the_apps_own_running_container_is_used_as_it_is(app, monkeypatch):
     root, ran = app
     monkeypatch.setattr(page_review, "_database_container", lambda port: "c1")
     running = page_review.RunningApp(root).__enter__()
-    assert ["bash", "start.sh", "--seed-only"] not in ran and not running.started_db
+    assert [proc_compat.bash(), "start.sh", "--seed-only"] not in ran and not running.started_db
 
 
 def test_the_container_is_found_by_the_port_it_publishes(monkeypatch):
