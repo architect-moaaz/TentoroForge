@@ -311,7 +311,7 @@ def test_a_sign_in_the_app_refuses_stops_at_once_instead_of_trying_for_three_min
 def test_an_email_a_journey_changes_for_the_signed_in_person_is_followed_by_the_next_sign_in():
     ts = emitter.DRIVER_SPEC_TS
     assert "JOURNEY_CREDS_FILE" in ts and "rememberEmail(before," in ts
-    assert ts.count("rememberEmail(before,") == 2                    # the website's form and the phone app's
+    assert ts.count("rememberEmail(before,") == 3                    # the website's form, the phone app's, and a form the page drew itself
     block = ts[ts.index('case "login_as"'):ts.index('case "logout"')]
     assert "currentEmail(step.email)" in block                       # signs in as the address the account has now
     assert "tried.has(e)" in block                                   # and falls back to the other one, once
