@@ -33,7 +33,8 @@ const cfg = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 fs.mkdirSync(cfg.outDir, { recursive: true });
 // JOURNEY_HEADED=1 shows the window (slowMo lets a person follow the presses).
 const headed = process.env.JOURNEY_HEADED === "1";
-const browser = await chromium.launch({ headless: !headed, slowMo: headed ? 150 : 0 });
+// --disable-dev-shm-usage: a container's /dev/shm is 64 MB and Chrome dies on a heavy page without it.
+const browser = await chromium.launch({ headless: !headed, slowMo: headed ? 150 : 0, args: ["--disable-dev-shm-usage"] });
 const viewport = { width: cfg.width ?? 1440, height: cfg.height ?? 900 };
 // The tallest screenshot a reviewer is sent (scale factor 1): under the API's 8000.
 const MAX_SHOT_PX = 7800;

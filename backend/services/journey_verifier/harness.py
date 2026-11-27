@@ -63,14 +63,43 @@ def suite_timeout_s(journeys_dir: Path, target: str = "web") -> int:
     return int(min(MAX_SUITE_S, max(600, BASE_S + count * sizes * PER_JOURNEY_S)))
 
 
+def _modules_dirs(cwd: Path) -> list[Path]:
+    """The `node_modules` folders Playwright may be in: the repository's own (a checkout), and the one the platform's image
+    puts it in (`FORGE_PLAYWRIGHT_MODULES`, `/opt/review-node/node_modules`: the image has no repository root)."""
+    out: list[Path] = []
+    own = os.environ.get("FORGE_PLAYWRIGHT_MODULES", "").strip()
+    out.append(Path(cwd) / "node_modules")
+    if own:
+        out.append(Path(own))
+    return out
+
+
 def playwright_command(cwd: Path) -> tuple[list[str], bool]:
     """How to start Playwright, and whether that goes through the Windows command shell. Playwright's own program is run with
     Node directly when it is installed: `npx` is `npx.cmd` on Windows, and the shell it runs in rewrites some arguments (a `|`
     in a `--grep` was read as a pipe; a `^` escape did not survive either). Only when it is not found is `npx` used."""
-    cli = Path(cwd) / "node_modules" / "playwright" / "cli.js"
-    if cli.is_file():
-        return [tool("node"), str(cli), "test"], False
+    for mods in _modules_dirs(cwd):
+        cli = mods / "playwright" / "cli.js"
+        if cli.is_file():
+            return [tool("node"), str(cli), "test"], False
     return [tool("npx"), "playwright", "test"], os.name == "nt"
+
+
+def link_node_modules(journeys_dir: Path, cwd: Path) -> None:
+    """Let the journeys' files find `@playwright/test` and `postgres`. They are imported from the app's `journeys` folder, and Node
+    looks in every folder above it. On a checkout the repository's `node_modules` is above; in the platform's image there is no such
+    folder, only `FORGE_PLAYWRIGHT_MODULES`, so it is linked in. (`NODE_PATH` is not enough: a dynamic `import("postgres")` ignores it.)
+    A machine that already resolves them is left alone, and a link that cannot be made leaves the run as it was."""
+    folder = Path(journeys_dir).resolve()
+    if any((p / "node_modules" / "@playwright" / "test").exists() for p in [folder, *folder.parents]):
+        return
+    for mods in _modules_dirs(cwd):
+        if (mods / "@playwright" / "test").exists() and os.name != "nt":
+            try:
+                (folder / "node_modules").symlink_to(mods, target_is_directory=True)
+            except OSError:
+                pass
+            return
 
 
 def grep_args(only: list[str], via_cmd: bool = False) -> list[str]:
@@ -195,6 +224,7 @@ def run_journey_suite(
     if chrome:
         extra["JOURNEY_CHROMIUM"] = chrome
 
+    link_node_modules(journeys_dir, cwd)
     pw_cmd, via_cmd = playwright_command(cwd)
     started = time.monotonic()
     proc = subprocess.run(

@@ -79,7 +79,7 @@ def test_a_finished_run_ends_in_the_same_kind_of_report_and_says_what_it_did_not
     assert any("TOK123" in t and "node forge_runner.mjs" in t for t in texts)          # the command was given
     assert any("connected" in t for t in texts)
     report = texts[-1]
-    assert "Make a board" in report and "I have not changed anything" in report
+    assert "Make a board" in report and "I haven't changed anything" in report
     assert "Not covered by this run" in report and "phone app's screens" in report     # honest about the rest
     assert chat.done() == {"phase": "done", "skipped": False, "converged": True, "recomposed": [],
                            "remaining": [], "refused": [], "unrepaired": []}
@@ -141,3 +141,39 @@ def test_abandoning_a_run_lets_its_copy_go():
     run.status = "ready"
     remote_verify.abandon(run, "no one came")
     assert run.status == "expired" and run.finished.is_set()
+
+
+
+# ── a server with two workers (the platform's image runs `uvicorn --workers 2`) ─────────────────────────────────────────
+
+def test_a_server_with_several_workers_says_so_instead_of_handing_out_a_run_it_cannot_follow(monkeypatch):
+    import multiprocessing
+
+    from routers import blueprint_generate as bg
+    from services import remote_verify
+
+    started = []
+    monkeypatch.setattr(remote_verify, "start", lambda *a, **k: started.append(1))
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: object())          # a worker started by a supervisor
+    monkeypatch.delenv("FORGE_REMOTE_VERIFY", raising=False)
+    assert remote_verify.multi_worker() is True
+
+    events = []
+    bg._run_remote_review("out", "app", emit=lambda kind, data: events.append((kind, data)))
+    text = " ".join(d["text"] for k, d in events if k == "message")
+    assert not started and "more than one worker" in text and "Nothing was started or changed" in text
+    assert ("review", {"phase": "done", "skipped": True, "converged": False,
+                       "recomposed": [], "remaining": [], "refused": [], "unrepaired": []}) in events
+
+
+def test_one_worker_or_the_switch_lets_a_run_start(monkeypatch):
+    import multiprocessing
+
+    from services import remote_verify
+
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: None)
+    monkeypatch.delenv("FORGE_REMOTE_VERIFY", raising=False)
+    assert remote_verify.multi_worker() is False
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: object())
+    monkeypatch.setenv("FORGE_REMOTE_VERIFY", "on")
+    assert remote_verify.multi_worker() is False

@@ -469,7 +469,7 @@ class RunningApp:
             time.sleep(WATCH_EVERY_S)
             if not self._watching.is_set():
                 continue
-            self.peak_mb = max(self.peak_mb, self._rss_now())          # measured on every host, for the record only
+            self.peak_mb = max(getattr(self, "peak_mb", 0), self._rss_now())          # measured on every host, for the record only
             ceiling = dev_servers.TRIAL_RSS_CEILING_MB
             if ceiling <= 0:
                 continue
@@ -495,7 +495,7 @@ class RunningApp:
         watching = getattr(self, "_watching", None)
         if watching is not None:
             watching.clear()
-        self.peak_mb = max(self.peak_mb, self._rss_now())
+        # (No last memory reading here: the watcher reads it while the run lasts, and one more would be one more system call on stop.)
         self._stop_server()
         if self._sink is not None:
             self._sink.close()
@@ -518,10 +518,10 @@ class RunningApp:
             from services import dev_servers
             dev_servers.DIR.mkdir(parents=True, exist_ok=True)
             line = {"ts": time.time(), "app": self.root.parent.name, "seconds": round(time.monotonic() - self._began),
-                    "peak_mb": int(self.peak_mb), "places": dev_servers.MAX_TRIALS}
+                    "peak_mb": int(getattr(self, "peak_mb", 0)), "places": dev_servers.MAX_TRIALS}
             with (dev_servers.DIR / "runs.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(line) + chr(10))
-        except OSError:
+        except (OSError, AttributeError, TypeError):      # a record kept for reading later is never a reason to fail a stop
             pass
 
     def _stop_server(self) -> None:
@@ -657,12 +657,14 @@ def admin_emails(app_root: Path) -> list[str]:
     """The addresses the test administrator may have: the one a journey changed it to (the journeys run first, on the same
     copy, and an account form changed it), then the original. The page checks tried only the original and could not sign in."""
     out = [ADMIN_EMAIL]
+    if app_root is None:
+        return out
     try:
         note = json.loads((Path(app_root) / "journeys" / ".test-credentials.json").read_text(encoding="utf-8"))
         changed = note.get(ADMIN_EMAIL)
         if changed:
             out.insert(0, str(changed))
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
         pass
     return out
 
@@ -676,7 +678,7 @@ def run_shots(app: RunningApp, pages: list[dict], out_dir: Path, *, probe: bool 
     modules = _playwright_modules()
     cfg = out_dir / "shots.json"
     out_dir.mkdir(parents=True, exist_ok=True)
-    cfg.write_text(json.dumps({"baseUrl": app.base, "email": ADMIN_EMAIL, "emails": admin_emails(app_root=app.root),
+    cfg.write_text(json.dumps({"baseUrl": app.base, "email": ADMIN_EMAIL, "emails": admin_emails(app_root=getattr(app, "root", None)),
                                "password": ADMIN_PASSWORD, "outDir": str(out_dir), "pages": pages,
                                "probe": probe, "states": states, "look": look,
                                "framesDir": str(frames_dir) if frames_dir else None}))

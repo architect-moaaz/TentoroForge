@@ -7,14 +7,20 @@ folder for one run and hands out a **token** that is the only way to see it. The
 
 The token is a secret like the one a remote run uses: whoever holds it can watch that one run, for as long as
 it lasts, and nothing else. A view closes when its run ends, and one that is never closed ends by itself.
+
+WHERE A VIEW LIVES: ON DISK, NOT IN A WORKER'S MEMORY. The platform runs `uvicorn --workers 2`: the worker that
+walks the journeys is not always the worker the person's browser asks for the picture, and a registry kept in
+one process's memory answered "this live view has ended" for a run that was in full swing. A view is a folder
+named by its token, with a small `meta.json`; any worker finds it from the token alone. (Same host, one
+container: that is where the pictures are written to begin with.)
 """
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shutil
 import tempfile
-import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +31,29 @@ VIEW_TTL_S = 3600
 #: The most pictures a second the stream sends. The browser makes about 8; more would only cost network.
 MAX_FPS = 10
 BOUNDARY = "forgeframe"
+#: A token as `secrets.token_urlsafe` makes it. Checked before a token is made into a path: it comes from the address bar.
+_TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def _root() -> Path:
+    return Path(tempfile.gettempdir()) / "forge_live"
+
+
+class _Closed:
+    """Whether the run has ended, for every worker: a marker in the view's folder, or the folder gone."""
+
+    def __init__(self, folder: Path):
+        self._folder = folder
+        self._marker = folder / ".closed"
+
+    def is_set(self) -> bool:
+        return self._marker.exists() or not self._folder.exists()
+
+    def set(self) -> None:
+        try:
+            self._marker.touch()
+        except OSError:
+            pass
 
 
 @dataclass
@@ -33,8 +62,11 @@ class LiveView:
     dir: Path
     #: Whose run it is (the application's folder name), so a page that was reloaded can find the view again.
     owner: str = ""
-    opened: float = field(default_factory=time.monotonic)
-    closed: threading.Event = field(default_factory=threading.Event)
+    opened: float = field(default_factory=time.time)
+    closed: _Closed = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.closed = _Closed(self.dir)
 
     def now(self) -> dict:
         """Which journey and step the run is on. Empty before the first step."""
@@ -51,16 +83,26 @@ class LiveView:
         return data or None
 
 
-_views: dict[str, LiveView] = {}
-_lock = threading.Lock()
+def _read(folder: Path, token: str) -> LiveView | None:
+    try:
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return LiveView(token=token, dir=folder, owner=str(meta.get("owner") or ""), opened=float(meta.get("opened") or 0.0))
 
 
 def open_view(owner: str = "") -> LiveView:
     """A new view with its own folder. The caller gives `view.dir` to the run and closes the view after."""
     _sweep()
-    view = LiveView(token=secrets.token_urlsafe(24), dir=Path(tempfile.mkdtemp(prefix="forge_live_")), owner=owner)
-    with _lock:
-        _views[view.token] = view
+    token = secrets.token_urlsafe(24)
+    folder = _root() / token
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.chmod(0o700)
+    except OSError:
+        pass
+    view = LiveView(token=token, dir=folder, owner=owner)
+    (folder / "meta.json").write_text(json.dumps({"owner": owner, "opened": view.opened}), encoding="utf-8")
     return view
 
 
@@ -68,14 +110,24 @@ def active_for(owner: str) -> LiveView | None:
     """The open view of this owner's run, if there is one: how a page reloaded mid-run gets its picture back."""
     if not owner:
         return None
-    with _lock:
-        live = [v for v in _views.values() if v.owner == owner and not v.closed.is_set()]
+    live: list[LiveView] = []
+    try:
+        folders = [p for p in _root().iterdir() if p.is_dir() and _TOKEN.match(p.name)]
+    except OSError:
+        return None
+    for folder in folders:
+        v = _read(folder, folder.name)
+        if v is not None and v.owner == owner and not v.closed.is_set():
+            live.append(v)
     return max(live, key=lambda v: v.opened) if live else None
 
 
 def get(token: str) -> LiveView | None:
-    with _lock:
-        return _views.get(token)
+    if not token or not _TOKEN.match(token):
+        return None
+    folder = _root() / token
+    view = _read(folder, token) if folder.is_dir() else None
+    return view if view is not None and not view.closed.is_set() else None
 
 
 def close_view(view: LiveView | None, *, keep_s: float = 0) -> None:
@@ -83,17 +135,20 @@ def close_view(view: LiveView | None, *, keep_s: float = 0) -> None:
     if view is None:
         return
     view.closed.set()
-    with _lock:
-        _views.pop(view.token, None)
     shutil.rmtree(view.dir, ignore_errors=True)
 
 
 def _sweep() -> None:
-    now = time.monotonic()
-    with _lock:
-        stale = [v for v in _views.values() if now - v.opened > VIEW_TTL_S]
-    for v in stale:
-        close_view(v)
+    now = time.time()
+    try:
+        folders = [p for p in _root().iterdir() if p.is_dir() and _TOKEN.match(p.name)]
+    except OSError:
+        return
+    for folder in folders:
+        v = _read(folder, folder.name)
+        opened = v.opened if v is not None else folder.stat().st_mtime
+        if now - opened > VIEW_TTL_S:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def stream(view: LiveView) -> Iterator[bytes]:

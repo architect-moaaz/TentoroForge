@@ -24,6 +24,7 @@ PLAYWRIGHT_CONFIG_TS = """\
 // Do not hand-edit. Regenerated on every pipeline pass.
 
 import { defineConfig, devices } from "@playwright/test";
+import path from "node:path";
 
 // Every journey runs at two sizes, DESKTOP FIRST, then mobile. A layout swaps
 // its side menu for a bottom bar, hides controls, reflows lists; a flow proven
@@ -53,6 +54,9 @@ const wanted = (process.env.JOURNEY_VIEWPORTS || "desktop,mobile")
 
 export default defineConfig({
   testDir: __dirname,
+  // Where a failed journey's screenshot, video and trace go: beside the app (`<app>/test-results`). Left to Playwright it is
+  // beside the nearest package.json, or, with none, in the folder the run was started from (`/`: not writable by the platform's user).
+  outputDir: path.join(__dirname, "..", "test-results"),
   timeout: 360_000, // a journey's first sign-in alone may wait 3 minutes for a cold compile
   expect: { timeout: 10_000 },
   reporter: [
@@ -71,6 +75,8 @@ export default defineConfig({
     launchOptions: {
       executablePath: process.env.JOURNEY_CHROMIUM || undefined,
       slowMo: process.env.JOURNEY_HEADED === "1" ? 250 : 0,
+      // A container's /dev/shm is 64 MB by default and Chrome dies on a heavy page ("Target crashed"): use /tmp instead.
+      args: ["--disable-dev-shm-usage"],
     },
     video: "retain-on-failure",
     screenshot: "only-on-failure",
@@ -305,6 +311,7 @@ async function countRows(table: string): Promise<number> {
 // here, from the database the run already reads: open a record that has rows (`prefer_rows_of`), and when the opened
 // one has none, add one through the page the way a person would (`ensure_rows`). When the column that joins the two
 // tables cannot be found, nothing is guessed and the journey goes on as it did.
+const quoted = (name: string) => `"${name.replace(/"/g, '""')}"`;
 function tableOf(prefix: string): string {
   return prefix.replace(/^\/|\/$/g, "").split("/").pop() || "";
 }
@@ -335,7 +342,7 @@ async function linkWithRows(page: Page, links: ReturnType<typeof locate>, prefix
   if (!known.length) return null;
   const marks = known.map((_, i) => `$${i + 1}`).join(", ");
   const { rows } = await db.query(
-    `SELECT "${fk}"::text AS id, COUNT(*)::int AS n FROM "${child}" WHERE "${fk}"::text IN (${marks}) GROUP BY 1 ORDER BY 2 DESC LIMIT 1`,
+    `SELECT ${quoted(fk)}::text AS id, COUNT(*)::int AS n FROM ${quoted(child)} WHERE ${quoted(fk)}::text IN (${marks}) GROUP BY 1 ORDER BY 2 DESC LIMIT 1`,
     known,
   );
   const best = rows[0]?.id;
@@ -350,7 +357,7 @@ async function ensureRows(page: Page, step: Step) {
   const fk = await linkColumn(child, tableOf(prefix));
   if (!parentId || !fk) return;                     // cannot tell what belongs to what: the journey goes on as it was
   const has = async () =>
-    ((await db.query(`SELECT COUNT(*)::int AS n FROM "${child}" WHERE "${fk}"::text = $1`, [parentId])).rows[0]?.n ?? 0) as number;
+    ((await db.query(`SELECT COUNT(*)::int AS n FROM ${quoted(child)} WHERE ${quoted(fk)}::text = $1`, [parentId])).rows[0]?.n ?? 0) as number;
   if ((await has()) > 0) return;
   const what = singular(child);
   if (!step.locator) {

@@ -46,6 +46,22 @@ _runs: dict[str, "RemoteRun"] = {}
 _lock = threading.Lock()
 
 
+def multi_worker() -> bool:
+    """Is this process one of several the server runs (`uvicorn --workers 2`, as the platform's image does)?
+
+    A run is held in THIS process's memory (`_runs`, and the events its waiting thread sleeps on). The person's computer asks for
+    its files, sends its queries and returns its results in separate requests, and with two workers each one may land on the
+    worker that does not hold the run: "unknown or expired run" for a run in full swing. Until a run's state lives on disk,
+    a server like that cannot hand one to a person's computer, and says so. `uvicorn` starts several workers as child processes
+    (so does `--reload`, in development: `FORGE_REMOTE_VERIFY=on` says "one worker, go ahead")."""
+    import multiprocessing
+    import os
+
+    if os.environ.get("FORGE_REMOTE_VERIFY", "").strip().lower() in ("on", "1", "true", "yes"):
+        return False
+    return multiprocessing.parent_process() is not None
+
+
 class RemoteRunError(Exception):
     """The run cannot do what was asked (unknown token, refused query, ...)."""
 

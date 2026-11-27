@@ -70,9 +70,16 @@ RUN apt-get update && \
 # forge-v3 (2026-10-01). Installed at the Python package's own version, which
 # drives the same Chromium build already in /ms-playwright — nothing more is
 # downloaded.
+#
+# THE JOURNEYS NEED MORE THAN THE SCREENSHOTS DO. Verify & fix also walks an app's journeys
+# (`journey_verifier/emitter.py`: `driver.spec.ts`), a Playwright TEST file that imports
+# `@playwright/test` and, to count rows in the app's database, `postgres`. Neither was in this image,
+# so the journeys could not start here. They go in the same folder, at the same version, so they use
+# the same Chromium; `journey_verifier/harness.py` links the folder in beside an app's journeys.
 RUN mkdir -p /opt/review-node && cd /opt/review-node && echo '{"private": true}' > package.json && \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund --no-package-lock \
-      "playwright@$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" && \
+      "playwright@$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" \
+      "@playwright/test@$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" postgres && \
     chmod -R a+rX /opt/review-node
 ENV FORGE_PLAYWRIGHT_MODULES=/opt/review-node/node_modules
 

@@ -4107,6 +4107,15 @@ def _run_remote_review(output_dir: str, app_root: str, *, emit, app_name: str = 
     from services import remote_verify
     from services.blueprint.verify_run import REMOTE_NOT_RUN, broken_flows, summarize
 
+    if remote_verify.multi_worker():
+        emit("review", {"phase": "start"})
+        emit("review", {"phase": "done", "skipped": True, "converged": False,
+                        "recomposed": [], "remaining": [], "refused": [], "unrepaired": []})
+        emit("message", {"text": "I can't hand a run to your computer on this server yet: it runs more than one worker, and "
+                                 "your computer's requests could reach the wrong one. Nothing was started or changed. "
+                                 "\"Verify & fix\" works here, and shows you the run live.",
+                         "options": ["Verify & fix", "Not now"], "status": "asked"})
+        return
     emit("review", {"phase": "start"})
     emit("message", {"text": "I'll start a copy of your app here, with a copy of your data. A moment."})
 

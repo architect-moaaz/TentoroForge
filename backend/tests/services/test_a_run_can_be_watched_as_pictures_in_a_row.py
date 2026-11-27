@@ -344,7 +344,7 @@ def test_the_run_is_told_where_the_note_is(monkeypatch, tmp_path):
 def test_a_view_can_be_found_again_by_whose_run_it_is(view):
     owned = live_view.open_view("app-123")
     try:
-        assert live_view.active_for("app-123") is owned
+        assert live_view.active_for("app-123").token == owned.token       # found again from the disk, not the same object
         assert live_view.active_for("someone-else") is None and live_view.active_for("") is None
     finally:
         live_view.close_view(owned)
@@ -376,3 +376,29 @@ def test_a_reloaded_page_is_told_where_the_picture_is(monkeypatch, tmp_path):
         live_view.close_view(v)
     gone = asyncio.run(bg.read_run(Project.id, user=object(), db=object()))
     assert "live" not in gone
+
+
+
+# ── two workers (the platform runs `uvicorn --workers 2`) ─────────────────────────────────────────────────────────────
+
+def test_a_view_is_found_by_a_worker_that_did_not_open_it():
+    """The worker that walks the journeys is not always the one the person's browser asks: the view lives on disk."""
+    import importlib
+
+    v = live_view.open_view("app-two-workers")
+    try:
+        (v.dir / "now.json").write_text('{"journey":"J","step":"S","n":1,"of":2}')
+        other = importlib.reload(live_view)                 # a second process importing the module fresh: no shared memory
+        assert not hasattr(other, "_views")                  # nothing is kept in memory
+        seen = other.get(v.token)
+        assert seen is not None and seen.now()["step"] == "S" and seen.owner == "app-two-workers"
+        assert other.active_for("app-two-workers").token == v.token
+    finally:
+        live_view.close_view(v)
+    assert live_view.get(v.token) is None and live_view.active_for("app-two-workers") is None
+
+
+def test_a_token_that_is_not_one_is_never_made_into_a_path(client):
+    for bad in ("../etc", "..%2F..%2Fx", "a/b", "short", "x" * 200, ""):
+        assert live_view.get(bad) is None
+    assert client.get("/api/live-view/not-a-real-token-at-all-0000/now").status_code == 404
