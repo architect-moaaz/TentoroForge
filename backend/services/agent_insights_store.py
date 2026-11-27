@@ -35,12 +35,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.agent_insights import (
     COUNTER_COLUMNS, FLOAT_COLUMNS, GRAIN_RETENTION_HOURS, GRAINS, LATENCY_BUCKETS, LATENCY_EDGES_MS, MODEL_TABLES, ROLLUP_TABLES,
+    SIGN_OFF_COLUMNS,
     TOOL_TABLES, AgentInsightKey, agent_insight_dropped, agent_insight_handoffs, agent_insight_pending_ratings,
     agent_insight_active_daily, agent_insight_people_cache, agent_insight_problems, agent_insight_user_days, agent_insight_users,
     agent_insight_users_daily, agent_insight_users_weekly, agent_turn_events,
 )
 
 logger = logging.getLogger(__name__)
+
+#: The one-letter sign-off mark back as the word the app sent (agent_insights_ingest.SIGN_OFFS).
+_SIGN_OFF_WORDS = {"a": "asked", "y": "agreed", "n": "declined"}
+
+
+def tool_calls_of(ev: dict[str, Any]) -> list[tuple[str, Any, int, str]]:
+    """The turn's tool calls as (name, ok, ms, sign-off mark). A call with no mark is kept as three items (and so is every call of an
+    event checked before the mark existed, still waiting in the stream during an upgrade): its mark is ""."""
+    return [(t[0], t[1], t[2], t[3] if len(t) > 3 else "") for t in ev["tl"]]
+
 
 BUCKET_SECONDS = {"minute": 60, "hour": 3600, "day": 86400}
 RAW_RETENTION_DAYS = 30
@@ -291,6 +302,9 @@ class _Acc:
             "tool_errors": ev["te"], "ms_sum": ev["ms"], "up": rating == 1, "down": rating == -1,
             f"lat_{latency_bucket(ev['ms'])}": 1,
         }
+        for *_, mark in tool_calls_of(ev):
+            if mark:
+                delta[SIGN_OFF_COLUMNS[mark]] = delta.get(SIGN_OFF_COLUMNS[mark], 0) + 1
         delta = {k: int(v) for k, v in delta.items() if v}
         self.bump_rollup(at, agent, role, delta)
         for grain, b in self.buckets(at):
@@ -298,11 +312,13 @@ class _Acc:
             m["turns"] += 1
             m["input_tokens"] += ev["i"]
             m["output_tokens"] += ev["o"]
-            for name, ok, ms in ev["tl"]:
+            for name, ok, ms, mark in tool_calls_of(ev):
                 t = self.tools[grain][(b, agent, role, name)]
                 t["calls"] += 1
                 t["errors"] += 0 if ok else 1
                 t["ms_sum"] += ms
+                if mark:
+                    t[SIGN_OFF_COLUMNS[mark]] += 1
         self.bump_user_day(at, agent, user, role, {k: v for k, v in {
             "turns": 1, "input_tokens": ev["i"], "output_tokens": ev["o"], "errors": int(status == "error"),
             "up": int(rating == 1), "down": int(rating == -1)}.items() if v})
@@ -407,7 +423,8 @@ async def _apply_turns(session: AsyncSession, pid: uuid.UUID, turns: list[dict[s
             "project_id": pid, "event_id": ev["id"], "at": to_dt(ev["at"]), "received_at": now, "agent_id": ev["a"],
             "conversation_id": ev["c"], "user_key": ev["u"], "role": ev["r"], "env": ev["e"], "model": ev["m"],
             "input_tokens": ev["i"], "output_tokens": ev["o"], "ms": ev["ms"], "status": ev["s"], "tool_calls": ev["tc"],
-            "tool_errors": ev["te"], "tools": [{"name": n, "ok": bool(ok), "ms": ms} for n, ok, ms in ev["tl"]] or None,
+            "tool_errors": ev["te"], "tools": [{"name": n, "ok": bool(ok), "ms": ms, **({"signOff": _SIGN_OFF_WORDS[m]} if m else {})}
+                                               for n, ok, ms, m in tool_calls_of(ev)] or None,
             "handed_off": bool(ev["h"]), "turn_number": ev["n"], "rating": p.rating if p else None,
             "rating_at": aware(p.at) if p else None, "rating_note": p.note if p else None,
             "problem": ({"reason": ev["p"][0], "message": ev["p"][1], "detail": ev["p"][2]} if ev["p"] else None),
@@ -573,9 +590,10 @@ async def _flush(session: AsyncSession, pid: uuid.UUID, acc: _Acc) -> None:
         await _upsert(session, MODEL_TABLES[grain], mrows, ["project_id", "bucket", "agent_id", "role", "model"],
                       add=["turns", "input_tokens", "output_tokens"])
         trows = [{"project_id": pid, "bucket": b, "agent_id": a, "role": r, "tool": t, "calls": c["calls"], "errors": c["errors"],
-                  "ms_sum": c["ms_sum"]} for (b, a, r, t), c in acc.tools[grain].items()]
+                  "ms_sum": c["ms_sum"], **{col: c.get(col, 0) for col in SIGN_OFF_COLUMNS.values()}}
+                 for (b, a, r, t), c in acc.tools[grain].items()]
         await _upsert(session, TOOL_TABLES[grain], trows, ["project_id", "bucket", "agent_id", "role", "tool"],
-                      add=["calls", "errors", "ms_sum"])
+                      add=["calls", "errors", "ms_sum", *SIGN_OFF_COLUMNS.values()])
     urows = [{"project_id": pid, "day": day, "agent_id": agent, "user_key": user, "role": e["role"],
               **{k: e["c"].get(k, 0) for k in ("turns", "input_tokens", "output_tokens", "errors", "up", "down")},
               "first_seen_at": to_dt(e["first"]), "last_seen_at": to_dt(e["last"])}

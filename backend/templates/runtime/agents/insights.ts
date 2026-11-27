@@ -83,11 +83,15 @@ export interface Insights {
     rated: number;
     up: number;
     down: number;
+    /** Changes the agent asked the person to agree to (a new Go ahead / Cancel question), and what became of them. */
+    changesAsked: number;
+    changesAgreed: number;
+    changesDeclined: number;
   };
   latencyMs: { p50: number; p95: number; avg: number };
   byDay: Array<{ day: string; turns: number; inputTokens: number; outputTokens: number; errors: number; up: number; down: number }>;
   byModel: Array<{ model: string; turns: number; inputTokens: number; outputTokens: number }>;
-  tools: Array<{ name: string; calls: number; errors: number; avgMs: number }>;
+  tools: Array<{ name: string; calls: number; errors: number; avgMs: number; asked: number; agreed: number; declined: number }>;
   problems: Problem[];
   handoffs: { total: number; open: number; claimed: number; resolved: number; avgResolveMinutes: number | null };
   /** Only when nothing can be reported because the turns table is missing. */
@@ -125,17 +129,24 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
 }
 
+type SignOff = "asked" | "agreed" | "declined";
+const SIGN_OFFS: readonly string[] = ["asked", "agreed", "declined"];
+
 interface ToolStat {
   name: string;
   ok: boolean;
   ms: number;
+  signOff: SignOff | null;
 }
 
 function toolStatsOf(row: TurnRow): ToolStat[] {
   if (!Array.isArray(row.toolStats)) return [];
   const out: ToolStat[] = [];
   for (const t of row.toolStats as Array<Record<string, unknown>>) {
-    if (t && typeof t.name === "string" && t.name) out.push({ name: t.name, ok: t.ok !== false, ms: num(t.ms) });
+    if (t && typeof t.name === "string" && t.name) {
+      const signOff = typeof t.signOff === "string" && SIGN_OFFS.includes(t.signOff) ? (t.signOff as SignOff) : null;
+      out.push({ name: t.name, ok: t.ok !== false, ms: num(t.ms), signOff });
+    }
   }
   return out;
 }
@@ -210,12 +221,12 @@ export function buildInsights(input: {
     byDay.set(day, { day, turns: 0, inputTokens: 0, outputTokens: 0, errors: 0, up: 0, down: 0 });
   }
 
-  const totals = { conversations: 0, turns: 0, users: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0, toolErrors: 0, blocked: 0, errors: 0, handedOff: 0, rated: 0, up: 0, down: 0 };
+  const totals = { conversations: 0, turns: 0, users: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0, toolErrors: 0, blocked: 0, errors: 0, handedOff: 0, rated: 0, up: 0, down: 0, changesAsked: 0, changesAgreed: 0, changesDeclined: 0 };
   const conversations = new Set<string>();
   const users = new Set<string>();
   const latencies: number[] = [];
   const models = new Map<string, { model: string; turns: number; inputTokens: number; outputTokens: number }>();
-  const tools = new Map<string, { name: string; calls: number; errors: number; ms: number }>();
+  const tools = new Map<string, { name: string; calls: number; errors: number; ms: number; asked: number; agreed: number; declined: number }>();
   const inRange: TurnRow[] = [];
 
   for (const row of rows) {
@@ -260,10 +271,14 @@ export function buildInsights(input: {
     models.set(modelName, m);
 
     for (const t of toolStatsOf(row)) {
-      const s = tools.get(t.name) ?? { name: t.name, calls: 0, errors: 0, ms: 0 };
+      const s = tools.get(t.name) ?? { name: t.name, calls: 0, errors: 0, ms: 0, asked: 0, agreed: 0, declined: 0 };
       s.calls++;
       if (!t.ok) s.errors++;
       s.ms += t.ms;
+      if (t.signOff) s[t.signOff]++;
+      if (t.signOff === "asked") totals.changesAsked++;
+      if (t.signOff === "agreed") totals.changesAgreed++;
+      if (t.signOff === "declined") totals.changesDeclined++;
       tools.set(t.name, s);
     }
   }
@@ -313,7 +328,7 @@ export function buildInsights(input: {
     tools: [...tools.values()]
       .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name))
       .slice(0, MAX_TOOLS)
-      .map((t) => ({ name: t.name, calls: t.calls, errors: t.errors, avgMs: Math.round(t.ms / t.calls) })),
+      .map((t) => ({ name: t.name, calls: t.calls, errors: t.errors, avgMs: Math.round(t.ms / t.calls), asked: t.asked, agreed: t.agreed, declined: t.declined })),
     problems,
     handoffs: hand,
   };

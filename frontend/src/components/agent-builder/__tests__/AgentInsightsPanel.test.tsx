@@ -504,3 +504,46 @@ describe("plain words", () => {
     expect(q("agent-insights")!.className).toContain("overflow-hidden");
   });
 });
+
+describe("the sign-off rate", () => {
+  const signedOff = (pct: number | null, count: number, of: number, extra: Record<string, number> = {}) => ({
+    ...INSIGHTS.quality, signedOff: { pct, count, of, asked: of, declined: of - count, unanswered: 0, ...extra },
+  });
+
+  it("says how many of the changes it asked to make people agreed to, and what is still unanswered", async () => {
+    setV1(answer({ quality: signedOff(80, 8, 10, { asked: 12, unanswered: 2 }) }));
+    await mount();
+    const card = q("insights-card-signed-off")!;
+    expect(card.textContent).toContain("Signed off");
+    expect(card.textContent).toContain("80%");
+    expect(card.textContent).toContain("8 of 10 changes, 2 not answered");
+    expect(card.className).not.toContain("amber");
+  });
+
+  it("is a warning once enough answers are in and fewer than 7 in 10 were agreed to", async () => {
+    setV1(answer({ quality: signedOff(40, 2, 5) }));
+    await mount();
+    expect(q("insights-card-signed-off")!.className).toContain("amber");
+  });
+
+  it("an agent that asked for nothing says so instead of showing a rate", async () => {
+    await mount();
+    expect(q("insights-card-signed-off")!.textContent).toContain("No changes asked for yet");
+    await click([...q("insights-section-tools-table")!.querySelectorAll("button")].find((b) => b.textContent === "Table")!);
+    expect(qa("insights-tool-row").length).toBeGreaterThan(0);
+    expect(qa("insights-tool-signed-off"), "no column for tools that change nothing").toHaveLength(0);
+  });
+
+  it("shows the rate per tool once a tool has asked", async () => {
+    setV1(answer({
+      quality: signedOff(75, 3, 4),
+      tools: [
+        { name: "lookup_order", calls: 20, errors: 1, avgMs: 420 },
+        { name: "issue_refund", calls: 10, errors: 0, avgMs: 2500, asked: 5, agreed: 3, declined: 1 },
+      ],
+    }));
+    await mount();
+    await click([...q("insights-section-tools-table")!.querySelectorAll("button")].find((b) => b.textContent === "Table")!);
+    expect(qa("insights-tool-signed-off").map((c) => c.textContent)).toEqual(["–", "3 of 4"]);
+  });
+});

@@ -33,7 +33,9 @@ function turn(e: Record<string, any>, where: string, out: string[]) {
   else {
     e.tools.forEach((t: any, i: number) => {
       if (!t || typeof t !== "object") return out.push(`${where}: tools[${i}] must be an object`);
-      keysExactly(t, ["name", "ok", "ms"], `${where}: tools[${i}]`, out);
+      // signOff is optional: only a call to a tool that waits for the person's yes carries it (confirm.ts)
+      keysExactly(t, "signOff" in t ? ["name", "ok", "ms", "signOff"] : ["name", "ok", "ms"], `${where}: tools[${i}]`, out);
+      if ("signOff" in t && !["asked", "agreed", "declined"].includes(t.signOff)) out.push(`${where}: tools[${i}].signOff must be asked, agreed or declined`);
       if (!isStr(t.name, 80, 1)) out.push(`${where}: tools[${i}].name must be 1-80 characters`);
       if (typeof t.ok !== "boolean") out.push(`${where}: tools[${i}].ok must be true or false`);
       if (!isInt(t.ms)) out.push(`${where}: tools[${i}].ms must be a whole number >= 0`);

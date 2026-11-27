@@ -1,6 +1,6 @@
 /**
- * Insights is built but not open yet: its page says "Coming soon" and its toolbar button carries a Soon badge.
- * Switch this on to bring the real page back. (A module of its own, not a constant in the builder, so the tests that
- * check the real page's wiring can switch it on and the one that checks the Coming soon page leaves it off.)
+ * Insights is open (2026-11-27, with the agent's sign-off rate). Switch this off to put its "Coming soon" page and a Soon
+ * badge on its button back in its place. (A module of its own, not a constant in the builder, so the test that
+ * checks the Coming soon page can switch it off.)
  */
-export const INSIGHTS_READY = false;
+export const INSIGHTS_READY = true;

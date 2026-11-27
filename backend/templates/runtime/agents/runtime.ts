@@ -33,6 +33,7 @@ import type {
   ToolCallRecord,
   TurnRecord,
   TurnStatus,
+  SignOff,
   TurnToolStat,
 } from "./types";
 
@@ -116,10 +117,10 @@ export async function runAgent(
     // Which message of its conversation this is (1 = the first). Known once the conversation's state is read.
     number: null as number | null,
   };
-  const noteTool = (name: string, ok: boolean, ms: number) => {
+  const noteTool = (name: string, ok: boolean, ms: number, signOff?: SignOff) => {
     turn.calls++;
     if (!ok) turn.callErrors++;
-    if (turn.stats.length < MAX_TOOL_STATS) turn.stats.push({ name, ok, ms: Math.max(0, Math.round(ms)) });
+    if (turn.stats.length < MAX_TOOL_STATS) turn.stats.push({ name, ok, ms: Math.max(0, Math.round(ms)), ...(signOff ? { signOff } : {}) });
   };
   try {
     if (!config.enabled) {
@@ -276,12 +277,12 @@ export async function runAgent(
         if (!verdict.run) {
           await saveConfirmState();
           if ("held" in verdict) {
-            noteTool(use.name, true, 0);
+            noteTool(use.name, true, 0, verdict.asked ? "asked" : undefined);
             calls.push({ name: use.name, input: use.input, result: verdict.held });
             emit({ type: "tool_result", id: use.id, tool: use.name, ok: true, result: verdict.held });
             toolResults.push({ type: "tool_result", tool_use_id: use.id, content: JSON.stringify(verdict.held) });
           } else {
-            noteTool(use.name, false, 0);
+            noteTool(use.name, false, 0, verdict.declined ? "declined" : undefined);
             calls.push({ name: use.name, input: use.input, error: verdict.refused });
             emit({ type: "tool_result", id: use.id, tool: use.name, ok: false, error: verdict.refused });
             toolResults.push({ type: "tool_result", tool_use_id: use.id, content: `Error: ${verdict.refused}`, is_error: true });
@@ -305,14 +306,15 @@ export async function runAgent(
             scope,
           );
           scope[spec.name] = out;
-          noteTool(use.name, true, clock() - toolStart);
+          noteTool(use.name, true, clock() - toolStart, verdict.agreed ? "agreed" : undefined);
           if (spec.kind === "handoff") turn.handedOff = true;
           calls.push({ name: use.name, input: use.input, result: out });
           emit({ type: "tool_result", id: use.id, tool: use.name, ok: true, result: out });
           toolResults.push({ type: "tool_result", tool_use_id: use.id, content: JSON.stringify(out ?? null) });
         } catch (e) {
           const msg = errorText(e);
-          noteTool(use.name, false, clock() - toolStart);
+          // Signed off all the same: the person agreed, the tool then failed (that is counted as a tool failure).
+          noteTool(use.name, false, clock() - toolStart, verdict.agreed ? "agreed" : undefined);
           calls.push({ name: use.name, input: use.input, error: msg });
           emit({ type: "tool_result", id: use.id, tool: use.name, ok: false, error: msg });
           toolResults.push({ type: "tool_result", tool_use_id: use.id, content: `Error: ${msg}`, is_error: true });

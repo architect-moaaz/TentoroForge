@@ -340,10 +340,15 @@ export type TraceEvent =
 export type TurnStatus = "ok" | "error" | "blocked";
 
 /** One tool call in a turn: its name, whether it worked, how long it took. Never what it returned. */
+/** What a call that changes data meant for the agent's sign-off rate (confirm.ts): it asked the person, or they agreed, or declined. */
+export type SignOff = "asked" | "agreed" | "declined";
+
 export interface TurnToolStat {
   name: string;
   ok: boolean;
   ms: number;
+  /** Only on a call to a tool that waits for the person's yes. */
+  signOff?: SignOff;
 }
 
 /** What is kept about one turn (see db/forge-agent-turns.schema.ts). No message text, no tool results. */

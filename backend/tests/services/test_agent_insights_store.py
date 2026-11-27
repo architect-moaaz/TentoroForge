@@ -284,7 +284,8 @@ async def test_models_tools_and_status_counts(db):
     s = await get()
     assert (s["totals"]["errors"], s["totals"]["blocked"], s["totals"]["toolCalls"], s["totals"]["toolErrors"]) == (1, 1, 2, 1)
     assert {m["model"]: (m["turns"], m["inputTokens"]) for m in s["byModel"]} == {"claude-sonnet-4-5": (1, 1000), "claude-haiku-4-5": (1, 500)}
-    assert s["tools"] == [{"name": "refund", "calls": 2, "errors": 1, "avgMs": 200, "failurePct": 50.0}]
+    assert s["tools"] == [{"name": "refund", "calls": 2, "errors": 1, "avgMs": 200, "failurePct": 50.0,
+                           "asked": 0, "agreed": 0, "declined": 0, "signedOffPct": None}]
     assert s["cost"]["estimatedUsd"] == pytest.approx((1000 * 3 + 100 * 15 + 500 * 1 + 50 * 5) / 1e6)
 
 

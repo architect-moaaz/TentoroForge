@@ -131,7 +131,7 @@ console.log("the totals");
   const t = build().totals;
   eqJson(
     t,
-    { conversations: 6, turns: 8, users: 3, inputTokens: 400, outputTokens: 190, toolCalls: 3, toolErrors: 1, blocked: 2, errors: 1, handedOff: 1, rated: 2, up: 1, down: 1 },
+    { conversations: 6, turns: 8, users: 3, inputTokens: 400, outputTokens: 190, toolCalls: 3, toolErrors: 1, blocked: 2, errors: 1, handedOff: 1, rated: 2, up: 1, down: 1, changesAsked: 0, changesAgreed: 0, changesDeclined: 0 },
     "turns in the window and agent only; conversations and people counted once; a turn with no conversation adds none",
   );
   const all = build({ agentId: null }).totals;
@@ -169,10 +169,10 @@ console.log("models and tools");
     { model: "m-b", turns: 1, inputTokens: 50, outputTokens: 20 },
     { model: "unknown", turns: 1, inputTokens: 0, outputTokens: 0 },
   ], "by model, the busiest first; a turn with no model is 'unknown'");
-  eqJson(r.tools, [{ name: "list_tickets", calls: 2, errors: 1, avgMs: 300 }, { name: "get_ticket", calls: 1, errors: 0, avgMs: 300 }], "tools, busiest first, with failures and the average time");
+  eqJson(r.tools, [{ name: "list_tickets", calls: 2, errors: 1, avgMs: 300, asked: 0, agreed: 0, declined: 0 }, { name: "get_ticket", calls: 1, errors: 0, avgMs: 300, asked: 0, agreed: 0, declined: 0 }], "tools, busiest first, with failures and the average time");
   const many = Array.from({ length: 30 }, (_, i) => turn({ toolStats: [{ name: `tool_${String(i).padStart(2, "0")}`, ok: true, ms: 10 }] }));
   eqJson(build({ rows: many }).tools.length, 20, "at most 20 tools");
-  eqJson(build({ rows: [turn({ toolStats: "garbage" }), turn({ toolStats: [null, { ok: true }, { name: "x", ok: true, ms: 5 }] })] }).tools, [{ name: "x", calls: 1, errors: 0, avgMs: 5 }], "stored detail that is not what was expected is skipped, not fatal");
+  eqJson(build({ rows: [turn({ toolStats: "garbage" }), turn({ toolStats: [null, { ok: true }, { name: "x", ok: true, ms: 5 }] })] }).tools, [{ name: "x", calls: 1, errors: 0, avgMs: 5, asked: 0, agreed: 0, declined: 0 }], "stored detail that is not what was expected is skipped, not fatal");
 }
 
 console.log("the conversations to look at");
@@ -216,7 +216,7 @@ console.log("an app with no turns table");
   eqJson(r.warning, "No turns are recorded yet: apply the agent again and push the database changes.", "the warning, word for word");
   eqJson(
     [r.totals, r.latencyMs, r.byModel, r.tools, r.problems, r.handoffs, r.byDay.length, r.firstTurnAt],
-    [{ conversations: 0, turns: 0, users: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0, toolErrors: 0, blocked: 0, errors: 0, handedOff: 0, rated: 0, up: 0, down: 0 }, { p50: 0, p95: 0, avg: 0 }, [], [], [], { total: 0, open: 0, claimed: 0, resolved: 0, avgResolveMinutes: null }, 7, null],
+    [{ conversations: 0, turns: 0, users: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0, toolErrors: 0, blocked: 0, errors: 0, handedOff: 0, rated: 0, up: 0, down: 0, changesAsked: 0, changesAgreed: 0, changesDeclined: 0 }, { p50: 0, p95: 0, avg: 0 }, [], [], [], { total: 0, open: 0, claimed: 0, resolved: 0, avgResolveMinutes: null }, 7, null],
     "the same shape, all zeros",
   );
 }
