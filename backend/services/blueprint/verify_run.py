@@ -372,6 +372,9 @@ def _why(failure: Any) -> str:
         way = "up" if int(change) > 0 else "down"
         return (f"I did it, but your saved data didn't change the way it should have: the number of {table} "
                 f"should have gone {way} by {abs(int(change))}, and it didn't.")
+    saved = re.search(r"(\w+): the saved rows did not change", text)
+    if saved:
+        return f"I did it, but nothing was saved: your {saved.group(1)} are exactly as they were."
     if re.search(r"still on the sign-in page|refused the sign-in", text, re.I):
         return "I couldn't sign in."
     if re.search(r"waitFor.*Timeout|locator\.waitFor", text, re.I):

@@ -379,9 +379,66 @@ async function ensureRows(page: Page, step: Step) {
   }
 }
 
+// A value that is not the one the last journey typed. The phone-sized run edits the SAME copy of the data the desktop run just edited:
+// typing what is already there changes no row, and a form that saved read as "nothing was saved".
+function stamp(): string {
+  return Date.now().toString(36).slice(-6);
+}
+
+// A FINGERPRINT OF A TABLE'S ROWS. An edit or a move adds and removes nothing, so no COUNT moves; what it did is that the rows are no
+// longer what they were. Taken with the count before the action, compared after it.
+async function fingerprint(table: string): Promise<string> {
+  const { rows } = await db.query(
+    `SELECT COALESCE(md5(string_agg(t::text, '|' ORDER BY t::text)), '') AS h FROM ${quoted(table)} t`,
+  );
+  return String(rows[0]?.h ?? "");
+}
+
+// The action opened a menu or a sheet of choices ("Move to…"): take the first one on offer. Nothing opens (the button ran the workflow
+// itself): the step is skipped, as an optional click is, and what follows it is not asked.
+async function pickOption(page: Page, step: Step, ctx: Ctx) {
+  const skip = /^(close|cancel|done|back|dismiss)$/i;
+  const deadline = Date.now() + Math.min(step.timeout_ms, 8_000);
+  while (Date.now() < deadline) {
+    const overlay = page.locator('[role="menu"], [role="dialog"], [role="listbox"], [role="alertdialog"]').last();
+    if (await overlay.count()) {
+      const options = overlay.locator('[role="menuitem"], [role="option"], [role="radio"], button, [role="button"]');
+      const n = await options.count();
+      for (let i = 0; i < n; i++) {
+        const o = options.nth(i);
+        if (!(await o.isVisible().catch(() => false))) continue;
+        if ((await o.getAttribute("aria-disabled")) === "true" || (await o.isDisabled().catch(() => false))) continue;
+        const name = ((await o.getAttribute("aria-label")) || (await o.innerText().catch(() => "")) || "").trim();
+        if (!name || skip.test(name)) continue;
+        await o.click({ timeout: step.timeout_ms });
+        return;
+      }
+    }
+    await page.waitForTimeout(300);
+  }
+  ctx.skipped = true;
+  test.info().annotations.push({ type: "skipped-step", description: "nothing offered a choice to pick" });
+}
+
+// Did a form open after the action? Not within a few seconds: the step (and the check after it) is skipped, as an optional click is.
+async function aFormOpens(page: Page, ctx: Ctx, label: string): Promise<boolean> {
+  const seen = await page
+    .locator("[data-forge-field], input:visible, textarea:visible")
+    .first()
+    .waitFor({ state: "visible", timeout: 6_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!seen) {
+    ctx.skipped = true;
+    test.info().annotations.push({ type: "skipped-step", description: `${label}: no form opened` });
+  }
+  return seen;
+}
+
 type Ctx = {
   errors: string[];
   counts: Record<string, number>;
+  prints: Record<string, string>;      // a fingerprint of each table's rows, when the count was remembered
   skipped: boolean;
   mutations: number; // non-GET requests the page has sent so far
 };
@@ -510,18 +567,19 @@ async function fillPlainForm(page: Page, step: Step) {
       const control = all.nth(i);
       const tag = await control.evaluate((el) => el.tagName);
       const type = ((await control.getAttribute("type")) || "text").toLowerCase();
-      if (tag === "TEXTAREA") await control.fill("Journey test");
+      if (tag === "TEXTAREA") await control.fill(`Journey test ${stamp()}`);
       else if (type === "number") await control.fill("7");
       else if (type === "date") await control.fill(week);
       else if (type === "datetime-local") await control.fill(`${week}T18:00`);
       else if (type === "time") await control.fill("18:00");
       else if (type === "email") {
         const before = (await control.inputValue().catch(() => "")).trim();
-        await control.fill("journey@example.com");
-        rememberEmail(before, "journey@example.com");
+        const mail = `journey${stamp()}@example.com`;
+        await control.fill(mail);
+        rememberEmail(before, mail);
       } else if (type === "url") await control.fill("https://example.com");
       else if (type === "tel") await control.fill("5551234567");
-      else await control.fill("Journey Test");
+      else await control.fill(`Journey Test ${stamp()}`);
       last = control;
     }
     done = count;
@@ -529,16 +587,24 @@ async function fillPlainForm(page: Page, step: Step) {
   }
   if (step.submit) {
     const found = await last.evaluate((lastEl) => {
-      const skip = /^(cancel|close|done|now|today|back|clear)$/i;
+      // Never a Cancel, a list, a Today, and NEVER a Delete: an edit's dialog has a Delete beside its Save, and the first button
+      // after the last field was Delete. The one that says it saves is preferred; else the first that is none of those.
+      const skip = /^(cancel|close|done|now|today|back|clear|delete|remove|discard|reset)\b/i;
+      const prefer = /^(save|submit|update|apply|add|create|confirm|send|post|publish|ok)\b/i;
+      let first: Element | null = null;
+      let chosen: Element | null = null;
       for (const el of Array.from(document.querySelectorAll("button, [role=button]"))) {
         if (!(lastEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
         if (el.getAttribute("role") === "combobox" || el.getAttribute("aria-haspopup") || el.hasAttribute("disabled")) continue;
         const label = (el.getAttribute("aria-label") || el.textContent || "").trim();
         if (!label || skip.test(label)) continue;
-        el.setAttribute("data-forge-submit", "1");
-        return true;
+        first = first || el;
+        if (prefer.test(label)) { chosen = el; break; }
       }
-      return false;
+      const target = chosen || first;
+      if (!target) return false;
+      target.setAttribute("data-forge-submit", "1");
+      return true;
     });
     if (!found) throw new Error("no button after the last field to submit the form with");
     await page.locator('[data-forge-submit="1"]').first().click({ timeout: step.timeout_ms });
@@ -570,9 +636,9 @@ async function fillForm(page: Page, step: Step) {
       });
       if (first) await control.selectOption(first);
     } else if (tag === "TEXTAREA") {
-      await control.fill("Journey test");
+      await control.fill(`Journey test ${stamp()}`);
     } else if (["text", "search", ""].includes(type)) {
-      await control.fill("Journey Test");
+      await control.fill(`Journey Test ${stamp()}`);
     } else if (type === "number") {
       await control.fill("7");
     } else if (type === "datetime-local") {
@@ -583,8 +649,9 @@ async function fillForm(page: Page, step: Step) {
       await control.fill("18:00");
     } else if (type === "email") {
       const before = (await control.inputValue().catch(() => "")).trim();
-      await control.fill("journey@example.com");
-      rememberEmail(before, "journey@example.com");
+      const mail = `journey${stamp()}@example.com`;
+      await control.fill(mail);
+      rememberEmail(before, mail);
     } else if (type === "url") {
       await control.fill("https://example.com");
     } else if (type === "tel") {
@@ -616,7 +683,7 @@ async function fillNativeForm(page: Page, step: Step) {
     const mode = ((await control.getAttribute("inputmode")) || "").toLowerCase();
     const type = ((await control.getAttribute("type")) || "text").toLowerCase();
     const label = (await control.getAttribute("aria-label")) || "";
-    if (tag === "TEXTAREA") await control.fill("Journey test");
+    if (tag === "TEXTAREA") await control.fill(`Journey test ${stamp()}`);
     // A date field says "YYYY-MM-DD", a date-and-time one "YYYY-MM-DD HH:MM": giving a date field a time made the form refuse it
     // ("must be a date") and the task was never saved (Tasklane Add task, 2026-11-26).
     else if (/YYYY-MM-DD\s+HH:MM/i.test(placeholder)) await control.fill(`${week} 18:00`);
@@ -625,10 +692,11 @@ async function fillNativeForm(page: Page, step: Step) {
     else if (type === "number" || ["numeric", "decimal"].includes(mode) || /price|spaces|seats|quantity|amount|count/i.test(label)) await control.fill("7");
     else if (type === "email") {
       const before = (await control.inputValue().catch(() => "")).trim();
-      await control.fill("journey@example.com");
-      rememberEmail(before, "journey@example.com");
+      const mail = `journey${stamp()}@example.com`;
+      await control.fill(mail);
+      rememberEmail(before, mail);
     } else if (type === "password") continue;
-    else await control.fill("Journey Test");
+    else await control.fill(`Journey Test ${stamp()}`);
   }
   // Each list: open its sheet and take the first option.
   const pickers = page.getByRole("button", { name: /: none chosen$/ });
@@ -840,13 +908,35 @@ async function runStep(page: Page, step: Step, ctx: Ctx) {
         break;
       }
       case "fill_form": {
-        if (spec.target === "native") await fillNativeForm(page, step);
-        else await fillForm(page, step);
+        // A form the Blueprint did not say was a form (an edit has fields) is filled only if one opens: else the button ran it itself.
+        if (!step.optional || (await aFormOpens(page, ctx, label)))
+          if (spec.target === "native") await fillNativeForm(page, step);
+          else await fillForm(page, step);
         break;
       }
       case "remember_count": {
         if (!step.entity_filter) throw new Error("remember_count needs entity_filter");
         ctx.counts[step.entity_filter.entity] = await countRows(step.entity_filter.entity);
+        ctx.prints[step.entity_filter.entity] = await fingerprint(step.entity_filter.entity);
+        break;
+      }
+      case "assert_rows_changed": {
+        if (!step.entity_filter) throw new Error("assert_rows_changed needs entity_filter");
+        if (ctx.skipped) break; // what came before it never happened
+        const table = step.entity_filter.entity;
+        const before = ctx.prints[table];
+        if (before === undefined) throw new Error(`no remembered rows for ${table}`);
+        const until = Date.now() + step.timeout_ms;
+        let now = await fingerprint(table);
+        while (now === before && Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 400));
+          now = await fingerprint(table);
+        }
+        if (now === before) throw new Error(`${table}: the saved rows did not change`);
+        break;
+      }
+      case "pick_option": {
+        await pickOption(page, step, ctx);
         break;
       }
       case "assert_count_change": {
@@ -973,7 +1063,7 @@ for (const journey of spec.journeys) {
       if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
     });
 
-    const ctx: Ctx = { errors, counts: {}, skipped: false, mutations: 0 };
+    const ctx: Ctx = { errors, counts: {}, prints: {}, skipped: false, mutations: 0 };
     page.on("request", (req) => {
       if (req.method() !== "GET" && req.method() !== "HEAD" && req.method() !== "OPTIONS") {
         ctx.mutations += 1;

@@ -242,7 +242,13 @@ def _press(raw: dict, page: dict, workflow: dict, does: str) -> list[Step]:
     if label is None:
         return []  # the Blueprint names a workflow but no button we can find
     table, delta = _row_effect(workflow)
+    # AN EDIT OR A MOVE ADDS AND REMOVES NO ROW: its effect is that a row is no longer what it was. Such a workflow also needs its
+    # input given: a form for its fields, or a choice (the column to move to) from the menu its button opens.
+    updated = _update_table(workflow) if table is None else None
     form = _needs_a_form(workflow)
+    derived = not form and _data_fields(workflow) >= 2 and updated is not None        # a form nobody said was a form: skipped if none opens
+    form = form or derived
+    choice = not form and updated is not None and _needs_a_choice(workflow)
     counts = table is not None
     # A page that IS the form (`/boards/new`) is already open on arrival: there is no button to press first,
     # only the form to fill and submit. Pressing its own submit button on an empty form asks for errors.
@@ -252,22 +258,30 @@ def _press(raw: dict, page: dict, workflow: dict, does: str) -> list[Step]:
     if counts:
         steps.append(Step(kind="remember_count", name=f"Count {table} before",
                           entity_filter=EntityFilter(entity=table)))
+    elif updated:
+        steps.append(Step(kind="remember_count", name=f"Note the {updated} as they are",
+                          entity_filter=EntityFilter(entity=updated)))
     if not on_the_form:
         steps.append(Step(
             kind="click", name=does,
             locator=Locator(role="button", label=label),
             optional=per_row, timeout_ms=15_000, workflow=str(workflow.get("id") or "") or None,
             # A button that runs a workflow outright may ask "are you sure?" first.
-            # One that opens a form is not asking that; its dialog is the form.
-            confirms=not form,
+            # One that opens a form (or a menu of choices) is not asking that; its dialog is the form.
+            confirms=not (form or choice),
         ))
+    if choice:
+        steps.append(Step(kind="pick_option", name="Choose where to", timeout_ms=15_000, optional=True))
     if form:
         # The workflow runs when the form is submitted, so a person fills it and
         # submits it. The row count after is then a fair thing to ask of the app:
         # the test did what the person would, rather than pressing the opener and
         # standing in front of an open form (Gather's "New event").
         steps.append(Step(kind="fill_form", name=f"Fill in and submit the {label} form",
-                          submit=True, timeout_ms=15_000))
+                          submit=True, timeout_ms=15_000, optional=derived))
+    if updated and not counts:
+        steps.append(Step(kind="assert_rows_changed", name=f"{workflow.get('name') or 'The workflow'} changed the saved {updated}",
+                          entity_filter=EntityFilter(entity=updated), timeout_ms=15_000))
     if counts:
         steps.append(Step(
             kind="assert_count_change", name=f"{workflow.get('name') or 'The workflow'} changed {table} by {delta:+d}",
@@ -311,6 +325,27 @@ def _row_effect(workflow: dict) -> tuple[str | None, int]:
         if table and kind == "db_delete":
             return str(table), -1
     return None, 0
+
+
+def _update_table(workflow: dict) -> str | None:
+    """The table the workflow UPDATES, when it adds and removes nothing: what an edit or a move is."""
+    for step in workflow.get("steps") or []:
+        cfg = step.get("config") or {}
+        if cfg.get("actionType") == "db_update" and cfg.get("table"):
+            return str(cfg["table"])
+    return None
+
+
+def _data_fields(workflow: dict) -> int:
+    """How many values (not records) the workflow is given: what a person has to type or choose."""
+    return len([i for i in workflow.get("inputs") or [] if isinstance(i, dict) and i.get("kind") == "field"])
+
+
+def _needs_a_choice(workflow: dict) -> bool:
+    """One choice among a few (move to Doing, Done), given to a record: a menu, not a form."""
+    fields = [i for i in workflow.get("inputs") or [] if isinstance(i, dict) and i.get("kind") == "field"]
+    return len(fields) == 1 and bool(fields[0].get("options")) and any(
+        isinstance(i, dict) and i.get("kind") == "record" for i in workflow.get("inputs") or [])
 
 
 def _needs_a_form(workflow: dict) -> bool:

@@ -52,6 +52,9 @@ StepKind = Literal[
     "assert_count_change",   # COUNT(*) is now `value` (+n / -n) from the remembered one
     # A step that acts on a record INSIDE the one just opened (edit a task on a board) needs one to exist
     "ensure_rows",           # the opened record has a row of entity_filter.entity; if not, add one through the page
+    # An action that CHANGES a row (an edit, a move) moves no COUNT: what it did is that the table's rows are no longer what they were
+    "assert_rows_changed",   # the rows of entity_filter.entity differ from when `remember_count` took them
+    "pick_option",           # the action opened a menu or a sheet of choices ("Move to…"): take the first one on offer
 ]
 
 
