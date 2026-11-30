@@ -27,6 +27,10 @@ import {
 // derived from the sum, never stored, so mutating a past row would corrupt
 // the derived history.
 import { isAppendOnly } from "@/lib/append-only-entities";
+// WHAT ONLY THE SERVER WRITES never comes from the browser: a candidate PUT
+// phoneVerified=true on their own row and the number counted as proved by a
+// code (DITANS, 2026-11-30). The app lists those fields in server-written.ts.
+import { withoutServerWritten } from "@/lib/server-written";
 // "IT'S REALLY SLOW" HAS TO REACH SOMETHING. Every data operation this route
 // runs is timed, and one that takes longer than the app was told to expect is
 // reported with WHAT was being done — the operation and the entity — so the
@@ -268,6 +272,7 @@ export async function POST(
 
   try {
     const body = await request.json();
+    withoutServerWritten(entity, body, []);
     const result = await measured({ operation: "create", entity },
                                   () => create(entity, body, ctx));
     return NextResponse.json(result.data, { status: 201 });
@@ -314,6 +319,7 @@ export async function PUT(
 
   try {
     const body = await request.json();
+    withoutServerWritten(entity, body, []);
     const result = await measured({ operation: "update", entity },
                                   () => update(entity, id, body, ctx));
     return NextResponse.json(result.data);

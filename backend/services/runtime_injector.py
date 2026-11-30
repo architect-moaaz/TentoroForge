@@ -1352,6 +1352,15 @@ def _generate_data_api_route(output_path: Path) -> None:
 
     content = template_src.read_text()
 
+    # The route drops what only the server writes (`@/lib/server-written`): the
+    # list is the app's own, so the platform's empty one goes only where the
+    # app has none.
+    sw_src = Path(__file__).parent.parent / "templates" / "runtime" / "server-written.ts"
+    sw_dst = output_path / "src" / "lib" / "server-written.ts"
+    if sw_src.exists() and not sw_dst.exists():
+        sw_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sw_src, sw_dst)
+
     # Discover schema files and replace barrel import with direct imports
     schema_dir = output_path / "src" / "db" / "schema"
     if schema_dir.exists():
