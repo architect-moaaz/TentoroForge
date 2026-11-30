@@ -3830,6 +3830,19 @@ def _is_build_consent(message: str) -> bool:
 #: The three scopes, in the words the chip already uses so both paths agree.
 #: The first two carry their own scope; the third is the whole application and
 #: says so, which is what makes choosing it a decision rather than a default.
+_VERIFY_SCOPES = ("Verify only the critical journeys.",
+                  "Verify the whole application — every page",
+                  "Not now")
+
+
+def _scope_was_chosen(message: str) -> bool:
+    """Whether this message is already an answer to the scope question, so the
+    question is asked once rather than every time the answer comes back."""
+    m = " ".join((message or "").strip().lower().split())
+    return any(m == s.lower().rstrip(".") or m == s.lower() for s in _VERIFY_SCOPES) \
+        or "whole application" in m or "critical journey" in m
+
+
 #: Turning an offer down, as a whole message. Smith offered these words; it
 #: should not then hand them to the architect as a change to interpret.
 _DECLINED = frozenset({"not now", "no", "no thanks", "no thank you", "nope",
