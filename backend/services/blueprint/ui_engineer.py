@@ -886,6 +886,7 @@ def _look(doc: dict) -> str:
 
 def system_prompt(doc: dict) -> str:
     """Identical for every page of one application — the cached prefix."""
+    from services.blueprint import skills as design_skills
     comp = doc.get("composition") or {}
     conventions = "\n".join(f"- {c.get('topic')}: {c.get('rule')}"
                             for c in comp.get("conventions") or []) or "- (none stated)"
@@ -971,6 +972,7 @@ summarises through `onSelect`. You may add a chart the brief does not list when 
 
 # Design
 {DESIGN_PRINCIPLES}
+{design_skills.for_agent("ui_engineer")}
 Reply with the rationale and the full contents of both files."""
 
 

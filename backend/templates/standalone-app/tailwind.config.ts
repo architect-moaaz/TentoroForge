@@ -2,6 +2,10 @@ import type { Config } from "tailwindcss";
 
 const config: Config = {
   darkMode: ["class"],
+  // A phone cannot hover. Without this a tap leaves `hover:` styles stuck on
+  // the row the person touched, and the writer's "a row lifts on hover" became
+  // a row that stayed lifted (skills/interface-polish, skills/worst-case-data).
+  future: { hoverOnlyWhenSupported: true },
   content: [
     "./src/**/*.{js,ts,jsx,tsx,mdx}",
     // THE PAGES ARE JSON, AND THE JIT ONLY COMPILES WHAT IT READS. Every
@@ -154,6 +158,20 @@ const config: Config = {
         md: "var(--shadow-md, 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1))",
         lg: "var(--shadow-lg, 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1))",
         xl: "var(--shadow-xl, 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1))",
+      },
+      // Motion is the design's as well. `--motion-*` reached tokens.css and
+      // globals.css's own buttons, never a page: `transition` was Tailwind's
+      // 150ms and its own curve in a still `none` app and an expressive one
+      // alike, while the writer was told transitions carry the design's timing.
+      // Now they do, and `duration-fast`/`duration-normal`/`ease-design` name it.
+      transitionDuration: {
+        DEFAULT: "var(--motion-duration-fast, 150ms)",
+        fast: "var(--motion-duration-fast, 150ms)",
+        normal: "var(--motion-duration-normal, 200ms)",
+      },
+      transitionTimingFunction: {
+        DEFAULT: "var(--motion-easing, cubic-bezier(0.4, 0, 0.2, 1))",
+        design: "var(--motion-easing, cubic-bezier(0.4, 0, 0.2, 1))",
       },
       // The design's rhythm of space, as named steps beside Tailwind's numbers
       // (which are untouched, so `p-4` still means 1rem).
