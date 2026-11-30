@@ -226,7 +226,8 @@ def _drop_database(container: str, copy: str) -> None:
 
 def reap_copies(max_age_s: float = 4 * 3600) -> list[str]:
     """Drop the copies whose review is gone: the process that made it has died, or the note is older than any review
-    runs. Returns the names dropped. A copy whose owner is alive is never touched."""
+    runs (`max_age_s`: a process id can be reused, so an owner that looks alive after that long is taken as gone). Returns the names
+    dropped. A copy whose owner is alive and within `max_age_s` is never touched."""
     d = _copies_dir()
     if not d.is_dir():
         return []
@@ -375,7 +376,8 @@ class RunningApp:
         if not (_listening(port) and _database_container(port)):
             if not shutil.which("docker"):
                 raise ReviewUnavailable("Docker is not available for the app's database")
-            seeded = subprocess.run([bash(), "start.sh", "--seed-only"], cwd=self.root,
+            # `start.sh` is the generated project's own file: it runs with the project's environment, never the platform's (PR #28).
+            seeded = subprocess.run([bash(), "start.sh", "--seed-only"], cwd=self.root, env=app_env(self.root),
                                     capture_output=True, text=True, timeout=600)
             if seeded.returncode != 0:
                 raise ReviewUnavailable(f"start.sh --seed-only failed: {seeded.stdout[-600:]}{seeded.stderr[-400:]}")

@@ -15,18 +15,29 @@ guarded by one unguessable token that dies with the run:
 * **results** — what Playwright found, posted back to be turned into the report.
 
 Nothing here can write to the copy or reach anything but the copy.
+
+WHERE A RUN LIVES. The platform runs `uvicorn --workers 2`, and the person's computer asks for its files, sends its queries and returns its
+results in separate requests, each of which may land on either worker. Only the worker that started the run holds the app copy (its
+processes) and a thread; everything the other worker needs lives in a folder named by the token (`forge_remote/<token>/`): `state.json`
+(written by the owner only: status, port, the copy's address), `files/` (the journey files), `claimed` (made with O_EXCL: one runner per
+run), `results.json`, `expired.json` and `finished`. A request on any worker finds the run from the token alone (`get`), and a waiting
+thread sees what another worker did by looking again (`wait_for`).
 """
 from __future__ import annotations
 
 import base64
 import json
 import logging
+import os
 import re
 import secrets
+import shutil
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -46,20 +57,35 @@ _runs: dict[str, "RemoteRun"] = {}
 _lock = threading.Lock()
 
 
-def multi_worker() -> bool:
-    """Is this process one of several the server runs (`uvicorn --workers 2`, as the platform's image does)?
+#: A token as `secrets.token_urlsafe` makes it. Checked before a token is made into a path: it comes from the address bar.
+_TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
-    A run is held in THIS process's memory (`_runs`, and the events its waiting thread sleeps on). The person's computer asks for
-    its files, sends its queries and returns its results in separate requests, and with two workers each one may land on the
-    worker that does not hold the run: "unknown or expired run" for a run in full swing. Until a run's state lives on disk,
-    a server like that cannot hand one to a person's computer, and says so. `uvicorn` starts several workers as child processes
-    (so does `--reload`, in development: `FORGE_REMOTE_VERIFY=on` says "one worker, go ahead")."""
-    import multiprocessing
-    import os
 
-    if os.environ.get("FORGE_REMOTE_VERIFY", "").strip().lower() in ("on", "1", "true", "yes"):
-        return False
-    return multiprocessing.parent_process() is not None
+def _root() -> Path:
+    return Path(tempfile.gettempdir()) / "forge_remote"
+
+
+def _dir(token: str) -> Path:
+    if not _TOKEN.match(token or ""):
+        raise RemoteRunError("unknown or expired run")
+    return _root() / token
+
+
+def _write_json(path: Path, data: Any) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)                       # the copy's address is in here
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 class RemoteRunError(Exception):
@@ -73,7 +99,7 @@ class RemoteRun:
     app_root: Path
     status: str = "starting"          # starting → ready → running → done | failed | expired
     error: str | None = None
-    created: float = field(default_factory=time.monotonic)
+    created: float = field(default_factory=time.time)
     app: Any = None                   # the RunningApp, once up
     files: dict[str, bytes] = field(default_factory=dict)
     port: int = 0
@@ -82,18 +108,28 @@ class RemoteRun:
     #: Set when the runner on the person's computer has asked for its files.
     claimed: threading.Event = field(default_factory=threading.Event)
     finished: threading.Event = field(default_factory=threading.Event)
+    #: Kept on disk too, so any worker finds it (a run `start` made). A bare object, as a test makes one, lives in memory only.
+    persist: bool = False
 
     def expired(self) -> bool:
-        return time.monotonic() - self.created > RUN_TTL_S
+        return time.time() - self.created > RUN_TTL_S
 
 
 # ── starting and finding a run ──────────────────────────────────────────────
 
 def start(output_dir: str | Path, app_root: str | Path) -> RemoteRun:
     """Bring the app copy up in the background and return at once; the run says when it is `ready`."""
-    run = RemoteRun(token=secrets.token_urlsafe(24), output_dir=Path(output_dir), app_root=Path(app_root))
+    run = RemoteRun(token=secrets.token_urlsafe(24), output_dir=Path(output_dir), app_root=Path(app_root), persist=True)
     with _lock:
         _sweep()
+        folder = _dir(run.token)
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(folder, 0o700)
+        except OSError:
+            pass
+        _write_json(folder / "state.json", {"status": "starting", "created": run.created,
+                                            "output_dir": str(run.output_dir), "app_root": str(run.app_root)})
         _runs[run.token] = run
     threading.Thread(target=_hold, args=(run,), name=f"remote-verify-{run.token[:6]}", daemon=True).start()
     return run
@@ -103,12 +139,34 @@ def abandon(run: RemoteRun, why: str) -> None:
     """Let the app copy go: nobody came for it, or the person cancelled."""
     if run.status in ("starting", "ready", "running"):
         run.status, run.error = "expired", why
+    if run.persist:
+        folder = _dir(run.token)
+        _write_json(folder / "expired.json", {"why": why})
+        (folder / "finished").touch()
     run.finished.set()
+
+
+def wait_for(run: RemoteRun, what: str, timeout: float) -> bool:
+    """Block until `what` ("ready", "claimed" or "finished") has happened to the run, whichever worker made it happen. For a run kept
+    on disk the disk is looked at again and again: an Event only knows what THIS process did."""
+    event = {"ready": run.ready, "claimed": run.claimed, "finished": run.finished}[what]
+    deadline = time.monotonic() + timeout
+    while True:
+        if event.is_set():
+            return True
+        if run.persist:
+            _refresh(run)
+            if event.is_set():
+                return True
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        event.wait(min(0.5, left))
 
 
 def wait_until_claimed(run: RemoteRun, timeout: float | None = None) -> bool:
     """Block until the runner has asked for its files; False if nobody did in time (the copy is let go)."""
-    if run.claimed.wait(READY_TTL_S if timeout is None else timeout):
+    if wait_for(run, "claimed", READY_TTL_S if timeout is None else timeout):
         return True
     abandon(run, "nobody connected a runner in time")
     return False
@@ -117,17 +175,79 @@ def wait_until_claimed(run: RemoteRun, timeout: float | None = None) -> bool:
 def get(token: str) -> RemoteRun:
     with _lock:
         run = _runs.get(token)
+    if run is None:
+        run = _load(token)                    # another worker's run: found from the disk
+    elif run.persist:
+        _refresh(run)                         # what another worker did to it
     if run is None or (run.expired() and run.status not in ("done", "failed")):
         raise RemoteRunError("unknown or expired run")
     return run
 
 
+def _load(token: str) -> RemoteRun | None:
+    try:
+        folder = _dir(token)
+    except RemoteRunError:
+        return None
+    state = _read_json(folder / "state.json")
+    if not isinstance(state, dict):
+        return None
+    run = RemoteRun(token=token, output_dir=Path(state.get("output_dir") or "."), app_root=Path(state.get("app_root") or "."),
+                    created=float(state.get("created") or 0.0), persist=True)
+    _refresh(run)
+    return run
+
+
+def _refresh(run: RemoteRun) -> None:
+    """Bring a run up to date with what has been written to its folder, by this worker or by another."""
+    if not run.persist:
+        return
+    folder = _dir(run.token)
+    state = _read_json(folder / "state.json")
+    if not isinstance(state, dict):
+        return
+    base = str(state.get("status") or "starting")
+    run.error = state.get("error") or run.error
+    run.port = int(state.get("port") or run.port or 0)
+    if run.app is None and state.get("base"):
+        clone = state.get("clone")
+        run.app = SimpleNamespace(base=state["base"], clone=tuple(clone) if clone else None)
+    results = _read_json(folder / "results.json")
+    expired = _read_json(folder / "expired.json")
+    if results is not None:
+        run.results, run.status = results, "done"
+        run.ready.set()
+        run.finished.set()
+    else:
+        if base in ("ready", "running") and (folder / "claimed").exists():
+            base = "running"
+        if expired is not None and base in ("starting", "ready", "running"):
+            base, run.error = "expired", str(expired.get("why") or run.error or "")
+        run.status = base
+        if base != "starting":
+            run.ready.set()
+    if (folder / "claimed").exists():
+        run.claimed.set()
+    if (folder / "finished").exists():
+        run.finished.set()
+
+
 def _sweep() -> None:
-    """Forget runs long over, so tokens do not pile up."""
+    """Forget runs long over, so tokens and folders do not pile up."""
     for token, run in list(_runs.items()):
-        if time.monotonic() - run.created > RUN_TTL_S * 2:
+        if time.time() - run.created > RUN_TTL_S * 2:
             run.finished.set()
             _runs.pop(token, None)
+    try:
+        folders = [p for p in _root().iterdir() if p.is_dir() and _TOKEN.match(p.name)]
+    except OSError:
+        return
+    for folder in folders:
+        try:
+            if time.time() - folder.stat().st_mtime > RUN_TTL_S * 2:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _hold(run: RemoteRun) -> None:
@@ -138,18 +258,68 @@ def _hold(run: RemoteRun) -> None:
             run.app = app
             run.port = app.port
             run.files = _prepare(run.app_root, app)
+            _publish(run, app)
             run.status = "ready"
             run.ready.set()
-            run.finished.wait(timeout=RUN_TTL_S)
+            wait_for(run, "finished", RUN_TTL_S)
             if run.status in ("ready", "running"):
                 run.status = "expired"
     except Exception as exc:  # noqa: BLE001 — told to the person through the status
         logger.warning("[remote-verify] %s could not hold its app copy: %s", run.token[:6], exc)
         run.status, run.error = "failed", f"{type(exc).__name__}: {str(exc).splitlines()[0][:200] if str(exc) else ''}"
+        _update_state(run, status="failed", error=run.error)       # written BEFORE it is announced: another worker reads the disk
         run.ready.set()
     finally:
         run.app = None
         run.finished.set()
+        _retire(run)
+
+
+def _update_state(run: RemoteRun, **fields: Any) -> None:
+    """The owner's word on the run, on disk (only the worker that started the run writes `state.json`)."""
+    if not run.persist:
+        return
+    try:
+        folder = _dir(run.token)
+        state = _read_json(folder / "state.json") or {}
+        state.update(fields)
+        _write_json(folder / "state.json", state)
+    except (OSError, RemoteRunError):
+        pass
+
+
+def _publish(run: RemoteRun, app: Any) -> None:
+    """What the other workers need to serve this run, written before the run says it is ready."""
+    if not run.persist:
+        return
+    folder = _dir(run.token)
+    (folder / "files").mkdir(exist_ok=True)
+    for name, data in run.files.items():
+        (folder / "files" / name).write_bytes(data)
+    state = _read_json(folder / "state.json") or {}
+    clone = getattr(app, "clone", None)
+    state.update(status="ready", port=run.port, base=getattr(app, "base", ""), clone=list(clone) if clone else None)
+    _write_json(folder / "state.json", state)
+
+
+def _retire(run: RemoteRun) -> None:
+    """The run is over: the copy's address and the journey files are taken off the disk, and the end is written down."""
+    if not run.persist:
+        return
+    try:
+        folder = _dir(run.token)
+        shutil.rmtree(folder / "files", ignore_errors=True)
+        state = _read_json(folder / "state.json") or {}
+        for key in ("base", "clone"):
+            state.pop(key, None)
+        if run.status in ("failed", "expired", "done"):
+            state["status"] = run.status
+        if run.error:
+            state["error"] = run.error
+        _write_json(folder / "state.json", state)
+        (folder / "finished").touch()
+    except (OSError, RemoteRunError):
+        pass
 
 
 def _prepare(app_root: Path, app: Any) -> dict[str, bytes]:
@@ -174,14 +344,23 @@ def manifest(run: RemoteRun) -> dict[str, Any]:
     """What the runner needs to start: the files, and the port the copy answers on here."""
     if run.status not in ("ready", "running"):
         raise RemoteRunError(f"the run is {run.status}")
-    if run.claimed.is_set():
-        # One runner per run: a second computer with the same token gets nothing.
+    if run.persist:
+        # One runner per run, whichever worker it asks: the first to make the marker has the run (O_EXCL), a second gets nothing.
+        try:
+            os.close(os.open(str(_dir(run.token) / "claimed"), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError:
+            raise RemoteRunError("this run was already taken by a runner") from None
+    elif run.claimed.is_set():
         raise RemoteRunError("this run was already taken by a runner")
     run.claimed.set()
     run.status = "running"
+    files = run.files
+    if not files and run.persist:
+        folder = _dir(run.token) / "files"
+        files = {f.name: f.read_bytes() for f in folder.iterdir() if f.is_file()} if folder.is_dir() else {}
     return {
         "port": run.port,
-        "files": {name: base64.b64encode(data).decode("ascii") for name, data in run.files.items()},
+        "files": {name: base64.b64encode(data).decode("ascii") for name, data in files.items()},
     }
 
 
@@ -207,12 +386,51 @@ _SELECT = re.compile(r"^\s*select\b", re.IGNORECASE)
 _PARAM = re.compile(r"\$(\d+)")
 
 
+#: What a SELECT can still do on a database whose user is the superuser: read the server's own files, hold a connection for ever, reach
+#: other servers, change settings. None of it is something a journey's row count needs.
+_DENIED = re.compile(r"\b(pg_read_file|pg_read_binary_file|pg_ls_\w+|pg_stat_file|pg_sleep\w*|lo_\w+|dblink\w*|pg_terminate_backend|"
+                     r"pg_cancel_backend|set_config|pg_reload_conf|pg_file_\w+|copy)\b", re.IGNORECASE)
+#: How long one question may take, in milliseconds.
+QUERY_TIMEOUT_MS = 15_000
+#: The account a question is asked AS. The copy is reached with the database's administrator (a Postgres superuser), which can read the
+#: server's own files and reach every other database on the server (the platform's own among them); a list of words refused above is
+#: only a second layer. This role can read the copy's tables and nothing else, so the database itself refuses the rest.
+READONLY_ROLE = "forge_remote_ro"
+_role_ready: set[str] = set()          # the servers (host:port) this process has made the role on; the role belongs to the server
+
+
 def check_query(text: str) -> str:
     """The query, if it is a single read; else a refusal. A copy is still the app's data shape."""
     sql = (text or "").strip().rstrip(";").strip()
     if not sql or ";" in sql or not _SELECT.match(sql):
         raise RemoteRunError("only a single SELECT may be asked of the copy")
+    if _DENIED.search(sql):
+        raise RemoteRunError("that function may not be called on the copy")
     return sql
+
+
+def _ensure_readonly_role(url: str) -> None:
+    """The read-only account exists on this database server (made once, by the administrator; two workers may race to make it)."""
+    from urllib.parse import urlsplit
+
+    import psycopg2
+
+    parts = urlsplit(url)
+    key = f"{parts.hostname}:{parts.port}"
+    if key in _role_ready:
+        return
+    con = psycopg2.connect(url, connect_timeout=10)
+    try:
+        con.autocommit = True
+        with con.cursor() as cur:
+            try:
+                cur.execute(f"CREATE ROLE {READONLY_ROLE} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE")
+            except (psycopg2.errors.DuplicateObject, psycopg2.errors.UniqueViolation):
+                pass                                    # it was there already, or another worker made it a moment ago
+            cur.execute(f"GRANT pg_read_all_data TO {READONLY_ROLE}")      # SELECT on every table and view; nothing more
+    finally:
+        con.close()
+    _role_ready.add(key)
 
 
 def query(run: RemoteRun, text: str, params: list[Any] | None) -> list[dict[str, Any]]:
@@ -226,10 +444,13 @@ def query(run: RemoteRun, text: str, params: list[Any] | None) -> list[dict[str,
     values = list(params or [])
     named = _PARAM.sub(lambda m: f"%(p{m.group(1)})s", sql.replace("%", "%%"))
     args = {f"p{i + 1}": v for i, v in enumerate(values)}
+    _ensure_readonly_role(run.app.clone[2])
     con = psycopg2.connect(run.app.clone[2], connect_timeout=10)
     try:
         con.set_session(readonly=True, autocommit=True)   # whatever the text says, nothing is written
         with con.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(f"SET ROLE {READONLY_ROLE}")                            # from here the database itself refuses what a SELECT must not do
+            cur.execute(f"SET statement_timeout = {int(QUERY_TIMEOUT_MS)}")     # a question that never ends holds a thread for ever
             cur.execute(named, args)
             rows = cur.fetchall() if cur.description else []
         return json.loads(json.dumps(rows, default=str))
@@ -255,5 +476,9 @@ def accept_results(run: RemoteRun, results: dict[str, Any]) -> dict[str, Any]:
         ],
     }
     run.status = "done"
+    if run.persist:
+        folder = _dir(run.token)
+        _write_json(folder / "results.json", run.results)     # for the worker that is waiting for them
+        (folder / "finished").touch()
     run.finished.set()   # the copy comes down
     return run.results

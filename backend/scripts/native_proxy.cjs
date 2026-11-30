@@ -27,4 +27,5 @@ http.createServer((req, res) => {
   res.on("error", () => {});
   req.on("error", () => up.destroy());
   req.pipe(up);
-}).listen(Number(listen), () => console.log("one origin on", listen));
+// 127.0.0.1 only: bound to every interface, the copy of the app and its /api forward were reachable from the network.
+}).listen(Number(listen), "127.0.0.1", () => console.log("one origin on", listen));

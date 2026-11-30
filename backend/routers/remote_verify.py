@@ -65,7 +65,7 @@ async def status(token: str) -> dict[str, Any]:
 async def manifest(token: str) -> dict[str, Any]:
     """Waits (a little at a time) for the copy to come up, then hands over the journey files."""
     run = _run(token)
-    await asyncio.to_thread(run.ready.wait, 25)
+    await asyncio.to_thread(remote_verify.wait_for, run, "ready", 25)
     if run.status == "starting":
         return JSONResponse({"status": "starting"}, status_code=202)   # the runner asks again
     if run.status == "failed":

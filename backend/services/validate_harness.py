@@ -121,7 +121,8 @@ def run_validation(app_dir: str | Path, base_url: str | None = None,
         return {"ok": False, "error": "no start.sh (cannot boot app)", "findings": []}
     proc = None
     try:
-        proc = subprocess.Popen([bash(), str(start)], cwd=str(app_dir),
+        from preview import app_env          # the generated project's `start.sh` gets the project's environment, never the platform's
+        proc = subprocess.Popen([bash(), str(start)], cwd=str(app_dir), env=app_env(str(app_dir)),
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if not _wait_for_ready("http://localhost:3000", boot_timeout):
             return {"ok": False, "error": "app did not become ready in time", "findings": []}

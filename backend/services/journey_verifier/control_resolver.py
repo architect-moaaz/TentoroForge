@@ -30,8 +30,12 @@ logger = logging.getLogger(__name__)
 HAIKU = "claude-haiku-5-5"
 #: What a person presses. `WorkflowButton` is the kit's button that runs a workflow.
 _PRESSABLE = ("Button", "button", "TouchableOpacity", "Pressable", "WorkflowButton")
-#: What hides its contents until something opens it.
-_OVERLAYS = ("Sheet", "Dialog", "DialogContent", "Modal", "Drawer", "Popover", "DropdownMenuContent", "AlertDialog")
+#: What hides its contents until something opens it. A native sheet or modal is one element, opened by a state flag somewhere else:
+#: the whole element goes. A web dialog, popover or drawer may hold its own TRIGGER (the button that opens it) inside the element:
+#: then only its `...Content` goes (below), and the trigger stays, because it is what a journey presses.
+_OVERLAYS = ("Sheet", "Modal", "Dialog", "Drawer", "Popover", "AlertDialog")
+_OVERLAY_CONTENT = ("SheetContent", "ModalContent", "DialogContent", "DrawerContent", "PopoverContent", "AlertDialogContent",
+                    "DropdownMenuContent")
 
 #: A hook for a stand-in model (a test, a rehearsal): called as ask(system, user) -> text. Left None, the real small model.
 _ASKER: Callable[[str, str], str] | None = None
@@ -93,21 +97,43 @@ def _tag_end(code: str, start: int) -> int:
     return n
 
 
+def _remove_element(out: str, start: int, end: int, name: str) -> tuple[str, int]:
+    """`out` without the element that opens at `start` (its opening tag ends at `end`); and where the text now continues."""
+    if out[end - 1:end + 1] == "/>" or out[end - 1] == "/":
+        return out[:start] + out[end + 1:], start
+    close = out.find("</" + name + ">", end)
+    stop = (close + len(name) + 3) if close >= 0 else len(out)
+    return out[:start] + out[stop:], start
+
+
 def hide_overlays(code: str) -> str:
-    """The code without what sits inside a sheet, dialog or modal: what the screen shows before anything is opened."""
+    """The code without what sits inside a sheet, dialog or modal: what the screen shows before anything is opened.
+
+    A web dialog is usually `<Dialog><DialogTrigger><Button>Add</Button></DialogTrigger><DialogContent>…</DialogContent></Dialog>`: taking the
+    whole `<Dialog>` took the button that opens it, the one control a journey presses. An element that holds its own trigger is kept and
+    only its content is removed."""
     out = code
     for name in _OVERLAYS:
+        pattern = re.compile(r"<" + name + r"\b")
+        pos = 0
         while True:
-            m = re.search(r"<" + name + r"\b", out)
+            m = pattern.search(out, pos)
             if not m:
                 break
             end = _tag_end(out, m.start())
-            if out[end - 1:end + 1] == "/>" or out[end - 1] == "/":
-                out = out[:m.start()] + out[end + 1:]
-                continue
             close = out.find("</" + name + ">", end)
-            stop = (close + len(name) + 3) if close >= 0 else len(out)
-            out = out[:m.start()] + out[stop:]
+            inner = out[end + 1:close] if close >= 0 else out[end + 1:]
+            if re.search(r"<\w*Trigger\b", inner):
+                pos = end + 1                      # its trigger opens it: it stays, and its content is taken out below
+                continue
+            out, pos = _remove_element(out, m.start(), end, name)
+    for name in _OVERLAY_CONTENT:
+        pattern = re.compile(r"<" + name + r"\b")
+        while True:
+            m = pattern.search(out)
+            if not m:
+                break
+            out, _ = _remove_element(out, m.start(), _tag_end(out, m.start()), name)
     return out
 
 
@@ -219,7 +245,7 @@ def _default_ask(system: str, user: str) -> str:
     return str(getattr(reply, "text", reply))
 
 
-def _ask_which(step_words: str, workflow_name: str, purpose: str, candidates: list[str]) -> str:
+def _ask_which(step_words: str, workflow_name: str, purpose: str, candidates: list[str]) -> str | None:
     user = (f"The step: {step_words}\nThe action it runs: {workflow_name}" + (f" — {purpose}" if purpose else "")
             + "\n\nThe controls the screen shows:\n" + "\n".join(f"- {c}" for c in candidates))
     ask = _ASKER or _default_ask
@@ -229,7 +255,7 @@ def _ask_which(step_words: str, workflow_name: str, purpose: str, candidates: li
         return str(data.get("label") or "").strip()
     except Exception as exc:  # noqa: BLE001 — no answer: the step keeps the Blueprint's name
         logger.info("[control_resolver] the small model gave no answer: %s", str(exc)[:160])
-        return ""
+        return None          # None: it could not be asked (no credit, no network). "" is an answer: none of them fits
 
 
 # ── the resolver ─────────────────────────────────────────────────────────────
@@ -292,6 +318,11 @@ def resolve_controls(doc: dict, journeys: list, target: str = "web", *, cache_pa
                 said = cache[ck]
             else:
                 said = _ask_which(str(step.name or loc.label), str(wf.get("name") or ""), str(wf.get("purpose") or ""), candidates)
+                if said is None:
+                    # The model could not be asked (no credit, no network): that is not an answer, and a screen must not be left
+                    # "unresolved for ever" because one call failed. It is asked again next time.
+                    report["unresolved"].append(tag)
+                    continue
                 if said and not any(said.casefold() == c.casefold() for c in candidates):
                     said = ""                                   # not one of the screen's controls: thrown away
                 cache[ck] = said

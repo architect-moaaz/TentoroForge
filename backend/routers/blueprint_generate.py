@@ -4124,15 +4124,6 @@ def _run_remote_review(output_dir: str, app_root: str, *, emit, app_name: str = 
     from services import remote_verify
     from services.blueprint.verify_run import REMOTE_NOT_RUN, broken_flows, summarize
 
-    if remote_verify.multi_worker():
-        emit("review", {"phase": "start"})
-        emit("review", {"phase": "done", "skipped": True, "converged": False,
-                        "recomposed": [], "remaining": [], "refused": [], "unrepaired": []})
-        emit("message", {"text": "I can't hand a run to your computer on this server yet: it runs more than one worker, and "
-                                 "your computer's requests could reach the wrong one. Nothing was started or changed. "
-                                 "\"Verify & fix\" works here, and shows you the run live.",
-                         "options": ["Verify & fix", "Not now"], "status": "asked"})
-        return
     emit("review", {"phase": "start"})
     emit("message", {"text": "I'll start a copy of your app here, with a copy of your data. A moment."})
 
@@ -4142,7 +4133,7 @@ def _run_remote_review(output_dir: str, app_root: str, *, emit, app_name: str = 
 
     try:
         run = remote_verify.start(output_dir, app_root)
-        run.ready.wait(timeout=600)
+        remote_verify.wait_for(run, "ready", 600)
     except Exception as exc:  # noqa: BLE001 — said, not crashed
         logger.warning("[remote-verify] could not start for %s: %s", Path(output_dir).name, exc)
         finish(True)
@@ -4164,7 +4155,7 @@ def _run_remote_review(output_dir: str, app_root: str, *, emit, app_name: str = 
         return
     emit("message", {"text": "Your computer connected. It is walking the journeys now: watch the Chrome window. "
                              "This takes a few minutes."})
-    run.finished.wait(timeout=remote_verify.RUN_TTL_S)
+    remote_verify.wait_for(run, "finished", remote_verify.RUN_TTL_S)
     if run.results is None:
         finish(True)
         emit("message", {"text": "The runner never sent its results, so I have nothing to report. "
