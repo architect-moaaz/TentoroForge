@@ -16,7 +16,6 @@ call that address.
 from __future__ import annotations
 
 import logging
-import os
 import re
 import socket
 import subprocess
@@ -27,6 +26,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from services.proc_compat import group_kwargs, kill_group, tool
+from services.phone_env import phone_env
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +91,10 @@ def ensure_packages(native_root: str | Path, *, timeout_s: int = 1500) -> None:
     def run(args: list[str], what: str) -> None:
         logger.info("[native] %s in %s", what, root)
         try:
+            # THE PROJECT'S OWN ENVIRONMENT, never the platform's: a package's install script runs here, with whatever it is given
+            # (PR #28: the platform's DATABASE_URL, SECRET_KEY and model keys must not reach code a project controls).
             proc = subprocess.run([npm, *args], cwd=root, capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace", timeout=timeout_s, stdin=subprocess.DEVNULL)
+                                  errors="replace", timeout=timeout_s, stdin=subprocess.DEVNULL, env=phone_env(root))
         except (OSError, subprocess.SubprocessError) as exc:
             raise NativeUnavailable(f"The phone app's packages could not be installed ({what}: {type(exc).__name__}).") from exc
         if proc.returncode != 0:
@@ -145,7 +147,8 @@ class NativeApp:
     # ── the parts ──────────────────────────────────────────────────────────
 
     def _start_metro(self, port: int) -> None:
-        env = {k: v for k, v in os.environ.items() if k != "CI"}   # a set CI turns file watching off
+        # The project's own environment (`phone_env`), not the platform's: Metro runs the project's `app.config.js` and Expo's routes.
+        env = {k: v for k, v in phone_env(self.root).items() if k != "CI"}   # a set CI turns file watching off
         env.update({"EXPO_OFFLINE": "1", "BROWSER": "none", "EXPO_NO_TELEMETRY": "1",
                     "EXPO_PUBLIC_APP_URL": self.base})
         self._procs.append(subprocess.Popen(
@@ -158,7 +161,7 @@ class NativeApp:
         host = f"{self.server.hostname}:{self.server.port or 80}"
         self._procs.append(subprocess.Popen(
             [tool("node"), str(_PROXY), str(port), f"127.0.0.1:{metro}", host],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, **group_kwargs(),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=phone_env(self.root), **group_kwargs(),
         ))
 
     def _wait_for_screens(self, metro: int) -> None:
