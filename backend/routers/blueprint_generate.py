@@ -4012,6 +4012,21 @@ def _run_fix_review(output_dir: str, app_root: str, *, emit, app_name: str = "")
     if not failed:
         emit("message", {"text": "There is nothing to fix from the last check. Say `verify` and I will look again."})
         return
+    try:
+        with journey_fix.single_flight(output_dir):
+            _run_fix_review_locked(output_dir, app_root, failed, emit=emit)
+    except journey_fix.AlreadyRunning:
+        emit("message", {"text": "I'm already fixing things for this app. I'll tell you here when that is done."})
+
+
+def _run_fix_review_locked(output_dir: str, app_root: str, failed: list, *, emit) -> None:
+    from services.blueprint import journey_fix
+    from services.blueprint.executors import RunUsage, tiered_router
+    from services.blueprint.page_review import ReviewUnavailable, RunningApp
+    from services.blueprint.service import BlueprintService
+    from services.blueprint import verify_run
+    from services.build_usage import usage_scope
+
     emit("review", {"phase": "start"})
     emit("message", {"text": f"I'll try to fix {len(failed)} thing{'s' if len(failed) != 1 else ''}, one at a time."})
     svc = BlueprintService.load(output_dir=output_dir)
@@ -4058,7 +4073,9 @@ def _run_fix_review(output_dir: str, app_root: str, *, emit, app_name: str = "")
             usage = RunUsage.for_app(svc, phase="review")
             from config import FORGE_FIX_BUDGET_USD
             import time as _time
-            started, app_id = _time.time(), Path(output_dir).name
+            started = _time.time()
+            # The spend is recorded under the folder's name by a run's own scope and under the Blueprint's id by a fix's calls.
+            app_id = {Path(output_dir).name, str((svc.doc.get("application") or {}).get("id") or "")}
             emit("message", {"text": ("I will spend at most "
                                       + (f"${FORGE_FIX_BUDGET_USD:.2f}" if FORGE_FIX_BUDGET_USD else "no set limit")
                                       + " on this.")})

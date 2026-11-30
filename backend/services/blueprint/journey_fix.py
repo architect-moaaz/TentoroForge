@@ -8,6 +8,10 @@ was — the page goes back to the code it had — and the person is told plainly
 from __future__ import annotations
 
 import copy
+import time
+import os
+import contextvars
+import contextlib
 import json
 import logging
 import re
@@ -202,6 +206,10 @@ def native_labels(screen: str) -> list[str]:
     return out
 
 
+#: What a fix run could not see in the ledger: calls whose rewrite did not compile are paid for and never recorded.
+_UNRECORDED: contextvars.ContextVar[list[float] | None] = contextvars.ContextVar("journey_fix_unrecorded", default=None)
+
+
 def fix_one(svc: Any, app_root: str | Path, failure: dict[str, Any], client: Any, usage: Any = None) -> str | None:
     """Have the model rewrite the one page or screen the failure is on. Returns the page id changed, or None when it
     could not tell which page, the model's code did not compile, or there is nothing to rewrite."""
@@ -210,7 +218,9 @@ def fix_one(svc: Any, app_root: str | Path, failure: dict[str, Any], client: Any
 
     root = Path(app_root)
     if isinstance(client, dict):                 # one writer for the website, one for the phone app
-        client = client[str(failure.get("target"))]
+        # A page-check finding ("page") is a website page: the website's writer. (It was looked up by its own name and found
+        # nothing, so a page finding could never be fixed: KeyError, said as "the model could not be reached".)
+        client = client["phone" if str(failure.get("target")) == "phone" else "web"]
     with svc.lock:
         doc = json.loads(json.dumps(svc.doc))
     page, step = page_for(doc, root, failure)      # the journeys are written into the app's own folder
@@ -241,6 +251,9 @@ def fix_one(svc: Any, app_root: str | Path, failure: dict[str, Any], client: Any
             agent, node = "native_engineer", "native_code"
     except CompileError as exc:
         logger.warning("[journey_fix] %s: the rewrite did not compile: %s", pid, exc)
+        unrecorded = _UNRECORDED.get()
+        if unrecorded is not None:
+            unrecorded.append(FIRST_CALL_ESTIMATE_USD)     # the calls were made and paid for, and nothing recorded them
         return None
     for s in spent or []:
         u, elapsed = s if isinstance(s, tuple) else (s, 0.0)
@@ -283,13 +296,18 @@ def restore(svc: Any, root: Path, snapshot: dict[str, list[dict]], failure: dict
 FIRST_CALL_ESTIMATE_USD = 0.15
 
 
-def spent_since(app_id: str, since_ts: float) -> float:
-    """What this application's model calls have cost since `since_ts`, from the usage ledger."""
+def spent_since(app_id: Any, since_ts: float) -> float:
+    """What this application's model calls have cost since `since_ts`, from the usage ledger.
+
+    `app_id` is every name the spend may be recorded under: the application's folder (what a run's own scope records) and its
+    Blueprint id (what a fix's calls record). They are the same for some apps and not for others, and a cap that read one of them
+    read zero for the other."""
     from services import build_usage
+    names = {str(a) for a in ([app_id] if isinstance(app_id, str) else list(app_id)) if a}
     total = 0.0
     for row in build_usage.read_ledger():
         try:
-            if float(row.get("ts") or 0) > since_ts and str(row.get("project") or "") == str(app_id):
+            if float(row.get("ts") or 0) > since_ts and str(row.get("project") or "") in names:
                 total += build_usage._entry_cost(row)
         except (TypeError, ValueError):
             continue
@@ -307,6 +325,11 @@ def fix_failures(svc: Any, app_root: str | Path, failures: list[dict[str, Any]],
     Returns {"fixed": [...], "left": [{..., "why": str}], "tries": int}."""
     root = Path(app_root)
     say = (lambda text: emit("message", {"text": text})) if emit else (lambda text: None)
+    unrecorded: list[float] = []
+    _UNRECORDED.set(unrecorded)
+    if spent is not None:
+        ledger = spent
+        spent = lambda: ledger() + sum(unrecorded)           # noqa: E731 — the ledger, plus the calls it never saw
     with svc.lock:
         snapshot = {s: copy.deepcopy(svc.doc.get(s) or []) for s in ("pageCode", "nativeCode")}
     remaining = list(failures)
@@ -374,8 +397,15 @@ def fix_failures(svc: Any, app_root: str | Path, failures: list[dict[str, Any]],
             break
     fixed = [f for f in failures if (str(f["target"]), str(f["slug"])) not in
              {(str(r["target"]), str(r["slug"])) for r in remaining}]
+    # TWO JOURNEYS CAN BE ON ONE PAGE. When one of them now passes and the other does not, putting the page back to what it was would
+    # break the one that was just reported fixed (and leave the page unchecked). Such a page is left as the passing journey needs it.
+    left_keys = {(str(r["target"]), str(r["slug"])) for r in remaining}
+    held = {(_section(k[0]), pid) for k, pid in touched.items() if k not in left_keys}
     for f in remaining:
         key = (str(f["target"]), str(f["slug"]))
+        if key in touched and (_section(key[0]), touched[key]) in held:
+            why[key] = (why.get(key) or "") + " (that screen also carries the fix another journey now passes on, so I left it as it is)"
+            continue
         if key in touched:
             try:
                 restore(svc, root, snapshot, f, touched[key])
@@ -385,6 +415,45 @@ def fix_failures(svc: Any, app_root: str | Path, failures: list[dict[str, Any]],
     return {"fixed": fixed, "left": [{**f, "why": why.get((str(f["target"]), str(f["slug"])), "")} for f in remaining],
             "tries": used, "blocked": blocked,
             "over_budget": over, "spent": (spent() if (budget_usd and spent) else None)}
+
+
+class AlreadyRunning(Exception):
+    """A fix is already running for this application."""
+
+
+@contextlib.contextmanager
+def single_flight(output_dir: str | Path, *, stale_s: float = 45 * 60):
+    """One fix at a time for an application, whichever worker the second request lands on: two runs would each load the Blueprint and
+    call the model, the last writer would win, and each would count the other's spend. A file made with O_EXCL; one older than
+    `stale_s` belongs to a run that died and is taken over."""
+    path = Path(output_dir) / ".forge" / "verify" / "fix.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - path.stat().st_mtime
+            except OSError:
+                continue
+            if age < stale_s:
+                raise AlreadyRunning(str(path)) from None
+            try:
+                path.unlink()
+            except OSError:
+                raise AlreadyRunning(str(path)) from None
+    else:
+        raise AlreadyRunning(str(path))
+    try:
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        yield
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
 
 
 NO_CREDIT = "the model's account has no credit left"
