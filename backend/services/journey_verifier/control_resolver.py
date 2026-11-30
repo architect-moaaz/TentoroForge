@@ -210,7 +210,9 @@ _SYSTEM = (
 def _default_ask(system: str, user: str) -> str:
     """The small model: Haiku at low effort, a few hundred tokens. Anything that goes wrong is an exception the caller turns into 'no answer'."""
     from services.blueprint.executors import AnthropicModel
-    client = AnthropicModel(model=HAIKU, effort="low", max_tokens=300)
+    # Room to think as well as to answer: a reasoning model (Kimi k2.6) spent all 300 tokens deliberating and gave no answer. The answer is
+    # a dozen tokens, so the room costs nothing when it is not used.
+    client = AnthropicModel(model=HAIKU, effort="low", max_tokens=2000)
     schema = {"type": "object", "additionalProperties": False, "required": ["label"],
               "properties": {"label": {"type": "string"}}}
     reply = client(system=system, user=user, schema=schema)
