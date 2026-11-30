@@ -230,11 +230,11 @@ def build(project: Project, page_id: str, *, params: dict[str, str] | None = Non
     try:
         annotated = adapter.annotate(view, app_root=project.app_root)
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists() or target.read_text() != annotated:
-            target.write_text(annotated)
+        if not target.exists() or target.read_text(encoding="utf-8") != annotated:
+            target.write_text(annotated, encoding="utf-8")
         load_path = project.app_root / page_dir / "load.ts"
-        if not load_path.exists() or load_path.read_text() != load:
-            load_path.write_text(load)
+        if not load_path.exists() or load_path.read_text(encoding="utf-8") != load:
+            load_path.write_text(load, encoding="utf-8")
         # A SPLIT SCREEN'S PARTS, beside the frame that imports them — their
         # elements' ids prefixed with the part's key, so a click lands in the
         # right file.
@@ -243,8 +243,8 @@ def build(project: Project, page_id: str, *, params: dict[str, str] | None = Non
             annotated_part = screen_files.annotate_part(key, code, app_root=project.app_root)
             dest = parts_dir / f"{key}.tsx"
             dest.parent.mkdir(parents=True, exist_ok=True)
-            if not dest.exists() or dest.read_text() != annotated_part:
-                dest.write_text(annotated_part)
+            if not dest.exists() or dest.read_text(encoding="utf-8") != annotated_part:
+                dest.write_text(annotated_part, encoding="utf-8")
         if parts_dir.is_dir():
             for old in parts_dir.glob("*.tsx"):
                 if old.stem not in parts:
