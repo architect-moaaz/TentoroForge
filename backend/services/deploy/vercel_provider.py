@@ -616,6 +616,13 @@ class VercelDeployProvider:
             local_secrets = existing_secrets(Path(snapshot.output_dir))
             if "CRON_SECRET" not in existing_by_key:
                 cron_secret = local_secrets.get("CRON_SECRET") or secrets.token_urlsafe(24)
+            # TEST'S CLOCK IS THE PLATFORM'S TO WIND. Vercel runs crons only on
+            # production; the platform calls a test side's tick itself
+            # (`services.deploy.test_clock`) with the key the app keeps, so the
+            # test side always carries that key, over any row written before.
+            test_tick_key = local_secrets.get("CRON_SECRET", "") if side == envs.TEST else ""
+            if test_tick_key:
+                cron_secret = test_tick_key
             # THE APP'S OWN KEYS — the push pair it signs with and the key its
             # sensitive fields are encrypted with: a deployment that lacks them
             # gets the same ones, never new ones (a new encryption key makes
@@ -664,6 +671,8 @@ class VercelDeployProvider:
                 # tell the build to skip schema reset + reseed.
                 keep_db_state=reused_neon,
             )
+            if test_tick_key:
+                env["CRON_SECRET"] = test_tick_key
 
             for key, val in env.items():
                 # DATABASE_URL never pushed empty — safety belt around

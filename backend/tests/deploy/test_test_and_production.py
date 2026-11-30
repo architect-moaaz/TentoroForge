@@ -509,3 +509,30 @@ async def test_once_production_has_built_a_test_publish_is_the_test_sides_alone(
     vercel = _vercel()   # production READY
     await _publish(db_session, sample_project_id, tmp_path, vercel, _neon(created=True), environment="test")
     assert all(t == ["preview"] for _, t in _pushed(vercel).values())
+
+
+@pytest.mark.asyncio
+async def test_test_always_carries_the_apps_own_tick_key(db_session, sample_project_id, tmp_path):
+    """The platform calls a test side's tick with the key the app keeps
+    (`services.deploy.test_clock`), so a test publish sends that key, over a
+    row an earlier publish wrote and over an organisation-wide one."""
+    _mk_app_tree(tmp_path)
+    (tmp_path / ".env.local").write_text("CRON_SECRET=the-apps-own\n")
+    vercel = _vercel()
+    vercel.list_env.return_value = [{"id": "env_cron", "key": "CRON_SECRET", "target": ["preview"]}]
+    await _publish(db_session, sample_project_id, tmp_path, vercel, _neon(), environment="test",
+                   integrations={"CRON_SECRET": "org-wide"})
+    vercel.update_env.assert_any_await("prj_abc", "env_cron", "the-apps-own", ["preview"])
+    assert "CRON_SECRET" not in _pushed(vercel), "the row there is rewritten, not doubled"
+
+
+@pytest.mark.asyncio
+async def test_production_keeps_the_tick_key_it_has(db_session, sample_project_id, tmp_path):
+    """Vercel itself calls production's tick with the key production holds."""
+    _mk_app_tree(tmp_path)
+    (tmp_path / ".env.local").write_text("CRON_SECRET=the-apps-own\n")
+    vercel = _vercel()
+    vercel.list_env.return_value = [{"id": "env_cron", "key": "CRON_SECRET", "target": ["production"]}]
+    await _publish(db_session, sample_project_id, tmp_path, vercel, _neon(), environment="production")
+    assert all(c.args[1] != "env_cron" for c in vercel.update_env.call_args_list)
+    assert "CRON_SECRET" not in _pushed(vercel)
