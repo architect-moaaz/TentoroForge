@@ -845,7 +845,9 @@ export const PageContract = z.object({
    * the platform's; framed, it showed a bar listing "Splash", "Candidate App
    * Home"… above the employer's own header, in a boxed column (DITANS CP-1,
    * 2026-11-17). A page with a `figmaFrame` already is one; this says so for a
-   * page drawn where the design could not be connected.
+   * page drawn where the design could not be connected. A signed-in page that
+   * says so is shown without its portal's sidebar and top bar, as an
+   * onboarding step drawn bare is (DITANS RT-01/RT-05, 2026-12-01).
    */
   wholeScreen: z.boolean().optional(),
   /**
