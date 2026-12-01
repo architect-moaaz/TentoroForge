@@ -1001,6 +1001,31 @@ function _isUnresolvedRef(ref: string, ctx: WorkflowExecutionContext): boolean {
   return false;
 }
 
+/**
+ * A JSON VALUE IS RESOLVED ALL THE WAY DOWN. A db_insert/db_update value that
+ * is an object or a list went to the column as written: DITANS's photo step
+ * (FLOW-144, 2026-12-01) stored `photoChecks: {faces: "{{check_photo.faceCount}}",
+ * checkedAt: "$now"}` with the braces and the word `$now` in it, while the same
+ * shape in an http_call body was filled in. Inside a JSON value a string that
+ * holds a template or a `$` token is worked out; any other string is the
+ * author's own text and stays as written (a nested "status": "draft" is not a
+ * lookup of a variable named draft). A date becomes ISO text, as JSON keeps it.
+ */
+export function _resolveJson(v: unknown, ctx: WorkflowExecutionContext): unknown {
+  if (typeof v === "string") {
+    if (!v.includes("{{") && !v.includes("$")) return v;
+    const r = _resolveRef(v, ctx);
+    return r instanceof Date ? r.toISOString() : r;
+  }
+  if (Array.isArray(v)) return v.map((x) => _resolveJson(x, ctx));
+  if (v && typeof v === "object" && !(v instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = _resolveJson(x, ctx);
+    return out;
+  }
+  return v;
+}
+
 export function _resolveValueMap(
   map: unknown,
   ctx: WorkflowExecutionContext,
@@ -1019,7 +1044,9 @@ export function _resolveValueMap(
         );
         continue;
       }
-      out[field] = _coerceValue(_resolveRef(ref, ctx), table?.[field]);
+      const value = ref && typeof ref === "object" && !(ref instanceof Date)
+        ? _resolveJson(ref, ctx) : _resolveRef(ref, ctx);
+      out[field] = _coerceValue(value, table?.[field]);
     }
   }
   return out;
