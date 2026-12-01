@@ -616,6 +616,18 @@ class VercelDeployProvider:
             local_secrets = existing_secrets(Path(snapshot.output_dir))
             if "CRON_SECRET" not in existing_by_key:
                 cron_secret = local_secrets.get("CRON_SECRET") or secrets.token_urlsafe(24)
+            # TEST'S CLOCK IS THE PLATFORM'S TO WIND. Vercel runs crons only on
+            # production; the platform calls a test side's tick itself
+            # (`services.deploy.test_clock`) with the key the app keeps, so the
+            # test side always carries that key, over any row written before.
+            test_tick_key = ""
+            if side == envs.TEST:
+                # An app assembled before the key was minted at build (DITANS
+                # on forge-v3, 2026-11-30) gets one now, kept where the app
+                # keeps its others, so the clock and Test hold the same key.
+                test_tick_key = local_secrets.get("CRON_SECRET") or _keep_tick_key(Path(snapshot.output_dir))
+            if test_tick_key:
+                cron_secret = test_tick_key
             # THE APP'S OWN KEYS — the push pair it signs with and the key its
             # sensitive fields are encrypted with: a deployment that lacks them
             # gets the same ones, never new ones (a new encryption key makes
@@ -664,6 +676,8 @@ class VercelDeployProvider:
                 # tell the build to skip schema reset + reseed.
                 keep_db_state=reused_neon,
             )
+            if test_tick_key:
+                env["CRON_SECRET"] = test_tick_key
 
             for key, val in env.items():
                 # DATABASE_URL never pushed empty — safety belt around
@@ -1112,6 +1126,29 @@ def _read_source_meta(
         pass
 
     return sha, subject, version
+
+
+def _keep_tick_key(app_dir: Path) -> str:
+    """Mint the app's CRON_SECRET and keep it in its `.env.local` — above
+    the platform's managed block, which an integrations sync rewrites. ""
+    when the file cannot be written (the publish goes on as before)."""
+    key = secrets.token_urlsafe(24)
+    f = app_dir / ".env.local"
+    try:
+        text = f.read_text("utf-8") if f.exists() else ""
+        line = f"CRON_SECRET={key}\n"
+        from services.env_writer import _MANAGED_MARKER
+        if _MANAGED_MARKER in text:
+            head, _, tail = text.partition(_MANAGED_MARKER)
+            text = head + ("" if not head or head.endswith("\n") else "\n") + line + _MANAGED_MARKER + tail
+        else:
+            text = text + ("" if not text or text.endswith("\n") else "\n") + line
+        f.write_text(text, "utf-8")
+    except OSError:
+        import logging
+        logging.getLogger(__name__).warning("[publish] could not keep a CRON_SECRET in %s", f, exc_info=True)
+        return ""
+    return key
 
 
 def _slugify(name: str) -> str:

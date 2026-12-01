@@ -107,6 +107,63 @@ VIEWPORTS: dict[str, tuple[int, int]] = {"desktop": (1280, 900), "mobile": (390,
 #: page did, and the page's first attempt died on a 400 (wz7a99ir,
 #: 2026-10-04). The top of a page is what a reviewer judges first.
 MAX_SHOT_PX = 7800
+#: THE PAGE UNDER DATA THAT IS NOT KIND TO IT, as well as the seeded kind.
+#: Every page was looked at with eight tidy sample rows, so a list that
+#: breaks on a long unbroken email, a one-letter name, a missing optional
+#: value or forty records shipped as "good": the shapes in the worst-case
+#: catalogue (skills/worst-case-data, from emilkowalski/skills `break-ui`).
+#: Each is `name: (dataset, viewport)`; the datasets are bundled with the
+#: page (`static/jit-samples.mjs`) and picked by the document.
+STRESS_SHOTS: dict[str, tuple[str, str]] = {
+    "crowded-desktop": ("crowded", "desktop"),
+    "crowded-mobile": ("crowded", "mobile"),
+    "empty-desktop": ("empty", "desktop"),
+}
+#: Pages with no empty state of their own: a form (or a wizard, a settings
+#: page) asks, a record page answers "not found", a sign-in page has no data.
+#: By the shape a page is drawn as (`app_sdk.skeleton_for`), so every pattern
+#: that is a list or a record is covered by name.
+NO_EMPTY_STATE = ("form", "record")
+#: A stress shot is judged on its first screens: the long list below them adds
+#: image tokens and nothing the reviewer has not already seen.
+STRESS_SHOT_PX = 2400
+#: What a dataset is called where a finding is reported.
+_DATASET_WORDS = {"typical": "", "crowded": "with crowded data", "empty": "with no records"}
+
+#: Two things a screenshot can hide and the browser can prove. A page wider
+#: than its screen scrolls sideways (a phone's worst layout fault, and the
+#: one a long unbroken value causes); "undefined", "NaN" and "[object
+#: Object]" on screen are a missing value printed as text. Neither is a
+#: matter of taste, so neither waits for the reviewer.
+_PAGE_FACTS = """() => {
+  const w = window.innerWidth, wide = document.documentElement.scrollWidth;
+  const text = document.body ? document.body.innerText : "";
+  const printed = Array.from(new Set(text.match(/\\b(undefined|NaN)\\b|\\[object Object\\]/g) || [])).slice(0, 3);
+  return { width: w, wide: wide > w + 1 ? wide : 0, printed };
+}"""
+
+
+def stress_shots(page: dict) -> dict[str, tuple[str, str]]:
+    """The worst-case shots this page is taken in."""
+    from services.blueprint.app_sdk import skeleton_for
+    if str(page.get("pattern") or "") == "auth" or skeleton_for(page) in NO_EMPTY_STATE:
+        return {k: v for k, v in STRESS_SHOTS.items() if v[0] != "empty"}
+    return dict(STRESS_SHOTS)
+
+
+def page_facts(facts: dict, where: str) -> list[str]:
+    """The browser's two proofs, as findings the writer can act on."""
+    out = []
+    if facts.get("wide"):
+        out.append(f"{where}: the page is {facts['wide']}px wide on a {facts.get('width')}px screen, so it scrolls "
+                   "sideways — something does not wrap or shrink (a long unbroken value, a fixed width, a row "
+                   "without min-w-0, a table without its own horizontal scroll)")
+    for word in facts.get("printed") or []:
+        out.append(f"{where}: shows \u201c{word}\u201d on screen — a missing value printed as text; show a dash or "
+                   "a phrase instead")
+    return out
+
+
 #: Renders at once per process: Chromium is ~150 MB each, and twelve pages
 #: compose in parallel.
 _RENDERS = threading.BoundedSemaphore(4)
@@ -116,24 +173,30 @@ class LookUnavailable(RuntimeError):
     """The page could not be looked at here — the reason is the message."""
 
 
-def frame_html(css: str, vendor_js: str, page_js: str) -> str:
-    """One document of the page: the editor canvas's frame, self-contained."""
+def frame_html(css: str, vendor_js: str, page_js: str, samples: str = "") -> str:
+    """One document of the page: the editor canvas's frame, self-contained.
+    ``samples`` picks the dataset a stress build reads before the page runs."""
+    pick = f'<script>window.__forgeSamples={json.dumps(samples)};</script>' if samples else ""
     return ('<!doctype html><html><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<style id="forge-page-css">{css}</style></head><body><div id="root"></div>'
             '<script>window.__forgeLookErrors=[];window.addEventListener("message",function(e){'
             'var d=e.data;if(d&&d.type==="forge-editor:error"&&d.payload)window.__forgeLookErrors.push('
             'String(d.payload.file||"")+": "+String(d.payload.message||""));});</script>'
-            f'<script>{vendor_js}</script><script>{page_js}</script></body></html>')
+            f'<script>{vendor_js}</script>{pick}<script>{page_js}</script></body></html>')
 
 
 def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir: Path,
            parts: dict[str, str] | None = None,
-           viewports: dict[str, tuple[int, int]] | None = None) -> dict[str, Any]:
+           viewports: dict[str, tuple[int, int]] | None = None,
+           stress: bool = False) -> dict[str, Any]:
     """Bundle the candidate and screenshot it at every viewport.
 
     ``{"shots": {name: path}, "errors": [...]}`` — the errors are what the
-    page itself threw (a render error, a failed load), proved in the browser."""
+    page itself threw (a render error, a failed load), and what the browser
+    proved about the screen (`page_facts`). With ``stress`` it is shot again
+    under worst-case data (`STRESS_SHOTS`), and what breaks there is an error
+    too, named for the data it broke on."""
     from services.blueprint.assembly import LOOSE_LIBS, copy_loose_libs
     from services.react_editor.jit import LOOK_DIR, bundle_source
     from services.react_editor.service import EditorError, Project
@@ -173,7 +236,7 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
         logger.info("[page_look] tokens not projected for the look (%s)", exc)
     project = Project(root=app_root.parent, app_root=app_root)
     try:
-        bundle = bundle_source(project, doc, page, view, load, parts=parts)
+        bundle = bundle_source(project, doc, page, view, load, parts=parts, stress=stress)
     except EditorError as exc:
         raise LookUnavailable(f"bundle: {exc}") from exc
     finally:
@@ -182,8 +245,15 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:  # pragma: no cover — depends on the machine
         raise LookUnavailable("playwright is not installed") from exc
-    html = frame_html(bundle["css"], bundle["vendor"], bundle["js"])
     out_dir.mkdir(parents=True, exist_ok=True)
+    sizes = dict(viewports or VIEWPORTS)
+    # name -> (dataset, (w, h), tallest shot)
+    plan: dict[str, tuple[str, tuple[int, int], int]] = {
+        name: ("typical", size, MAX_SHOT_PX) for name, size in sizes.items()}
+    if stress:
+        for name, (dataset, at) in stress_shots(page).items():
+            if at in sizes:
+                plan[name] = (dataset, sizes[at], STRESS_SHOT_PX)
     shots: dict[str, str] = {}
     errors: list[str] = []
     with _RENDERS:
@@ -191,23 +261,32 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(headless=True)
                 try:
-                    for name, (w, h) in (viewports or VIEWPORTS).items():
+                    for name, (dataset, (w, h), most) in plan.items():
+                        said = _DATASET_WORDS.get(dataset, dataset)
+                        tag = f"{said}: " if said else ""
+                        html = frame_html(bundle["css"], bundle["vendor"], bundle["js"],
+                                          samples=dataset if stress else "")
                         tab = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
-                        tab.on("pageerror", lambda e: errors.append(f"view.tsx: {e}"))
-                        tab.on("console", lambda m: errors.append(f"console: {m.text}")
+                        tab.on("pageerror", lambda e, tag=tag: errors.append(f"{tag}view.tsx: {e}"))
+                        tab.on("console", lambda m, tag=tag: errors.append(f"{tag}console: {m.text}")
                                if m.type == "error" and "favicon" not in m.text else None)
                         tab.set_content(html, wait_until="load")
                         try:
                             tab.wait_for_selector("#root > *", timeout=15000)
                         except Exception:  # noqa: BLE001 — an empty root is itself a finding
-                            errors.append("view.tsx: nothing rendered within 15s")
+                            errors.append(f"{tag}view.tsx: nothing rendered within 15s")
                         tab.wait_for_timeout(700)
                         file = out_dir / f"{name}.png"
                         tall = int(tab.evaluate("document.documentElement.scrollHeight") or h)
                         tab.screenshot(path=str(file), full_page=True,
-                                       clip={"x": 0, "y": 0, "width": w, "height": min(max(tall, h), MAX_SHOT_PX)})
+                                       clip={"x": 0, "y": 0, "width": w, "height": min(max(tall, h), most)})
                         shots[name] = str(file)
-                        errors.extend(str(e) for e in (tab.evaluate("window.__forgeLookErrors") or []))
+                        errors.extend(f"{tag}{e}" for e in (tab.evaluate("window.__forgeLookErrors") or []))
+                        try:
+                            facts = tab.evaluate(_PAGE_FACTS) or {}
+                        except Exception:  # noqa: BLE001 — a page that cannot be measured is still shot
+                            facts = {}
+                        errors.extend(page_facts(facts, f"{name} ({w}px{', ' + said if said else ''})"))
                         tab.close()
                 finally:
                     browser.close()
@@ -215,11 +294,16 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
             raise
         except Exception as exc:  # noqa: BLE001 — a browser that will not run is a machine fact
             raise LookUnavailable(f"browser: {type(exc).__name__}: {str(exc)[:200]}") from exc
+    # The same fault under kind data and under crowded data is one fault.
     seen: list[str] = []
+    bare: set[str] = set()
     for e in errors:
-        if e not in seen:
+        core = e.split(": ", 1)[1] if e.startswith(tuple(f"{w}: " for w in _DATASET_WORDS.values() if w)) else e
+        if e not in seen and core not in bare:
             seen.append(e)
-    return {"shots": shots, "errors": seen[:12], "viewports": dict(viewports or VIEWPORTS)}
+            bare.add(core)
+    return {"shots": shots, "errors": seen[:12],
+            "viewports": {name: size for name, (_, size, _) in plan.items()}}
 
 
 def change_review_schema() -> dict[str, Any]:
@@ -243,6 +327,21 @@ def caused_by_change(verdict: dict) -> list[dict]:
     what it left undone — at more than low severity."""
     return [i for i in verdict.get("issues") or []
             if i.get("fromChange") and i.get("severity") in ("high", "medium")]
+
+
+#: What the reviewer is told about the worst-case shots.
+STRESS_RULE = (
+    "\n\nTHE SAME PAGE UNDER DATA THAT IS NOT KIND TO IT ({shots}). `crowded` is forty records with the "
+    "values real records bring: very long and one-letter names, names in Chinese and Arabic, emoji, an "
+    "email with nowhere to break, long notes, empty and missing optional values, amounts in the millions and "
+    "zero, counts of 0, 1 and a million. `empty` is no records at all (only the person signed in). The "
+    "tidy screenshots show the design; these show whether it holds. Judge, as issues of their own: text that "
+    "runs out of its box or under its neighbour, a value cut off with no way to read it, a badge or button "
+    "squeezed onto two lines or pushed off the row, an avatar or icon squashed, a number that wraps or is "
+    "truncated (numbers, money and dates are never truncated), a missing value left as a blank gap or an "
+    "orphaned separator instead of a dash or a phrase, \u201c1 items\u201d plurals, and an empty state that "
+    "is a bare \u201cNo records\u201d with nothing to do next. Name the dataset and the viewport in `where`."
+)
 
 
 #: What the reviewer is told when the page reproduces a drawing.
@@ -356,6 +455,9 @@ def judge(doc: dict, page: dict, look: dict, client: Any, *, references: list[Pa
             f"What the browser proved broken:\n{proved}\n\n"
             + "The screenshots, in order: " + ", ".join(f"{n} ({widths[n][0]}px wide)" for n in names)
             + ". Judge both: a page that is right at a desk and broken on a phone does not pass.")
+    stressed = [n for n in names if n in STRESS_SHOTS]
+    if stressed:
+        user += STRESS_RULE.format(shots=", ".join(stressed))
     if change:
         user += ("\n\nTHIS PAGE ALREADY EXISTED AND WAS JUST CHANGED. What was asked:\n"
                  + change.strip()[:2000]
@@ -443,8 +545,12 @@ def look_at(doc: dict, page: dict, app_root: Path, load: str, view: str, client:
     from services.blueprint import references
 
     out_dir = Path(app_root).parent / ".forge" / "look" / str(page.get("id")) / f"look-{attempt}"
+    # Worst-case data on a new page or a rewrite. Not on a change, which is
+    # judged on what was asked (a fault the page had before would hold the
+    # change hostage), and not on a reproduced drawing, judged on its likeness.
+    stress = not change and not ((drawing or {}).get("exact") and (drawing or {}).get("images"))
     look = render(doc, page, Path(app_root), load, view, out_dir, parts=parts,
-                  viewports=drawing_viewports(drawing))
+                  viewports=drawing_viewports(drawing), stress=stress)
     shown = references.paths(app_root.parent) if getattr(client, "accepts_images", True) else []
     verdict, spent = judge(doc, page, look, client, references=shown, change=change, drawing=drawing)
     verdict["shots"] = look["shots"]

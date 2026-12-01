@@ -72,13 +72,17 @@ async function main() {
 //: injects, React itself, and what the entry uses.
 const ALWAYS_VENDOR = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-dom", "react-dom/client", "sonner"];
 
-function prepare(appRoot, shimsDir, entities, roles) {
+function prepare(appRoot, shimsDir, entities, roles, stress = false) {
   const req = createRequire(join(appRoot, "package.json"));
   const shims = join(appRoot, ".forge-jit", "shims");
   mkdirSync(shims, { recursive: true });
   for (const f of readdirSync(shimsDir)) copyFileSync(join(shimsDir, f), join(shims, f));
   writeFileSync(join(shims, "sample-server.ts"), sampleServer(entities || [], roles || []));
-  return { req, esbuild: req("esbuild"), shims };
+  // A look's build also carries the worst-case datasets — in a file of its
+  // own, so an editor build running beside it never picks them up.
+  const server = stress ? "sample-server-stress.ts" : "sample-server.ts";
+  if (stress) writeFileSync(join(shims, server), sampleServer(entities || [], roles || [], { stress: true }));
+  return { req, esbuild: req("esbuild"), shims, server };
 }
 
 /** Libraries the vendored engine imports by package name that are not
@@ -89,7 +93,7 @@ function prepare(appRoot, shimsDir, entities, roles) {
 const LOOSE_LIBS = { "@tentoroforge/feel-lite": "src/lib/feel-lite" };
 
 /** The resolutions every build shares: Next's modules and the server SDK go to the shims. */
-function shimPlugin(shims, appRoot) {
+function shimPlugin(shims, appRoot, server = "sample-server.ts") {
   return {
     name: "forge-jit-shims",
     setup(b) {
@@ -103,7 +107,7 @@ function shimPlugin(shims, appRoot) {
       b.onResolve({ filter: /^next-auth\/react$/ }, () => ({ path: join(shims, "next-auth.tsx") }));
       b.onResolve({ filter: /^next\/(headers|cache|server)$/ }, () => ({ path: join(shims, "empty.ts") }));
       b.onResolve({ filter: /^server-only$/ }, () => ({ path: join(shims, "empty.ts") }));
-      b.onResolve({ filter: /^@\/sdk\/server$/ }, () => ({ path: join(shims, "sample-server.ts") }));
+      b.onResolve({ filter: /^@\/sdk\/server$/ }, () => ({ path: join(shims, server) }));
       b.onResolve({ filter: /^@\/(auth|lib\/data-engine|lib\/data-engine-bridge|lib\/data-init|db(\/.*)?)$/ }, () => ({ path: join(shims, "empty.ts") }));
       b.onResolve({ filter: /\.css$/ }, (args) => ({ path: args.path, namespace: "forge-css" }));
       b.onLoad({ filter: /.*/, namespace: "forge-css" }, () => ({ contents: "", loader: "js" }));
@@ -233,8 +237,8 @@ function vendorCandidates(appRoot, req, inputs) {
 // page
 // ---------------------------------------------------------------------------
 
-async function buildPage({ appRoot, pageId, pageDir, route, access, entities, roles, params, searchParams, shimsDir, vendor }) {
-  const { req, esbuild, shims } = prepare(appRoot, shimsDir, entities, roles);
+async function buildPage({ appRoot, pageId, pageDir, route, access, entities, roles, params, searchParams, shimsDir, vendor, stress }) {
+  const { req, esbuild, shims, server } = prepare(appRoot, shimsDir, entities, roles, !!stress);
   const work = join(appRoot, ".forge-jit", pageId);
   mkdirSync(work, { recursive: true });
   const specifiers = new Set((vendor && vendor.specifiers) || []);
@@ -267,7 +271,7 @@ module.exports = out;`,
   };
   const tEs = Date.now();
   const result = await esbuild.build({ ...BASE_BUILD, absWorkingDir: appRoot, entryPoints: [entry], outfile: join(work, "bundle.js"),
-    format: "iife", plugins: [shimPlugin(shims, appRoot), vendorPlugin] });
+    format: "iife", plugins: [shimPlugin(shims, appRoot, server), vendorPlugin] });
   const js = (result.outputFiles.find((f) => f.path.endsWith("bundle.js")) ?? result.outputFiles[0])?.text ?? "";
   if (!js) throw new Error("esbuild produced no script");
   const inputs = Object.keys(result.metafile.inputs).filter((p) => !p.startsWith("<") && !p.startsWith("forge-vendor:"));

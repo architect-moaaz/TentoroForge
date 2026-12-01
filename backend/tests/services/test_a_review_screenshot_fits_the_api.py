@@ -22,7 +22,11 @@ def test_both_shooters_cap_the_height_under_the_apis_limit():
     shots = (ROOT / "scripts/page_shots.mjs").read_text()
     assert "const MAX_SHOT_PX = 7800;" in shots and "Math.min(Math.max(tall, viewport.height), MAX_SHOT_PX)" in shots
     look = (ROOT / "services/blueprint/page_look.py").read_text()
-    assert '"height": min(max(tall, h), MAX_SHOT_PX)' in look
+    # Each shot has its own ceiling since the worst-case shots (2026-12-01): the kind shots
+    # MAX_SHOT_PX, the stress shots STRESS_SHOT_PX, both under the API's limit.
+    assert '"height": min(max(tall, h), most)' in look
+    assert 'name: ("typical", size, MAX_SHOT_PX)' in look
+    assert page_look.STRESS_SHOT_PX < page_look.MAX_SHOT_PX < 8000
 
 
 @pytest.mark.parametrize("content_px,expected", [(12000, page_look.MAX_SHOT_PX), (300, 900)])

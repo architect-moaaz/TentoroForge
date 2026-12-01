@@ -427,6 +427,7 @@ def _states(doc: dict) -> str:
 def kit_prompts(doc: dict) -> tuple[str, str]:
     """What the kit engineer is told. Deliberately not a template to fill: it is
     given the product, its register and its rhythm, and asked to design."""
+    from services.blueprint import skills as design_skills
     from services.blueprint.ui_engineer import RHYTHM_OPTIONS, _kit_exports, bar, derive_rhythm
 
     app = doc.get("application") or {}
@@ -486,7 +487,11 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "None of this means more ornament. A dense console earns its character from exact "
         "values — a tighter inner padding, a crisper edge, a smaller and wider-tracked label — "
         "as surely as a spacious one earns it from air and depth. Spend the decisions where "
-        "this product's register wants them."
+        "this product's register wants them.\n\n"
+        # HOW THE PARTS FEEL AND WHETHER THEY HOLD, decided here once: every
+        # page inherits the kit's press, focus and motion, and its formatters'
+        # answer to a missing value (backend/skills, read by the pages too).
+        + design_skills.for_agent("kit_engineer")
     )
 
     look = {k: ds.get(k) for k in ("register", "visualPersonality", "informationDensity",
