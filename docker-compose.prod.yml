@@ -123,6 +123,9 @@ services:
       # default it sat inside the container and every cutover erased it — the
       # ledger on forge-v3 stopped at 2026-09-23 (2026-10-03).
       FORGE_USAGE_LOG: ${FORGE_USAGE_LOG:-/output/_usage/build-usage.jsonl}
+      # Agent Insights: the worker that turns what published apps send to /api/insights/ingest
+      # into each agent's numbers (services/agent_insights_worker.py). Off unless set to 1.
+      FORGE_INSIGHTS_WORKER: ${FORGE_INSIGHTS_WORKER:-0}
       # --- feature flags (mirror local dev defaults) ---
       FORGE_SMITH_ARCHITECT: ${FORGE_SMITH_ARCHITECT:-0}
       FORGE_SELF_HEAL: ${FORGE_SELF_HEAL:-1}
