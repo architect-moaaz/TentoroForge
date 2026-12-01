@@ -2,6 +2,7 @@
 import { apiPath } from "@/lib/api-path";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { passwordHint, passwordRules } from "@/lib/password-rules";
 
 /**
  * Where a setup link lands — the screen on which a person invited to the
@@ -134,14 +135,14 @@ function SetPasswordForm() {
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="space-y-1.5">
         <label htmlFor="password" className="text-sm font-medium text-foreground">New password</label>
-        <input id="password" type="password" required minLength={6} value={password}
+        <input id="password" type="password" required minLength={passwordRules().minLength} maxLength={passwordRules().maxLength} value={password}
           onChange={(e) => setPassword(e.target.value)} autoComplete="new-password"
           className="w-full rounded-[var(--radius)] border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
-        <p className="text-xs text-muted-foreground">At least 6 characters.</p>
+        <p className="text-xs text-muted-foreground">{passwordHint()}</p>
       </div>
       <div className="space-y-1.5">
         <label htmlFor="confirm" className="text-sm font-medium text-foreground">Repeat it</label>
-        <input id="confirm" type="password" required minLength={6} value={confirm}
+        <input id="confirm" type="password" required minLength={passwordRules().minLength} maxLength={passwordRules().maxLength} value={confirm}
           onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password"
           className="w-full rounded-[var(--radius)] border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
       </div>

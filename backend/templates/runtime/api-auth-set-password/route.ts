@@ -16,6 +16,7 @@
  */
 import { createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { passwordProblem } from "@/lib/password-rules";
 import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { forgeInvites } from "@/db/schema/_forge_invites";
@@ -74,12 +75,10 @@ export async function POST(request: Request): Promise<Response> {
     const body = await request.json();
     const token = String(body?.token || "");
     const password = String(body?.password || "");
-    // The same minimum the signup route enforces, so the two ways in agree.
-    if (password.length < 6) {
-      return Response.json(
-        { error: { code: "VALIDATION_ERROR", message: "Password must be at least 6 characters" } },
-        { status: 400 },
-      );
+    // The same rules the signup route enforces (`signIn.passwordRules`), so the ways in agree.
+    const problem = passwordProblem(password);
+    if (problem) {
+      return Response.json({ error: { code: "VALIDATION_ERROR", message: problem } }, { status: 400 });
     }
     const invite = await pending(token);
     if (!invite) {

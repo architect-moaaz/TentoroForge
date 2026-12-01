@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ACCOUNT, AFTER_SIGNUP, type AccountField } from "@/lib/account";
 // Where a signed-in person lands: one rule for every sign-in form.
 import { afterSignIn, roleAfterSignIn } from "@/lib/landing";
+import { passwordHint, passwordRules } from "@/lib/password-rules";
 
 export type { AccountField };
 
@@ -636,8 +637,8 @@ export function SignUpForm({ submitLabel = "Create account", className, columns 
           <input id="auth-email" type="email" autoComplete="email" required className={inputClass}
             value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Field id="auth-password" label="Password" required help="At least 6 characters.">
-          <input id="auth-password" type="password" autoComplete="new-password" required minLength={6} className={inputClass}
+        <Field id="auth-password" label="Password" required help={passwordHint()}>
+          <input id="auth-password" type="password" autoComplete="new-password" required minLength={passwordRules().minLength} maxLength={passwordRules().maxLength} className={inputClass}
             value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
       </div>

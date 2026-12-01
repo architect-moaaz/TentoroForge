@@ -17,6 +17,8 @@ import { ACCOUNT, ACCOUNT_INITIAL } from "@/lib/account";
 import { accountTable } from "@/lib/account-table";
 import { sealSensitive } from "@/lib/data-engine";
 import { ensureDataEngineInitialized } from "@/lib/data-init";
+import { SERVER_WRITTEN } from "@/lib/server-written";
+import { getTableName } from "drizzle-orm";
 
 const NAME_LIKE = /^(display_?name|name|full_?name|user_?name|nick_?name)$/i;
 
@@ -52,13 +54,35 @@ export function accountValues(input: Record<string, unknown>, email: string, nam
   return made.error && !ownsAccountRecord(role) ? {} : made;
 }
 
+/** The account record's fields only the server writes (`lib/server-written.ts`),
+ *  matched loosely by the entity's name and its table's, as the data route does. */
+function serverOnly(): Set<string> {
+  if (!ACCOUNT) return new Set();
+  const canon = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, "");
+  let table = "";
+  try { table = accountTable ? getTableName(accountTable as any) : ""; } catch { /* no table name */ }
+  const asked = new Set([ACCOUNT.entity, table].filter(Boolean).map(canon).flatMap((n) => [n, n + "s", n.replace(/s$/, "")]));
+  const out = new Set<string>();
+  for (const [t, cols] of Object.entries(SERVER_WRITTEN ?? {})) {
+    if (asked.has(canon(t))) for (const c of cols) out.add(c);
+  }
+  return out;
+}
+
 function recordFrom(input: Record<string, unknown>, email: string, name: string): { values?: Record<string, unknown>; error?: string } {
   if (!ACCOUNT) return {};
+  // WHAT ONLY THE SERVER WRITES IS NEVER TAKEN FROM A SIGN-UP. account.ts is
+  // re-projected from the Blueprint, and a field a route or a process
+  // establishes (a phone proved by a code: its secret, attempts, the time it
+  // was proved) could be listed there and sent by anyone signing up (DITANS,
+  // 2026-12-01). The app's own list wins over whatever account.ts says.
+  const serverWritten = serverOnly();
   // WHERE A NEW ACCOUNT STARTS. The form asks only what a person types, so
   // the state a process owns — a verification that has not happened yet — is
   // written here rather than asked for. Anything the person did fill wins.
   const values: Record<string, unknown> = { ...ACCOUNT_INITIAL };
   for (const f of ACCOUNT.fields) {
+    if (serverWritten.has(f.name)) continue;
     let v = input[f.name];
     if ((v === undefined || v === "") && f.kind === "email") v = email;
     // THE NAME TYPED AT SIGNUP IS THE PERSON'S NAME ON THEIR RECORD. A

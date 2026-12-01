@@ -2770,6 +2770,25 @@ export const Security = z.object({
         .string()
         .describe("The page that asks for the code, when the application draws its own (\"/signup?step=verify\"); else the platform's /verify-email.")
         .optional(),
+      /**
+       * WHAT A PASSWORD MUST BE, ON THE SERVER. DITANS's sign-up page asked for
+       * eight characters with an uppercase letter, a number and a symbol, while
+       * the sign-up route took any six (2026-12-01): the rule a page shows is
+       * only a hint until every route that sets a password enforces it. Sign-up,
+       * an invited person's set-password and the password reset all read this.
+       * Absent: at least 8 characters, at most 128.
+       */
+      passwordRules: z
+        .object({
+          minLength: z.number().int().min(6).max(128).default(8),
+          maxLength: z.number().int().min(8).max(1024).default(128),
+          upper: z.boolean().describe("At least one uppercase letter.").default(false),
+          lower: z.boolean().describe("At least one lowercase letter.").default(false),
+          number: z.boolean().describe("At least one digit.").default(false),
+          symbol: z.boolean().describe("At least one character that is neither a letter nor a digit.").default(false),
+        })
+        .describe("What every route that sets a password requires of it.")
+        .optional(),
       sso: z
         .array(
           z.object({
