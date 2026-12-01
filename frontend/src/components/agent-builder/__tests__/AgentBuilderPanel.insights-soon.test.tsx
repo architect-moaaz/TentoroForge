@@ -1,8 +1,7 @@
 /**
  * AgentBuilderPanel: Insights says "Coming soon" while it is not open.
  *
- * The page is built and kept (its own tests, and the wiring tests in AgentBuilderPanel.insights.test.tsx, which switch the flag on). With the
- * flag off, as it ships: the toolbar button carries a Soon badge, pressing it shows the Coming soon page and NOT the real one, the page asks
+ * Insights ships open now (insights-ready.ts); this keeps the switch working the other way. With the flag off: the toolbar button carries a Soon badge, pressing it shows the Coming soon page and NOT the real one, the page asks
  * the server for nothing, and the other pages and the Diagram button still take the person away from it.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -44,6 +43,7 @@ vi.mock("../useAgentWatch", () => ({
     link: "idle", reason: null, suggestedUrl: null, connect, disconnect: () => {}, select: () => {}, follow: () => {},
   }),
 }));
+vi.mock("../insights-ready", () => ({ INSIGHTS_READY: false }));
 vi.mock("../AgentInsightsPanel", () => ({
   AgentInsightsPanel: (p: { appUrl: string; agentName: string; agentId: string; onOpenWatch?: () => void }) => (
     <div data-testid="insights-stub" data-app={p.appUrl} data-agent={p.agentName}>

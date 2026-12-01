@@ -47,3 +47,6 @@ node --experimental-strip-types --no-warnings "$DIR/agent-insights-tick.test.mts
 
 # A signed-out visitor to a public assistant is limited like anyone else: by guest cookie and by address.
 node --experimental-strip-types --no-warnings "$DIR/agent-visitor-limits.test.mts"
+
+# The agent's sign-off rate: each held change is an ask, a Go ahead is agreed and a Cancel declined, counted per agent and tool.
+node --experimental-strip-types --no-warnings "$DIR/an-agents-sign-off-is-counted.test.mts"

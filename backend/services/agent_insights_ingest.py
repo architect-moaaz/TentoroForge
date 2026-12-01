@@ -36,6 +36,10 @@ MAX_COUNT = 10 ** 9
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _HEX = re.compile(r"^[0-9a-fA-F]{16,64}$")
+#: A call to a tool that waits for the person's yes: the agent asked, or the person agreed or declined (the app's confirm.ts).
+#: Kept in the short form as one letter; an event from an app older than this has none.
+SIGN_OFFS = {"asked": "a", "agreed": "y", "declined": "n"}
+
 _PROBLEM_REASONS = ("error", "blocked", "tool_failed", "handed_off", "slow", "thumbs_down")
 _HANDOFF_STATUSES = ("open", "claimed", "resolved")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
@@ -169,7 +173,11 @@ def _turn(ev: dict[str, Any], now: float) -> dict[str, Any]:
     for t in tools_in:
         if not isinstance(t, dict):
             raise Reject("Each entry of 'tools' must be an object with a name, ok and ms.")
-        tools.append([_word(t.get("name"), "tools.name", 80), _bool(t.get("ok"), "tools.ok"), _whole(t.get("ms"), "tools.ms")])
+        sign_off = t.get("signOff")
+        if sign_off is not None and sign_off not in SIGN_OFFS:
+            raise Reject("The 'tools.signOff' must be asked, agreed, declined or left out.")
+        call = [_word(t.get("name"), "tools.name", 80), _bool(t.get("ok"), "tools.ok"), _whole(t.get("ms"), "tools.ms")]
+        tools.append([*call, SIGN_OFFS[sign_off]] if sign_off else call)
     problem = ev.get("problem")
     p = None
     if problem is not None:

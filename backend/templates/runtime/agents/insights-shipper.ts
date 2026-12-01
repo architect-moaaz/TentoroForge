@@ -81,7 +81,8 @@ export interface TurnEvent {
   status: "ok" | "error" | "blocked";
   toolCalls: number;
   toolErrors: number;
-  tools: Array<{ name: string; ok: boolean; ms: number }>;
+  /** `signOff` only on a call to a tool that waits for the person's yes (see confirm.ts). A platform that does not know it ignores it. */
+  tools: Array<{ name: string; ok: boolean; ms: number; signOff?: "asked" | "agreed" | "declined" }>;
   handedOff: boolean;
   turnNumber: number;
   problem: null | { reason: ProblemReason; message: string | null; detail: string | null };
@@ -209,7 +210,9 @@ function toolsOf(stats: unknown): TurnEvent["tools"] {
   const out: TurnEvent["tools"] = [];
   for (const t of stats as Array<Record<string, unknown>>) {
     if (out.length >= MAX_TOOLS) break;
-    if (t && typeof t.name === "string" && t.name) out.push({ name: clip(t.name, 80), ok: t.ok !== false, ms: count(t.ms) });
+    if (!t || typeof t.name !== "string" || !t.name) continue;
+    const signOff = t.signOff === "asked" || t.signOff === "agreed" || t.signOff === "declined" ? t.signOff : null;
+    out.push({ name: clip(t.name, 80), ok: t.ok !== false, ms: count(t.ms), ...(signOff ? { signOff } : {}) });
   }
   return out;
 }

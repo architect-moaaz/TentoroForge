@@ -60,6 +60,9 @@ THUMBS_DOWN_MIN = 3
 THUMBS_DOWN_RATE = 0.25
 HANDOFF_MIN_TURNS = 10
 HANDOFF_RATE = 0.30
+SIGN_OFF_MIN_ANSWERED = 5
+SIGN_OFF_DECLINED_RATE = 0.30
+SIGN_OFF_UNANSWERED_RATE = 0.50
 ERROR_MIN_TURNS = 10
 ERROR_RATE = 0.10
 BLOCKED_MIN_TURNS = 10
@@ -156,7 +159,7 @@ def _rate(count: int, of: int) -> dict[str, Any]:
 def _clean_totals(raw: Any) -> dict[str, int]:
     t = raw if isinstance(raw, dict) else {}
     keys = ("conversations", "turns", "users", "inputTokens", "outputTokens", "toolCalls", "toolErrors", "blocked", "errors",
-            "handedOff", "rated", "up", "down")
+            "handedOff", "rated", "up", "down", "changesAsked", "changesAgreed", "changesDeclined")
     out = {k: _int(t.get(k)) for k in keys}
     # a share can never be larger than what it is a share of
     for k in ("blocked", "errors", "handedOff"):
@@ -201,8 +204,12 @@ def _clean_tools(raw: Any) -> list[dict[str, Any]]:
         calls = _int(t.get("calls"))
         errors = min(_int(t.get("errors")), calls)
         avg = _num(t.get("avgMs"))
+        agreed, declined = _int(t.get("agreed")), _int(t.get("declined"))
         out.append({"name": name, "calls": calls, "errors": errors, "avgMs": round(avg) if avg is not None else None,
-                    "failurePct": _pct(errors, calls)})
+                    "failurePct": _pct(errors, calls),
+                    # an app from before the sign-off rate sends none of these: zeros, and no rate
+                    "asked": _int(t.get("asked")), "agreed": agreed, "declined": declined,
+                    "signedOffPct": _pct(agreed, agreed + declined)})
     return out
 
 
@@ -284,6 +291,11 @@ def _quality(t: dict[str, int], latency: dict[str, int | None]) -> dict[str, Any
         "errors": _rate(t["errors"], t["turns"]),
         "blocked": _rate(t["blocked"], t["turns"]),
         "toolFailures": _rate(t["toolErrors"], t["toolCalls"]),
+        # the agent's sign-off rate: of the changes the person answered, the share they agreed to. A change still waiting (or
+        # never answered: a question lapses after 15 minutes or one message) is not counted either way, and is shown on its own.
+        "signedOff": {**_rate(t["changesAgreed"], t["changesAgreed"] + t["changesDeclined"]), "asked": t["changesAsked"],
+                      "declined": t["changesDeclined"],
+                      "unanswered": max(0, t["changesAsked"] - t["changesAgreed"] - t["changesDeclined"])},
         # how long a reply takes, not how many are slow: the app does not say how many passed any one limit
         "speed": {"p50Ms": latency.get("p50"), "p95Ms": p95, "avgMs": latency.get("avg"), "slow": bool(p95 and p95 > SLOW_P95_MS)},
     }
@@ -309,6 +321,15 @@ def _tips(t: dict[str, int], tools: list[dict[str, Any]], latency: dict[str, int
         add("thumbs-down", "warn", f"{t['down']} of {t['rated']} rated replies got a thumbs down. Read those chats to see what was missing.")
     if t["turns"] >= HANDOFF_MIN_TURNS and t["handedOff"] / t["turns"] > HANDOFF_RATE:
         add("handoff-rate", "warn", f"{t['handedOff']} of {t['turns']} replies were passed to a person. Look at which questions the agent cannot answer yet.")
+    answered = t["changesAgreed"] + t["changesDeclined"]
+    if answered >= SIGN_OFF_MIN_ANSWERED and t["changesDeclined"] / answered > SIGN_OFF_DECLINED_RATE:
+        worst = max((x for x in tools if x["agreed"] + x["declined"] > 0), key=lambda x: (x["declined"], x["name"]), default=None)
+        most = f" Most were {worst['name']}." if worst and worst["declined"] * 2 > t["changesDeclined"] else ""
+        add("sign-off-declined", "warn", f"People turned down {t['changesDeclined']} of the {answered} changes the agent asked to make.{most} "
+                                         "Read those chats to see what it got wrong before it asked.")
+    if t["changesAsked"] >= SIGN_OFF_MIN_ANSWERED and (t["changesAsked"] - answered) / t["changesAsked"] > SIGN_OFF_UNANSWERED_RATE:
+        add("sign-off-unanswered", "info", f"{t['changesAsked'] - answered} of {t['changesAsked']} changes the agent asked to make were never "
+                                           "answered. Check it says plainly what it is about to change.")
     p95 = latency.get("p95")
     if p95 and p95 > SLOW_P95_MS:
         add("slow", "warn", f"The slowest 1 in 20 replies took {p95 / 1000:.0f} seconds or more. Check which tool or model call is taking the time.")

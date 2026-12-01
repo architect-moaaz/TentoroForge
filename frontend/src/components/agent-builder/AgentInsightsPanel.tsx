@@ -189,6 +189,9 @@ function Report({
   const each = granularity; // "minute", "hour" or "day"
   const about = data.users?.approximate === true;
   const failureHigh = q.toolFailures.pct !== null && q.toolFailures.pct > 20;
+  const so = q.signedOff;
+  // Low once enough answers are in to mean something: fewer than 7 in 10 of the answered changes agreed to.
+  const signOffLow = so.of >= SIGN_OFF_MIN_ANSWERED && so.pct !== null && so.pct < SIGN_OFF_LOW_PCT;
 
   return (
     // While the numbers are fetched again the last ones stay on screen, slightly faded: no flash, no jump.
@@ -234,7 +237,7 @@ function Report({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
           <StatTile id="chats" label="Chats" value={formatCount(t.conversations)} sub={`${formatCount(t.turns)} ${t.turns === 1 ? "reply" : "replies"}, ${peopleCount(t.users, about)} ${t.users === 1 && !about ? "person" : "people"}`}>
             {anyTurns && (
               <div className="mt-2">
@@ -259,6 +262,15 @@ function Report({
             tone={failureHigh ? "warn" : undefined}
           >
             <Meter pct={q.toolFailures.pct} bad={failureHigh} label="Share of tool calls that failed" />
+          </StatTile>
+          <StatTile
+            id="signed-off"
+            label="Signed off"
+            value={formatPct(so.pct)}
+            sub={signOffSub(so)}
+            tone={signOffLow ? "warn" : undefined}
+          >
+            <Meter pct={so.pct} bad={signOffLow} label="Share of the changes it asked to make that the person agreed to" />
           </StatTile>
         </div>
       </section>
@@ -450,6 +462,8 @@ function DayTable({ rows, each, showPeople, approximate }: { rows: ChartRow[]; e
 
 /** The numbers behind the tool bars. */
 function ToolTable({ tools }: { tools: Insights["tools"] }) {
+  // Only a tool that changes data asks for a yes: the column is shown once one of them has asked.
+  const asks = tools.some((x) => x.asked + x.agreed + x.declined > 0);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[520px] text-left text-xs">
@@ -460,6 +474,7 @@ function ToolTable({ tools }: { tools: Insights["tools"] }) {
             <th className="px-2 py-1.5 text-right font-medium">Failed</th>
             <th className="px-2 py-1.5 text-right font-medium">Average time</th>
             <th className="w-40 px-2 py-1.5 font-medium">How often it failed</th>
+            {asks && <th className="px-2 py-1.5 text-right font-medium">Signed off</th>}
           </tr>
         </thead>
         <tbody>
@@ -475,12 +490,28 @@ function ToolTable({ tools }: { tools: Insights["tools"] }) {
                   <span className="w-9 text-right tabular-nums">{formatPct(x.failurePct)}</span>
                 </div>
               </td>
+              {asks && (
+                <td className="px-2 py-2 text-right tabular-nums" data-testid="insights-tool-signed-off">
+                  {x.agreed + x.declined > 0 ? `${x.agreed} of ${x.agreed + x.declined}` : x.asked > 0 ? "none answered" : "–"}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
   );
+}
+
+const SIGN_OFF_MIN_ANSWERED = 5;
+const SIGN_OFF_LOW_PCT = 70;
+
+/** "8 of 10 changes, 2 not answered": what the sign-off rate is made of. */
+function signOffSub(so: Insights["quality"]["signedOff"]): string {
+  const waiting = so.unanswered > 0 ? `${so.unanswered} not answered` : "";
+  if (so.of > 0) return `${so.count} of ${so.of} ${so.of === 1 ? "change" : "changes"}${waiting ? `, ${waiting}` : ""}`;
+  if (so.asked > 0) return `${so.asked} asked, none answered yet`;
+  return "No changes asked for yet";
 }
 
 function ProblemRow({ p }: { p: Problem }) {
