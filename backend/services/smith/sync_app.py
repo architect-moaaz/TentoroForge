@@ -192,6 +192,16 @@ AUTH_FOUNDATION_FILES: tuple[str, ...] = (
     # helpers both ways share, and the provider rules, travel with auth.ts
     # (2026-11-16).
     "src/lib/account-row.ts", "src/lib/sign-in.ts",
+    # What a password must be, held by sign-up, set-password and the reset
+    # alike (`signIn.passwordRules`, 2026-12-01).
+    "src/lib/password-rules.ts",
+)
+
+#: The app's OWN files the foundation's auth files import: the platform's
+#: starting copy is written only where the app has none, never over the
+#: app's (account-row.ts reads what only the server writes, 2026-12-01).
+AUTH_APP_FILES: tuple[tuple[str, str], ...] = (
+    ("server-written.ts", "src/lib/server-written.ts"),
 )
 
 #: The users table: the foundation's columns and the app's own, merged (`schema_builder.merge_user_schema`).
@@ -333,6 +343,12 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
             changed.append(rel)
+        for tmpl, rel in AUTH_APP_FILES:
+            src, dst = _TEMPLATE_DIR / tmpl, root / rel
+            if src.is_file() and not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+                changed.append(rel)
     # AN APP PEOPLE SIGN IN TO, read from its definition when there is one: the
     # sign-in file is written later in the same sync, and waiting for it put
     # these files (and the token table's line in the schema barrel) a sync
@@ -344,6 +360,12 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     else:
         signs_in = (root / "src" / "auth.ts").is_file()
     if signs_in:
+        # The password reset imports the password rules (lib/password-rules.ts).
+        rules_src, rules_dst = foundation / "src/lib/password-rules.ts", root / "src/lib/password-rules.ts"
+        if rules_src.is_file() and not rules_dst.exists():
+            rules_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(rules_src, rules_dst)
+            changed.append("src/lib/password-rules.ts")
         for tmpl, rel in AUTH_ROUTES:
             src, dst = _TEMPLATE_DIR / tmpl, root / rel
             try:

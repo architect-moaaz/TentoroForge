@@ -3148,6 +3148,45 @@
               "type": "string",
               "description": "The page that asks for the code, when the application draws its own (\"/signup?step=verify\"); else the platform's /verify-email."
             },
+            "passwordRules": {
+              "type": "object",
+              "properties": {
+                "minLength": {
+                  "type": "integer",
+                  "minimum": 6,
+                  "maximum": 128,
+                  "default": 8
+                },
+                "maxLength": {
+                  "type": "integer",
+                  "minimum": 8,
+                  "maximum": 1024,
+                  "default": 128
+                },
+                "upper": {
+                  "type": "boolean",
+                  "description": "At least one uppercase letter.",
+                  "default": false
+                },
+                "lower": {
+                  "type": "boolean",
+                  "description": "At least one lowercase letter.",
+                  "default": false
+                },
+                "number": {
+                  "type": "boolean",
+                  "description": "At least one digit.",
+                  "default": false
+                },
+                "symbol": {
+                  "type": "boolean",
+                  "description": "At least one character that is neither a letter nor a digit.",
+                  "default": false
+                }
+              },
+              "additionalProperties": false,
+              "description": "What every route that sets a password requires of it."
+            },
             "sso": {
               "type": "array",
               "items": {

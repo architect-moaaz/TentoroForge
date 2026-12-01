@@ -368,10 +368,44 @@ def _empty_of(ftype: str) -> Any:
     return ""
 
 
-def account_fields(doc: dict) -> list[dict]:
+def server_written(app_root: str | Path | None, entity_name: str | None) -> set[str]:
+    """The account entity's fields only the server writes, as the app lists
+    them in `src/lib/server-written.ts` (`SERVER_WRITTEN`, per table, names
+    matched loosely as the runtime matches them: Candidate, candidate,
+    candidates). Empty when the app lists none or has no file."""
+    if not app_root or not entity_name:
+        return set()
+    path = Path(app_root) / "src" / "lib" / "server-written.ts"
+    try:
+        text = path.read_text("utf-8")
+    except OSError:
+        return set()
+    start = text.find("SERVER_WRITTEN")
+    if start < 0:
+        return set()
+    open_at = text.find("{", text.find("=", start))
+    depth, end = 0, -1
+    for i in range(open_at, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            end = i
+            break
+    body = text[open_at:end] if open_at >= 0 and end > 0 else ""
+    canon = lambda n: re.sub(r"[^a-z0-9]", "", str(n).lower())  # noqa: E731
+    base = canon(entity_name)
+    asked = {base, base + "s", base.removesuffix("s")}
+    out: set[str] = set()
+    for table, cols in re.findall(r"""["']?([A-Za-z_][\w]*)["']?\s*:\s*\[([^\]]*)\]""", body):
+        if canon(table) in asked or canon(table).removesuffix("s") in asked:
+            out.update(a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', cols))
+    return out
+
+
+def account_fields(doc: dict, server_only: set[str] | frozenset[str] = frozenset()) -> list[dict]:
     """What signup asks for the person's own record: the account entity's
     fields a person types — not system columns, not references to other
-    records (those are made later), not files or vectors."""
+    records (those are made later), not files or vectors, and never a field
+    only the server writes (`server_only`, from the app's server-written.ts)."""
     ent = account_entity(doc)
     if ent is None:
         return []
@@ -391,6 +425,12 @@ def account_fields(doc: dict) -> list[dict]:
         if not name or name in _SYSTEM or f.get("primaryKey") or f.get("references") or name == role_name:
             continue
         if _is_credential(name) or _system_owned(written, name):
+            continue
+        # WHAT ONLY THE SERVER WRITES IS NEVER ASKED. A phone code's secret,
+        # its attempts and the time the number was proved are written by the
+        # code route and its process; listed here, a sign-up could set them
+        # (DITANS, 2026-12-01: a re-projection would have offered seven).
+        if name in server_only or name.removesuffix("_encrypted") in server_only:
             continue
         if ftype in ("vector", "image", "file", "json", "jsonb", "uuid") or "[]" in ftype \
                 or ftype in LOCATION_TYPES:
@@ -557,8 +597,16 @@ def project_account(doc: dict, app_root: str | Path) -> dict[str, Any]:
               "// Edit the Blueprint, not this file.\n\n")
     from services.blueprint.projection import is_location_field
     location = next((f.get("name") for f in (ent or {}).get("fields") or [] if is_location_field(f)), None)
+    # The app's own list of what only the server writes travels with the data
+    # route; an app without one gets the platform's empty list, which the
+    # sign-up record writer (account-row.ts) imports.
+    sw_dst = root / "server-written.ts"
+    sw_src = Path(__file__).resolve().parents[2] / "templates" / "runtime" / "server-written.ts"
+    if not sw_dst.exists() and sw_src.exists():
+        sw_dst.write_text(sw_src.read_text("utf-8"), "utf-8")
+    server_only = server_written(app_root, (ent or {}).get("name"))
     account = ("null" if ent is None else json.dumps({
-        "entity": ent.get("name"), "fields": account_fields(doc), "labelField": ent.get("labelField"),
+        "entity": ent.get("name"), "fields": account_fields(doc, server_only), "labelField": ent.get("labelField"),
         "locationField": location}, indent=2))
     (root / "account.ts").write_text(
         header
@@ -590,7 +638,7 @@ def project_account(doc: dict, app_root: str | Path) -> dict[str, Any]:
         table = (f'import {{ {_var_name(ent)} }} from "@/db/schema/{_module_name(ent)}";\n\n'
                  f"export const accountTable = {_var_name(ent)};\n")
     (root / "account-table.ts").write_text(header + table, "utf-8")
-    return {"files": ["src/lib/account.ts", "src/lib/account-table.ts"]}
+    return {"files": ["src/lib/account.ts", "src/lib/account-table.ts", "src/lib/server-written.ts"]}
 
 
 # ---------------------------------------------------------------------------

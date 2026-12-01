@@ -1,6 +1,7 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import { usePasswordReset } from "@/sdk/auth";
+import { passwordHint, passwordProblem, passwordRules } from "@/lib/password-rules";
 
 /**
  * Forgot password: the address, then the six-digit code it was sent and a new
@@ -73,11 +74,12 @@ function ResetForm() {
       </div>
       <div className="space-y-1.5">
         <label htmlFor="reset-password" className="text-sm font-medium text-foreground">New password</label>
-        <input id="reset-password" type="password" autoComplete="new-password" required minLength={6} value={password}
+        <input id="reset-password" type="password" autoComplete="new-password" required minLength={passwordRules().minLength} maxLength={passwordRules().maxLength} value={password}
           onChange={(e) => setPassword(e.target.value)} className={field} />
+        <p className="text-xs text-muted-foreground">{passwordHint()}</p>
       </div>
       <p className="text-xs text-muted-foreground">Updating your password signs you out on all other devices.</p>
-      <button type="submit" disabled={pending || code.length !== 6 || password.length < 6} className={primary}>
+      <button type="submit" disabled={pending || code.length !== 6 || passwordProblem(password) !== null} className={primary}>
         {pending ? "Updating…" : "Update password"}
       </button>
     </form>

@@ -5506,10 +5506,34 @@ def sign_in_policy(doc: dict) -> dict[str, Any]:
     # A NEW ACCOUNT PROVES ITS ADDRESS before it reaches anything (a code by
     # email); `verifyPath` is the app's own code step, else the platform's.
     verify = sec.get("verifyEmail") is True
-    out = {"password": password, "magicLink": magic, "sso": sso, "verifyEmail": verify}
+    out = {"password": password, "magicLink": magic, "sso": sso, "verifyEmail": verify,
+           "passwordRules": password_rules(sec.get("passwordRules"))}
     if verify:
         out["verifyPath"] = str(sec.get("verifyPath") or "/verify-email")
     return out
+
+
+#: What a password must be when the Blueprint does not say (`signIn.passwordRules`).
+DEFAULT_PASSWORD_RULES: dict[str, Any] = {"minLength": 8, "maxLength": 128, "upper": False, "lower": False,
+                                          "number": False, "symbol": False}
+
+
+def password_rules(said: Any) -> dict[str, Any]:
+    """`signIn.passwordRules` as every route that sets a password enforces it:
+    the declared rules over the defaults, the lengths kept sane (never under
+    six, the longest never under the shortest)."""
+    rules = dict(DEFAULT_PASSWORD_RULES)
+    if isinstance(said, dict):
+        for key in ("upper", "lower", "number", "symbol"):
+            if isinstance(said.get(key), bool):
+                rules[key] = said[key]
+        for key in ("minLength", "maxLength"):
+            v = said.get(key)
+            if isinstance(v, int) and not isinstance(v, bool):
+                rules[key] = v
+    rules["minLength"] = max(6, min(int(rules["minLength"]), 128))
+    rules["maxLength"] = max(rules["minLength"], min(int(rules["maxLength"]), 1024))
+    return rules
 
 
 def project_sign_in(doc: dict, app_root: str | Path) -> dict[str, Any]:
@@ -5527,7 +5551,9 @@ def project_sign_in(doc: dict, app_root: str | Path) -> dict[str, Any]:
         "  issuerKey: string;\n  clientIdKey: string;\n  clientSecretKey: string;\n  domains: string[];\n"
         "  roleFrom: { claim: string; map: Record<string, string>; default: string | null } | null;\n"
         "  provisioning: \"invite_only\" | \"just_in_time\";\n}\n"
-        "export interface SignInPolicy { password: boolean; magicLink: boolean; sso: SsoEntry[]; verifyEmail?: boolean; verifyPath?: string }\n"
+        "/** What every route that sets a password requires of it (`signIn.passwordRules`). */\n"
+        "export interface PasswordRules { minLength: number; maxLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean }\n"
+        "export interface SignInPolicy { password: boolean; magicLink: boolean; sso: SsoEntry[]; verifyEmail?: boolean; verifyPath?: string; passwordRules?: PasswordRules }\n"
         f"export const SIGN_IN: SignInPolicy = {json.dumps(policy, indent=2)};\n", "utf-8")
     return {"files": [SIGN_IN_POLICY_FILE], **policy}
 
