@@ -162,6 +162,13 @@ def bare_routes(doc: dict, output_dir: str | Path) -> list[str]:
         ref = str(p.get("figmaFrame") or "").split("/")[-1]
         if framed.get(ref) is False and portal_of.get(ref, "") in shelled:
             out.add(str(p["route"]))
+        # A page that says it is its own whole screen draws its own panel and
+        # header, drawing or none: onboarding steps added after the design
+        # (DITANS's mobile and verification steps) came out with the
+        # dashboard's menu beside a sign-up the person had not finished
+        # (RT-01/RT-05, 2026-12-01).
+        elif p.get("wholeScreen") is True:
+            out.add(str(p["route"]))
     return sorted(out)
 
 
