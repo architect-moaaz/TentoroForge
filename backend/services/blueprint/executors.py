@@ -60,7 +60,11 @@ from services.blueprint import references
 from services.blueprint.orchestrator import DAG, TaskSpec
 from services.blueprint.references import addendum as reference_addendum
 from services.blueprint.verification import PALETTE_ROLES
+from services.blueprint.design_theory import (
+    COLOUR_THEORY, HUE_MEANINGS, PERCEPTION, USABILITY,
+)
 from services.blueprint.service import ARTIFACT_SECTIONS, BlueprintService
+from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
 
@@ -1270,7 +1274,7 @@ def page_part_own(doc: dict, subject: str, slots: list[dict]) -> str:
     out = ""
     if mine:
         out += ("\n\nThe pages this part declared before:\n\n```json\n"
-                + json.dumps(mine, indent=2, sort_keys=True) + "\n```")
+                + prompt_json(mine, indent=2, sort_keys=True) + "\n```")
     if names:
         out += ("\n\nFrames these slots link to, placed by other parts:\n"
                 + "\n".join(f"{k}: {v}" for k, v in sorted(names.items())))
@@ -1393,21 +1397,13 @@ NODE_TASKS: dict[str, str] = {
         "colour theory rather than defaulting to blue.\n\n"
         "Whichever it is, pick a hue the domain earns — a workshop is not a "
         "clinic is not a reading app — then build the rest as a considered "
-        "scheme around it. NAME THE HARMONY you are using and keep to it: "
-        "complementary (the accent opposite the primary), split-complementary "
-        "(the accent one step either side of opposite), analogous (everything "
-        "within 60° — calm, editorial, needs a strong accent to point with) or "
-        "triadic. The accent is a true complement or a near-triad, never a "
-        "second blue. Subtle and hover variants are the primary's own hue at "
-        "another lightness. THE NEUTRALS ARE TINTED: the ground, the surface, "
-        "the borders and the secondary text all carry a trace of the primary's "
-        "hue (a few points of saturation), never pure grey — that is what makes "
-        "a palette read as one thing. Weight it 60/30/10: the ground and "
-        "surfaces carry the screen, the primary structures it, the accent is "
-        "the ten percent that says where to act. Status colours stay "
-        "distinguishable for the 8% of men with a red-green deficiency. Say in "
+        "scheme around it. "
+        + COLOUR_THEORY + " Say in "
         "`visualPersonality` which of the three sources this came from, which "
-        "harmony it is, and why, so a later change can argue with it.\n\n"
+        "harmony it is, and why, so a later change can argue with it. SAY IT IN "
+        "DEGREES: the hue you started from, and where each other colour sits on the "
+        "wheel from it. A harmony you can state in degrees is one you chose; one you "
+        "cannot is one you reached for.\n\n"
         "THE GROUND CAN BE DARK. A product that lives in the evening, in media, "
         "in a control room, or that wants drama, earns a dark ground with light "
         "ink (`background` deep and tinted, `surface` one step lighter, "
@@ -1445,10 +1441,17 @@ NODE_TASKS: dict[str, str] = {
         "only when that is what this is. Generated applications have all "
         "looked alike — the same face, the same teal, the same dashboard — "
         "because every one was held to the same bar; this is where that stops.\n\n"
-        "THE OBVIOUS CHOICE IS EVERY COMPETITOR'S. The hue a domain reaches for "
-        "first (teal for health, blue for money, green for nature) is the one "
-        "every product in it already wears; take it when the brief asks for it, "
-        "otherwise find the colour that makes this one recognisable. The same "
+        "THE OBVIOUS CHOICE IS EVERY COMPETITOR'S, AND YOU ALREADY KNOW WHAT IT IS. "
+        "You are naming two to four real products in this application's own field "
+        "in `references` — SAY WHAT COLOUR EACH OF THEM WEARS, in "
+        "`visualPersonality`, before you choose. Brands cluster hard by industry, "
+        "so that list IS the hue this domain reaches for first; a product that "
+        "takes it is one more of them. Then decide, deliberately: JOIN the "
+        "cluster when belonging is the point (a bank, a clinic, a child's app — "
+        "where looking unlike the category reads as untrustworthy), or DEPART "
+        "when being told apart is worth more, which for most products it is. "
+        "Say which you did and why. "
+        + HUE_MEANINGS + " The same "
         "for the frame's tone and the density: choose them from how THIS "
         "product is used, not from what is usual.\n\n"
         "EVERY COLOUR HAS A JOB, AND `colors` NAMES EACH ONE by these keys "
@@ -1463,7 +1466,13 @@ NODE_TASKS: dict[str, str] = {
         "own light text on a button. The ground is a decision too: a warm "
         "paper, a cool slate, a soft sage — pure `#FFFFFF` only when the "
         "product is stark by intent, never because white is the default. "
-        "When the personality you describe is warm, the neutrals are warm.\n\n"
+        "When the personality you describe is warm, the neutrals are warm. "
+        "AND NO COLOUR DOES TWO JOBS: `primary`, `accent`, `success`, `warning` and "
+        "`danger` each say something different, so each must LOOK different. The commonest "
+        "slip is an amber or orange accent that is also the warning colour — then every call "
+        "to action reads as an alert. When the accent sits near a status hue, move the status "
+        "colour, not the accent; a green brand needs a success green it can be told from. "
+        "The palette is checked for this and sent back when two of them look alike.\n\n"
         "THE FRAME IS A DECISION TOO. Name `shell.chrome` — how the navigation "
         "is built: `wide-rail` (a labelled sidebar, for a product with many "
         "destinations worked all day), `icon-rail` (a narrow rail of icons, for "
@@ -1560,7 +1569,14 @@ NODE_TASKS: dict[str, str] = {
         "{app}\" — words built from the name because nothing else was written, and the quickest "
         "way to recognise that two products came out of one generator. A booking app and a "
         "finance console do not greet a person the same way: say something only THIS product "
-        "could say, in its own voice, and keep the headline short enough to set large."
+        "could say, in its own voice, and keep the headline short enough to set large.\n\n"
+        # THE PAGES ARE JUDGED BY HOW A PERSON SEES AND USES THEM, and what
+        # this node decides — the type ramp's steps, the density, the depth,
+        # the corner — is what lets them be built that way or not.
+        "WHAT EVERY SCREEN WILL BE HELD TO, so choose a type ramp whose steps a reader "
+        "can tell apart, a density with room for a gap inside a group to be smaller than "
+        "the gap around it, and depth and corners that group a thing once:\n"
+        + PERCEPTION + "\n" + USABILITY
     ),
     "requirements": (
         "Extract the application's requirements from the description. Each is one "
@@ -1661,7 +1677,18 @@ NODE_TASKS: dict[str, str] = {
         "market is not a language: an application for a Cairo hospital may well "
         "be run in English, and choosing Arabic because the domain sounds Arabic "
         "would rewrite an interface nobody asked to change. The default is "
-        "English, and defaulting is the right answer far more often than not."
+        "English, and defaulting is the right answer far more often than not.\n\n"
+        # NOBODY DECIDED THE MONEY. `product.currency` has always been in the
+        # contract and this was the only mention of it — what it is NOT. So the
+        # app fell back to USD, the data invented Australian depots and the kit
+        # guessed GBP, and Claimsdesk's pages showed US$, £ and "GBP 125.50"
+        # beside each other (2026-11-06).
+        "On `currency` — DECIDE IT, because every amount on every screen is shown in "
+        "it and everything after you takes it from here: the ISO 4217 code this business "
+        "is paid in (`GBP`, `AUD`, `INR`). Read it from the request — a currency named, a "
+        "country, its cities, a market, prices written with a symbol. Where nothing in the "
+        "request places the business, leave it and it is USD. Never decide it from the "
+        "language, and never let a later choice of example data decide it for you."
     ),
     "data_model": (
         "SOME APPLICATIONS STORE NOTHING, and then this section is empty. A "
@@ -2494,6 +2521,20 @@ NODE_TASKS: dict[str, str] = {
     ),
 }
 
+# THE NODES THAT DECIDE WHAT A PERSON SEES HEAR HOW A PERSON SEES. Which pages
+# exist, what each one holds and in what order, which fact leads, how the menu
+# groups them and how a person moves between them are decided here, in prose,
+# long before anyone writes markup — and a screen whose contract lists twelve
+# equal facts cannot be given a focal point by the page writer. The writer and
+# the reviewer were the only ones told (2026-11-06).
+_HOW_A_PERSON_SEES = (
+    "\n\nHOW A PERSON WILL SEE AND USE WHAT YOU DECIDE. Every screen built from this "
+    "is held to these, and what you decide here — which screens exist, what each holds "
+    "and in what order, which fact leads, how they are grouped and how a person moves "
+    "between them — is where they are first kept or lost:\n" + USABILITY + "\n" + PERCEPTION)
+for _node in ("ux_architecture", "page_contracts", "page_details", "app_flows", "analytics"):
+    NODE_TASKS[_node] += _HOW_A_PERSON_SEES
+
 
 #: Fields never shown to an agent, because it cannot fill them correctly and
 #: offering them invites a guess.
@@ -2856,7 +2897,7 @@ def _build_prompt(
         shapes = {k: v for k, v in writable_shapes(agent).items() if k in writes}
         if shapes:
             system += SHAPE_ADDENDUM.format(
-                shapes=json.dumps(shapes, indent=2)[:12000]
+                shapes=prompt_json(shapes, indent=2)[:12000]
             )
     system += reference_addendum(references, node)
     if agent == "a2ui_pages":
@@ -2904,7 +2945,7 @@ def _build_prompt(
                 "\n\nTHE DESIGN LANGUAGE, decided once for this application "
                 "and inherited by every page. Compose within it rather than "
                 "restating or re-deciding it.\n\n```json\n"
-                + json.dumps(design, indent=2, sort_keys=True)
+                + prompt_json(design, indent=2, sort_keys=True)
                 + "\n```"
             )
         user = (
@@ -2994,7 +3035,7 @@ def _build_prompt(
             + sketch_note +
             "Return one `pageLayouts` artifact whose `page` is "
             f"{subject!r}.\n\n```json\n"
-            + json.dumps(brief, indent=2, sort_keys=True)
+            + prompt_json(brief, indent=2, sort_keys=True)
             + "\n```"
         )
         if feedback:
@@ -3015,11 +3056,11 @@ def _build_prompt(
         # The people, the screens and what each starts — what a path is made
         # of — rather than the agent's whole slice.
         from services.blueprint.app_flows import flows_brief
-        user = ("What the flows are made of:\n\n```json\n" + json.dumps(flows_brief(doc), indent=1, default=str)
+        user = ("What the flows are made of:\n\n```json\n" + prompt_json(flows_brief(doc), indent=1, default=str)
                 + "\n```")
         if doc.get("flows"):
             user += ("\n\nThe flows as they stand — keep each one's `name` when you change it:\n```json\n"
-                     + json.dumps(doc.get("flows"), indent=1, default=str)[:20000] + "\n```")
+                     + prompt_json(doc.get("flows"), indent=1, default=str)[:20000] + "\n```")
         if brief:
             user += "\n\nSmith's brief for this call — what to change and what to keep:\n\n" + brief
         if feedback:
@@ -3052,7 +3093,7 @@ def _build_prompt(
         slots = workflow_slots(doc)
         user = (
             "Here is the Blueprint.\n\n```json\n"
-            + json.dumps(context_for(doc, agent), indent=2, sort_keys=True)
+            + prompt_json(context_for(doc, agent), indent=2, sort_keys=True)
             + "\n```"
         )
         said = workflow_slot_prompt(doc)    # the screens' actions, then the pages
@@ -3093,10 +3134,10 @@ def _build_prompt(
             slots = page_set_parts(doc).get(subject, [])
             user = (
                 "Here is the Blueprint the page set is derived from.\n\n```json\n"
-                + json.dumps(page_part_context(doc, agent), indent=2, sort_keys=True)
+                + prompt_json(page_part_context(doc, agent), indent=2, sort_keys=True)
                 + "\n```" + CACHE_BREAK
                 + page_set_part_prompt(doc, subject) + "\n\n```json\n"
-                + json.dumps(slots, indent=2) + "\n```"
+                + prompt_json(slots, indent=2) + "\n```"
                 + page_part_own(doc, subject, slots)
             )
             if subject != FEATURES_PART:
@@ -3111,9 +3152,9 @@ def _build_prompt(
 
         user = (
             page_slot_prompt(doc) + "\n\n```json\n"
-            + json.dumps(page_slots(doc), indent=2) + "\n```\n\n"
+            + prompt_json(page_slots(doc), indent=2) + "\n```\n\n"
             "Here is the Blueprint the features were derived from.\n\n```json\n"
-            + json.dumps(context_for(doc, agent), indent=2, sort_keys=True)
+            + prompt_json(context_for(doc, agent), indent=2, sort_keys=True)
             + "\n```"
         )
         # NAME THE FRAME A PAGE IS. `pages[].figmaFrame` has been in the
@@ -3201,7 +3242,7 @@ def _build_prompt(
             "listed gaps are questions the user will be asked, not holes for "
             "you to fill.\n\n"
             "```json\n"
-            + json.dumps(brief, indent=2, sort_keys=True)
+            + prompt_json(brief, indent=2, sort_keys=True)
             + "\n```"
         )
         if feedback:
@@ -3211,7 +3252,7 @@ def _build_prompt(
     user = (
         "Here is the Blueprint as it stands. Propose the artifacts your stage "
         "owns.\n\n```json\n"
-        + json.dumps(context_for(doc, agent), indent=2, sort_keys=True)
+        + prompt_json(context_for(doc, agent), indent=2, sort_keys=True)
         + "\n```"
     )
     # WHAT THE USER HANDED OVER. A specification uploaded instead of typed is
@@ -3637,13 +3678,13 @@ def _workflow_steps_prompt(doc: dict, system: str, subject: str,
     natural_key = _declared_key(output_dir, subject) or str(row.get("name") or subject)
     user = (
         "The Blueprint slice a workflow's steps may name.\n\n```json\n"
-        + json.dumps(context, indent=2, sort_keys=True)
+        + prompt_json(context, indent=2, sort_keys=True)
         + "\n```" + CACHE_BREAK
         + f"Author the steps of workflow {subject} ({row.get('name', '')!s}). "
         f"Its proposal's `natural_key` is exactly: {natural_key}\n\n"
         "Here is the workflow as declared, and the requirements it answers."
         "\n\n```json\n"
-        + json.dumps({"workflows": [row], "requirements": requirements},
+        + prompt_json({"workflows": [row], "requirements": requirements},
                      indent=2, sort_keys=True)
         + "\n```"
     )
@@ -3725,16 +3766,16 @@ def _entity_fields_prompt(doc: dict, system: str, subject: str,
            "requirements": requirements}
     user = (
         "Every entity by name, and the Blueprint slice a field may name.\n\n```json\n"
-        + json.dumps(context, indent=2, sort_keys=True)
+        + prompt_json(context, indent=2, sort_keys=True)
         + "\n```" + CACHE_BREAK
         + f"Author the fields of entity {subject} ({row.get('name', '')!s}, "
         f"table {row.get('table', '')!s}). Return one entry in `entities`, "
         f"named exactly {row.get('name', '')!s}.\n\n"
         "Here is the entity as declared.\n\n```json\n"
-        + json.dumps(row, indent=2, sort_keys=True)
+        + prompt_json(row, indent=2, sort_keys=True)
         + "\n```\n\nThe relationships that touch this entity, and the "
         "requirements it answers.\n\n```json\n"
-        + json.dumps(own, indent=2, sort_keys=True)
+        + prompt_json(own, indent=2, sort_keys=True)
         + "\n```"
     )
     if brief:
@@ -3923,11 +3964,11 @@ def _page_details_prompt(doc: dict, system: str, subject: str,
     user = (
         "The whole page set, by id — `navigatesTo` names any of these — and "
         "the Blueprint slice a contract may name.\n\n```json\n"
-        + json.dumps(context, indent=2, sort_keys=True)
+        + prompt_json(context, indent=2, sort_keys=True)
         + "\n```" + CACHE_BREAK
         + f"Write the contracts for {what}: the {len(mine)} page(s) "
         "below, each under the `natural_key` listed for it.\n\n```json\n"
-        + json.dumps({"pages": mine, "naturalKeys": keys}, indent=2, sort_keys=True)
+        + prompt_json({"pages": mine, "naturalKeys": keys}, indent=2, sort_keys=True)
         + "\n```"
     )
     if feedback:
@@ -5163,12 +5204,27 @@ def make_executor(
                                            app_root=str(Path(svc.output_dir) / "app")):
                             tell(reasoning, f"Sample data from the drawing — {line}.", "step", spec.node)
                 return body, spent
-            return ui_engineer.compose_page(
+            # DRAWN AS A PICTURE FIRST (`page_picture`): a page with no designer's
+            # drawing is designed before it is written, and written to the picture.
+            from services.blueprint import page_picture
+            mine, drew = reference, []
+            written_over = current if (spec.feedback or getattr(spec, "brief", "")) else None
+            if page_picture.wanted(page, reference=reference, brief=getattr(spec, "brief", "") or "",
+                                   current=written_over, critic=critic):
+                tell(reasoning, f"Designing {page.get('route')} as a picture before writing it.",
+                     "step", spec.node)
+                mine, drew = page_picture.draw(
+                    doc, page, svc.output_dir, ui_engineer._with(client, effort="medium", max_tokens=32000),
+                    critic, on_look=lambda v: tell(
+                        reasoning, f"The picture of {page.get('route')} scores {v.get('score')}/10.",
+                        "step", spec.node))
+            body, spent = ui_engineer.compose_page(
                 doc, page, Path(svc.output_dir) / "app", client,
                 feedback=spec.feedback or "", brief=getattr(spec, "brief", "") or "",
-                current=current if (spec.feedback or getattr(spec, "brief", "")) else None,
-                critic=critic, reference=reference,
+                current=written_over,
+                critic=critic, reference=mine,
                 on_look=lambda v: _looked(svc, spec, page, v, reasoning))
+            return body, drew + spent
 
         from services.drawn.binder import NeedsFields
 

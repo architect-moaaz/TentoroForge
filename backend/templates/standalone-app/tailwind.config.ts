@@ -22,57 +22,57 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        border: "hsl(var(--border))",
-        input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
-        primary: { DEFAULT: "hsl(var(--primary))", foreground: "hsl(var(--primary-foreground))" },
-        secondary: { DEFAULT: "hsl(var(--secondary))", foreground: "hsl(var(--secondary-foreground))" },
+        border: "hsl(var(--border) / <alpha-value>)",
+        input: "hsl(var(--input) / <alpha-value>)",
+        ring: "hsl(var(--ring) / <alpha-value>)",
+        background: "hsl(var(--background) / <alpha-value>)",
+        foreground: "hsl(var(--foreground) / <alpha-value>)",
+        primary: { DEFAULT: "hsl(var(--primary) / <alpha-value>)", foreground: "hsl(var(--primary-foreground) / <alpha-value>)" },
+        secondary: { DEFAULT: "hsl(var(--secondary) / <alpha-value>)", foreground: "hsl(var(--secondary-foreground) / <alpha-value>)" },
         // Each status carries the locked 4-token shape (solid + foreground + subtle +
         // subtle-foreground), the same as app-foundation: a Badge reads `bg-success-subtle`,
         // and a config that does not map it renders the badge with no colour at all.
         destructive: {
-          DEFAULT: "hsl(var(--destructive))",
-          foreground: "hsl(var(--destructive-foreground))",
-          subtle: "hsl(var(--destructive-subtle, 0 86% 97%))",
-          "subtle-foreground": "hsl(var(--destructive-subtle-foreground, 0 74% 32%))",
+          DEFAULT: "hsl(var(--destructive) / <alpha-value>)",
+          foreground: "hsl(var(--destructive-foreground) / <alpha-value>)",
+          subtle: "hsl(var(--destructive-subtle, 0 86% 97%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--destructive-subtle-foreground, 0 74% 32%) / <alpha-value>)",
         },
-        muted: { DEFAULT: "hsl(var(--muted))", foreground: "hsl(var(--muted-foreground))" },
+        muted: { DEFAULT: "hsl(var(--muted) / <alpha-value>)", foreground: "hsl(var(--muted-foreground) / <alpha-value>)" },
         accent: {
-          DEFAULT: "hsl(var(--accent))",
-          foreground: "hsl(var(--accent-foreground))",
-          subtle: "hsl(var(--accent-subtle, var(--muted)))",
-          "subtle-foreground": "hsl(var(--accent-subtle-foreground, var(--foreground)))",
+          DEFAULT: "hsl(var(--accent) / <alpha-value>)",
+          foreground: "hsl(var(--accent-foreground) / <alpha-value>)",
+          subtle: "hsl(var(--accent-subtle, var(--muted)) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--accent-subtle-foreground, var(--foreground)) / <alpha-value>)",
         },
         success: {
-          DEFAULT: "hsl(var(--success, var(--color-success, 142 71% 45%)))",
-          foreground: "hsl(var(--success-foreground, var(--color-success-foreground, 0 0% 100%)))",
-          subtle: "hsl(var(--success-subtle, 141 79% 93%))",
-          "subtle-foreground": "hsl(var(--success-subtle-foreground, 142 71% 22%))",
+          DEFAULT: "hsl(var(--success, var(--color-success, 142 71% 45%)) / <alpha-value>)",
+          foreground: "hsl(var(--success-foreground, var(--color-success-foreground, 0 0% 100%)) / <alpha-value>)",
+          subtle: "hsl(var(--success-subtle, 141 79% 93%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--success-subtle-foreground, 142 71% 22%) / <alpha-value>)",
         },
         warning: {
-          DEFAULT: "hsl(var(--warning, var(--color-warning, 38 92% 50%)))",
-          foreground: "hsl(var(--warning-foreground, var(--color-warning-foreground, 0 0% 100%)))",
-          subtle: "hsl(var(--warning-subtle, 48 96% 89%))",
-          "subtle-foreground": "hsl(var(--warning-subtle-foreground, 31 92% 30%))",
+          DEFAULT: "hsl(var(--warning, var(--color-warning, 38 92% 50%)) / <alpha-value>)",
+          foreground: "hsl(var(--warning-foreground, var(--color-warning-foreground, 0 0% 100%)) / <alpha-value>)",
+          subtle: "hsl(var(--warning-subtle, 48 96% 89%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--warning-subtle-foreground, 31 92% 30%) / <alpha-value>)",
         },
         info: {
-          DEFAULT: "hsl(var(--info, var(--color-info, 217 91% 60%)))",
-          foreground: "hsl(var(--info-foreground, var(--color-info-foreground, 0 0% 100%)))",
-          subtle: "hsl(var(--info-subtle, 204 94% 94%))",
-          "subtle-foreground": "hsl(var(--info-subtle-foreground, 201 96% 26%))",
+          DEFAULT: "hsl(var(--info, var(--color-info, 217 91% 60%)) / <alpha-value>)",
+          foreground: "hsl(var(--info-foreground, var(--color-info-foreground, 0 0% 100%)) / <alpha-value>)",
+          subtle: "hsl(var(--info-subtle, 204 94% 94%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--info-subtle-foreground, 201 96% 26%) / <alpha-value>)",
         },
         // The dark surface for the one card that leads a screen, and the brand gradient's stops.
         inverse: {
-          DEFAULT: "hsl(var(--inverse, 222 47% 11%))",
-          foreground: "hsl(var(--inverse-foreground, 210 20% 98%))",
+          DEFAULT: "hsl(var(--inverse, 222 47% 11%) / <alpha-value>)",
+          foreground: "hsl(var(--inverse-foreground, 210 20% 98%) / <alpha-value>)",
         },
         "gradient-start": "hsl(var(--gradient-start, var(--primary)) / <alpha-value>)",
         "gradient-end": "hsl(var(--gradient-end, var(--accent)) / <alpha-value>)",
         "gradient-foreground": "hsl(var(--gradient-foreground, var(--primary-foreground)) / <alpha-value>)",
-        popover: { DEFAULT: "hsl(var(--popover))", foreground: "hsl(var(--popover-foreground))" },
-        card: { DEFAULT: "hsl(var(--card))", foreground: "hsl(var(--card-foreground))" },
+        popover: { DEFAULT: "hsl(var(--popover) / <alpha-value>)", foreground: "hsl(var(--popover-foreground) / <alpha-value>)" },
+        card: { DEFAULT: "hsl(var(--card) / <alpha-value>)", foreground: "hsl(var(--card-foreground) / <alpha-value>)" },
         // A THIRD INK, A BRAND INK AND A HAIRLINE. The palette had `foreground`
         // and `muted-foreground` and one `border`, so everything quiet on a
         // page was the same quiet and every line was the same line. The app a
@@ -115,6 +115,10 @@ const config: Config = {
       // page author asks for the ROLE and the design decides the size.
       // Each var carries a fallback: a tree with no projected tokens still renders.
       fontSize: {
+        // The brand's one statement — a sign-in panel, a landing hero. Never a page title.
+        hero: ["var(--text-hero, 4.5rem)", {
+          lineHeight: "0.98", letterSpacing: "var(--tracking-hero, -0.045em)",
+        }],
         display: ["var(--text-display, 3rem)", {
           lineHeight: "1.03", letterSpacing: "var(--tracking-display, -0.028em)",
         }],
@@ -142,6 +146,7 @@ const config: Config = {
       letterSpacing: {
         tight: "var(--tracking-tight, -0.025em)",
         display: "var(--tracking-display, -0.035em)",
+        hero: "var(--tracking-hero, -0.045em)",
         // The only positive track. Every other one pulls in; a small-caps label
         // is the one thing that must be let out, and had no token at all.
         label: "var(--tracking-label, 0.08em)",

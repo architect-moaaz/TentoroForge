@@ -493,6 +493,7 @@ def check_design_system(doc: dict) -> list[Finding]:
     ]
     out.extend(check_palette_roles(doc))
     out.extend(check_palette_contrast(doc))
+    out.extend(check_palette_signals(doc))
     return out
 
 
@@ -513,7 +514,8 @@ PALETTE_ROLES: dict[str, str] = {
     # from its structural border, which is its single most-used value — 77
     # uses of one `border-[#ece7f2]` (CARES, 2026-11-04).
     "inkFaint": "a THIRD level of ink, quieter than textSecondary: timestamps, units, "
-                "counts, the line a reader skips",
+                "counts, the line a reader skips — still at least 3:1 on the ground and the "
+                "surface, or it is not ink",
     "inkBrand": "the primary's hue at ink darkness, for a heading or a figure that should "
                 "carry the brand without becoming a button",
     "hairline": "the line INSIDE a component — a table's row rules, a panel's internal "
@@ -548,6 +550,84 @@ def check_palette_roles(doc: dict) -> list[Finding]:
                     detail=f"colors.{role} is missing — {job}")
             for role, job in PALETTE_ROLES.items()
             if role not in OPTIONAL_PALETTE_ROLES and _kebab(role) not in have]
+
+
+# ---------------------------------------------------------------------------
+# EACH SIGNAL IS ITS OWN COLOUR. A colour that does two jobs does neither: an
+# accent that is also the warning colour makes every call to action read as an
+# alert and every alert as a thing to press. Claimsdesk's design named
+# `accent` and `warning` both `#E0962A` (2026-11-06), and nothing looked — and
+# of 111 palettes on disk, 30 had two signal roles at the SAME value: accent =
+# warning in 17, primary = success in 6, primary = accent in 5.
+# ---------------------------------------------------------------------------
+
+#: The roles that each SAY something, so no two may look alike: the brand, the
+#: one thing to do now, and the three states. `info` is left out — it is the
+#: contract's default in almost every palette, chosen by no one.
+SIGNAL_ROLES: dict[str, str] = {
+    "primary": "the brand and the default button",
+    "accent": "the one thing to act on now",
+    "destructive": "danger and what cannot be undone",
+    "success": "done and safe",
+    "warning": "needs attention",
+}
+
+#: The OKLab distance under which two colours read as one. Measured on those
+#: 111 palettes: the closest pairs that are not identical start at 0.029
+#: (`38 52% 48%` beside `36 59% 45%` — two ambers no reader would tell apart
+#: on a badge and a button a screen apart) and run through 0.05 still as
+#: twins. The just-noticeable difference side by side is about 0.02; a badge
+#: and a button are never side by side.
+SIGNAL_DISTANCE = 0.05
+
+#: Where the Blueprint names each signal, for the finding's own words.
+_SIGNAL_KEYS = {"destructive": ("destructive", "danger", "error")}
+
+
+def check_palette_signals(doc: dict) -> list[Finding]:
+    """No two signal roles render as the same colour to the eye. Judged on the
+    palette that will render, like contrast, and routed to the design system's
+    owner while it can still change. A palette read off a Figma file is the
+    file's to answer for."""
+    import math
+
+    design = doc.get("designSystem") or {}
+    if design.get("derivedFromFigma") or not design.get("colors"):
+        return []
+    try:
+        from services.blueprint.projection import resolved_palette, triplet_oklab
+    except Exception:  # noqa: BLE001 — a check that cannot run stays silent
+        return []
+    palette = resolved_palette(doc)
+    colors = design.get("colors") or {}
+
+    def said(role: str) -> str:
+        for key in _SIGNAL_KEYS.get(role, (role,)):
+            if colors.get(key):
+                return f"colors.{key} ({colors[key]})"
+        # NAMED BY NO ONE. The palette left this role out and the token
+        # contract's default stands in — which renders all the same, so the
+        # fix is for the palette to name one.
+        return f"{role} (not named, so the contract's default {palette.get(role)})"
+
+    seen = [(r, triplet_oklab(palette[r])) for r in SIGNAL_ROLES if palette.get(r)]
+    out: list[Finding] = []
+    for i, (a, la) in enumerate(seen):
+        for b, lb in seen[i + 1:]:
+            if la is None or lb is None:
+                continue
+            gap = math.dist(la, lb)
+            if gap >= SIGNAL_DISTANCE:
+                continue
+            same = "the same colour" if gap < 0.005 else f"indistinguishable (OKLab {gap:.3f})"
+            out.append(Finding(
+                "Design↔DesignSystem", section="designSystem", artifact_id=f"colors.{a}~{b}",
+                detail=(f"{said(a)} and {said(b)} are {same}, but they do different jobs — "
+                        f"{a} is {SIGNAL_ROLES[a]}, {b} is {SIGNAL_ROLES[b]} — so a reader "
+                        f"cannot tell one from the other. Move one of them: a different hue, "
+                        f"or the same hue far enough in lightness that it reads as another "
+                        f"thing.")))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -629,7 +709,28 @@ def check_palette_contrast(doc: dict) -> list[Finding]:
                         f"one until they meet, or restate the role so the projector "
                         f"derives a foreground that does."),
             ))
+    # THE FAINTEST INK IS STILL READ. `inkFaint` — timestamps, units, counts,
+    # the field labels a quiet form sets in it — is passed through raw, so it
+    # was in no pair above and nothing checked it: Stay's was 2.9:1 on its own
+    # cards, and its sign-in's "Email" label with it (2026-11-06). Held to the
+    # floor below which nothing reads at any size.
+    from services.blueprint.projection import _as_triplet
+
+    faint = _as_triplet(str(((doc.get("designSystem") or {}).get("colors") or {}).get("inkFaint") or ""))
+    for bg in ("background", "card"):
+        if faint and bg in palette:
+            ratio = _contrast_ratio(faint, palette[bg])
+            if ratio is not None and ratio < _FAINT_FLOOR:
+                out.append(Finding(
+                    "Design↔DesignSystem", section="designSystem", artifact_id="colors.inkFaint",
+                    detail=(f"colors.inkFaint on {bg} is {int(ratio * 100) / 100:.2f}:1, below the {_FAINT_FLOOR:.1f}:1 "
+                            f"nothing reads under — the faintest ink is quieter than textSecondary, "
+                            f"never too pale to read. Darken it until it meets {bg}.")))
     return out
+
+
+#: Below this nothing is legible at any size: WCAG's floor for large text.
+_FAINT_FLOOR = 3.0
 
 
 def check_requirement_code(doc: dict) -> list[Finding]:

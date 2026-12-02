@@ -37,6 +37,11 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from services.blueprint.design_theory import (
+    COLOUR_IN_USE, COLOUR_THEORY, HUE_MEANINGS, PERCEPTION, USABILITY,
+)
+from services.blueprint.prompt_json import prompt_json
+
 logger = logging.getLogger(__name__)
 
 #: Where the app's own parts live, beside the platform's components.
@@ -70,10 +75,27 @@ def _kebab(name: str) -> str:
 
 
 def palette_of(doc: dict) -> dict[str, str]:
-    """`{name: #rrggbb}` — only entries that are actually a colour."""
-    raw = ((doc.get("componentKit") or {}).get("palette") or {})
-    return {str(k): str(v).strip() for k, v in raw.items()
-            if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v.strip())}
+    """`{name: #rrggbb}` — the kit's own, then what the pages asked for.
+
+    A PAGE MAY ASK FOR A COLOUR IT HAS NO WORD FOR. It still never writes a
+    hex — that is why a palette applies at all — but the kit is authored
+    before any page exists, so a writer that needed one more tint had nowhere
+    to put it and reached for `bg-muted` instead. `pageCode[].needsColours`
+    is that seam: declared by the page, projected here as `--kit-<name>`
+    beside the kit's own, and reached by token like everything else. The kit
+    wins a clash, because it is the app-wide decision.
+    """
+    def real(raw: Any) -> dict[str, str]:
+        return {str(k): str(v).strip() for k, v in (raw or {}).items()
+                if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", str(v).strip())}
+
+    asked: dict[str, str] = {}
+    for row in (doc.get("pageCode") or []):
+        if isinstance(row, dict):
+            asked.update(real({c.get("name"): c.get("value")
+                               for c in (row.get("needsColours") or [])
+                               if isinstance(c, dict)}))
+    return {**asked, **real((doc.get("componentKit") or {}).get("palette"))}
 
 
 def palette_vars(doc: dict) -> list[str]:
@@ -127,6 +149,160 @@ def kit_vocabulary(doc: dict) -> str:
     return "\n".join(lines)
 
 
+#: The kit's declarations handed to every page, capped so a sprawling kit
+#: cannot crowd out the page's own brief.
+DECLARATIONS_CAP = 9000
+
+_DECL_HEAD = re.compile(
+    r"(?m)^[ \t]*(export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?"
+    r"(?:(async[ \t]+)?function[ \t]+(\w+)|(interface)[ \t]+(\w+)|(type)[ \t]+(\w+)|(const)[ \t]+(\w+))")
+_OPEN, _CLOSE = "([{<", ")]}>"
+
+
+def _skip_string(code: str, i: int) -> int:
+    """The index just past the string literal or comment starting at `i`."""
+    c = code[i]
+    if code.startswith("//", i):
+        j = code.find("\n", i)
+        return len(code) if j < 0 else j
+    if code.startswith("/*", i):
+        j = code.find("*/", i + 2)
+        return len(code) if j < 0 else j + 2
+    j = i + 1
+    while j < len(code) and code[j] != c:
+        j += 2 if code[j] == "\\" else 1
+    return j + 1
+
+
+def _is_quote(code: str, i: int) -> bool:
+    return code[i] in "'\"`" or code.startswith("//", i) or code.startswith("/*", i)
+
+
+def _balanced_end(code: str, i: int) -> int:
+    """`code[i]` opens a bracket; the index just past the one that closes it."""
+    depth = 0
+    while i < len(code):
+        if _is_quote(code, i):
+            i = _skip_string(code, i)
+            continue
+        c = code[i]
+        if c == ">" and code[i - 1] == "=":      # `=>` is an arrow, not a bracket
+            i += 1
+            continue
+        if c in _OPEN:
+            depth += 1
+        elif c in _CLOSE:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(code)
+
+
+def _signature(code: str, start: int) -> str:
+    """A function's head, from `function` up to its body: name, generics,
+    parameters and return type. A `{` belongs to the return type when it
+    follows `:`, `|`, `&`, `,`, `<`, `(` or `=>`; the first that does not is
+    the body. (Brace-matching alone finds the return type's brace first.)"""
+    i = code.index("(", start)
+    i = _balanced_end(code, i)
+    depth, last = 0, ")"
+    while i < len(code):
+        if _is_quote(code, i):
+            i = _skip_string(code, i)
+            continue
+        c = code[i]
+        if c.isspace():
+            i += 1
+            continue
+        if c == "{" and depth == 0 and not (last in ":|&,<(" or code[i - 2:i].strip() == "=>"
+                                             or code[:i].rstrip().endswith("=>")):
+            break
+        if c in _OPEN and not (c == ">" and last == "="):
+            depth += 1
+        elif c in _CLOSE and not (c == ">" and last == "="):
+            depth -= 1
+        last = c
+        i += 1
+    return code[start:i].rstrip() + ";"
+
+
+def _alias(code: str, start: int) -> str:
+    """`type X = …` up to its `;`, or to the end of the line that does not go
+    on into a `|` or `&`."""
+    i = code.index("=", start) + 1
+    while i < len(code):
+        if _is_quote(code, i):
+            i = _skip_string(code, i)
+            continue
+        c = code[i]
+        if c in _OPEN and not (c == ">" and code[i - 1] == "="):
+            i = _balanced_end(code, i)
+            continue
+        if c == ";":
+            return code[start:i + 1]
+        if c == "\n" and not code[i:].lstrip().startswith(("|", "&")):
+            return code[start:i].rstrip() + ";"
+        i += 1
+    return code[start:].rstrip() + ";"
+
+
+def declarations(code: str) -> str:
+    """What a module offers, as a reader of it needs it and nothing else: each
+    exported interface and type whole, each exported function as its signature
+    with the body dropped, and the unexported types those signatures name.
+    `const` exports are named with their annotation when they carry one."""
+    exported, local = [], {}
+    for m in _DECL_HEAD.finditer(code):
+        start = m.start() + (len(m.group(0)) - len(m.group(0).lstrip()))
+        is_export = bool(m.group(1))
+        try:
+            if m.group(3):
+                text = _signature(code, start)
+            elif m.group(4):
+                brace = code.index("{", m.end())
+                text = code[start:_balanced_end(code, brace)]
+            elif m.group(6):
+                text = _alias(code, start)
+            else:
+                if not is_export:
+                    continue
+                line = code[start:code.find("\n", start) if "\n" in code[start:] else len(code)]
+                head = line.split("=", 1)[0].rstrip()
+                text = head + (";" if ":" in head else ": unknown;  // see its file")
+        except ValueError:
+            continue
+        name = m.group(3) or m.group(5) or m.group(7) or m.group(9)
+        if is_export:
+            exported.append(text)
+        else:
+            local[name] = text
+    named = " ".join(exported)
+    needed = [t for n, t in local.items() if re.search(rf"\b{re.escape(n)}\b", named)]
+    return "\n".join(needed + exported)
+
+
+def kit_declarations(doc: dict) -> str:
+    """Every part's shapes, file by file — so a page writer reads what
+    `getDeadlineStatus` RETURNS instead of guessing from its name. Given only
+    the names, Claimsdesk's queue page read `.tone` off a `DeadlineStatus`
+    that has `label`, `urgent` and `overdue`, and spent five compile rounds
+    being told so by a compiler it could not answer: the page writer cannot
+    open the kit (2026-11-06)."""
+    blocks = []
+    for part in parts_of(doc):
+        stem = Path(_filename(part)).stem
+        if stem == Path(PALETTE_FILE).stem:
+            continue
+        body = declarations(str(part.get("code") or ""))
+        if body:
+            blocks.append(f'// "{KIT_IMPORT}/{stem}"\n{body}')
+    text = "\n\n".join(blocks)
+    if len(text) > DECLARATIONS_CAP:
+        text = text[:DECLARATIONS_CAP].rsplit("\n// ", 1)[0] + "\n// … the rest are in their files"
+    return text
+
+
 # --------------------------------------------------------------------------- #
 # On disk
 # --------------------------------------------------------------------------- #
@@ -140,9 +316,18 @@ def _palette_module(doc: dict) -> str:
     few places that cannot take a custom property: a canvas, a chart option, a
     `<meta name="theme-color">`.
     """
+    from services.blueprint.projection import role_css
+
     colours = palette_of(doc)
-    varred = "".join(f'  {k}: "var(--kit-{_kebab(k)})",\n' for k, v in sorted(colours.items()))
-    hexed = "".join(f'  {k}: "{v}",\n' for k, v in sorted(colours.items()))
+    # THE DESIGN'S ROLES TOO, beside the kit's own (which win a clash): a part
+    # reaching for `C.primary` meant the app's primary, and `C` did not have it.
+    roles = {k: v for k, v in role_css(doc).items() if k not in colours}
+    stated = (doc.get("designSystem") or {}).get("colors") or {}
+    varred = "".join(f'  {k}: "{v}",\n' for k, v in sorted(roles.items())) + "".join(
+        f'  {k}: "var(--kit-{_kebab(k)})",\n' for k, v in sorted(colours.items()))
+    hexed = "".join(f'  {k}: "{stated[k]}",\n' for k in sorted(roles)
+                    if isinstance(stated.get(k), str) and stated[k].startswith("#")) + "".join(
+        f'  {k}: "{v}",\n' for k, v in sorted(colours.items()))
     return (f"{KIT_MARKER}\n"
             "// This application's own colours, written from the Blueprint's\n"
             "// `componentKit.palette` and projected as `--kit-*` in tokens.css.\n"
@@ -261,9 +446,19 @@ def _falls_through(code: str) -> list[str]:
     return out
 
 
+def _nodes_in_paragraphs(code: str) -> list[str]:
+    """Props typed `ReactNode` that the part renders straight inside a `<p>`.
+    Claimsdesk's `LeadCard` took `value: React.ReactNode` and drew it in a
+    `<p className="text-display">`; the dashboard's picture passed two figures
+    and the browser reported a <div> inside a <p> (2026-11-06)."""
+    slots = set(re.findall(r"\b(\w+)\??\s*:\s*(?:React\.)?ReactNode\b", code)) - {"children"} | (
+        {"children"} if re.search(r"\bchildren\??\s*:\s*(?:React\.)?ReactNode", code) else set())
+    return sorted(n for n in slots if re.search(rf"<p\b[^>]*>\s*\{{\s*(?:props\.)?{n}\s*\}}", code))
+
+
 def findings(doc: dict, parts: list[dict]) -> list[str]:
     """What the compiler cannot see and the kit's own bargain forbids."""
-    from services.blueprint.ui_engineer import escaped_in_jsx_text
+    from services.blueprint.ui_engineer import escaped_in_jsx_text, foreign_money
     out: list[str] = []
     for part in parts:
         name, code = _filename(part), str(part.get("code") or "")
@@ -286,6 +481,16 @@ def findings(doc: dict, parts: list[dict]) -> list[str]:
                        "value the union did not predict returns undefined and the first "
                        "property read off it takes the page down. The data is a string, not "
                        "your union — end it with a `default` that returns something drawable.")
+        for slot in _nodes_in_paragraphs(code):
+            out.append(f"{name}: puts `{slot}` — typed as any React content — inside a `<p>`. A page "
+                       "that passes a layout there (two figures side by side, a row of chips) nests a "
+                       "<div> in a <p>, which the browser rejects as a hydration error on every page "
+                       "that does it. Hold a ReactNode in a <div> (or a <span> only if the prop is "
+                       "typed as text).")
+        for money in foreign_money(code):
+            out.append(f"{name}: writes the currency `{money}` itself. Money is shown in the record's "
+                       "own currency or the application's: take it as an argument and fall back to "
+                       "`CURRENCY` from \"@/lib/money\".")
         if "@/sdk/server" in code or re.search(r"\bfetch\(", code):
             out.append(f"{name}: reads data. A kit part is given what to draw; the page loads it.")
         if re.search(r'^\s*"use client"|^\s*\'use client\'', code) is None \
@@ -424,10 +629,36 @@ def _states(doc: dict) -> str:
     return "\n".join(lines[:24])
 
 
+def _sign_in_ask(doc: dict) -> str:
+    """The sign-in, which every person sees first — asked of the kit only when
+    the application has one. The platform's form used to be the same 40px
+    inputs and flat button in every app, and its brand side a flat two-stop
+    gradient; the hand-designed CARES sign-in is neither (2026-11-06)."""
+    if not any(str(p.get("pattern") or "") == "auth" for p in doc.get("pages") or []):
+        return ""
+    return (
+        "AND THE SIGN-IN, WHICH EVERY PERSON SEES FIRST. The platform's `SignInForm` and "
+        "`SignUpForm` run the session and decide where each person lands; how they LOOK is "
+        "yours. Export `authLook` — `import type { AuthLook } from \"@/sdk/client\"`, then "
+        "`export const authLook: AuthLook = { field, label, input, button, secondary, note }` — "
+        "each a complete class string, because each one replaces the default whole: a generous "
+        "input (tall, this product's control corner, a hairline edge, a visible focus ring in the "
+        "brand's colour), a label set as this product sets labels, a confident full-width action "
+        "with this product's depth and hover, a quiet secondary way in, a quiet note. And "
+        "`BrandSurface` — the brand side of the sign-in and a landing hero, taking `children` and "
+        "`className`: depth from the palette's own colours (the gradient, a soft radial glow, "
+        "thin geometric lines at low opacity), never a picture you were not given. It paints the "
+        "ground and NEVER decides the width of what it holds: no max-width, no narrow centred "
+        "column around `children` — the page sets the measure. Stay's wrapped its children in "
+        "`max-w-sm`, and every sign-in built on it stacked its headline six lines high where "
+        "no page could widen it.\n\n")
+
+
 def kit_prompts(doc: dict) -> tuple[str, str]:
     """What the kit engineer is told. Deliberately not a template to fill: it is
     given the product, its register and its rhythm, and asked to design."""
     from services.blueprint import skills as design_skills
+    from services.blueprint.projection import currency_of
     from services.blueprint.ui_engineer import RHYTHM_OPTIONS, _kit_exports, bar, derive_rhythm
 
     app = doc.get("application") or {}
@@ -488,6 +719,21 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "values — a tighter inner padding, a crisper edge, a smaller and wider-tracked label — "
         "as surely as a spacious one earns it from air and depth. Spend the decisions where "
         "this product's register wants them.\n\n"
+        # EVERY PAGE INHERITS THE KIT'S SPACING AND CANNOT CHANGE IT. A `Panel`
+        # that pads its heading as far from its body as from the next panel
+        # breaks proximity on every page that uses it, and the page writer —
+        # who was the only one told about grouping — cannot edit the kit
+        # (2026-11-06). Same for colour: the kit is the one place a raw value
+        # may be named, so it is the one place the harmony can quietly break.
+        "HOW A PERSON SEES WHAT YOUR PARTS DRAW. Every page is built from them and none can "
+        "change them, so a part that gets these wrong gets them wrong on every page:\n"
+        + PERCEPTION + "\n" + USABILITY + "\n\n"
+        "AND THE COLOURS YOU NAME CONTINUE THE DESIGN SYSTEM'S, they do not start a second "
+        "scheme. It chose a harmony and the feeling it should give, by the theory below; "
+        "every wash, ink and state tone in your `palette` is a tint, shade or tone of a hue "
+        "already in it, or a status colour that reads as its state, and you can say where "
+        "each sits on the wheel from the primary.\n"
+        + COLOUR_THEORY + " " + HUE_MEANINGS + "\n" + COLOUR_IN_USE + "\n\n"
         # HOW THE PARTS FEEL AND WHETHER THEY HOLD, decided here once: every
         # page inherits the kit's press, focus and motion, and its formatters'
         # answer to a missing value (backend/skills, read by the pages too).
@@ -504,7 +750,7 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
 
     user = (
         f"The product: {app.get('name')}\n{str(app.get('description') or '')[:1500]}\n\n"
-        f"Its design:\n{json.dumps(look, indent=1)[:3500]}\n\n"
+        f"Its design:\n{prompt_json(look, indent=1)[:3500]}\n\n"
         f"Its direction:\n{str(comp.get('vision') or '')[:1500]}\n\n"
         "THE RHYTHM YOUR PARTS MUST IMPLEMENT — decided for the whole app; the pages are "
         "told to build to it, and from now on your parts are how they do:\n"
@@ -525,7 +771,8 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "product, add what it needs and leave out what it does not. Each line names a JOB, "
         "not a shape: two products' panels hold the same kind of thing and should not look "
         "the same. Decide what each one is, in this product's language, before you write it.\n\n"
-        "AND THE WORDS AND NUMBERS, which matter as much. In that same application the "
+        + _sign_in_ask(doc)
+        + "AND THE WORDS AND NUMBERS, which matter as much. In that same application the "
         "formatters were imported as often as the components, because what makes a product "
         "feel made is every screen saying the same thing the same way: its money, its dates "
         "and relative times, its reference numbers, the plain-English word for each status "
@@ -547,9 +794,16 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         "- Plain React and Tailwind. A part is given what to draw as props; it never loads "
         "data, imports `@/sdk/server` or calls `fetch`.\n"
         "- You may import: react, next/link, lucide-react, clsx, tailwind-merge, motion/react, "
-        f"`{KIT_IMPORT}/palette`, another of your own parts, and the shadcn kit:\n{_kit_exports()}\n"
+        f"`{KIT_IMPORT}/palette`, `CURRENCY` from \"@/lib/money\", another of your own parts, "
+        f"and the shadcn kit:\n{_kit_exports()}\n"
+        f"- MONEY IS IN {currency_of(doc)}, this application's currency, and it is not yours to choose: "
+        "a money formatter takes the amount and an optional currency (a record may carry its own) "
+        "and falls back to `CURRENCY` from \"@/lib/money\" — never a code or a sign written in. A "
+        "formatter that says £ where the app is kept in dollars puts two currencies on one screen.\n"
         f"- `{PALETTE_FILE}` is written for you from `palette` — do not author it. It exports "
-        "`C` (the themeable form, `C.wash` === `var(--kit-wash)`) and `HEX` (the literal, for "
+        "`C` — the design's own colour roles (`C.primary`, `C.surface`, `C.inkFaint`, "
+        "`C.gradientStart`, `C.danger`…) and your `palette` beside them (`C.wash` === "
+        "`var(--kit-wash)`), each as the CSS that draws it — and `HEX` (the literal, for "
         "a canvas or a chart option) and a `KitColour` type.\n"
         "- A part that uses a hook starts with \"use client\".\n"
         "- Real <button>/<a>, labels, `aria-label` on an icon-only control, visible focus.\n"
@@ -582,6 +836,14 @@ def compose_kit(doc: dict, client: Any, app_root: str | Path,
     written next import them, and `typecheck` can only check code where it
     lives.
     """
+    # THE CURRENCY THE KIT IS TOLD IS THE ONE ON DISK. The scaffold's placeholder
+    # says USD until the frontend projection runs, after every page; a formatter
+    # compiled against it is right at runtime, but write the real one first.
+    from services.blueprint.projection import project_money
+    try:
+        project_money(doc, app_root)
+    except OSError:
+        logger.warning("[kit] could not write src/lib/money.ts before the kit", exc_info=True)
     system, user = kit_prompts(doc)
     note, body, last = "", {}, None
     for round_ in range(1, max(1, rounds) + 1):

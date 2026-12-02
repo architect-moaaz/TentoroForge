@@ -277,7 +277,7 @@ def test_the_look_is_taken_at_the_pages_width_and_judged_on_one_labelled_picture
     assert "Measured: 0% of the page's colour blocks" in asked["user"]
     # the reviewer said 9 and pass; the blocks are another colour, so it goes back
     assert verdict["pixel"] == 0.0 and verdict["verdict"] == "revise" and verdict["likeness"] == 4.5
-    assert page_look.rank(verdict) == (1, 45)
+    assert page_look.rank(verdict) == (2, 45)   # nothing broken, nothing measured; then the likeness
 
 
 def test_the_same_picture_measures_as_a_match(tmp_path):

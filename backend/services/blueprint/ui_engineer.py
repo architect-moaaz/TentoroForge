@@ -40,9 +40,11 @@ from typing import Any, Iterable, Sequence
 from services.blueprint.app_sdk import (
     code_page_files, project_app_sdk, sdk_reference,
 )
+from services.blueprint.design_theory import COLOUR_IN_USE, PERCEPTION, USABILITY
 from services.blueprint.repeated_sections import drop_repeated_sections
 from services.blueprint.tsc_gate import tsc_slot
 from services.build_usage import carrying
+from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,54 @@ COMPILE_ROUNDS = 3
 _UI_KIT = Path(__file__).resolve().parents[2] / "templates/app-foundation/src/components/ui"
 _SDK_TEMPLATE = Path(__file__).resolve().parents[2] / "templates/app-foundation/src/sdk"
 
+#: WHAT A PAGE MAY SAY BACK ABOUT ITS OWN DESIGN. The writer is the one agent
+#: that sees the page as a page, and it could only implement what the
+#: direction and the plan decided: it had no way to say "not here", no way to
+#: leave something out, and nowhere to put a colour the palette lacked. These
+#: three make each of those a move it can make, on the record.
+_PAGE_JUDGEMENT: dict[str, Any] = {
+    "departures": {
+        "type": "array",
+        "description": (
+            "Each place you did NOT follow the direction or the planned sections, with why, in "
+            "terms of this page's job. The direction is this application's default and you may "
+            "depart from it where the page is better for it — say so here, every time."),
+        "items": {
+            "type": "object", "additionalProperties": False, "required": ["from", "why"],
+            "properties": {"from": {"type": "string", "description": "What you did not follow."},
+                           "why": {"type": "string", "description": "Why this page is better for it."}},
+        },
+    },
+    "removed": {
+        "type": "array",
+        "description": (
+            "What you deliberately left out, each with why it earns nothing HERE. Taking "
+            "something away is the commonest way to improve a crowded screen. Never something "
+            "this page's contract requires — a control that runs a workflow, a field a person "
+            "must fill, a section the page exists to show."),
+        "items": {
+            "type": "object", "additionalProperties": False, "required": ["what", "why"],
+            "properties": {"what": {"type": "string", "description": "The control, field or section."},
+                           "why": {"type": "string", "description": "Why it earns nothing on this page."}},
+        },
+    },
+    "needsColours": {
+        "type": "array",
+        "description": (
+            "Colours this page needs that no role and no kit entry gives it. You still never "
+            "write a hex in the markup: declare it here and reach it as "
+            "`bg-[var(--kit-<name>)]`, so it is themeable like every other colour."),
+        "items": {
+            "type": "object", "additionalProperties": False, "required": ["name", "value", "why"],
+            "properties": {"name": {"type": "string", "description": (
+                "camelCase. The property is written under its kebab: declare `tableStripe` and "
+                "write `bg-[var(--kit-table-stripe)]`.")},
+                           "value": {"type": "string", "description": "A `#rrggbb`."},
+                           "why": {"type": "string", "description": "The job it does."}},
+        },
+    },
+}
+
 PAGE_CODE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -64,6 +114,7 @@ PAGE_CODE_SCHEMA: dict[str, Any] = {
                       "description": "Two or three sentences: the layout you chose and why, for this page's users."},
         "load": {"type": "string", "description": "The full contents of load.ts."},
         "view": {"type": "string", "description": "The full contents of view.tsx."},
+        **_PAGE_JUDGEMENT,
     },
 }
 
@@ -110,6 +161,7 @@ PAGE_EDIT_SCHEMA: dict[str, Any] = {
                 "workflow is added first and the page is changed after."),
             "items": {"type": "string"},
         },
+        **_PAGE_JUDGEMENT,
     },
 }
 
@@ -136,6 +188,29 @@ def edit_schema(parts: Iterable[str] = ()) -> dict[str, Any]:
     schema["properties"]["edits"]["items"]["properties"]["file"]["enum"] = (
         ["load", "view"] + [f"part:{k}" for k in keys])
     return schema
+
+
+def _judgement(reply: dict) -> dict:
+    """What the page said about its own design, kept on its Blueprint row.
+
+    Dropped silently before: the writer could say it and nothing stored it,
+    so a departure could not be argued with and a removal could not be told
+    apart from a loss.
+    """
+    def rows(key: str, fields: tuple[str, ...]) -> list[dict]:
+        out = []
+        for row in (reply.get(key) or []):
+            if not isinstance(row, dict):
+                continue
+            got = {f: str(row.get(f) or "").strip() for f in fields}
+            if all(got.values()):
+                out.append(got)
+        return out
+
+    return {"departures": rows("departures", ("from", "why")),
+            "removed": rows("removed", ("what", "why")),
+            "needsColours": [c for c in rows("needsColours", ("name", "value", "why"))
+                             if re.fullmatch(r"#[0-9a-fA-F]{6}", c["value"])]}
 
 
 def _file_label(key: str) -> str:
@@ -328,11 +403,12 @@ def _app_kit_block(doc: dict) -> str:
     first. The kit engineer wrote them from the same direction and rhythm this
     page is held to, so a page that builds its own panel beside them is a page
     that disagrees with every other page of the product."""
-    from services.blueprint.component_kit import kit_vocabulary
+    from services.blueprint.component_kit import kit_declarations, kit_vocabulary
 
     vocabulary = kit_vocabulary(doc)
     if not vocabulary:
         return ""
+    shapes = kit_declarations(doc)
     return (
         "# This product's own parts — compose from these first\n"
         "Written once for THIS application, from the same direction and rhythm you are held\n"
@@ -341,6 +417,15 @@ def _app_kit_block(doc: dict) -> str:
         "draws its own panel beside these is the page that does not match the rest.\n"
         "Where none fits, write your own markup in the token classes as usual.\n"
         f"```ts\n{vocabulary}\n```\n"
+        + (
+            # THE SHAPES, NOT ONLY THE NAMES. You cannot open these files or
+            # change them, so a field you guess at is a compile error you
+            # cannot fix — and a cast that silences it is a crash.
+            "Their shapes — exactly what each one takes and returns. A field that is not\n"
+            "written here does not exist, and you cannot add it: these files are not yours to\n"
+            "edit. Derive what you need from the fields that ARE here, in the page, and never\n"
+            "cast an error away.\n"
+            f"```ts\n{shapes}\n```\n" if shapes else "")
     )
 
 
@@ -420,8 +505,14 @@ useRuleHints(model, values, { id?, previous? }?) → { required(field), hidden(f
    as loaded as `previous`), so rules about a change are asked as a change, not as a new record.
    The save checks every rule anyway; this is only what the form shows.
 
-<SignInForm submitLabel? className? />          // an `auth` login page: email, password, signs in, goes home
-<SignUpForm submitLabel? className? columns?={1 | 2} />   // an `auth` signup page: the person's details + login,
+<SignInForm submitLabel? className? look? submitIcon? words? beforeSubmit? />   // an `auth` login page: every way
+   in this app offers (password, a link by email, the organisation's provider), signs in, sends each role home.
+   `look`: AuthLook = { field?, label?, input?, button?, secondary?, note? } — this application's classes for the
+   form's parts; each one given REPLACES the default, so write it whole (size, corner, border, focus, hover).
+   `submitIcon` an icon after the action's words; `words` = { email?, password?, emailPlaceholder?,
+   passwordPlaceholder? } in the product's own words; `beforeSubmit` something real above the action.
+<SignUpForm submitLabel? className? columns?={1 | 2} look? submitIcon? words? beforeSubmit? />   // an `auth`
+   signup page: the person's details + login,
    creates both, signs in, and sends them where a new account goes first. `signupFields` lists what it asks.
    `useSignIn()` / `useSignUp()` give the same with your own inputs, if the design needs them.
 
@@ -544,16 +635,25 @@ DESIGN_PRINCIPLES = """\
 What a finished page looks like:
 
 - AN `auth` PAGE IS THE WHOLE SCREEN, and the one exception to the frame below:
-  nothing wraps it, so it carries the product itself — its name, a line on what
-  it is for, the brand's colour — beside or above the form. The page hands the
-  view one full-height cell: fill it (`min-h-full`, or `min-h-dvh`) and centre
-  the form in it, so a short form does not sit at the top of an empty screen.
-  A `login` page places
-  <SignInForm /> and links to the signup page; a `signup` page places
-  <SignUpForm /> (it already asks for the person's own details and the login)
-  and links to sign in. Both from "@/sdk/client". Never hand-roll the sign-in or
-  the signup request, and never ask again for what the form asks. Its `load`
-  returns `{}` or what the page shows beside the form.
+  nothing wraps it, so it carries the product itself — beside or above the form.
+  The page hands the view one full-height cell: fill it (`min-h-full`, or
+  `min-h-dvh`). It is the first screen anyone sees, so it is DESIGNED, not framed:
+  follow the brief's `signIn` — the design's own layout, words and trust marks.
+  Its headline is the brand's one statement, set in `text-hero` (the size above
+  display, kept for this and a landing hero), heavy and tight, with room around
+  it; an eyebrow in `text-label` above it; the brand side given depth (the kit's
+  brand surface when it has one, `bg-brand-gradient` otherwise).
+  A `login` page places <SignInForm /> and links to the signup page; a `signup`
+  page places <SignUpForm /> (it already asks for the person's own details and
+  the login) and links to sign in. Both from "@/sdk/client". Never hand-roll the
+  sign-in or the signup request, and never ask again for what the form asks — but
+  THE FORM'S LOOK IS YOURS: pass the kit's `authLook` as `look` (or your own
+  classes in the same shape), a `submitIcon`, the product's own `words`. Generous
+  inputs, a confident action. Never a control the platform does not run, and
+  never one the form already carries: its "Forgot password?" link and its
+  two-step code (with "Trust this browser") are in it, so add no second "remember
+  me" and no reset link of your own. Its `load` returns `{}` or
+  what the page shows beside the form.
 - THE FRAME IS NOT YOURS. The application wraps every page in its own frame —
   the sidebar for signed-in pages, the top bar for public ones — with the
   app's name or logo, the menu, and sign-in. Never draw a sidebar, a top
@@ -580,7 +680,8 @@ What a finished page looks like:
   comes with its `read` — do it in load.ts (in parallel) and show the value in
   words, labelled as the plan labels it. `process` facts are copy you write from
   `writeProcessCopyFrom`: plain sentences for the reader, true to those rules and
-  steps. Add nothing the data cannot produce.
+  steps. Add nothing the data cannot produce. And EACH FACT ONCE: where the brief's
+  `sameFacts` says a fact is also a widget or a section, it is one drawing, not three.
 - LEAD WITH WHAT MATTERS NOW. Before the list, decide what this person came to see
   first — the appointment that is next, the request waiting on them, the step
   not yet done — and give it its own place at the top, built as the rhythm's
@@ -757,6 +858,25 @@ What a finished page looks like:
   `text-2xl`/`text-3xl` and you have overridden the design with a number you picked,
   which is why every application's titles used to come out the same size. Tailwind's
   own sizes are still right for everything the ramp does not name.
+""" + PERCEPTION + "\n" + USABILITY + "\n" + COLOUR_IN_USE + "\n" + """\
+- THE DIRECTION IS THIS APPLICATION'S DEFAULT, NOT YOUR ORDERS. You are the only
+  one who sees this page as a page: the direction and the section plan were decided
+  for the whole app by someone looking at none of them. Follow them unless this page
+  is genuinely better for departing — then depart, and say so in `departures` with
+  the reason. A page that silently ignores the direction is a bug; a page that
+  departs and says why is a decision.
+- AND YOU MAY TAKE THINGS OUT. Cutting is the commonest way to make a crowded screen
+  readable, and a person reading this page is scanning it, not studying it: they will
+  take the first thing that looks right and ignore the rest. So anything that earns
+  nothing costs something. Put it in `removed` with why. What you may NEVER remove is
+  what the page is for: a control that runs one of its workflows, a field someone must
+  fill, the records it exists to show. Cut the second explanation, the restated title,
+  the button nobody would press, the column that repeats its neighbour.
+- AND IF YOU NEED A COLOUR THIS PALETTE DOES NOT HAVE, ask for it: `needsColours` with
+  a name, a `#rrggbb` and the job it does. It is projected beside the kit's own and you
+  reach it as `bg-[var(--kit-<kebab-name>)]` — declare `tableStripe`, write
+  `--kit-table-stripe`. You still never write a hex in the markup. Ask only when no
+  role and no kit entry does the job; a page that asks for five has not looked.
 - AND A CORNER IS CHOSEN TOO. `rounded-card` for a panel, `rounded-control` for a
   button or an input, `rounded-pill` for a chip, a tag or an avatar. The design cuts
   these differently on purpose; `rounded-lg` everywhere is the tell of a template.
@@ -1098,7 +1218,29 @@ def _page_brief(doc: dict, page: dict) -> dict:
         # it launches and of the rules on its records (`page_usage`).
         **({"requirements": reqs} if (reqs := page_requirements(doc, page)) else {}),
         **_content_part(doc, page),
+        **_same_facts_part(doc, page),
+        **_sign_in_part(doc, page),
     }
+
+
+def _sign_in_part(doc: dict, page: dict) -> dict:
+    """The design's sign-in (`sign_in_page`): its layout, words, logo and the
+    true things the page may claim — once read only by the template this page
+    replaces."""
+    if str(page.get("pattern") or "") != "auth":
+        return {}
+    from services.blueprint.sign_in_page import direction
+
+    return {"signIn": direction(doc)}
+
+
+def _same_facts_part(doc: dict, page: dict) -> dict:
+    """The facts this page is asked for by more than one source, as one each
+    (`page_content.same_facts`)."""
+    from services.blueprint.page_content import SAME_FACTS_RULE, same_facts
+
+    facts = same_facts(doc, page)
+    return {"sameFacts": {"rule": SAME_FACTS_RULE, "facts": facts}} if facts else {}
 
 
 def _content_part(doc: dict, page: dict) -> dict:
@@ -1145,7 +1287,7 @@ def plan_prompt(doc: dict, page: dict, brief: str = "") -> str:
     """Ask for the decisions, not the code."""
     wanted = (f"\n\nWhat is wanted of it — this decides the layout:\n{brief}" if brief else "")
     return ("Decide how to build this page — do not write it yet.\n\n```json\n"
-            + json.dumps(_page_brief(doc, page), indent=2) + "\n```" + zone_note(doc, page) + wanted + "\n\n"
+            + prompt_json(_page_brief(doc, page), indent=2) + "\n```" + zone_note(doc, page) + wanted + "\n\n"
             "Answer with its state, its sections in order, and one line per behaviour the code must "
             "satisfy. Short lines. You will be asked for the code next, with this plan in front of you, "
             "so decide here and write there.")
@@ -1321,8 +1463,48 @@ def figma_exact_block(reference: dict) -> str:
     )
 
 
+def _raw_values(reference: dict | None) -> bool:
+    """Is this page painted in a drawing's own values? A Figma frame reproduced
+    exactly is (`figma_exact_block`); a Forge picture is drawn in this app's
+    classes, so a page built to it keeps every rule about the palette."""
+    return bool((reference or {}).get("exact")) and (reference or {}).get("format") != "forge-mock"
+
+
+def mock_block(reference: dict) -> str:
+    """A picture of this page drawn FIRST, by this application's own designer,
+    in this application's own classes and parts — reproduce it.
+
+    The Figma `exact` block holds the writer to the drawing's raw values,
+    because a Figma file is drawn in its own colours. A mock is drawn in the
+    app's token classes, the type ramp and the kit, so reproducing it means
+    keeping those same classes: copying hex out of it would undo the palette
+    it was drawn in."""
+    return (
+        "\n# THE PICTURE IS THE SPECIFICATION — REPRODUCE IT\n"
+        "Before this page was written, it was designed as a picture: the screen below, drawn in "
+        "THIS application's own classes, type ramp and parts, with example content, judged and "
+        "revised until it read as finished. It is attached as an image, and this is its markup:\n"
+        "```tsx\n" + str(reference.get("html") or "") + "\n```\n"
+        "SOMEONE WILL PUT THIS PAGE BESIDE THE PICTURE. Build what is drawn, as drawn:\n"
+        "- Every section, in the drawn order and arrangement, at the drawn proportions and spacing.\n"
+        "- THE SAME CLASSES AND THE SAME PARTS the picture uses — its token colours, `text-*` roles, "
+        "`rounded-*`, `shadow-*`, gaps and padding, and the `@/components/app/*` parts it composes. "
+        "They are already this application's; never swap one for a raw value or a stock utility.\n"
+        "- Every word that is not data — headings, labels, button names, helper text, empty-state "
+        "copy — exactly as written.\n"
+        "- Everything that is data (names, numbers, dates, rows, statuses, chart series) comes from "
+        "`load.ts`, laid out exactly as the picture lays out its examples. The picture's numbers are "
+        "invented; never copy one.\n"
+        "- Every control that changes data is a workflow from the brief. One the brief has no "
+        "workflow for is left out and named in `needs`.\n"
+        "- Where the brief requires something the picture lacks, add it in the picture's own style.\n"
+    )
+
+
 def reference_block(reference: dict) -> str:
     """The designer's page, and what the writer is told to do with it."""
+    if reference.get("format") == "forge-mock":
+        return mock_block(reference)
     if reference.get("exact"):
         return figma_exact_block(reference)
     if str(reference.get("format") or "").startswith("figma"):
@@ -1389,7 +1571,7 @@ def zone_note(doc: dict, page: dict) -> str:
 def user_prompt(doc: dict, page: dict, *, feedback: str = "", brief: str = "",
                 current: dict | None = None, plan: dict | None = None,
                 relayout_of: dict | None = None, reference: dict | None = None) -> str:
-    out = ["Write this page.\n\n```json\n" + json.dumps(_page_brief(doc, page), indent=2) + "\n```"]
+    out = ["Write this page.\n\n```json\n" + prompt_json(_page_brief(doc, page), indent=2) + "\n```"]
     if note := zone_note(doc, page):
         out.append(note)
     if reference and not current:
@@ -1399,7 +1581,7 @@ def user_prompt(doc: dict, page: dict, *, feedback: str = "", brief: str = "",
         # writer has little left to weigh — which is the point: the budget
         # below is for the page, not for making up its mind again.
         out.append("\nYour plan for it — follow it, and write the code now:\n```json\n"
-                   + json.dumps(plan, indent=2) + "\n```")
+                   + prompt_json(plan, indent=2) + "\n```")
     if brief:
         out.append(f"\nWhat is wanted of it now:\n{brief}")
     if current:
@@ -1699,9 +1881,10 @@ def _simulated_writes(view: str) -> list[str]:
         if _TIMED_PRETENCE.search(body) or _STATE_REMOVAL.search(body):
             out.append("view.tsx: a handler removes a row from the page's state or waits on a timer "
                        "without running a workflow — the records do not change and the row comes "
-                       "back on reload. Run the workflow that makes this change; when none of the "
-                       "application's workflows does, leave the control out and name the change "
-                       "in `needs`.")
+                       "back on reload. Run the workflow FIRST and only drop the row when it "
+                       "succeeded: `const { ok } = await workflows.x.run({…}); if (ok) "
+                       "setRows((r) => r.filter(…));`. When no workflow of this application makes "
+                       "the change, leave the control out and name the change in `needs`.")
             break
     return out
 
@@ -1733,7 +1916,8 @@ def _control_labels(view: str) -> list[str]:
     return labels
 
 
-def _dropped_controls(before: str, after: str, brief: str) -> list[str]:
+def _dropped_controls(before: str, after: str, brief: str,
+                      declared: list[dict] | None = None) -> list[str]:
     """Controls the page had that the rewrite no longer has, when the brief
     did not ask for them to go.
 
@@ -1742,9 +1926,19 @@ def _dropped_controls(before: str, after: str, brief: str) -> list[str]:
     2026-09-28). A control disappears only when the ask says so — a word
     of the control's label beside a word for taking it away or renaming it."""
     asked = brief.lower()
+    # A REMOVAL THE PAGE DECLARED IS A DECISION, NOT A LOSS. Taking something
+    # away is the commonest way to improve a crowded screen, and this rule let
+    # a control vanish only when the USER's ask named it — so removal was
+    # something to be requested and never something a designer could propose.
+    # Said in `removed` with a reason, it is a move the page may make; the
+    # contract is still enforced elsewhere, so this never lets a required
+    # control go quietly.
+    said = " ".join(str(r.get("what") or "").lower() for r in (declared or []))
     out = []
     for label in _control_labels(before):
         if label in after:
+            continue
+        if label.lower() in said:
             continue
         stems = [w[:5] for w in re.findall(r"[a-z]{3,}", label.lower())]
         if _TAKE_AWAY.search(brief) and any(s in asked for s in stems):
@@ -1754,6 +1948,53 @@ def _dropped_controls(before: str, after: str, brief: str) -> list[str]:
     if gone and not _TAKE_AWAY.search(brief):
         out += [f"the control that runs workflows.{k}" for k in gone]
     return out
+
+
+def _page_kit_colours(view: str, doc: dict, asked: list[dict]) -> list[str]:
+    """`var(--kit-*)` in a page that no palette entry declares.
+
+    A page may now ask for a colour (`needsColours`) and reach it as a token
+    — but the property is written under the KEBAB of the declared name, so
+    asking for `tableStripe` and writing `--kit-tableStripe` resolves to
+    nothing and the whole declaration is dropped at computed time. Same
+    failure the kit's own rule exists for, now that a page can make it.
+    """
+    from services.blueprint.component_kit import _kebab, _KIT_VAR, palette_of
+
+    named = {_kebab(k) for k in palette_of(doc)}
+    named |= {_kebab(str(c.get("name") or "")) for c in (asked or []) if isinstance(c, dict)}
+    out = []
+    for used in sorted(set(_KIT_VAR.findall(view))):
+        if used in named:
+            continue
+        if _kebab(used) in named:
+            out.append(f"view.tsx: uses `--kit-{used}`, but the property is written "
+                       f"`--kit-{_kebab(used)}` — this one resolves to nothing.")
+        else:
+            out.append(f"view.tsx: uses `--kit-{used}`, which nothing declares. Ask for it in "
+                       "`needsColours` or use a colour that exists.")
+    return out
+
+
+def _currency_codes() -> frozenset[str]:
+    from services.blueprint.projection import _LOCALE_CURRENCY
+    return frozenset(_LOCALE_CURRENCY.values()) | {"EUR"}
+
+
+_QUOTED_CODE = re.compile(r"""['"`]([A-Z]{3})['"`]""")
+_MONEY_SIGN = re.compile(r"[£€¥₹](?=\s*(?:\d|\{|\$\{))")
+
+
+def foreign_money(code: str) -> list[str]:
+    """Currencies the code fixes for itself — a quoted ISO code (`'GBP'`) or a
+    sign before an amount (`£{…}`). Money is shown in the record's own
+    currency or the application's (`CURRENCY` from "@/lib/money"); one written
+    into code is a guess, and Claimsdesk's kit guessed `'GBP'` for an app kept
+    in USD, so one page said £ beside another's US$ (2026-11-06)."""
+    codes = _currency_codes()
+    found = sorted({c for c in _QUOTED_CODE.findall(code) if c in codes})
+    signs = sorted(set(_MONEY_SIGN.findall(code)))
+    return found + signs
 
 
 def _static_findings(load: str, view: str, *, exact: bool = False) -> list[str]:
@@ -1789,6 +2030,11 @@ def _static_findings(load: str, view: str, *, exact: bool = False) -> list[str]:
     if escaped_in_jsx_text(view):
         out.append("view.tsx: a `\\uXXXX` escape in JSX text or an attribute string is shown literally — "
                    "write the character itself.")
+    # A DRAWING may print its own £ in a mock-up figure; it is held to the drawing instead.
+    if not exact and (money := foreign_money(load + "\n" + view)):
+        out.append(f"load.ts/view.tsx: writes the currency itself ({', '.join(money)}). Money is shown in the "
+                   "record's own currency or the application's — `CURRENCY` from \"@/lib/money\" — through "
+                   "Intl.NumberFormat or this product's money formatter, so every page says it the same way.")
     return out
 
 
@@ -2067,15 +2313,19 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
         # A DESIGNER'S PAGE IS NOT HELD TO THE HOUSE STYLE: those rules exist to
         # keep the model's own pages from looking alike, and here they would
         # push the rewrite back toward the look the design was chosen to replace.
-        design = (_drawn_findings(whole, reference) if seeded or (reference or {}).get("exact")
+        design = (_drawn_findings(whole, reference) if (seeded or (reference or {}).get("exact"))
+                  and (reference or {}).get("format") != "forge-mock"
                   else _design_findings(doc, page, whole))
-        errors = (_static_findings(load, view, exact=bool((reference or {}).get("exact")))
+        errors = (_static_findings(load, view, exact=_raw_values(reference))
                   + _simulated_writes(whole) + _unwired_actions(doc, page, whole)
                   + _unfollowed_flows(doc, page, whole)
                   + _unread_handoffs(doc, page, load, whole)
                   + typecheck(doc, app_root, str(page.get("id")), load, view, parts=parts))
         if original_view:
-            dropped = _dropped_controls(original_view, view, change or brief)
+            judged = _judgement(body)
+            errors += _page_kit_colours(view, doc, judged.get("needsColours") or [])
+            dropped = _dropped_controls(original_view, view, change or brief,
+                                        judged.get("removed"))
             if dropped:
                 errors.append("view.tsx: the rewrite took away what the page had and the ask did not "
                               "say to remove: " + "; ".join(f"`{d}`" for d in dropped[:6]) + " — keep "
@@ -2091,7 +2341,8 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
         if not errors:
             body = {"page": str(page.get("id")), "rationale": str(body.get("rationale") or ""),
                     "load": load, "view": view, **({"parts": parts} if parts else {}),
-                    "requirements": list(page.get("requirements") or [])}
+                    "requirements": list(page.get("requirements") or []),
+                    **_judgement(body)}
             if looks_left:
                 # LOOK BEFORE ACCEPTING. Rendered with sample data and judged
                 # on the screenshots; a `revise` is one more round with the
@@ -2252,7 +2503,7 @@ def frame_prompt(doc: dict, page: dict, parts: list[dict], *, plan: dict | None 
 
     keys = workflow_keys(doc)
     mine = [f"workflows.{keys.get(w)}" for w in frame_workflows(doc, page, parts) if keys.get(w)]
-    out = ["Write this SCREEN's data and its frame.\n\n```json\n" + json.dumps(_page_brief(doc, page), indent=2)
+    out = ["Write this SCREEN's data and its frame.\n\n```json\n" + prompt_json(_page_brief(doc, page), indent=2)
            + "\n```",
            "\nTHIS SCREEN IS WRITTEN IN PARTS, each its own file written separately against what your "
            "load.ts returns:\n" + _part_names(parts) + "\n\n"
@@ -2271,7 +2522,7 @@ def frame_prompt(doc: dict, page: dict, parts: list[dict], *, plan: dict | None 
         # where its regions sit; each part is then written from the region it draws.
         out.append(reference_block(reference))
     if plan:
-        out.append("\nYour plan for the screen:\n```json\n" + json.dumps(plan, indent=2) + "\n```")
+        out.append("\nYour plan for the screen:\n```json\n" + prompt_json(plan, indent=2) + "\n```")
     if note := zone_note(doc, page):
         out.append(note)
     if brief:
@@ -2294,9 +2545,9 @@ def part_prompt(doc: dict, page: dict, part: dict, load: str, *, feedback: str =
     runs = [f"workflows.{keys.get(w)}" for w in part["workflows"] if keys.get(w)]
     screen = {k: v for k, v in _page_brief(doc, page).items() if k in ("page", "primaryEntity", "roles", "content")}
     out = [f"Write ONE PART of a screen: parts/{part['key']}.tsx — {part['label']}.",
-           "\nThe screen:\n```json\n" + json.dumps(screen, indent=2) + "\n```",
+           "\nThe screen:\n```json\n" + prompt_json(screen, indent=2) + "\n```",
            "\nThis part draws these sections — its list, the panel a chosen record opens in, its "
-           "dialogs:\n```json\n" + json.dumps(sections, indent=2) + "\n```",
+           "dialogs:\n```json\n" + prompt_json(sections, indent=2) + "\n```",
            ("\nThis part runs: " + ", ".join(runs) + " — each needs its control here." if runs
             else "\nThis part runs no workflow of its own."),
            "\nThe screen's load.ts — your data is exactly what it returns:\n```ts\n" + load + "\n```",
@@ -2362,7 +2613,7 @@ def _write_part(doc: dict, page: dict, part: dict, app_root: Path, call: Any, wr
             continue
         code = _use_client_first(str(body.get("code") or ""))
         own = [e.replace("view.tsx", f"parts/{part['key']}.tsx")
-               for e in _static_findings("", code, exact=bool((reference or {}).get("exact")))
+               for e in _static_findings("", code, exact=_raw_values(reference))
                + _drawn_findings(code, reference)
                if not e.startswith("load.ts:")] + _simulated_writes(code)
         compiled = typecheck(doc, app_root, pid, load, view, parts={**siblings, part["key"]: code})
@@ -2567,7 +2818,7 @@ def compose_screen(doc: dict, page: dict, app_root: Path, client: Any, parts: li
             continue
         load, view = str(body.get("load") or ""), _use_client_first(str(body.get("view") or ""))
         missing = [p for p in parts if f"./parts/{p['key']}" not in view]
-        errors = (_static_findings(load, view, exact=bool((shown or {}).get("exact"))) + _drawn_findings(view, shown)
+        errors = (_static_findings(load, view, exact=_raw_values(shown)) + _drawn_findings(view, shown)
                   + [f"view.tsx: the frame never places parts/{p['key']}.tsx — import {p['component']} "
                      f"from \"./parts/{p['key']}\" and render <{p['component']} data={{props}} />." for p in missing]
                   + typecheck(doc, app_root, pid, load, view, parts=stubs))
@@ -2679,7 +2930,13 @@ def direction_prompts(doc: dict) -> tuple[str, str]:
               "without guessing. Rules are about layout, hierarchy, density, tone of copy, how "
               "status and money read, empty/loading/error states, where actions live, and how "
               "lists, records and forms are built — never about colours by hex (the design "
-              "system owns the palette).")
+              "system owns the palette)."
+              # A CONVENTION IS FOLLOWED ON EVERY PAGE, so one that centres every
+              # header or boxes every section breaks the grouping on thirty pages
+              # at once — and the writer is told the direction outranks its taste.
+              "\n\nEvery convention you write is followed on every page, so none of them may "
+              "break how a person sees and uses a screen, or how the palette is spent:\n"
+              + PERCEPTION + "\n" + USABILITY + "\n" + COLOUR_IN_USE)
     pages = [{k: p.get(k) for k in ("name", "route", "pattern", "purpose")}
              for p in doc.get("pages") or [] if p.get("status") != "DEPRECATED"]
     roles = [r.get("name") for r in doc.get("roles") or []]
@@ -2690,9 +2947,9 @@ def direction_prompts(doc: dict) -> tuple[str, str]:
             # `visualPersonality`): the director saw the fonts and the radius
             # and nothing of what the product is like (2026-10-02).
             f"Its design system (personality, density, frame, type, radius):\n"
-            f"{json.dumps({k: ds.get(k) for k in ('visualPersonality', 'informationDensity', 'shell', 'navigationApproach', 'typography', 'radius') if ds.get(k)}, indent=1)[:3000]}\n\n"
+            f"{prompt_json({k: ds.get(k) for k in ('visualPersonality', 'informationDensity', 'shell', 'navigationApproach', 'typography', 'radius') if ds.get(k)}, indent=1)[:3000]}\n\n"
             + _references_brief(ds) +
-            f"Its pages:\n{json.dumps(pages, indent=1)[:12000]}\n\n"
+            f"Its pages:\n{prompt_json(pages, indent=1)[:12000]}\n\n"
             "Return `vision` — one paragraph a page author reads before every page — and "
             "8 to 14 `conventions`, each a topic and a precise rule.\n\n"
             "CHARTS GO WHERE THE ANALYTICS PUTS THEM. The application's analytics "

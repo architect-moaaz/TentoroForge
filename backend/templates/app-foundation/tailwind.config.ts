@@ -34,37 +34,37 @@ const config: Config = {
       // colors so both systems are available in the same Tailwind build.
       colors: {
         ...tailwindTokens.colors,
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
-        card: { DEFAULT: "hsl(var(--card))", foreground: "hsl(var(--card-foreground))" },
-        popover: { DEFAULT: "hsl(var(--popover))", foreground: "hsl(var(--popover-foreground))" },
-        muted: { DEFAULT: "hsl(var(--muted))", foreground: "hsl(var(--muted-foreground))" },
+        background: "hsl(var(--background) / <alpha-value>)",
+        foreground: "hsl(var(--foreground) / <alpha-value>)",
+        card: { DEFAULT: "hsl(var(--card) / <alpha-value>)", foreground: "hsl(var(--card-foreground) / <alpha-value>)" },
+        popover: { DEFAULT: "hsl(var(--popover) / <alpha-value>)", foreground: "hsl(var(--popover-foreground) / <alpha-value>)" },
+        muted: { DEFAULT: "hsl(var(--muted) / <alpha-value>)", foreground: "hsl(var(--muted-foreground) / <alpha-value>)" },
         // The accent is the ONE thing to act on now; `subtle` is its tint for a
         // selected chip or a highlighted item, read with `subtle-foreground`.
         accent: {
-          DEFAULT: "hsl(var(--accent))",
-          foreground: "hsl(var(--accent-foreground))",
-          subtle: "hsl(var(--accent-subtle, var(--muted)))",
-          "subtle-foreground": "hsl(var(--accent-subtle-foreground, var(--foreground)))",
+          DEFAULT: "hsl(var(--accent) / <alpha-value>)",
+          foreground: "hsl(var(--accent-foreground) / <alpha-value>)",
+          subtle: "hsl(var(--accent-subtle, var(--muted)) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--accent-subtle-foreground, var(--foreground)) / <alpha-value>)",
         },
         // The dark surface for the one card that leads a screen.
         inverse: {
-          DEFAULT: "hsl(var(--inverse, 222 47% 11%))",
-          foreground: "hsl(var(--inverse-foreground, 210 20% 98%))",
+          DEFAULT: "hsl(var(--inverse, 222 47% 11%) / <alpha-value>)",
+          foreground: "hsl(var(--inverse-foreground, 210 20% 98%) / <alpha-value>)",
         },
         // The brand gradient's stops, for `from-gradient-start to-gradient-end`.
         "gradient-start": "hsl(var(--gradient-start, var(--primary)) / <alpha-value>)",
         "gradient-end": "hsl(var(--gradient-end, var(--accent)) / <alpha-value>)",
         "gradient-foreground": "hsl(var(--gradient-foreground, var(--primary-foreground)) / <alpha-value>)",
         destructive: {
-          DEFAULT: "hsl(var(--destructive))",
-          foreground: "hsl(var(--destructive-foreground))",
-          subtle: "hsl(var(--destructive-subtle, 0 86% 97%))",
-          "subtle-foreground": "hsl(var(--destructive-subtle-foreground, 0 74% 32%))",
+          DEFAULT: "hsl(var(--destructive) / <alpha-value>)",
+          foreground: "hsl(var(--destructive-foreground) / <alpha-value>)",
+          subtle: "hsl(var(--destructive-subtle, 0 86% 97%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--destructive-subtle-foreground, 0 74% 32%) / <alpha-value>)",
         },
-        border: "hsl(var(--border))",
-        input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
+        border: "hsl(var(--border) / <alpha-value>)",
+        input: "hsl(var(--input) / <alpha-value>)",
+        ring: "hsl(var(--ring) / <alpha-value>)",
         // Status palette. The single source is the token contract
         // (packages/library/src/theme/token-contract.json): the blueprint
         // projector fills `--success` / `--success-subtle` / … from
@@ -76,22 +76,22 @@ const config: Config = {
         // subtle + subtle-foreground) so a Badge tint and a solid fill both
         // resolve to the design's colour.
         success: {
-          DEFAULT: "hsl(var(--success, var(--color-success, 142 71% 45%)))",
-          foreground: "hsl(var(--success-foreground, var(--color-success-foreground, 0 0% 100%)))",
-          subtle: "hsl(var(--success-subtle, 141 79% 93%))",
-          "subtle-foreground": "hsl(var(--success-subtle-foreground, 142 71% 22%))",
+          DEFAULT: "hsl(var(--success, var(--color-success, 142 71% 45%)) / <alpha-value>)",
+          foreground: "hsl(var(--success-foreground, var(--color-success-foreground, 0 0% 100%)) / <alpha-value>)",
+          subtle: "hsl(var(--success-subtle, 141 79% 93%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--success-subtle-foreground, 142 71% 22%) / <alpha-value>)",
         },
         warning: {
-          DEFAULT: "hsl(var(--warning, var(--color-warning, 38 92% 50%)))",
-          foreground: "hsl(var(--warning-foreground, var(--color-warning-foreground, 0 0% 100%)))",
-          subtle: "hsl(var(--warning-subtle, 48 96% 89%))",
-          "subtle-foreground": "hsl(var(--warning-subtle-foreground, 31 92% 30%))",
+          DEFAULT: "hsl(var(--warning, var(--color-warning, 38 92% 50%)) / <alpha-value>)",
+          foreground: "hsl(var(--warning-foreground, var(--color-warning-foreground, 0 0% 100%)) / <alpha-value>)",
+          subtle: "hsl(var(--warning-subtle, 48 96% 89%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--warning-subtle-foreground, 31 92% 30%) / <alpha-value>)",
         },
         info: {
-          DEFAULT: "hsl(var(--info, var(--color-info, 217 91% 60%)))",
-          foreground: "hsl(var(--info-foreground, var(--color-info-foreground, 0 0% 100%)))",
-          subtle: "hsl(var(--info-subtle, 204 94% 94%))",
-          "subtle-foreground": "hsl(var(--info-subtle-foreground, 201 96% 26%))",
+          DEFAULT: "hsl(var(--info, var(--color-info, 217 91% 60%)) / <alpha-value>)",
+          foreground: "hsl(var(--info-foreground, var(--color-info-foreground, 0 0% 100%)) / <alpha-value>)",
+          subtle: "hsl(var(--info-subtle, 204 94% 94%) / <alpha-value>)",
+          "subtle-foreground": "hsl(var(--info-subtle-foreground, 201 96% 26%) / <alpha-value>)",
         },
       },
       spacing: tailwindTokens.spacing,

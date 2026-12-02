@@ -72,16 +72,16 @@ async function main() {
 //: injects, React itself, and what the entry uses.
 const ALWAYS_VENDOR = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-dom", "react-dom/client", "sonner"];
 
-function prepare(appRoot, shimsDir, entities, roles, stress = false) {
+function prepare(appRoot, shimsDir, entities, roles, effects = [], stress = false) {
   const req = createRequire(join(appRoot, "package.json"));
   const shims = join(appRoot, ".forge-jit", "shims");
   mkdirSync(shims, { recursive: true });
   for (const f of readdirSync(shimsDir)) copyFileSync(join(shimsDir, f), join(shims, f));
-  writeFileSync(join(shims, "sample-server.ts"), sampleServer(entities || [], roles || []));
+  writeFileSync(join(shims, "sample-server.ts"), sampleServer(entities || [], roles || [], { effects: effects || [] }));
   // A look's build also carries the worst-case datasets — in a file of its
   // own, so an editor build running beside it never picks them up.
   const server = stress ? "sample-server-stress.ts" : "sample-server.ts";
-  if (stress) writeFileSync(join(shims, server), sampleServer(entities || [], roles || [], { stress: true }));
+  if (stress) writeFileSync(join(shims, server), sampleServer(entities || [], roles || [], { stress: true, effects: effects || [] }));
   return { req, esbuild: req("esbuild"), shims, server };
 }
 
@@ -151,8 +151,8 @@ function isVendorPath(p) {
 // vendor
 // ---------------------------------------------------------------------------
 
-async function buildVendor({ appRoot, pages, shimsDir, entities, roles }) {
-  const { req, esbuild, shims } = prepare(appRoot, shimsDir, entities, roles);
+async function buildVendor({ appRoot, pages, shimsDir, entities, roles, effects }) {
+  const { req, esbuild, shims } = prepare(appRoot, shimsDir, entities, roles, effects);
   const work = join(appRoot, ".forge-jit", "vendor");
   mkdirSync(work, { recursive: true });
 
@@ -243,8 +243,8 @@ function vendorCandidates(appRoot, req, inputs) {
 // page
 // ---------------------------------------------------------------------------
 
-async function buildPage({ appRoot, pageId, pageDir, route, access, entities, roles, params, searchParams, shimsDir, vendor, stress }) {
-  const { req, esbuild, shims, server } = prepare(appRoot, shimsDir, entities, roles, !!stress);
+async function buildPage({ appRoot, pageId, pageDir, route, access, entities, roles, effects, params, searchParams, shimsDir, vendor, stress }) {
+  const { req, esbuild, shims, server } = prepare(appRoot, shimsDir, entities, roles, effects, !!stress);
   const work = join(appRoot, ".forge-jit", pageId);
   mkdirSync(work, { recursive: true });
   const specifiers = new Set((vendor && vendor.specifiers) || []);

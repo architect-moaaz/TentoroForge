@@ -199,6 +199,15 @@ def _below(top: float, ratio: float, floor: float) -> float:
 #: is a poster, and it must never sit so close to h1 that it is not a step.
 _DISPLAY_MAX_REM = 4.5      # 72px — the biggest a page title goes
 _DISPLAY_MIN_OVER_H1 = 1.12
+#: THE BRAND'S OWN STATEMENT, ABOVE ANY TITLE. A sign-in panel or a landing
+#: hero says one line about the product, set as large as the panel holds —
+#: CARES sets "Every refund. One clear trail." at about 110px, heavy and tight —
+#: and the largest this scale had was `display`, capped at 72px, where Forge's
+#: own sign-in headlines came out near 40. Two ratio steps above display, so a
+#: dense console's is modest and an editorial one's reaches the poster size the
+#: display cap rightly keeps a page title from.
+_HERO_MAX_REM = 7.0         # 112px
+_HERO_MIN_OVER_DISPLAY = 1.3
 
 
 def _base_rem(typography: dict | None) -> float:
@@ -258,6 +267,8 @@ def type_scale_vars(typography: dict | None) -> list[str]:
         out.append(f"  --text-{name}: {round(size, 4)}rem;")
     display = max(min(h1 * ratio, _DISPLAY_MAX_REM), h1 * _DISPLAY_MIN_OVER_H1)
     out.append(f"  --text-display: {round(display, 4)}rem;")
+    hero = min(max(display * ratio ** 2, display * _HERO_MIN_OVER_DISPLAY), _HERO_MAX_REM)
+    out.append(f"  --text-hero: {round(hero, 4)}rem;")
     label = _below(base / ratio, ratio, _LABEL_FLOOR_REM)
     micro = _below(label, ratio, _MICRO_FLOOR_REM)
     out.append(f"  --text-label: {round(label, 4)}rem;")
@@ -271,6 +282,7 @@ def type_scale_vars(typography: dict | None) -> list[str]:
     tracking = -0.012 - (ratio - _SCALE_RATIOS["tight"]) * 0.09
     out.append(f"  --tracking-tight: {round(tracking, 4)}em;")
     out.append(f"  --tracking-display: {round(tracking * 1.4, 4)}em;")
+    out.append(f"  --tracking-hero: {round(max(tracking * 1.6, -0.06), 4)}em;")
     # AND A POSITIVE TRACK, which the ramp had none of. Every heading track was
     # negative, so a small-caps label — the one thing in a dense UI that must be
     # let out, not pulled in — had no token and came out at Tailwind's 0. CARES

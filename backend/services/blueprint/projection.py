@@ -1629,10 +1629,8 @@ def _as_triplet(value: str) -> str | None:
     return _hsl_triplet(v)
 
 
-def triplet_luminance(triplet: str) -> float | None:
-    """WCAG relative luminance of an `H S% L%` triplet, or None if unparseable.
-    The one place HSL→sRGB→luminance is computed; verification imports it so the
-    projector's chosen foreground and the contrast check agree."""
+def _triplet_rgb(triplet: str) -> tuple[float, float, float] | None:
+    """The gamma-encoded sRGB (0-1) of an `H S% L%` triplet, or None."""
     try:
         h, s, l = triplet.split()
         h = float(h) % 360
@@ -1645,11 +1643,41 @@ def triplet_luminance(triplet: str) -> float | None:
     m = l - c / 2
     r, g, b = {0: (c, x, 0), 1: (x, c, 0), 2: (0, c, x),
                3: (0, x, c), 4: (x, 0, c), 5: (c, 0, x)}[int(h // 60) % 6]
+    return r + m, g + m, b + m
+
+
+def triplet_luminance(triplet: str) -> float | None:
+    """WCAG relative luminance of an `H S% L%` triplet, or None if unparseable.
+    The one place HSL→sRGB→luminance is computed; verification imports it so the
+    projector's chosen foreground and the contrast check agree."""
+    rgb = _triplet_rgb(triplet)
+    if rgb is None:
+        return None
 
     def _lin(v: float) -> float:
-        v += m
         return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = rgb
     return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
+def triplet_oklab(triplet: str) -> tuple[float, float, float] | None:
+    """An `H S% L%` triplet in OKLab, where the distance between two colours is
+    how different they LOOK — HSL's is not (two ambers 6° apart and two blues
+    6° apart are not equally alike). Björn Ottosson's matrices."""
+    rgb = _triplet_rgb(triplet)
+    if rgb is None:
+        return None
+
+    def _lin(v: float) -> float:
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (_lin(v) for v in rgb)
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l, m, s = (v ** (1 / 3) if v >= 0 else -((-v) ** (1 / 3)) for v in (l, m, s))
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
 
 
 def _deepen_to_read(fg: str, bg: str, ratio: float = 4.5) -> str:
@@ -1863,6 +1891,44 @@ def _project_contract_colors(colors: dict) -> list[str]:
         out_value = (_hsl_triplet(value) or value) if role in _WRAPPED_ROLES else value
         lines.append(f"  --{name}: {out_value};")
     return lines
+
+
+def role_css(doc: dict) -> dict[str, str]:
+    """Each colour role the design names, as the CSS that draws it — the same
+    variables `_project_contract_colors` writes: a contract token's role as
+    `hsl(var(--token))`, a role the contract does not claim under its own name.
+
+    For the kit's `C`, which held only the kit's own colours: Claimsdesk's kit
+    wrote `C.primary`, `C.inkFaint`, `C.gradientStart` and eight of its fourteen
+    parts — the sign-in's among them — did not compile (2026-11-06)."""
+    colors = (doc.get("designSystem") or {}).get("colors") or {}
+    if not colors:
+        return {}
+    out: dict[str, str] = {}
+    consumed: set[str] = set()
+    specs = _token_contract().get("colorTokens") or []
+    # A token's `role` list is a fallback chain, so the token a role BELONGS to
+    # is the one named for it (`--primary`, not `--ring`, which also reads it),
+    # else the one that reads it first (`--card` for surface, where
+    # `--background` only falls back to it), else any that reads it.
+    def belongs(spec: dict, role: str, rank: int) -> bool:
+        roles = spec.get("role") or []
+        return (_kebab(role) == str(spec.get("token")) if rank == 0
+                else roles[:1] == [role] if rank == 1 else True)
+
+    for rank in (0, 1, 2):
+        for spec in specs:
+            for role in spec.get("role") or []:
+                consumed.add(_kebab(role))
+                if belongs(spec, role, rank) and _resolve_role(colors, [role]) is not None:
+                    out.setdefault(str(role), f"hsl(var(--{spec['token']}))")
+    contract_names = {str(spec.get("token")) for spec in _token_contract().get("colorTokens") or []}
+    for role, value in colors.items():
+        name = _kebab(role)
+        if not (isinstance(value, str) and value) or name in consumed or name in contract_names:
+            continue
+        out[str(role)] = f"hsl(var(--{name}))" if role in _WRAPPED_ROLES else f"var(--{name})"
+    return out
 
 
 #: shadcn names the scaffold wraps in `hsl()`, so a passthrough role among them
@@ -3907,7 +3973,63 @@ def seed_rows(doc: dict, rows: int = SEED_ROWS, *, as_described: bool = True) ->
             out_rows.append(years_within_age(record, entity.get("fields") or []))
         seed[table] = out_rows
     _give_reach(doc, seed)
+    _as_the_workflows_write_it(doc, seed, tables_by_id)
     return seed
+
+
+_SEED_REF = re.compile(r"^ref:(\w+)\[(\d+)\]$")
+
+
+def _as_the_workflows_write_it(doc: dict, seed: dict[str, list[dict]], tables_by_id: dict) -> None:
+    """The rows agree with what their workflows write together: a seeded
+    decision's claim is decided, as the workflow that records one leaves it
+    (`workflow_effects`). Claimsdesk booted with six decisions over claims
+    still `Open` and `Overdue`, and an archive whose "Decided 6" stood over a
+    list of two (2026-11-06)."""
+    from services.blueprint.workflow_effects import effects, settle
+
+    try:
+        found = effects(doc)
+    except Exception:  # noqa: BLE001 — rows that disagree beat an app with no rows
+        logger.warning("[seed] workflow effects unreadable; seeding unsettled", exc_info=True)
+        return
+    if not found:
+        return
+    names = {e.get("name"): tables_by_id.get(str(e.get("id")))
+             for e in (doc.get("data") or {}).get("entities") or [] if e.get("name")}
+    by_name = {n: seed[t] for n, t in names.items() if t in seed}
+
+    def parent_of(parent: str, value: Any) -> int | None:
+        m = _SEED_REF.match(str(value or ""))
+        return int(m.group(2)) if m and m.group(1) == names.get(parent) else None
+
+    dropped = settle(by_name, found, parent_of=parent_of,
+                     point_at=lambda parent, i: f"ref:{names[parent]}[{i}]")
+    for child, gone in dropped.items():
+        _drop_seed_rows(seed, names[child], gone)
+
+
+def _drop_seed_rows(seed: dict[str, list[dict]], table: str, gone: set[int]) -> None:
+    """Remove rows from a seed table and renumber every `ref:<table>[i]` that
+    pointed past them; a ref to a removed row is cleared."""
+    rows = seed.get(table) or []
+    keep = [i for i in range(len(rows)) if i not in gone]
+    moved = {old: new for new, old in enumerate(keep)}
+    seed[table] = [rows[i] for i in keep]
+
+    def renumber(value: Any) -> Any:
+        if isinstance(value, list):
+            return [v for v in (renumber(x) for x in value) if v is not None]
+        m = _SEED_REF.match(str(value)) if isinstance(value, str) else None
+        if not m or m.group(1) != table:
+            return value
+        new = moved.get(int(m.group(2)))
+        return None if new is None else f"ref:{table}[{new}]"
+
+    for other in seed.values():
+        for row in other:
+            for key, value in list(row.items()):
+                row[key] = renumber(value)
 
 
 # ---------------------------------------------------------------------------

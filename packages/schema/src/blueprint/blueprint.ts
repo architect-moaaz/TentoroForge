@@ -1454,6 +1454,56 @@ export const PageCode = z.object({
    * Empty for a page that is one file.
    */
   parts: z.record(z.string(), z.string()).default({}),
+  /**
+   * WHERE THIS PAGE DEPARTED FROM THE DIRECTION, AND WHY.
+   *
+   * `ui_direction` and `page_details` decide a whole app's anatomy and the
+   * writer was told to implement it, so the one agent that can see the page
+   * as a page had no way to say "not here". A direction is a default now: a
+   * departure is allowed and recorded, so it can be read back, argued with
+   * and — when a product keeps departing the same way — folded into the
+   * direction itself.
+   */
+  departures: z
+    .array(z.object({ from: z.string(), why: z.string() }))
+    .describe(
+      "Each place this page did not follow the direction or the planned sections, with the "
+      + "reason in terms of this page's job. Empty when it followed them.",
+    )
+    .default([]),
+  /**
+   * WHAT THIS PAGE LEFT OUT, AND WHY.
+   *
+   * Taking something away is the commonest way to improve a crowded screen
+   * and the writer was forbidden it: `_dropped_controls` let a control vanish
+   * only when the user's ask named it, so removal was something to be
+   * requested and never something a designer could propose. Declared here it
+   * is a move the page may make, and action integrity still checks that
+   * everything the contract promises can be reached.
+   */
+  removed: z
+    .array(z.object({ what: z.string(), why: z.string() }))
+    .describe(
+      "Controls, fields or sections this page deliberately does not show, each with why it "
+      + "earns nothing here. Never something the page's contract requires.",
+    )
+    .default([]),
+  /**
+   * COLOURS THIS PAGE NEEDED THAT THE PALETTE DID NOT HAVE.
+   *
+   * A page may not name a hex — that is why a palette applies at all — and
+   * the kit is written before any page, so a writer that needed one more
+   * tint had nowhere to put it. Declared here it is projected as
+   * `--kit-<name>` beside the kit's own, and the page still names no colour:
+   * it asks for one by job and reaches it by token.
+   */
+  needsColours: z
+    .array(z.object({ name: z.string(), value: z.string(), why: z.string() }))
+    .describe(
+      "Colours this page needs that no role or kit entry gives it: `name` in camelCase, "
+      + "`value` a #rrggbb, `why` the job it does. Reached as `bg-[var(--kit-<name>)]`.",
+    )
+    .default([]),
   ...artifactBase,
 });
 

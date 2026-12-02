@@ -1583,6 +1583,7 @@ def run(
     observer: Callable[[dict], None] | None = None,
     observer_agent: Any = None,
     should_stop: Callable[[], bool] = lambda: False,
+    show_first_page: bool = False,
 ) -> RunReport:
     """Execute a plan in dependency order.
 
@@ -1591,6 +1592,15 @@ def run(
     flight lands, every node not started is skipped with the reason, and the
     report says ``paused_because`` — so a person's Stop ends a build at its
     next step instead of only closing the stream that watched it.
+
+    ``show_first_page`` puts a person in the loop where only a model was.
+    Pages fan out, so by the time anyone could look at one, eleven exist and
+    looking is worth nothing. With it on, the first page is written and
+    looked at ALONE and the run then pauses carrying its screenshot: a person
+    sees what the whole application is about to be built like while changing
+    it still costs one page. Resuming composes the rest — `pending_subjects`
+    already skips what a prior run authored. Off by default, because an
+    unattended build must never stop to ask.
 
     ``executor`` performs the actual agent call — injected so this module never
     depends on an LLM. Retries are bounded by ``max_attempts`` (§103: tasks must
@@ -1662,7 +1672,8 @@ def run(
         return _execute(svc, executor, order, in_plan, report, done, ledger,
                         max_attempts=max_attempts, commit=commit,
                         user_request=user_request, app_root=app_root,
-                        observer_agent=observer_agent, should_stop=should_stop)
+                        observer_agent=observer_agent, should_stop=should_stop,
+                        show_first_page=show_first_page)
     except BaseException as exc:
         # THE LINE THAT WAS MISSING. A run that raises out of here used to
         # leave nothing at all — the report died with the call, the registry
@@ -1673,6 +1684,26 @@ def run(
         raise
     finally:
         _hb_stop.set()
+
+
+#: Nodes whose first subject a person is shown before the rest are written.
+#: Only the page writer: the others fan out over contracts and fields, where
+#: seeing one tells you nothing about the ten behind it.
+SHOWN_FIRST: frozenset[str] = frozenset({"page_code"})
+
+
+def _shot_of(app_root: str | None, subject: str) -> str:
+    """The newest screenshot of this page, for the person the run paused for."""
+    if not app_root or not subject:
+        return ""
+    # `.forge` sits BESIDE the app tree, not in it: app_root is <output>/app.
+    out = Path(app_root).parent
+    # By the round's number: as text, look-10 sorts before look-2.
+    def round_of(shot: Path) -> int:
+        tail = shot.parent.name.rpartition("-")[2]
+        return int(tail) if tail.isdigit() else -1
+    shots = sorted(out.glob(f".forge/look/{subject}/look-*/desktop.png"), key=round_of)
+    return str(shots[-1]) if shots else ""
 
 
 def _execute(
@@ -1690,6 +1721,7 @@ def _execute(
     app_root: str | None,
     observer_agent: Any = None,
     should_stop: Callable[[], bool] = lambda: False,
+    show_first_page: bool = False,
 ) -> RunReport:
     """The scheduler. Split from `run` so the ledger can record a crash.
 
@@ -1860,6 +1892,13 @@ def _execute(
     def pump(pool: ThreadPoolExecutor, key: str) -> None:
         """Submit queued subjects up to the node's own width."""
         state = runs[key]
+        # THE PILOT GOES ALONE. `warm` already sends the leader first, but it
+        # releases the rest the moment the leader's reply STARTS streaming —
+        # which is what makes the cache warm and what makes it useless as a
+        # gate. Under `show_first_page` nothing else is sent until the leader
+        # has landed.
+        if state.gate and state.leader in state.pending and state.in_flight:
+            return
         while state.queue and len(state.in_flight) < FANOUT_CONCURRENCY and not paused:
             subject = state.queue.pop(0)
             attempt = state.attempts.get(subject, 0) + 1
@@ -1908,6 +1947,7 @@ def _execute(
                              queue=list(subjects))
         if len(subjects) > 1:
             runs[key].warm, runs[key].leader = threading.Event(), subjects[0]
+            runs[key].gate = show_first_page and key in SHOWN_FIRST
         if not subjects:
             finish(pool, key)
             return
@@ -1976,6 +2016,15 @@ def _execute(
             state.queue.append(spec.subject)
         elif verdict == "applied" and judge_early(key, state):
             observe(pool, key, [spec.subject], mode="subjects")
+        if state.gate and verdict == "applied" and spec.subject == state.leader:
+            # THE PILOT HAS LANDED. It has been written and looked at; the
+            # rest have not been sent. Stop here so a person sees what the
+            # whole application is about to be built like, while changing it
+            # still costs one page. Resuming sends the others —
+            # `pending_subjects` skips this one.
+            state.gate = False
+            pause(f"{key}: {_shot_of(app_root, spec.subject) or spec.subject} is the first page "
+                  "— look at it before the rest are built. Run again to carry on.")
         pump(pool, key)
         if not state.in_flight and not state.queue:
             finish(pool, key)
@@ -2918,18 +2967,40 @@ def _settle(svc: BlueprintService, outcome: Any, exc: Exception, *, commit: bool
     or None when some refusal on the way has no safe way through — the build
     then fails as it did, on that refusal."""
     said: list[str] = []
-    for _ in range(SETTLE_ROUNDS):
+    walked: list[str] = []
+    # The caller reports the exception IT holds — the first one — so the
+    # blocker is written onto that object, not onto the one we end on.
+    first = exc
+
+    def blocked(why: str) -> None:
+        first.blocked_by = why                                  # type: ignore[attr-defined]
+        logger.warning("[orchestrator] no safe way through: %s%s", why,
+                       f" (settled already: {'; '.join(walked)})" if walked else "")
+
+    for round_ in range(SETTLE_ROUNDS):
         settle = getattr(exc, "settle", None)
         if not callable(settle):
+            # WHICH REFUSAL HAD NO WAY THROUGH. A reply refused by several
+            # checks settles each in turn, and the caller reports the FIRST
+            # exception — so a settleable refusal was named as the cause while
+            # the one that actually stopped the build was invisible. Claimsdesk
+            # failed at `security` reporting InvalidAudit, whose way through
+            # works on that exact input (2026-11-05); twenty minutes went on
+            # reading the wrong check. The blocker goes in the message.
+            blocked(_reason(exc))
             return None
         try:
             said += [str(s) for s in settle() or []]
+            walked.append(type(exc).__name__)
             return apply_agent_result(svc, outcome, commit=commit, user_request=user_request), said
         except (BlueprintInvalid, AuthorRefusal, ContractViolation) as again:
+            logger.info("[orchestrator] settled %s; now %s", type(exc).__name__, _reason(again)[:160])
             exc = again
-        except Exception:  # noqa: BLE001 — a fallback that breaks is no way through
+        except Exception as broke:  # noqa: BLE001 — a fallback that breaks is no way through
             logger.warning("[orchestrator] a safe way through failed", exc_info=True)
+            blocked(f"its safe way through raised {type(broke).__name__}: {broke}"[:300])
             return None
+    blocked(f"still refused after {SETTLE_ROUNDS} safe ways through — {_reason(exc)}"[:300])
     return None
 
 
@@ -3108,6 +3179,8 @@ class _NodeRun:
     warm: Any = None
     #: The subject whose first call writes that prefix.
     leader: str = ""
+    #: Hold the fan-out until the leader has landed and a person has seen it.
+    gate: bool = False
     #: Subject -> the proposals its last attempt made and the contract
     #: refused, as ``({section, natural_key, body}, ...)`` — what the retry
     #: EDITS rather than writes again (see the executor's `_edit_repair`).
@@ -3272,8 +3345,14 @@ def _apply_subject(
             took = _settle(svc, earlier, earlier_exc, commit=commit, user_request=user_request)
         if took is None:
             # A validator's verdict on a proposal: deterministic, so the same
-            # words twice mean the same words a third time.
-            return _rejected(_reason(exc), deterministic=True)
+            # words twice mean the same words a third time. When a chain of
+            # safe ways through stopped somewhere, say WHERE — the refusal the
+            # caller holds is the first one, which is often not the blocker.
+            stopped = getattr(exc, "blocked_by", "")
+            why = _reason(exc)
+            if stopped and stopped not in why:
+                why = f"{why} — stopped by: {stopped}"
+            return _rejected(why, deterministic=True)
         application, said = took
         report.settled.setdefault(label, []).extend(said)
         _note(ledger, "node_settled", key, subject, said)
