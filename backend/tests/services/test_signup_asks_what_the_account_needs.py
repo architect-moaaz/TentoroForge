@@ -101,3 +101,27 @@ def test_the_catch_up_carries_the_current_signup_route_to_a_built_app(tmp_path):
     assert SIGNUP_ROUTE in changed
     assert "accountValues(data.account ?? {}, data.email, data.name, role)" in old.read_text()
     assert refresh_engine(app) == []            # current: nothing written again
+
+
+def test_a_string_that_allows_only_its_values_is_asked_as_a_choice_and_seeded_with_one():
+    """DITANS's Candidate `plan` is a string allowing Free, Premium and Pro. It
+    was asked as a text box, and the seed, knowing no values, gave every demo
+    login "Default Candidate (demo)" as its plan, account status and profile
+    visibility (wzml1sa6, 2026-12-02)."""
+    fields = [{"name": "fullName", "type": "string", "required": True},
+              {"name": "plan", "type": "string", "enumValues": ["Free", "Premium", "Pro"], "required": True},
+              {"name": "notes", "type": "text", "required": False}]
+    spec = {f["name"]: f for f in am.account_fields(_doc(fields))}
+    assert spec["plan"]["kind"] == "select"
+    assert [o["value"] for o in spec["plan"]["options"]] == ["Free", "Premium", "Pro"]
+    assert spec["fullName"]["kind"] == "text" and "options" not in spec["fullName"]
+    assert spec["notes"]["kind"] == "textarea"
+
+    seed = (Path(__file__).resolve().parents[2] / "templates" / "runtime" / "seed.ts").read_text()
+    body = seed[seed.index("async function ensureAccountRow("):]
+    body = body[:body.index("\n}\n")]
+    # The starting values and each required choice's first value go in before the filler runs.
+    assert "ACCOUNT_INITIAL" in body
+    assert "const first = f.options?.[0]?.value;" in body
+    assert "if (f.required && first !== undefined && f.name in accountTable && !(f.name in row)) row[f.name] = first;" in body
+    assert body.index("row[f.name] = first") < body.index("minimalRow(accountTable")

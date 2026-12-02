@@ -15,5 +15,10 @@ export interface SsoEntry {
 }
 /** `verifyEmail`: a new account enters a six-digit code sent to its address
  *  before it reaches anything; `verifyPath` is the page that asks for it. */
-export interface SignInPolicy { password: boolean; magicLink: boolean; sso: SsoEntry[]; verifyEmail?: boolean; verifyPath?: string }
-export const SIGN_IN: SignInPolicy = { password: true, magicLink: false, sso: [] };
+/** What every route that sets a password requires of it (`signIn.passwordRules`). */
+export interface PasswordRules { minLength: number; maxLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean }
+export interface SignInPolicy { password: boolean; magicLink: boolean; sso: SsoEntry[]; verifyEmail?: boolean; verifyPath?: string; passwordRules?: PasswordRules }
+export const SIGN_IN: SignInPolicy = {
+  password: true, magicLink: false, sso: [],
+  passwordRules: { minLength: 8, maxLength: 128, upper: false, lower: false, number: false, symbol: false },
+};

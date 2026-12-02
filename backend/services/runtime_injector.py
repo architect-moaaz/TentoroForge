@@ -836,6 +836,23 @@ def _ensure_connected_services_stub(output_path: Path) -> list[str]:
     return ["src/lib/integrations/connected.ts"]
 
 
+def _place_password_rules(output_path: Path) -> list[str]:
+    """`src/lib/password-rules.ts`, which every route that sets a password
+    imports (`signIn.passwordRules`, 2026-12-01): the platform's, always, and
+    the foundation's default policy only where the app has none of its own."""
+    lib_src = _TEMPLATE_DIR.parent / "app-foundation" / "src" / "lib"
+    lib_dst = output_path / "src" / "lib"
+    written: list[str] = []
+    if (lib_src / "password-rules.ts").exists():
+        lib_dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(lib_src / "password-rules.ts", lib_dst / "password-rules.ts")
+        written.append("src/lib/password-rules.ts")
+        if not (lib_dst / "sign-in-policy.ts").exists() and (lib_src / "sign-in-policy.ts").exists():
+            shutil.copy2(lib_src / "sign-in-policy.ts", lib_dst / "sign-in-policy.ts")
+            written.append("src/lib/sign-in-policy.ts")
+    return written
+
+
 def _inject_account_setup(output_path: Path) -> list[str]:
     """Emit the ``forge_invites`` table and ``/api/auth/set-password``.
 
@@ -868,6 +885,7 @@ def _inject_account_setup(output_path: Path) -> list[str]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(route_src, dst)
         written.append("src/app/api/auth/set-password/route.ts")
+        written.extend(_place_password_rules(output_path))
     return written
 
 
@@ -1076,6 +1094,8 @@ def _inject_file_storage(output_path: Path) -> list[str]:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, target)
             written.append(f"src/app/api/{dst}")
+    # The password reset holds the app's password rules (`lib/password-rules.ts`).
+    written.extend(p for p in _place_password_rules(output_path) if p not in written)
 
     # 5a-iv. Payments: the ledger (forge_payments), subscriptions
     #        (forge_subscriptions, forge_plan_refs), the stand-in, the

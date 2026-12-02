@@ -8,6 +8,7 @@ import { z } from "zod";
 import * as accountModule from "@/lib/account";
 import { SIGNUP_ROLE } from "@/lib/account";
 import { accountValues, writeAccountRow } from "@/lib/account-row";
+import { passwordProblem } from "@/lib/password-rules";
 
 // The account types signup offers. Empty by default (single-account app);
 // the Blueprint assembly step overwrites this line with the derived options
@@ -24,7 +25,12 @@ const SIGNUP_ROLES: string[] =
 const signupSchema = z.object({
   name: z.string().min(1, "Name is required"),
   email: z.string().email("Invalid email"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  // THE APP'S PASSWORD RULES, HELD HERE (`signIn.passwordRules`): the page's
+  // checklist was only a hint while this took any six characters (DITANS, 2026-12-01).
+  password: z.string().superRefine((pw, c) => {
+    const problem = passwordProblem(pw);
+    if (problem) c.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+  }),
   // Only enforced when the app offers a choice; a lone or absent option means
   // signup never sends one and this stays undefined.
   accountType: z

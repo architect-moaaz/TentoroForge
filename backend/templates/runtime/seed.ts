@@ -258,6 +258,16 @@ async function ensureAccountRow(id: string | null, email: string, name: string, 
   const row: Record<string, unknown> = { id };
   for (const f of ACCOUNT.fields) if (f.kind === "email" && f.name in accountTable) row[f.name] = email;
   if (ACCOUNT.labelField && ACCOUNT.labelField in accountTable) row[ACCOUNT.labelField] = name;
+  // WHAT A NEW ACCOUNT STARTS WITH, AS SIGNUP GIVES IT: the application's
+  // starting values, and a required choice nobody typed takes its first value.
+  // The filler below gave DITANS's demo Candidate "Default Candidate (demo)" as
+  // its plan, account status and profile visibility (wzml1sa6, 2026-12-02).
+  const initial = ((accountModule as unknown as { ACCOUNT_INITIAL?: Record<string, unknown> }).ACCOUNT_INITIAL) ?? {};
+  for (const [k, v] of Object.entries(initial)) if (k in accountTable && !(k in row)) row[k] = v;
+  for (const f of ACCOUNT.fields) {
+    const first = f.options?.[0]?.value;
+    if (f.required && first !== undefined && f.name in accountTable && !(f.name in row)) row[f.name] = first;
+  }
   await resolveRequiredFks(accountTable, row);
   Object.assign(row, minimalRow(accountTable, name, row, /* skipFk */ true));
   try {

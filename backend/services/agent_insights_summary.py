@@ -158,9 +158,10 @@ async def build_summary(db: AsyncSession, project_id: uuid.UUID, *, range_: str 
         rm = role_models.setdefault(r.role, {}).setdefault(name, {"model": name, "inputTokens": 0, "outputTokens": 0})
         rm["inputTokens"] += int(r.input_tokens)
         rm["outputTokens"] += int(r.output_tokens)
-    trows = (await db.execute(select(tt.c.tool, *_sums(tt, "calls", "errors", "ms_sum")).where(where(tt)).group_by(tt.c.tool)
-                              .order_by(func.sum(tt.c.calls).desc()).limit(50))).all()
-    tools = [{"name": r.tool, "calls": int(r.calls), "errors": int(r.errors), "avgMs": (int(r.ms_sum) / int(r.calls)) if int(r.calls) else None} for r in trows]
+    trows = (await db.execute(select(tt.c.tool, *_sums(tt, "calls", "errors", "ms_sum", "changes_asked", "changes_agreed", "changes_declined"))
+                              .where(where(tt)).group_by(tt.c.tool).order_by(func.sum(tt.c.calls).desc()).limit(50))).all()
+    tools = [{"name": r.tool, "calls": int(r.calls), "errors": int(r.errors), "avgMs": (int(r.ms_sum) / int(r.calls)) if int(r.calls) else None,
+              "asked": int(r.changes_asked), "agreed": int(r.changes_agreed), "declined": int(r.changes_declined)} for r in trows]
     role_rows = (await db.execute(select(t.c.role, *_sums(t, "turns", "input_tokens", "output_tokens", "up", "down"))
                                   .where(where(t)).group_by(t.c.role))).all()
 
@@ -203,7 +204,8 @@ async def build_summary(db: AsyncSession, project_id: uuid.UUID, *, range_: str 
                    "inputTokens": int(tot["input_tokens"]), "outputTokens": int(tot["output_tokens"]),
                    "toolCalls": int(tot["tool_calls"]), "toolErrors": int(tot["tool_errors"]), "blocked": int(tot["blocked"]),
                    "errors": int(tot["errors"]), "handedOff": int(tot["handed_off"]), "rated": int(tot["up"] + tot["down"]),
-                   "up": int(tot["up"]), "down": int(tot["down"])},
+                   "up": int(tot["up"]), "down": int(tot["down"]), "changesAsked": int(tot["changes_asked"]),
+                   "changesAgreed": int(tot["changes_agreed"]), "changesDeclined": int(tot["changes_declined"])},
         "latencyMs": {"p50": percentile_from_hist(hist, 0.5), "p95": percentile_from_hist(hist, 0.95),
                       "avg": (tot["ms_sum"] / turns) if turns else None},
         "byDay": by_day,

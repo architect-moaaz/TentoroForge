@@ -50,10 +50,15 @@ export function describeChange(spec: AgentToolSpec, input: unknown): string {
   return `${what} with ${text.length > 300 ? `${text.slice(0, 300)}…` : text}`;
 }
 
+/**
+ * What the gate decided, with what it means for the agent's sign-off rate (insights.ts): a NEW hold is a change the agent
+ * asked to make (`asked`), a release is one the person signed off (`agreed`), a Cancel press one they turned down
+ * (`declined`). Asking the same thing again in the same turn is the same question, so it is not asked twice.
+ */
 export type Gate =
-  | { run: true }
-  | { run: false; held: { held: true; needs_confirmation: true; holdId: string; message: string } }
-  | { run: false; refused: string };
+  | { run: true; agreed?: true }
+  | { run: false; held: { held: true; needs_confirmation: true; holdId: string; message: string }; asked: boolean }
+  | { run: false; refused: string; declined?: true };
 
 const newHoldId = (): string => globalThis.crypto.randomUUID();
 
@@ -73,9 +78,9 @@ export function gate(state: ConfirmState, spec: AgentToolSpec, input: unknown, c
   if (asked?.id && ctx.confirm && ctx.confirm.holdId === asked.id) {
     state.holds.splice(i, 1);
     if (ctx.confirm.decision === "cancel") {
-      return { run: false, refused: "The person cancelled, so nothing was changed. Do not try again unless they ask. Ask what they would like instead." };
+      return { run: false, refused: "The person cancelled, so nothing was changed. Do not try again unless they ask. Ask what they would like instead.", declined: true };
     }
-    return { run: true };
+    return { run: true, agreed: true };
   }
 
   // Asked again in the same turn: it is the same question, so keep its id (the one already shown to the person).
@@ -85,6 +90,7 @@ export function gate(state: ConfirmState, spec: AgentToolSpec, input: unknown, c
   state.holds = [...state.holds.filter((h) => h.key !== key), { id: holdId, tool: spec.name, key, summary, at: ctx.now, turn: state.turn }].slice(-MAX_HOLDS);
   return {
     run: false,
+    asked: !same,
     held: {
       held: true,
       needs_confirmation: true,

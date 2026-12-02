@@ -36,6 +36,18 @@ export interface Totals {
   rated: number;
   up: number;
   down: number;
+  /** Changes the agent asked the person to agree to (Go ahead / Cancel), and what became of them. */
+  changesAsked: number;
+  changesAgreed: number;
+  changesDeclined: number;
+}
+
+/** The agent's sign-off rate: of the changes the person answered, the share they agreed to. */
+export interface SignOffRate extends Rate {
+  asked: number;
+  declined: number;
+  /** Asked, but never answered (a question lapses after 15 minutes or one message) or still waiting. */
+  unanswered: number;
 }
 
 export interface DayRow {
@@ -64,6 +76,11 @@ export interface ToolRow {
   errors: number;
   avgMs: number | null;
   failurePct: number | null;
+  /** Changes made through this tool that waited for the person's yes. All zero for a tool that changes nothing. */
+  asked: number;
+  agreed: number;
+  declined: number;
+  signedOffPct: number | null;
 }
 
 export interface Problem {
@@ -111,6 +128,7 @@ export interface Insights {
     errors: Rate;
     blocked: Rate;
     toolFailures: Rate;
+    signedOff: SignOffRate;
     speed: { p50Ms: number | null; p95Ms: number | null; avgMs: number | null; slow: boolean };
   };
   tips: Tip[];
@@ -254,11 +272,14 @@ export function asInsights(raw: unknown): Insights | null {
     conversations: int(t.conversations), turns: int(t.turns), users: int(t.users), inputTokens: int(t.inputTokens),
     outputTokens: int(t.outputTokens), toolCalls: int(t.toolCalls), toolErrors: int(t.toolErrors), blocked: int(t.blocked),
     errors: int(t.errors), handedOff: int(t.handedOff), rated: int(t.rated), up: int(t.up), down: int(t.down),
+    changesAsked: int(t.changesAsked), changesAgreed: int(t.changesAgreed), changesDeclined: int(t.changesDeclined),
   };
+
   const lat = isObj(raw.latencyMs) ? raw.latencyMs : {};
   const cost = isObj(raw.cost) ? raw.cost : {};
   const q = isObj(raw.quality) ? raw.quality : {};
   const speed = isObj(q.speed) ? q.speed : {};
+  const so = isObj(q.signedOff) ? q.signedOff : {};
   const h = isObj(raw.handoffs) ? raw.handoffs : {};
   const p95 = numOrNull(lat.p95);
   const warning = str(raw.warning, 300);
@@ -280,7 +301,12 @@ export function asInsights(raw: unknown): Insights | null {
     tools: list(raw.tools, 50).map((x) => {
       const calls = int(x.calls);
       const errors = Math.min(int(x.errors), calls);
-      return { name: str(x.name, 80), calls, errors, avgMs: numOrNull(x.avgMs), failurePct: calls > 0 ? (100 * errors) / calls : null };
+      const agreed = int(x.agreed);
+      const declined = int(x.declined);
+      return {
+        name: str(x.name, 80), calls, errors, avgMs: numOrNull(x.avgMs), failurePct: calls > 0 ? (100 * errors) / calls : null,
+        asked: int(x.asked), agreed, declined, signedOffPct: agreed + declined > 0 ? (100 * agreed) / (agreed + declined) : null,
+      };
     }),
     problems: list(raw.problems, 50).map((p) => ({
       conversationId: str(p.conversationId, 80), at: str(p.at, 40) || null, message: str(p.message, 300),
@@ -307,6 +333,7 @@ export function asInsights(raw: unknown): Insights | null {
       errors: rate(q.errors),
       blocked: rate(q.blocked),
       toolFailures: rate(q.toolFailures),
+      signedOff: { ...rate(so), asked: int(so.asked), declined: int(so.declined), unanswered: int(so.unanswered) },
       speed: { p50Ms: numOrNull(speed.p50Ms), p95Ms: numOrNull(speed.p95Ms), avgMs: numOrNull(speed.avgMs), slow: speed.slow === true },
     },
     tips: list(raw.tips, 5).map((x) => ({ id: str(x.id, 80), severity: x.severity === "warn" ? "warn" : "info", text: str(x.text, 400) })),

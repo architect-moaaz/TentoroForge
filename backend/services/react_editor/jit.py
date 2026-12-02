@@ -279,13 +279,18 @@ LOOK_DIR = "src/.forge-look"
 
 def bundle_source(project: Project, doc: dict, page: dict, view: str, load: str, *,
                   params: dict[str, str] | None = None, search: dict[str, str] | None = None,
-                  timeout: float = 120.0, parts: dict[str, str] | None = None) -> dict[str, Any]:
+                  timeout: float = 120.0, parts: dict[str, str] | None = None,
+                  stress: bool = False) -> dict[str, Any]:
     """A page bundled from source that is not (yet) in the Blueprint —
     `page_look` rendering a candidate as it is written. ``{js, css, vendor}``,
     the shared script included so the caller can make one document of it.
 
     The candidate lives in its own place in the tree (`LOOK_DIR`), never in
-    the page's directory: what the app serves stays what was accepted."""
+    the page's directory: what the app serves stays what was accepted.
+
+    ``stress`` bundles the worst-case datasets beside the kind one (crowded
+    and empty, `static/jit-samples.mjs`); the document picks which one the
+    page reads (`page_look.frame_html`)."""
     params, search = dict(params or {}), dict(search or {})
     for name in re.findall(r"\[+\.{0,3}([^\].]+)\]+", str(page.get("route") or "")):
         if not params.get(name):
@@ -314,7 +319,7 @@ def bundle_source(project: Project, doc: dict, page: dict, view: str, load: str,
         "appRoot": str(project.app_root), "pageId": f"look-{page.get('id')}", "pageDir": page_dir,
         "route": page.get("route"), "access": access,
         "entities": _entities_for_samples(doc), "roles": [r.get("name") for r in _live(doc.get("roles")) if r.get("name")],
-        "params": params, "searchParams": search, "shimsDir": str(SHIMS),
+        "params": params, "searchParams": search, "shimsDir": str(SHIMS), "stress": bool(stress),
         "vendor": {"specifiers": shared["specifiers"], "candidates": shared["candidates"]},
     }
     result = _run(project, payload, timeout=timeout)

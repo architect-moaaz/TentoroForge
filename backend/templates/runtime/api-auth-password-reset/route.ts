@@ -23,10 +23,10 @@ import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { policy } from "@/lib/sign-in";
 import * as guard from "@/lib/sign-in-guard";
+import { passwordProblem } from "@/lib/password-rules";
 
 export const runtime = "nodejs";
 
-const MIN_LENGTH = 6;
 const said = (status: number, code: string, message: string) => Response.json({ error: { code, message } }, { status });
 const NOT_RIGHT = "That code is not right or has expired. Ask for a new one if it keeps failing.";
 
@@ -63,7 +63,9 @@ export async function PUT(request: Request): Promise<Response> {
   const password = String(body.password ?? "");
   const code = String(body.code ?? "").replace(/\D/g, "");
   if (code.length !== 6) return said(400, "VALIDATION_ERROR", "Enter the 6-digit code from the email.");
-  if (password.length < MIN_LENGTH) return said(400, "VALIDATION_ERROR", `Choose a password of at least ${MIN_LENGTH} characters.`);
+  // The app's password rules (`signIn.passwordRules`), as at sign-up.
+  const problem = passwordProblem(password);
+  if (problem) return said(400, "VALIDATION_ERROR", problem);
   const person = email ? await personByEmail(email) : null;
   if (!person || ("isActive" in person && person.isActive === false)) return said(400, "WRONG_CODE", NOT_RIGHT);
   const check = await guard.checkCode(person, "reset", code);

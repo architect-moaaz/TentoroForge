@@ -196,7 +196,7 @@ def _entity_refs(doc: dict) -> list[dict]:
 def _entities_for_samples(doc: dict) -> list[dict]:
     return [{"name": e["name"], "account": e.get("account", False),
              "fields": [{"name": f["name"], "type": f["type"], "enumValues": f["options"],
-                         **{k: f[k] for k in ("min", "max", "examples") if k in f}} for f in e["fields"]]}
+                         **{k: f[k] for k in ("min", "max", "examples", "required") if k in f}} for f in e["fields"]]}
             for e in _entity_refs(doc)]
 
 

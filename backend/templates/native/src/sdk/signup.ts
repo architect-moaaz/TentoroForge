@@ -29,7 +29,7 @@ export type SignUpOutcome = { ok: true } | { ok: false; reason: "taken" | "inval
 
 export type JsonCall = <T = Record<string, unknown>>(path: string, init?: JsonInit) => Promise<ApiResult<T>>;
 
-export const MIN_PASSWORD = 6;
+export const MIN_PASSWORD = 8;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

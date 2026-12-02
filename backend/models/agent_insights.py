@@ -47,7 +47,11 @@ LATENCY_COLUMNS: tuple[str, ...] = tuple(f"lat_{i}" for i in range(LATENCY_BUCKE
 COUNTER_COLUMNS: tuple[str, ...] = (
     "turns", "errors", "blocked", "handed_off", "conversations", "input_tokens", "output_tokens", "tool_calls", "tool_errors",
     "ms_sum", "up", "down", "handoff_total", "handoff_open", "handoff_claimed", "handoff_resolved", "handoff_resolve_n",
+    # the agent's sign-off rate: changes it asked the person to agree to, and the ones they agreed to or declined (sm1127)
+    "changes_asked", "changes_agreed", "changes_declined",
 ) + LATENCY_COLUMNS
+#: The same three per tool, from the one-letter mark each tool call carries (agent_insights_ingest.SIGN_OFFS).
+SIGN_OFF_COLUMNS: dict[str, str] = {"a": "changes_asked", "y": "changes_agreed", "n": "changes_declined"}
 #: Float counters (the rest are whole numbers).
 FLOAT_COLUMNS: tuple[str, ...] = ("handoff_resolve_min_sum",)
 
@@ -106,6 +110,7 @@ def _tool_table(name: str) -> Table:
         Column("calls", BigInteger, nullable=False, server_default="0"),
         Column("errors", BigInteger, nullable=False, server_default="0"),
         Column("ms_sum", BigInteger, nullable=False, server_default="0"),
+        *[Column(c, BigInteger, nullable=False, server_default="0") for c in SIGN_OFF_COLUMNS.values()],
         Index(f"ix_{name}_bucket", "bucket"),
     )
 

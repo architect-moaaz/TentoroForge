@@ -461,6 +461,13 @@ async def _start_domain_watch():
     app.state.domain_watch = asyncio.create_task(domain_watch.watch_forever())
 
 
+async def _start_test_clock():
+    """Calls each live test side's tick — Vercel runs crons on production
+    only; see `services.deploy.test_clock`."""
+    from services.deploy import test_clock
+    app.state.test_clock = asyncio.create_task(test_clock.watch_forever())
+
+
 async def _start_insights_worker():
     """Applies the events apps push to /api/insights/ingest into the insights rollups — see `services.agent_insights_worker`.
     Off by default (the feature is not out yet): `FORGE_INSIGHTS_WORKER=1` turns it on. On the LEADING worker
@@ -503,7 +510,8 @@ async def _run_the_loops_once():
     from services import leader
     app.state.leading = asyncio.create_task(leader.run_when_leading([
         _start_timer_scheduler, _follow_open_mobile_builds, _start_lost_run_watch,
-        _start_dev_server_reaper, _start_domain_watch, _start_job_recovery, _start_insights_worker,
+        _start_dev_server_reaper, _start_domain_watch, _start_test_clock, _start_job_recovery,
+        _start_insights_worker,
     ]))
 
 
@@ -531,6 +539,8 @@ async def _shutdown():
         app.state.dev_server_reaper.cancel()
     if hasattr(app.state, "domain_watch"):
         app.state.domain_watch.cancel()
+    if hasattr(app.state, "test_clock"):
+        app.state.test_clock.cancel()
     for task in ("job_recovery", "job_heartbeat"):
         if hasattr(app.state, task):
             getattr(app.state, task).cancel()
