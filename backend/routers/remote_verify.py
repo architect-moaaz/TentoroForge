@@ -39,7 +39,10 @@ async def start_remote_verify(project_id: uuid.UUID, request: Request,
     from routers.blueprint_generate import _output_dir
     output_dir = _output_dir(project)
     run = await asyncio.to_thread(remote_verify.start, output_dir, output_dir / "app")
-    server = str(request.base_url).rstrip("/")
+    # The address the PERSON's computer reaches, as the chat's card says it (`_runner_card`). Behind the proxy the request's own
+    # address is http and may be an internal name, and the runner's POSTs died on the redirect (PR #39 review, 2026-12-02).
+    from config import FORGE_PUBLIC_URL
+    server = FORGE_PUBLIC_URL
     return {
         "token": run.token,
         "status": run.status,

@@ -5,7 +5,8 @@ Two questions are asked of a built application, and they are different questions
 * **Does it do what it was defined to do?** The Blueprint's flows ("Join an event")
   are acted out as the people they are for, at a desktop size and then a phone
   size, and the table each one writes to is asked whether the row really came or
-  went (`services.journey_verifier`). No model: a plain run, the same every time.
+  went (`services.journey_verifier`). No model judges it: a plain run, the same every time (a small
+  model may be asked once which button a step presses when the screen's code cannot say; cached, and recorded).
 * **Does each page load, and does everything on it respond?** Every page is opened
   with data, with none, and on a record that does not exist, and every control is
   pressed (`page_shots.mjs`). Also no model.

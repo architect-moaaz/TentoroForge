@@ -259,11 +259,33 @@ def test_the_driver_can_fill_a_form_by_what_each_control_is():
 
 def test_running_two_journeys_does_not_hand_the_windows_shell_a_pipe(tmp_path):
     from services.journey_verifier.harness import grep_args, playwright_command
-    assert grep_args(["a", "b"], via_cmd=True) == ["--grep", "a^|b"]      # the shell reads a bare | as a pipe
-    assert grep_args(["a", "b"]) == ["--grep", "a|b"]
+    # the shell reads a bare | as a pipe and a bare < as a redirection
+    assert grep_args(["a", "b"], via_cmd=True) == ["--grep", r"(?^<![\w-])a\s\u00b7^|(?^<![\w-])b\s\u00b7"]
+    assert grep_args(["a", "b"]) == ["--grep", r"(?<![\w-])a\s\u00b7|(?<![\w-])b\s\u00b7"]
     # Playwright's own program is run with Node when it is installed: no shell, nothing rewritten.
     cli = tmp_path / "node_modules" / "playwright" / "cli.js"
     cli.parent.mkdir(parents=True)
     cli.write_text("", encoding="utf-8")
     cmd, via_cmd = playwright_command(tmp_path)
     assert cmd[1:] == [str(cli), "test"] and via_cmd is False
+
+
+def test_rerunning_one_journey_does_not_run_another_whose_name_contains_it():
+    """The fix re-runs only the journeys it changed; `join` also ran `join-an-event` (PR #39 review, 2026-12-02)."""
+    import shutil
+    import subprocess
+
+    from services.journey_verifier.harness import grep_args
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("no node here")
+    pattern = grep_args(["join", "an-event"])[1]
+    titles = ["desktop driver.spec.ts join · Join", "desktop driver.spec.ts join-an-event · Join an event",
+              "mobile driver.spec.ts an-event · An event", "desktop driver.spec.ts x-join · X"]
+    # Playwright compiles --grep as `new RegExp(pattern, "gi")` and tests it against the words of the title path.
+    script = ("const re = new RegExp(process.argv[1], 'i');"
+              "console.log(JSON.stringify(JSON.parse(process.argv[2]).map(t => re.test(t))))")
+    import json
+    out = subprocess.run([node, "-e", script, pattern, json.dumps(titles)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [True, False, True, False]

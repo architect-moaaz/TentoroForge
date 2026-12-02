@@ -3946,7 +3946,8 @@ def _run_smith_review(output_dir: str, app_root: str, *, emit,
                       journeys: bool = True) -> None:
     """Verify & fix: act out the Blueprint's journeys, then open every page in a browser.
 
-    Free (no model) and quick, on a COPY of the data: see `services.blueprint.verify_run`.
+    Quick, on a COPY of the data: see `services.blueprint.verify_run`. No model writes or judges anything; a small model may be
+    asked which button a journey's step presses when the screen's code cannot say (its spend is recorded under "verify").
     It says what it found and changes nothing; how each page LOOKS is offered afterwards
     as its own, paid ask (`_run_look_review`). `routes` narrows the page checks;
     `journeys=False` skips the journeys ("verify only this page").
@@ -3962,7 +3963,11 @@ def _run_smith_review(output_dir: str, app_root: str, *, emit,
                                   "screen, and I'll open every page. I work on a copy of your data, so nothing real is "
                                   "touched. This takes a few minutes.") if journeys else
                          "I'll open that page in a browser and press everything on it. It works on a copy of your data."})
-        result = verify_app(svc, app_root, emit=emit, routes=routes, journeys=journeys)
+        # The journeys may ask a small model which button a step presses (`journey_verifier.control_resolver`): that spend is
+        # the application's and is written to the ledger like any other (PR #39 review, 2026-12-02).
+        from services.build_usage import usage_scope
+        with usage_scope(agent="verify", output_dir=str(output_dir), kind="review"):
+            result = verify_app(svc, app_root, emit=emit, routes=routes, journeys=journeys)
     except ReviewUnavailable as exc:
         emit("review", {"phase": "done", "skipped": True})
         emit("message", {"text": f"I couldn't start the app to check it: {exc}. Nothing was changed."})

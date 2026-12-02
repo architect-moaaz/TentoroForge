@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 
 from services import live_view
@@ -19,11 +19,11 @@ def _view(token: str) -> live_view.LiveView:
 
 
 @router.get("/api/live-view/{token}/stream")
-async def stream(token: str) -> StreamingResponse:
-    """Pictures in a row. `<img src=".../stream">` shows it as video; it ends when the run ends."""
+async def stream(token: str, request: Request) -> StreamingResponse:
+    """Pictures in a row. `<img src=".../stream">` shows it as video; it ends when the run ends or the watcher leaves."""
     view = _view(token)
     return StreamingResponse(
-        live_view.stream(view),
+        live_view.stream(view, request.is_disconnected),
         media_type=f"multipart/x-mixed-replace; boundary={live_view.BOUNDARY}",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

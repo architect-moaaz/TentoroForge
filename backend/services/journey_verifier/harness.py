@@ -106,9 +106,15 @@ def grep_args(only: list[str], via_cmd: bool = False) -> list[str]:
     """Playwright's `--grep` for just these journeys. Run through the Windows command shell (`via_cmd`) a bare `|` is a PIPE:
     `a|b` ran `b` as a command ("The system cannot find the path specified") and cut Playwright's output, which then died at
     start with EPIPE (taskMate, 2026-11-27: two journeys fixed, two journeys could never be run again, and the old results
-    file was read in their place)."""
-    bar = "^|" if via_cmd else "|"
-    return ["--grep", bar.join(re.escape(s) for s in only)]
+    file was read in their place).
+
+    EACH SLUG MATCHES WHOLE. A test is titled `<slug> · <name>` and the pattern is searched for in its whole title path (words
+    joined by spaces), so a bare `join` also ran `join-an-event`, and `an-event` ran it too (PR #39 review, 2026-12-02). A slug
+    counts only where nothing of a slug comes before it and the title's ` · ` comes after (written `\u00b7`, so the shell sees only
+    ASCII; Playwright matches case-blind, so the name half, "Join an event", must not be what matches). The shell also reads `<`
+    as a redirection."""
+    bar, lt = ("^|", "^<") if via_cmd else ("|", "<")
+    return ["--grep", bar.join(f"(?{lt}![\\w-]){re.escape(s)}\\s\\u00b7" for s in only)]
 
 
 def reset_test_credentials(app_root: Path | str) -> None:

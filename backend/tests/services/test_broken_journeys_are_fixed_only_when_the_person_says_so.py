@@ -126,7 +126,7 @@ def test_a_model_that_cannot_be_reached_does_not_stop_the_rest(monkeypatch, tmp_
 
 
 def test_the_report_says_what_was_fixed_and_what_was_not():
-    said = jf.said({"fixed": [{"name": "A"}], "left": [{"name": "B", "why": "it still stops"}], "tries": 3})
+    said = jf.said({"fixed": [{"name": "A"}], "left": [{"name": "B", "why": "it still stops", "screen": "restored"}], "tries": 3})
     assert "A" in said and "Not fixed" in said and "put that screen back" in said and "3 times" in said
 
 
@@ -145,7 +145,7 @@ def test_a_run_can_be_limited_to_some_journeys(monkeypatch, tmp_path):
     except RuntimeError:
         pass
     cmd = seen["cmd"]
-    assert cmd[cmd.index("--grep") + 1] == r"a\-b|c"
+    assert cmd[cmd.index("--grep") + 1] == r"(?<![\w-])a\-b\s\u00b7|(?<![\w-])c\s\u00b7"
 
 
 def test_the_fix_is_offered_not_started():

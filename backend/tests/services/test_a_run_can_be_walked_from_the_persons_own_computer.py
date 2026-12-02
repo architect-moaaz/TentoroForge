@@ -71,17 +71,20 @@ def test_a_count_is_allowed():
 
 def test_a_query_runs_read_only_with_its_values_and_a_percent_sign_survives(monkeypatch):
     seen: dict = {}
-    monkeypatch.setattr(remote_verify, "_role_ready", set())
+    monkeypatch.setattr(remote_verify, "_readers_ready", set())
 
     class Cur:
         description = [("n",)]
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def execute(self, sql, args=None):
+            if not isinstance(sql, str):                          # the reader is made with composed SQL (names quoted safely)
+                seen.setdefault("made", []).append(repr(sql))
+                return
             seen.setdefault("all", []).append(sql)
-            if not sql.startswith("SET statement_timeout"):      # the limit on how long a question may take comes first
+            if not sql.startswith(("SET statement_timeout", "SELECT nspname")):   # the time limit comes first
                 seen["sql"], seen["args"] = sql, args
-        def fetchall(self): return [{"n": 2}]
+        def fetchall(self): return [{"n": 2}] if seen.get("sql") else []
 
     class Con:
         autocommit = False
@@ -96,11 +99,11 @@ def test_a_query_runs_read_only_with_its_values_and_a_percent_sign_survives(monk
     assert rows == [{"n": 2}]
     assert seen["session"]["readonly"] is True            # nothing can be written, whatever the text says
     assert seen["args"] == {"p1": "me"}
-    # asked AS the limited account, with a time limit (a question that never ends holds a thread for ever), then the question itself
-    questions = [q for q in seen["all"] if not q.startswith(("CREATE ROLE", "GRANT"))]
-    assert questions[0] == f"SET ROLE {remote_verify.READONLY_ROLE}"
-    assert questions[1] == f"SET statement_timeout = {remote_verify.QUERY_TIMEOUT_MS}"
-    assert any(q.startswith("CREATE ROLE") for q in seen["all"]) and any(q.startswith("GRANT pg_read_all_data") for q in seen["all"])
+    # asked AS the run's own login (made first, by the administrator), with a time limit, then the question itself
+    questions = [q for q in seen["all"] if not q.startswith(("CREATE ROLE", "ALTER ROLE", "GRANT", "REVOKE", "SELECT nspname"))]
+    assert questions[0] == f"SET statement_timeout = {remote_verify.QUERY_TIMEOUT_MS}"
+    made = " ".join(seen["made"])
+    assert "CREATE ROLE" in made and "GRANT pg_read_all_data" not in made
     assert "%(p1)s" in seen["sql"] and "50%%" in seen["sql"]
     assert seen["closed"] is True
 

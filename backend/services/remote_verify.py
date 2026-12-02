@@ -10,7 +10,7 @@ guarded by one unguessable token that dies with the run:
   listens on a port of its own and swaps the copy's address (`http://127.0.0.1:<port>`) for
   its own in what it sends up and what comes back, so every absolute address the app builds
   for itself (`/api/auth/...` redirects, callback urls) still leads back to the proxy;
-* **query**   — a read-only `SELECT` against the copy, because the journeys count rows
+* **query**   — a read-only `SELECT` against the copy, asked as a login made for this run alone, because the journeys count rows
   ("Create Board changed boards by +1") and no database address may leave the server;
 * **results** — what Playwright found, posted back to be turned into the report.
 
@@ -26,6 +26,8 @@ thread sees what another worker did by looking again (`wait_for`).
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -257,13 +259,18 @@ def _hold(run: RemoteRun) -> None:
         with RunningApp(run.app_root) as app:
             run.app = app
             run.port = app.port
-            run.files = _prepare(run.app_root, app)
+            from services.build_usage import usage_scope
+            # A thread of its own starts with no scope: the small model `extract` may ask is the application's spend.
+            with usage_scope(agent="verify", output_dir=str(run.output_dir), kind="review"):
+                run.files = _prepare(run.app_root, app)
             _publish(run, app)
             run.status = "ready"
             run.ready.set()
             wait_for(run, "finished", RUN_TTL_S)
             if run.status in ("ready", "running"):
                 run.status = "expired"
+            if getattr(app, "clone", None):
+                drop_reader(app.clone[2], run.token)       # while the copy it was granted on still exists
     except Exception as exc:  # noqa: BLE001 — told to the person through the status
         logger.warning("[remote-verify] %s could not hold its app copy: %s", run.token[:6], exc)
         run.status, run.error = "failed", f"{type(exc).__name__}: {str(exc).splitlines()[0][:200] if str(exc) else ''}"
@@ -386,17 +393,16 @@ _SELECT = re.compile(r"^\s*select\b", re.IGNORECASE)
 _PARAM = re.compile(r"\$(\d+)")
 
 
-#: What a SELECT can still do on a database whose user is the superuser: read the server's own files, hold a connection for ever, reach
-#: other servers, change settings. None of it is something a journey's row count needs.
+#: What a journey's row count never needs: the server's files, waiting for ever, other servers, settings. The database already refuses
+#: all of it to the reader below; this list is a second layer, so a name it cannot read (a quoted or `U&"..."` identifier) is refused too.
 _DENIED = re.compile(r"\b(pg_read_file|pg_read_binary_file|pg_ls_\w+|pg_stat_file|pg_sleep\w*|lo_\w+|dblink\w*|pg_terminate_backend|"
-                     r"pg_cancel_backend|set_config|pg_reload_conf|pg_file_\w+|copy)\b", re.IGNORECASE)
+                     r"pg_cancel_backend|set_config|pg_reload_conf|pg_file_\w+|copy|pg_authid|pg_shadow)\b", re.IGNORECASE)
+_ESCAPED_NAME = re.compile(r"\bU&[\"']", re.IGNORECASE)
 #: How long one question may take, in milliseconds.
 QUERY_TIMEOUT_MS = 15_000
-#: The account a question is asked AS. The copy is reached with the database's administrator (a Postgres superuser), which can read the
-#: server's own files and reach every other database on the server (the platform's own among them); a list of words refused above is
-#: only a second layer. This role can read the copy's tables and nothing else, so the database itself refuses the rest.
-READONLY_ROLE = "forge_remote_ro"
-_role_ready: set[str] = set()          # the servers (host:port) this process has made the role on; the role belongs to the server
+#: The role the review found over-privileged (`pg_read_all_data` over the whole server); its grant is taken back where it was made.
+_OLD_ROLE = "forge_remote_ro"
+_readers_ready: set[str] = set()       # the runs (tokens) this process has made a reader for
 
 
 def check_query(text: str) -> str:
@@ -404,37 +410,103 @@ def check_query(text: str) -> str:
     sql = (text or "").strip().rstrip(";").strip()
     if not sql or ";" in sql or not _SELECT.match(sql):
         raise RemoteRunError("only a single SELECT may be asked of the copy")
-    if _DENIED.search(sql):
+    if _DENIED.search(sql) or _ESCAPED_NAME.search(sql):
         raise RemoteRunError("that function may not be called on the copy")
     return sql
 
 
-def _ensure_readonly_role(url: str) -> None:
-    """The read-only account exists on this database server (made once, by the administrator; two workers may race to make it)."""
+# ── the reader: a login of its own, for one run ─────────────────────────────
+# THE QUESTION IS NEVER ASKED AS THE ADMINISTRATOR (PR #39 review, 2026-12-02). It was: the administrator's connection, then
+# `SET ROLE` to a role holding `pg_read_all_data`. Two holes: `pg_read_all_data` reads every relation on the server, `pg_authid`
+# (every login's password hash, the administrator's among them) included; and a role set from a superuser's session can be set
+# back (`set_config('role', 'none', false)`), which a word list cannot stop. Now each run has its own LOGIN role, granted SELECT on
+# the copy's own tables and nothing else, and the question connects AS it. Any worker can make it: its name and password come
+# from the run's token and the platform's secret key.
+
+def reader_name(token: str) -> str:
+    return "forge_ro_" + hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _reader_password(token: str) -> str:
+    from config import SECRET_KEY
+    return hmac.new(SECRET_KEY.encode(), f"remote-verify-reader:{token}".encode(), hashlib.sha256).hexdigest()
+
+
+def _as_reader(url: str, token: str) -> str:
+    """The copy's address with the reader's login in place of the administrator's."""
+    from urllib.parse import quote, urlsplit, urlunsplit
+
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = f"{reader_name(token)}:{quote(_reader_password(token), safe='')}@{host}" + (f":{parts.port}" if parts.port else "")
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _ensure_reader(admin_url: str, token: str) -> None:
+    """Make the run's reader on the copy (by the administrator, once per run per process; two workers may race to make it)."""
     from urllib.parse import urlsplit
 
     import psycopg2
+    from psycopg2 import sql as q
 
-    parts = urlsplit(url)
-    key = f"{parts.hostname}:{parts.port}"
-    if key in _role_ready:
+    if token in _readers_ready:
         return
-    con = psycopg2.connect(url, connect_timeout=10)
+    role = q.Identifier(reader_name(token))
+    database = urlsplit(admin_url).path.lstrip("/")
+    con = psycopg2.connect(admin_url, connect_timeout=10)
     try:
         con.autocommit = True
         with con.cursor() as cur:
+            password = _reader_password(token)
             try:
-                cur.execute(f"CREATE ROLE {READONLY_ROLE} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE")
+                cur.execute(q.SQL("CREATE ROLE {} LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT "
+                                  "NOREPLICATION CONNECTION LIMIT 8").format(role), (password,))
             except (psycopg2.errors.DuplicateObject, psycopg2.errors.UniqueViolation):
-                pass                                    # it was there already, or another worker made it a moment ago
-            cur.execute(f"GRANT pg_read_all_data TO {READONLY_ROLE}")      # SELECT on every table and view; nothing more
+                cur.execute(q.SQL("ALTER ROLE {} WITH LOGIN PASSWORD %s").format(role), (password,))
+            cur.execute(q.SQL("ALTER ROLE {} SET statement_timeout = %s").format(role), (int(QUERY_TIMEOUT_MS),))
+            if database:
+                cur.execute(q.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(q.Identifier(database), role))
+            cur.execute("SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%%' AND nspname <> 'information_schema'")
+            for (schema,) in cur.fetchall():
+                cur.execute(q.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(q.Identifier(schema), role))
+                cur.execute(q.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(q.Identifier(schema), role))
+            try:
+                cur.execute(q.SQL("REVOKE pg_read_all_data FROM {}").format(q.Identifier(_OLD_ROLE)))
+            except psycopg2.Error:
+                pass                                    # never made on this server, or already taken back
     finally:
         con.close()
-    _role_ready.add(key)
+    _readers_ready.add(token)
+
+
+def drop_reader(admin_url: str, token: str) -> None:
+    """The run is over: its reader goes, while the copy it was granted on is still there (`_hold`). Never raises."""
+    import psycopg2
+    from psycopg2 import sql as q
+
+    _readers_ready.discard(token)
+    try:
+        con = psycopg2.connect(admin_url, connect_timeout=10)
+    except Exception:  # noqa: BLE001 — the copy is already gone: so are its grants
+        return
+    try:
+        con.autocommit = True
+        with con.cursor() as cur:
+            role = q.Identifier(reader_name(token))
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (reader_name(token),))
+            if cur.fetchone():
+                cur.execute(q.SQL("DROP OWNED BY {}").format(role))     # its grants here and its CONNECT on the copy
+                cur.execute(q.SQL("DROP ROLE {}").format(role))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[remote-verify] the reader %s was not dropped: %s", reader_name(token), exc)
+    finally:
+        con.close()
 
 
 def query(run: RemoteRun, text: str, params: list[Any] | None) -> list[dict[str, Any]]:
-    """Rows of a read-only SELECT on this run's copy of the database."""
+    """Rows of a read-only SELECT on this run's copy of the database, asked as the run's own reader."""
     import psycopg2
     import psycopg2.extras
 
@@ -444,12 +516,12 @@ def query(run: RemoteRun, text: str, params: list[Any] | None) -> list[dict[str,
     values = list(params or [])
     named = _PARAM.sub(lambda m: f"%(p{m.group(1)})s", sql.replace("%", "%%"))
     args = {f"p{i + 1}": v for i, v in enumerate(values)}
-    _ensure_readonly_role(run.app.clone[2])
-    con = psycopg2.connect(run.app.clone[2], connect_timeout=10)
+    admin_url = run.app.clone[2]
+    _ensure_reader(admin_url, run.token)
+    con = psycopg2.connect(_as_reader(admin_url, run.token), connect_timeout=10)
     try:
         con.set_session(readonly=True, autocommit=True)   # whatever the text says, nothing is written
         with con.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute(f"SET ROLE {READONLY_ROLE}")                            # from here the database itself refuses what a SELECT must not do
             cur.execute(f"SET statement_timeout = {int(QUERY_TIMEOUT_MS)}")     # a question that never ends holds a thread for ever
             cur.execute(named, args)
             rows = cur.fetchall() if cur.description else []

@@ -176,6 +176,12 @@ def _section(target: str) -> str:
     return "nativeCode" if target == "phone" else "pageCode"        # a page-check failure is a website page
 
 
+def _writer(section: str) -> str:
+    """The agent that owns a section: only it may write the section back (`agent_contract.check_capability`). Writing a phone
+    screen back as the web page writer was refused, so a failed phone fix was never undone (PR #39 review, 2026-12-02)."""
+    return "native_engineer" if section == "nativeCode" else "ui_engineer"
+
+
 def _row(doc: dict, section: str, pid: str) -> dict | None:
     return next((r for r in doc.get(section) or [] if str(r.get("page")) == pid
                  and r.get("status") != "DEPRECATED"), None)
@@ -287,7 +293,7 @@ def restore(svc: Any, root: Path, snapshot: dict[str, list[dict]], failure: dict
     keep = {k: v for k, v in row.items() if k not in ("status",)}
     with svc.lock:
         apply_agent_result(svc, AgentResult(
-            task_id=f"TASK-journey_fix-{pid}-undo", agent="ui_engineer", confidence=0.9,
+            task_id=f"TASK-journey_fix-{pid}-undo", agent=_writer(section), confidence=0.9,
             proposals=[ArtifactProposal(section=section, natural_key=pid, body=keep)]), commit=True)
         _project(svc, root, section)
 
@@ -401,18 +407,28 @@ def fix_failures(svc: Any, app_root: str | Path, failures: list[dict[str, Any]],
     # break the one that was just reported fixed (and leave the page unchecked). Such a page is left as the passing journey needs it.
     left_keys = {(str(r["target"]), str(r["slug"])) for r in remaining}
     held = {(_section(k[0]), pid) for k, pid in touched.items() if k not in left_keys}
+    # WHAT BECAME OF EACH SCREEN, said per failure: "restored", "kept" (another journey's fix is on it), "not_restored" (the
+    # undo failed) or "unchanged" (it was never rewritten). The report said "I put that screen back" for all four.
+    screen: dict[tuple[str, str], str] = {}
     for f in remaining:
         key = (str(f["target"]), str(f["slug"]))
-        if key in touched and (_section(key[0]), touched[key]) in held:
-            why[key] = (why.get(key) or "") + " (that screen also carries the fix another journey now passes on, so I left it as it is)"
+        if key not in touched:
+            screen[key] = "unchanged"
             continue
-        if key in touched:
-            try:
-                restore(svc, root, snapshot, f, touched[key])
-            except Exception as exc:  # noqa: BLE001 — said below, never hidden
-                logger.warning("[journey_fix] %s: could not put the page back: %s", f.get("slug"), exc)
-                why[key] = (why.get(key) or "") + " (I could not put that screen back; check it)"
-    return {"fixed": fixed, "left": [{**f, "why": why.get((str(f["target"]), str(f["slug"])), "")} for f in remaining],
+        if (_section(key[0]), touched[key]) in held:
+            why[key] = (why.get(key) or "") + " (that screen also carries the fix another journey now passes on, so I left it as it is)"
+            screen[key] = "kept"
+            continue
+        try:
+            restore(svc, root, snapshot, f, touched[key])
+            screen[key] = "restored"
+        except Exception as exc:  # noqa: BLE001 — said below, never hidden
+            logger.warning("[journey_fix] %s: could not put the page back: %s", f.get("slug"), exc)
+            why[key] = (why.get(key) or "") + " (I could not put that screen back; check it)"
+            screen[key] = "not_restored"
+    return {"fixed": fixed, "left": [{**f, "why": why.get((str(f["target"]), str(f["slug"])), ""),
+                                      "screen": screen.get((str(f["target"]), str(f["slug"])), "unchanged")}
+                                     for f in remaining],
             "tries": used, "blocked": blocked,
             "over_budget": over, "spent": (spent() if (budget_usd and spent) else None)}
 
@@ -421,11 +437,20 @@ class AlreadyRunning(Exception):
     """A fix is already running for this application."""
 
 
+#: How often a running fix says it is alive, by touching its lock.
+LOCK_BEAT_S = 60.0
+
+
 @contextlib.contextmanager
-def single_flight(output_dir: str | Path, *, stale_s: float = 45 * 60):
+def single_flight(output_dir: str | Path, *, stale_s: float = 10 * 60):
     """One fix at a time for an application, whichever worker the second request lands on: two runs would each load the Blueprint and
-    call the model, the last writer would win, and each would count the other's spend. A file made with O_EXCL; one older than
-    `stale_s` belongs to a run that died and is taken over."""
+    call the model, the last writer would win, and each would count the other's spend. A file made with O_EXCL.
+
+    THE LOCK SAYS IT IS ALIVE. A fix can run for hours (three tries, each with a model rewrite and a fresh app copy whose journeys may
+    take up to the suite's own limit), and a lock judged by its age alone was taken over from a fix still running after 45 minutes
+    (PR #39 review, 2026-12-02). The holder touches it every `LOCK_BEAT_S`; one not touched for `stale_s` belongs to a run that died."""
+    import threading
+
     path = Path(output_dir) / ".forge" / "verify" / "fix.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     for _ in range(2):
@@ -445,11 +470,23 @@ def single_flight(output_dir: str | Path, *, stale_s: float = 45 * 60):
                 raise AlreadyRunning(str(path)) from None
     else:
         raise AlreadyRunning(str(path))
+    done = threading.Event()
+
+    def beat() -> None:
+        while not done.wait(LOCK_BEAT_S):
+            try:
+                os.utime(path)
+            except OSError:
+                return
+
+    beater = threading.Thread(target=beat, name="journey-fix-lock", daemon=True)
     try:
         os.write(fd, str(os.getpid()).encode())
         os.close(fd)
+        beater.start()
         yield
     finally:
+        done.set()
         try:
             path.unlink()
         except OSError:
@@ -470,6 +507,10 @@ def _no_credit(exc: Exception) -> bool:
         "invalid x-api-key", "authentication_error", "incorrect api key"))
 
 
+#: What became of a screen whose failure was not fixed (`fix_failures`' "screen"). "kept" and "not_restored" already say it in `why`.
+_SCREEN_SAID = {"restored": "I put that screen back as it was.", "unchanged": "That screen was not changed."}
+
+
 def said(outcome: dict[str, Any]) -> str:
     """What happened, in plain words."""
     if outcome.get("blocked"):
@@ -482,8 +523,9 @@ def said(outcome: dict[str, Any]) -> str:
     if fixed:
         parts.append("Fixed and checked again, now passing: " + ", ".join(f"“{f['name']}”" for f in fixed) + ".")
     for f in left:
-        parts.append(f"Not fixed: “{f['name']}” — {f.get('why') or 'it still fails'}. "
-                     "I put that screen back as it was.")
+        line = f"Not fixed: “{f['name']}” — {f.get('why') or 'it still fails'}."
+        after = _SCREEN_SAID.get(str(f.get("screen") or ""), "")
+        parts.append(line + (" " + after if after else ""))
     if left:
         parts.append(f"I tried {tries} time{'s' if tries != 1 else ''}. Tell me what that step should do and I will try again.")
     if outcome.get("spent") is not None:

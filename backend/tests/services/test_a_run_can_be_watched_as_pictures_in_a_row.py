@@ -2,6 +2,7 @@
 platform serves the latest picture as a stream behind a token that is the only key."""
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from pathlib import Path
@@ -111,8 +112,10 @@ def test_the_stream_sends_each_new_picture_once_and_ends_with_the_run(view):
     got = []
 
     def read():
-        for part in live_view.stream(view):
-            got.append(part)
+        async def consume():
+            async for part in live_view.stream(view):
+                got.append(part)
+        asyncio.run(consume())
     t = threading.Thread(target=read)
     t.start()
     time.sleep(0.5)
@@ -124,6 +127,25 @@ def test_the_stream_sends_each_new_picture_once_and_ends_with_the_run(view):
     live_view.close_view(view)
     t.join(timeout=3)
     assert not t.is_alive()
+
+
+def test_the_stream_ends_when_the_watcher_leaves(view):
+    """A watcher who closed the tab held a server thread until the run ended (PR #39 review, 2026-12-02)."""
+    (view.dir / "frame.jpg").write_bytes(JPEG)
+    left = {"now": False}
+
+    async def gone() -> bool:
+        return left["now"]
+
+    async def watch() -> int:
+        parts = 0
+        async for _ in live_view.stream(view, gone):
+            parts += 1
+            left["now"] = True                         # the watcher closes the tab after the first picture
+        return parts
+
+    assert asyncio.run(asyncio.wait_for(watch(), timeout=3)) == 1
+    assert not view.closed.is_set(), "the run goes on; only this watcher's stream ended"
 
 
 def test_a_closed_view_is_gone(client):

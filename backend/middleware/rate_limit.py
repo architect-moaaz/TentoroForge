@@ -50,6 +50,15 @@ class TokenBucket:
         return False
 
 
+def _is_remote_run(token: str) -> bool:
+    """Whether a remote verify run with this token exists (on disk, so on any worker). Never raises."""
+    try:
+        from services import remote_verify
+        return (remote_verify._dir(token) / "state.json").is_file()
+    except Exception:  # noqa: BLE001 — not a run: the general limit applies
+        return False
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Per-IP rate limiting using an in-memory token bucket.
 
@@ -94,9 +103,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                                     headers={"Retry-After": "5"})
             return await call_next(request)
         # A run handed to the person's computer: its browser loads a page as dozens of files and every one comes through here.
-        # Keyed by the run's token (one run, one bucket), larger than the general limit, and still a limit.
-        if p.startswith("/api/remote-verify/"):
-            key = f"remote-verify:{p.split('/')[3]}"
+        # Its own, larger bucket per caller AND run, and only for a run that exists: keyed by the path's token alone, any caller
+        # who changed that segment got a fresh bucket each time and was never counted at all (PR #39 review, 2026-12-02).
+        # Anything else under the prefix (the runner's download, a token that is no run) counts like any other request.
+        token = p.split("/")[3] if p.startswith("/api/remote-verify/") and p.count("/") >= 4 else ""
+        if token and _is_remote_run(token):
+            key = f"remote-verify:{self._get_client_ip(request)}:{token}"
             bucket = self._buckets.get(key)
             if bucket is None:
                 bucket = self._buckets[key] = TokenBucket(rate=PICTURE_PER_MINUTE / 60.0, capacity=PICTURE_BURST)

@@ -76,30 +76,52 @@ def test_the_phone_apps_proxy_listens_on_this_machine_only():
 
 
 
-def test_a_question_that_cannot_become_the_limited_account_is_refused_not_asked_as_the_administrator(monkeypatch):
+def test_a_question_is_asked_as_the_runs_own_login_never_the_administrator(monkeypatch):
+    """PR #39 review (2026-12-02): the question ran on the administrator's connection after `SET ROLE` to a role holding
+    `pg_read_all_data`. That role read `pg_authid` (every login's password hash), and a role set from a superuser's session can
+    be set back. Now the run has its own LOGIN role, granted SELECT on the copy's tables only, and the question connects AS it."""
     import types
 
     import psycopg2
 
-    monkeypatch.setattr(remote_verify, "_role_ready", {"localhost:5432"})              # the role is there
+    monkeypatch.setattr(remote_verify, "_readers_ready", set())
+    admin = "postgresql://admin:secret@localhost:5432/copy"
+    seen: dict[str, list] = {}
 
     class Cur:
         description = [("n",)]
+        def __init__(self, url): self.url = url
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def execute(self, sql, args=None):
-            if sql.startswith("SET ROLE"):
-                raise RuntimeError("permission denied to set role")
-            raise AssertionError("the question must not run as the administrator")
-        def fetchall(self): return []
+        def execute(self, sql, args=None): seen.setdefault(self.url, []).append(str(sql))
+        def fetchall(self): return [("public",)] if self.url == admin else [{"n": 1}]
+        def fetchone(self): return None
 
     class Con:
+        autocommit = False
+        def __init__(self, url): self.url = url
         def set_session(self, **kw): pass
-        def cursor(self, **kw): return Cur()
+        def cursor(self, **kw): return Cur(self.url)
         def close(self): pass
 
-    monkeypatch.setattr(psycopg2, "connect", lambda url, **kw: Con())
-    run = remote_verify.RemoteRun(token="t", output_dir=None, app_root=None)  # type: ignore[arg-type]
-    run.app = types.SimpleNamespace(clone=("c", "copy", "postgresql://u:p@localhost:5432/copy"))
-    with pytest.raises(RuntimeError, match="permission denied"):
-        remote_verify.query(run, "SELECT 1", [])
+    monkeypatch.setattr(psycopg2, "connect", lambda url, **kw: Con(url))
+    run = remote_verify.RemoteRun(token="t" * 24, output_dir=None, app_root=None)  # type: ignore[arg-type]
+    run.app = types.SimpleNamespace(clone=("c", "copy", admin))
+    assert remote_verify.query(run, "SELECT 1", []) == [{"n": 1}]
+    reader = remote_verify.reader_name(run.token)
+    asked = [u for u in seen if u != admin]
+    assert len(asked) == 1 and asked[0].startswith(f"postgresql://{reader}:") and asked[0].endswith("@localhost:5432/copy")
+    assert "secret" not in asked[0], "the administrator's password never reaches the question"
+    assert seen[asked[0]][-1] == "SELECT 1" and not any("SET ROLE" in q for q in seen[asked[0]])
+    made = " ".join(seen[admin])
+    assert "LOGIN PASSWORD" in made and "GRANT SELECT ON ALL TABLES IN SCHEMA" in made and "GRANT CONNECT ON DATABASE" in made
+    assert f"GRANT pg_read_all_data" not in made
+
+
+@pytest.mark.parametrize("sql", [
+    'SELECT U&"\\0070g_sleep"(100)', "SELECT u&'\\0073et_config'", "SELECT rolpassword FROM pg_authid", "SELECT * FROM pg_shadow"])
+def test_a_name_the_word_list_cannot_read_is_refused_too(sql):
+    with pytest.raises(remote_verify.RemoteRunError):
+        remote_verify.check_query(sql)
+
+

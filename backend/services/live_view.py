@@ -16,6 +16,7 @@ container: that is where the pictures are written to begin with.)
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import secrets
@@ -24,7 +25,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator
+from typing import AsyncIterator, Awaitable, Callable
 
 #: A view that was never closed (the run died) is dropped after this long.
 VIEW_TTL_S = 3600
@@ -151,11 +152,17 @@ def _sweep() -> None:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def stream(view: LiveView) -> Iterator[bytes]:
+async def stream(view: LiveView, is_disconnected: Callable[[], Awaitable[bool]] | None = None) -> AsyncIterator[bytes]:
     """The latest picture as a multipart stream (`multipart/x-mixed-replace`): each part replaces the last, so
-    an `<img src>` shows it as video with no script. Sends a picture only when it changed, at most `MAX_FPS` a second."""
+    an `<img src>` shows it as video with no script. Sends a picture only when it changed, at most `MAX_FPS` a second.
+
+    ASYNC, AND IT STOPS WHEN THE WATCHER LEAVES (PR #39 review, 2026-12-02). A plain generator that slept between pictures was
+    run a step at a time in the server's shared thread pool, and a step lasted until the picture changed: every watcher held a
+    thread for the whole run, and one who closed the tab held it until the run ended. `is_disconnected` is the request's own."""
     last = None
     while not view.closed.is_set():
+        if is_disconnected is not None and await is_disconnected():
+            return
         try:
             stamp = (view.dir / "frame.jpg").stat().st_mtime_ns
         except OSError:
@@ -166,4 +173,4 @@ def stream(view: LiveView) -> Iterator[bytes]:
                 last = stamp
                 yield (b"--" + BOUNDARY.encode() + b"\r\nContent-Type: image/jpeg\r\nContent-Length: "
                        + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
-        time.sleep(1.0 / MAX_FPS)
+        await asyncio.sleep(1.0 / MAX_FPS)
