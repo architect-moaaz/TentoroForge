@@ -280,13 +280,13 @@ def _annotate_app_copy(project: Project, doc: dict, page: dict, view: str,
         logger.warning("[react_editor] could not annotate %s: %s", page.get("id"), exc)
         return
     target = project.app_root / code_page_dir(page) / "view.tsx"
-    if target.parent.is_dir() and (not target.exists() or target.read_text() != annotated):
-        target.write_text(annotated)
+    if target.parent.is_dir() and (not target.exists() or target.read_text(encoding="utf-8") != annotated):
+        target.write_text(annotated, encoding="utf-8")
     for key, code in annotated_parts.items():
         part = target.parent / "parts" / f"{key}.tsx"
         part.parent.mkdir(parents=True, exist_ok=True)
-        if not part.exists() or part.read_text() != code:
-            part.write_text(code)
+        if not part.exists() or part.read_text(encoding="utf-8") != code:
+            part.write_text(code, encoding="utf-8")
 
 
 def _state(svc: BlueprintService, project: Project, page_id: str) -> tuple[dict, dict | None, str, str, str]:

@@ -36,6 +36,7 @@ StepKind = Literal[
     "upload",            # upload a file to a control
     "click",             # click a button / link / interactive
     "select",            # pick an option in a Select
+    "fill_form",         # fill every field of the open form by its control, then submit it
     # Waits (async state)
     "wait_for_route",    # URL contains substring
     "wait_for_element",  # element becomes visible
@@ -46,6 +47,14 @@ StepKind = Literal[
     "assert_route",      # URL matches
     "assert_entity",     # DB row matches filter + field value
     "assert_no_console_errors",  # no JS errors since last checkpoint
+    # Effect of an action: the table's row count before, then by how much it moved
+    "remember_count",        # note COUNT(*) of entity_filter.entity
+    "assert_count_change",   # COUNT(*) is now `value` (+n / -n) from the remembered one
+    # A step that acts on a record INSIDE the one just opened (edit a task on a board) needs one to exist
+    "ensure_rows",           # the opened record has a row of entity_filter.entity; if not, add one through the page
+    # An action that CHANGES a row (an edit, a move) moves no COUNT: what it did is that the table's rows are no longer what they were
+    "assert_rows_changed",   # the rows of entity_filter.entity differ from when `remember_count` took them
+    "pick_option",           # the action opened a menu or a sheet of choices ("Move to…"): take the first one on offer
 ]
 
 
@@ -111,9 +120,34 @@ class Step:
     entity_filter: EntityFilter | None = None
     workflow_filter: WorkflowFilter | None = None
     timeout_ms: int = 15_000
+    # A `click` the data may not offer (a per-row button no row has). Absent, the
+    # step is skipped and annotated — not failed — and the count check after it
+    # is skipped too.
+    optional: bool = False
+    # A `click` that may open a "are you sure?" dialog (Gather's "Cancel plan"
+    # asks "Cancel this plan?"): confirm it, as the person would, so the
+    # workflow behind the button actually runs.
+    confirms: bool = False
+    # `fill_form`: press the form's submit button once every field is filled.
+    submit: bool = False
+    # The Blueprint page (screen) this step is on, when the journey comes from a Blueprint flow. A failure is then
+    # placed on its own screen, not guessed from the last route the journey named.
+    page: str | None = None
+    # A `click` that opens one record from a list: open one that HAS rows of this entity (a board with tasks), when a later step
+    # acts on those rows. Without it the first record in the list was opened, and a new app's first board has no tasks.
+    prefer_rows_of: str | None = None
+    # The Blueprint workflow a `click` runs (its id): what lets the control that runs it be found on the written screen
+    # (`control_resolver`) when the screen words its button differently from the Blueprint.
+    workflow: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"kind": self.kind, "timeout_ms": self.timeout_ms}
+        if self.optional: d["optional"] = True
+        if self.confirms: d["confirms"] = True
+        if self.submit: d["submit"] = True
+        if self.page: d["page"] = self.page
+        if self.prefer_rows_of: d["prefer_rows_of"] = self.prefer_rows_of
+        if self.workflow: d["workflow"] = self.workflow
         if self.name: d["name"] = self.name
         if self.route: d["route"] = self.route
         if self.email: d["email"] = self.email
@@ -176,9 +210,13 @@ class JourneySpec:
     seed_users: list[dict[str, str]] = field(default_factory=list)
     fixtures: dict[str, str] = field(default_factory=dict)
     journeys: list[Journey] = field(default_factory=list)
+    #: What the journeys drive: "web" (the Next.js app) or "native" (the phone app's
+    #: screens, drawn in a browser). The flows are the same; how a record is opened differs.
+    target: str = "web"
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "target": self.target,
             "app_slug": self.app_slug,
             "archetype": self.archetype,
             "base_url": self.base_url,

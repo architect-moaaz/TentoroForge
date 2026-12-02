@@ -401,8 +401,69 @@ def _page_findings(doc: dict, page: dict, screen: str) -> list[str]:
     control, a flow move that leads nowhere, a change faked in state."""
     from services.blueprint.ui_engineer import _simulated_writes, _unfollowed_flows, _unwired_actions
 
-    found = _unwired_actions(doc, page, screen) + _unfollowed_flows(doc, page, screen) + _simulated_writes(screen)
+    found = (_unwired_actions(doc, page, screen) + _unfollowed_flows(doc, page, screen)
+             + _simulated_writes(screen) + _unnamed_controls(doc, page, screen) + _buttons_in_a_pressable_card(screen))
     return [e.replace("view.tsx", "Screen.tsx") for e in found]
+
+
+def _buttons_in_a_pressable_card(screen: str) -> list[str]:
+    """A button inside a `<Card onPress>`: a button inside a button.
+
+    On the web (the editor's phone picture, and the browser Verify & fix drives the screens in) the
+    card takes the tap, so "Cancel plan" opened the event and the workflow never ran (Gather). A phone
+    resolves the touch to the inner control; the browser does not, and React warns about the nesting.
+    A card's buttons go in its `footer`, which sits beside the pressable part, not inside it.
+    """
+    out: list[str] = []
+    for m in re.finditer(r"<Card\b", screen):
+        depth, i, end = 0, m.end(), None
+        while i < len(screen):                      # the end of the opening tag: a `>` outside any {…}
+            ch = screen[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            elif ch == ">" and depth == 0:
+                end = i
+                break
+            i += 1
+        if end is None:
+            continue
+        tag = screen[m.start():end]
+        close = screen.find("</Card>", end)
+        body = screen[end:close if close != -1 else len(screen)]
+        if re.search(r"\bonPress=", re.sub(r"footer=\{.*", "", tag, flags=re.S)) and re.search(r"<(Button|WorkflowButton|WorkflowForm)\b", body):
+            out.append("view.tsx: a <Card onPress> holds a button — a button inside a button, and on the web the card takes the "
+                       "tap so the button's action never runs. Put the card's buttons in its `footer={...}` prop (it sits "
+                       "beside the pressable part), or drop the card's onPress.")
+    return out
+
+
+def _unnamed_controls(doc: dict, page: dict, screen: str) -> list[str]:
+    """Each button a flow of the Blueprint presses on this page, whose words the screen never carries.
+
+    Verify & fix walks the flows on the phone screens in a browser and finds a button by the
+    words the Blueprint gives its action ("Count me in"). A control worded differently — or an
+    icon with no name — compiles, looks finished, and cannot be found: the journey fails for
+    a reason that is the screen's. The words may be the button's text or its `accessibilityLabel`.
+    """
+    from services.journey_verifier.blueprint_journeys import _action_label
+
+    workflows = {str(w.get("id")): w for w in doc.get("workflows") or [] if isinstance(w, dict)}
+    out: list[str] = []
+    seen: set[str] = set()
+    for flow in doc.get("flows") or []:
+        for step in (flow or {}).get("steps") or []:
+            if str(step.get("page")) != str(page.get("id")) or str(step.get("workflow") or "") not in workflows:
+                continue
+            label, _ = _action_label(page, step.get("section"), str(step.get("does") or ""),
+                                     str(workflows[str(step.get("workflow"))].get("name") or ""))
+            if label and label not in seen and label not in screen:
+                seen.add(label)
+                out.append(f"view.tsx: the flow \"{flow.get('name')}\" presses \"{label}\" on this page, but the screen has no "
+                           f"control with those words — make the button's text, or its accessibilityLabel, exactly "
+                           f"\"{label}\", so a person using a screen reader (and the journey test) can find it.")
+    return out
 
 
 # ---------------------------------------------------------------------------

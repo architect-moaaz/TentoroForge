@@ -4,6 +4,7 @@ import { BrandMark, BRAND_LOGO } from "@/components/BrandMark";
 import { PublicNavLinks } from "@/components/PublicNavLinks";
 import { LanguageSwitch } from "@/sdk/i18n";
 import { PUBLIC_NAV } from "@/contracts/public-nav";
+import { currentUser } from "@/sdk/server";
 
 /**
  * What a page open to the public renders inside — every one of them, coded or
@@ -19,10 +20,14 @@ import { PUBLIC_NAV } from "@/contracts/public-nav";
  * in when there is more behind it. One public page, and no mark: the bare page,
  * as before.
  */
-export function PublicPageFrame({ children }: { children: React.ReactNode }) {
+export async function PublicPageFrame({ children }: { children: React.ReactNode }) {
   const { appName, items, signIn } = PUBLIC_NAV;
   const hasNav = items.length > 1;
   if (!BRAND_LOGO && !hasNav && !signIn) return <>{children}</>;
+  // WHO IS LOOKING. A public page is also seen by someone already signed in; a header that
+  // still says "Sign in" to them reads as if the app did not know them (Gather: the admin
+  // opened /discover signed in and was offered "Sign in").
+  const user = signIn ? await currentUser().catch(() => null) : null;
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
@@ -39,10 +44,10 @@ export function PublicPageFrame({ children }: { children: React.ReactNode }) {
             <LanguageSwitch />
             {signIn && (
               <Link
-                href="/login"
+                href={user ? "/" : "/login"}
                 className="shrink-0 rounded-md border border-input px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted"
               >
-                Sign in
+                {user ? "Open app" : "Sign in"}
               </Link>
             )}
           </div>

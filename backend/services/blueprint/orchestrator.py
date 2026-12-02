@@ -3694,6 +3694,14 @@ def _project_frontend(svc: BlueprintService, app_root: str) -> None:
         project_native(svc.doc, svc.output_dir)
     except Exception as exc:  # noqa: BLE001 — additive: never the web app's loss
         logger.warning("[frontend] the native project was not written: %s", exc)
+    # THE PHONE APP'S JOURNEYS: the Blueprint's flows as `journeys/journeys.native.json`, so a
+    # native app is born with the file Verify & fix walks on its screens (written again at each
+    # run, so an app built before this existed gets one too).
+    try:
+        from services.journey_verifier.native_app import write_native_journeys
+        write_native_journeys(svc.output_dir, app_root)
+    except Exception as exc:  # noqa: BLE001 — additive: never the web app's loss
+        logger.warning("[frontend] the phone journeys were not written: %s", exc)
     # A DESIGN BUILT AS DRAWN brings its frame and its pictures (`services.drawn`).
     # Every app gets the wrapper the layout imports: the drawn frame, or the
     # pass-through that leaves the application's own.

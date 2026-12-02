@@ -899,19 +899,23 @@ def _build_complete_message(doc: dict | None) -> str | None:
 #: review; the second declines. Frontend sends the picked option back as the
 #: message, so the consent test matches the option text exactly (plus the
 #: obvious typed phrasings).
-_VERIFY_OFFER_OPTIONS = ("Verify & fix", "Not now")
+#: "Verify on my computer": the same journeys, but Chrome opens on the PERSON's computer (a small runner they start)
+#: and only the app copy stays here. See `services.remote_verify`.
+REMOTE_VERIFY_OPTION = "Verify on my computer"
+_VERIFY_OFFER_OPTIONS = ("Verify & fix", REMOTE_VERIFY_OPTION, "Not now")
 
 _VERIFY_OFFER_TEXT = (
-    "Want me to auto-verify and fix it? I'll look at every page as it renders — "
-    "is it laid out well, does it match what you asked for — and check the "
-    "buttons, search and links actually work, then re-compose anything that's off."
+    "Want me to check that it works? I'll use your app the way a person would: on a computer, then on a "
+    "phone-sized screen, and I'll open every page and press every button. "
+    "I work on a copy of your data, and I'll tell you what I find — I won't change anything."
 )
-#: After a build that already used every page, the offer is for what using it
-#: cannot judge: how each page looks and reads.
+#: After a build that already used every page: the build's own checks covered the pages, so what
+#: is left to offer is the journeys — what the app does — and the same pass in a real browser.
+#: (How each page LOOKS is a separate, paid offer made at the end of a verify.)
 _LOOK_OFFER_TEXT = (
-    "Want me to also review how each page looks? I'll read every page as it renders — "
-    "is it laid out well, does it read clearly, does it match what you asked for — and "
-    "re-compose anything that's off."
+    "The build already used every page. Want me to also use your app the way a person would: on a "
+    "computer, then on a phone-sized screen, and open every page? I work on a copy of your data, "
+    "and I'll tell you what I find — I won't change anything."
 )
 
 
@@ -1341,9 +1345,13 @@ async def read_run(
     process is gone the run is too, and reporting one would be a lie.
     """
     project = await get_project_with_auth(project_id, user, db)
+    # THE LIVE PICTURE, FOR A PAGE THAT WAS RELOADED: its stream carried the address once, and a reload lost it.
+    from services import live_view as _live
+    _view = _live.active_for(_output_dir(project).name)
+    _where = {"live": f"/api/live-view/{_view.token}"} if _view is not None else {}
     snap = run_registry.snapshot(str(project_id))
     if snap.get("active") or snap.get("status") not in (None, "idle"):
-        return snap
+        return {**snap, **_where}
     # THIS WORKER NEVER SAW THE RUN. The registry is one process's memory
     # and the backend runs two; the ledger on disk is what every worker can
     # read. A run it shows as ended more than a couple of minutes ago is not
@@ -1352,8 +1360,8 @@ async def read_run(
     if ledger and ledger.get("interrupted"):
         return _interrupted_turn(project, ledger)
     if ledger and (ledger.get("active") or (time.time() - float(ledger.get("endedAt") or 0)) < 120):
-        return ledger
-    return snap
+        return {**ledger, **_where}
+    return {**snap, **_where}
 
 
 def _interrupted_turn(project: Any, ledger: dict) -> dict:
@@ -2413,26 +2421,38 @@ async def smith_chat(
             # A BUILD STILL RUNNING IS NOT A BUILT APP. `_is_built` is true from
             # the install step on, minutes before the pages exist; a review then
             # reads placeholders and re-composes all of them.
-            if svc is not None and _is_verify_consent(req.message):
+            if svc is not None and (_is_verify_consent(req.message) or _is_look_consent(req.message)
+                                    or _is_remote_verify_consent(req.message) or _is_fix_consent(req.message)):
                 running = build_in_flight(output_dir)
                 if running is not None:
                     emit("message", {"text": busy_message(running), "status": "reported"})
                     return {"status": "busy"}
 
-            if svc is not None and _is_built(output_dir) \
-                    and _is_verify_consent(req.message) \
-                    and _verify_scope(req.message) is None \
-                    and not _scope_was_chosen(req.message):
-                emit("message", {"text": _verify_scope_question(svc.doc),
-                                 "options": list(_VERIFY_SCOPES),
-                                 "status": "asked"})
-                return {"status": "asked"}
+            # THE REVIEWER MODEL'S LOOK AT EACH PAGE is its own ask, taken from the offer
+            # at the end of a verify: it costs model calls and, on a big application,
+            # fifteen to twenty-five minutes. Verify & fix itself (below) is free and quick.
+            if svc is not None and _is_built(output_dir) and _is_look_consent(req.message):
+                _run_look_review(str(output_dir), app_root, emit=emit,
+                                 app_name=getattr(project, "name", "") or "", routes=None)
+                return {"status": "verified"}
+
+            if svc is not None and _is_built(output_dir) and _is_fix_consent(req.message):
+                _run_fix_review(str(output_dir), app_root, emit=emit,
+                                app_name=getattr(project, "name", "") or "")
+                return {"status": "verified"}
+
+            if svc is not None and _is_built(output_dir) and _is_remote_verify_consent(req.message):
+                _run_remote_review(str(output_dir), app_root, emit=emit,
+                                   app_name=getattr(project, "name", "") or "")
+                return {"status": "verified"}
 
             if svc is not None and _is_built(output_dir) \
                     and _is_verify_consent(req.message):
                 _run_smith_review(str(output_dir), app_root, emit=emit,
                                   app_name=getattr(project, "name", "") or "",
-                                  routes=_verify_scope(req.message, svc.doc))
+                                  routes=_verify_scope(req.message, svc.doc),
+                                  # "Verify only the current page" is about one page, not the journeys.
+                                  journeys="current page" not in " ".join((req.message or "").lower().split()))
                 return {"status": "verified"}
 
             if not defined:
@@ -2612,7 +2632,8 @@ async def smith_chat(
             # A page review ("Verify & fix") reads every page in a browser —
             # fifteen to twenty-five minutes on thirteen pages — and was cut
             # loose at ten with "Still building", its result never said.
-            _reviewing = _is_verify_consent(req.message)
+            _reviewing = (_is_verify_consent(req.message) or _is_look_consent(req.message)
+                          or _is_remote_verify_consent(req.message) or _is_fix_consent(req.message))
             _turn_timeout = 3600.0 if (req.approved or _reviewing) else 600.0
             # Shielded so the timeout does not cancel the executor future — the
             # background thread cannot be cancelled anyway, and shielding lets it
@@ -3560,6 +3581,19 @@ def _gate_turn(svc: Any, gate: str, output_dir: str, app_root: str, req: Any, *,
     return {"status": "resolved", "gate": gate, "version": out.get("version")}
 
 
+_REMOTE_VERIFY_CONSENTS = frozenset({
+    "verify on my computer", "verify on my pc", "verify on my machine", "test on my computer",
+    "verify it on my computer", "run the verify on my computer", "verify & fix on my computer",
+    "verify and fix on my computer",
+})
+
+
+def _is_remote_verify_consent(message: str) -> bool:
+    """Taking the "Verify on my computer" button (or typing it). The whole message, like the others."""
+    m = " ".join((message or "").strip().lower().rstrip(".!").split())
+    return m in _REMOTE_VERIFY_CONSENTS
+
+
 def _is_verify_consent(message: str) -> bool:
     """Whether a message is the user taking the verify-and-fix offer. Precise on
     purpose — the offer's own option, the Verify & Fix chip's own sentences,
@@ -3574,6 +3608,8 @@ def _is_verify_consent(message: str) -> bool:
     m = " ".join((message or "").strip().lower().split())
     if not m or "not now" in m or m.startswith("no") or m.startswith("don"):
         return False
+    if _is_remote_verify_consent(message):
+        return False   # its own run, on the person's computer: not this one
     if m in {
         "verify & fix", "verify and fix", "verify", "auto-verify and fix",
         "auto verify and fix", "yes verify", "verify it", "verify the app",
@@ -3799,13 +3835,6 @@ _VERIFY_SCOPES = ("Verify only the critical journeys.",
                   "Not now")
 
 
-#: Turning an offer down, as a whole message. Smith offered these words; it
-#: should not then hand them to the architect as a change to interpret.
-_DECLINED = frozenset({"not now", "no", "no thanks", "no thank you", "nope",
-                       "later", "maybe later", "not yet", "skip", "skip it",
-                       "nothing", "leave it", "no, leave it"})
-
-
 def _scope_was_chosen(message: str) -> bool:
     """Whether this message is already an answer to the scope question, so the
     question is asked once rather than every time the answer comes back."""
@@ -3814,15 +3843,11 @@ def _scope_was_chosen(message: str) -> bool:
         or "whole application" in m or "critical journey" in m
 
 
-def _verify_scope_question(doc: dict) -> str:
-    """The question, with the size of the thing being offered."""
-    pages = len([p for p in (doc or {}).get("pages") or []
-                 if isinstance(p, dict) and p.get("status") != "DEPRECATED"])
-    how_long = "fifteen to twenty-five minutes" if pages > 6 else "several minutes"
-    return (f"Before I start: reading every page as it renders takes {how_long} "
-            f"for an application this size ({pages} screen(s)), because each one "
-            "is looked at and anything off is composed again.\n\nHow much "
-            "should I look at?")
+#: Turning an offer down, as a whole message. Smith offered these words; it
+#: should not then hand them to the architect as a change to interpret.
+_DECLINED = frozenset({"not now", "no", "no thanks", "no thank you", "nope",
+                       "later", "maybe later", "not yet", "skip", "skip it",
+                       "nothing", "leave it", "no, leave it"})
 
 
 def _verify_scope(message: str, doc: dict | None = None) -> list[str] | None:
@@ -3861,10 +3886,16 @@ def _review_coded(output_dir: str, app_root: str, *, emit, routes: list[str] | N
     report = outcome.get("pages") or {}
     rewritten = [route_of.get(p, p) for p, r in report.items() if r.get("rewritten")]
     passing = [route_of.get(p, p) for p, r in report.items() if r.get("passed")]
-    short = {route_of.get(p, p): r for p, r in report.items() if not r.get("passed")}
-    emit("review", {"phase": "done", "skipped": False, "converged": not short,
+    # A page the reviewer could not judge (no key, provider down) is neither
+    # passing nor "below the bar": nobody scored it. What the browser itself proved
+    # about it is still said, below.
+    unrated = {route_of.get(p, p): r for p, r in report.items()
+               if (r.get("review") or {}).get("unrated")}
+    short = {route_of.get(p, p): r for p, r in report.items()
+             if not r.get("passed") and (r.get("review") or {}).get("unrated") is None}
+    emit("review", {"phase": "done", "skipped": False, "converged": not short and not unrated,
                     "recomposed": rewritten, "remaining": sorted(short),
-                    "refused": [], "unrepaired": []})
+                    "unrated": sorted(unrated), "refused": [], "unrepaired": []})
     parts = [f"I opened {len(report)} page{'s' if len(report) != 1 else ''} in a browser — "
              "with data, with none, and on a record that doesn't exist — and pressed every "
              "button and link."]
@@ -3878,6 +3909,16 @@ def _review_coded(output_dir: str, app_root: str, *, emit, routes: list[str] | N
             (f"{i.get('where')}: {i.get('problem')}" for i in v.get("issues") or []), "")
         score = (r.get("scores") or [None])[-1]
         parts.append(f"{route} is still below the bar ({score}/10){': ' + why[:160] if why else ''}.")
+    if unrated:
+        reason = next(iter(unrated.values())).get("review", {}).get("unrated", "")
+        parts.append(f"I could not have {len(unrated)} page{'s' if len(unrated) != 1 else ''} judged for how "
+                     f"{'they look' if len(unrated) != 1 else 'it looks'} — the reviewer model did not answer "
+                     f"({reason[:140]}) — so nothing was scored or rewritten.")
+        for route, r in sorted(unrated.items()):
+            found = (r.get("review") or {}).get("broken") or []
+            if found:
+                parts.append(f"The browser found on {route}: {found[0][:150]}"
+                             + (f" (and {len(found) - 1} more)" if len(found) > 1 else "") + ".")
     # A screen whose page step failed has no code to open; it is named, not
     # passed over — the person asks for it to be built.
     from services.blueprint.page_review import unbuilt_pages
@@ -3888,8 +3929,264 @@ def _review_coded(output_dir: str, app_root: str, *, emit, routes: list[str] | N
     emit("message", {"text": " ".join(parts)})
 
 
+#: Taking the offer to have each page's LOOK rated by the reviewer model. The whole message,
+#: like the other consents: a message that merely mentions "how it looks" is not it.
+_LOOK_OPTIONS = ("Rate how it looks", "Not now")
+_LOOK_CONSENTS = frozenset({"rate how it looks", "rate the look", "yes rate how it looks",
+                            "review how it looks", "rate how the pages look", "yes, rate how it looks"})
+
+
+def _is_look_consent(message: str) -> bool:
+    m = " ".join((message or "").strip().lower().rstrip(".!").split())
+    return m in _LOOK_CONSENTS
+
+
 def _run_smith_review(output_dir: str, app_root: str, *, emit,
-                      app_name: str = "", routes: list[str] | None = None) -> None:
+                      app_name: str = "", routes: list[str] | None = None,
+                      journeys: bool = True) -> None:
+    """Verify & fix: act out the Blueprint's journeys, then open every page in a browser.
+
+    Quick, on a COPY of the data: see `services.blueprint.verify_run`. No model writes or judges anything; a small model may be
+    asked which button a journey's step presses when the screen's code cannot say (its spend is recorded under "verify").
+    It says what it found and changes nothing; how each page LOOKS is offered afterwards
+    as its own, paid ask (`_run_look_review`). `routes` narrows the page checks;
+    `journeys=False` skips the journeys ("verify only this page").
+    """
+    from services.blueprint.page_review import ReviewUnavailable
+    from services.blueprint.service import BlueprintService
+    from services.blueprint.verify_run import broken_flows, summarize, verify_app
+
+    emit("review", {"phase": "start"})
+    try:
+        svc = BlueprintService.load(output_dir=output_dir)
+        emit("message", {"text": ("I'll use your app the way a person would: on a computer first, then on a phone-sized "
+                                  "screen, and I'll open every page. I work on a copy of your data, so nothing real is "
+                                  "touched. This takes a few minutes.") if journeys else
+                         "I'll open that page in a browser and press everything on it. It works on a copy of your data."})
+        # The journeys may ask a small model which button a step presses (`journey_verifier.control_resolver`): that spend is
+        # the application's and is written to the ledger like any other (PR #39 review, 2026-12-02).
+        from services.build_usage import usage_scope
+        with usage_scope(agent="verify", output_dir=str(output_dir), kind="review"):
+            result = verify_app(svc, app_root, emit=emit, routes=routes, journeys=journeys)
+    except ReviewUnavailable as exc:
+        emit("review", {"phase": "done", "skipped": True})
+        emit("message", {"text": f"I couldn't start the app to check it: {exc}. Nothing was changed."})
+        return
+    except Exception as exc:  # noqa: BLE001 — said, not crashed
+        logger.warning("[verify] failed for %s: %s", Path(output_dir).name, exc)
+        emit("review", {"phase": "done", "skipped": True})
+        emit("message", {"text": ("I couldn't finish checking the app "
+                                  f"({str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__}). "
+                                  "Nothing was changed.")})
+        return
+    j, p = result.get("journeys") or {}, result.get("pages") or {}
+    # settled: a retry that passed is a pass; a console warning is not a break. The phone app's
+    # journeys count like the web's.
+    broken = broken_flows(j.get("results") or []) + broken_flows((result.get("native") or {}).get("results") or [])
+    remaining = sorted((p.get("findings") or {}).keys())
+    emit("review", {"phase": "done", "skipped": False, "converged": not broken and not remaining,
+                    "recomposed": [], "remaining": remaining, "refused": [], "unrepaired": []})
+    emit("message", {"text": summarize(result)})
+    # WHAT BROKE CAN BE FIXED, BUT ONLY IF THE PERSON SAYS SO: the fix is model calls, and it changes their app.
+    from services.blueprint import journey_fix
+    failed = journey_fix.failures_of(result)
+    try:
+        journey_fix.save(output_dir, failed)
+    except OSError:
+        failed = []
+    if failed:
+        emit("message", {"text": ("Want me to try to fix the things that didn't work? I fix one at a time, check "
+                                  "again only those, and try up to three times each. It uses the model, so it "
+                                  "costs money. Anything I can't fix, I put back exactly as it was."),
+                         "options": list(_FIX_OPTIONS), "status": "asked"})
+        return
+    emit("message", {"text": ("Want me to also have a reviewer model rate how each page looks? It uses the model "
+                              "and, on a big app, can take fifteen to twenty-five minutes."),
+                     "options": list(_LOOK_OPTIONS), "status": "asked"})
+
+
+#: Taking the offer to fix what the journeys found broken. The whole message, like the other consents.
+_FIX_OPTIONS = ("Fix these", "Rate how it looks", "Not now")
+_FIX_CONSENTS = frozenset({"fix these", "fix them", "yes fix these", "yes, fix these", "fix the journeys",
+                           "fix what is broken", "fix the broken journeys"})
+
+
+def _is_fix_consent(message: str) -> bool:
+    m = " ".join((message or "").strip().lower().rstrip(".!").split())
+    return m in _FIX_CONSENTS
+
+
+def _run_fix_review(output_dir: str, app_root: str, *, emit, app_name: str = "") -> None:
+    """Fix the journeys the last Verify & fix found broken (`services.blueprint.journey_fix`): one at a time, then run
+    only those journeys again on a copy of the data, up to three tries; what still fails is put back as it was."""
+    from services.blueprint import journey_fix
+    from services.blueprint.executors import RunUsage, tiered_router
+    from services.blueprint.page_review import ReviewUnavailable, RunningApp
+    from services.blueprint.service import BlueprintService
+    from services.blueprint import verify_run
+    from services.build_usage import usage_scope
+
+    failed = journey_fix.load(output_dir)
+    if not failed:
+        emit("message", {"text": "There is nothing to fix from the last check. Say `verify` and I will look again."})
+        return
+    try:
+        with journey_fix.single_flight(output_dir):
+            _run_fix_review_locked(output_dir, app_root, failed, emit=emit)
+    except journey_fix.AlreadyRunning:
+        emit("message", {"text": "I'm already fixing things for this app. I'll tell you here when that is done."})
+
+
+def _run_fix_review_locked(output_dir: str, app_root: str, failed: list, *, emit) -> None:
+    from services.blueprint import journey_fix
+    from services.blueprint.executors import RunUsage, tiered_router
+    from services.blueprint.page_review import ReviewUnavailable, RunningApp
+    from services.blueprint.service import BlueprintService
+    from services.blueprint import verify_run
+    from services.build_usage import usage_scope
+
+    emit("review", {"phase": "start"})
+    emit("message", {"text": f"I'll try to fix {len(failed)} thing{'s' if len(failed) != 1 else ''}, one at a time."})
+    svc = BlueprintService.load(output_dir=output_dir)
+    router = tiered_router()
+    clients = {"web": router.for_task("page_code", "ui_engineer"),
+               "phone": router.for_task("native_code", "native_engineer")}
+
+    def rerun(todo: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        web = [f["slug"] for f in todo if f["target"] == "web"]
+        phone = [f["slug"] for f in todo if f["target"] == "phone"]
+        routes = [f["slug"] for f in todo if f["target"] == "page"]
+        view = None
+        result: dict[str, Any] = {}
+        with RunningApp(Path(app_root), on_wait=verify_run.waiting_notice(emit)) as app:
+            from services.journey_verifier.harness import reset_test_credentials
+            reset_test_credentials(app_root)               # a fresh copy of the data
+            try:
+                view = verify_run._open_view(emit, Path(output_dir).name)
+                fdir = view.dir if view else None
+                if web:
+                    result["journeys"] = verify_run._walk_journeys(Path(app_root), app, None, fdir, only=web)
+                if phone:
+                    svc2 = BlueprintService.load(output_dir=output_dir)
+                    nat = verify_run._walk_native_journeys(svc2, Path(app_root), app, fdir, only=phone)
+                    if nat is not None:
+                        result["native"] = nat
+                if routes:
+                    result["pages"] = verify_run._check_pages(BlueprintService.load(output_dir=output_dir), app, routes, fdir)
+            finally:
+                verify_run._close_view(view, emit)
+        # A journey that could not be run again is still failing: nothing proved it works.
+        now = journey_fix.failures_of(result)
+        # (A journey the server stopped answering for was not run again either: `failures_of` leaves it out, so it must not count here.)
+        _env = verify_run.is_environmental
+        ran = {("web", r["slug"]) for r in (result.get("journeys") or {}).get("results") or [] if not _env(str(r.get("failure") or ""))} | \
+              {("phone", r["slug"]) for r in (result.get("native") or {}).get("results") or [] if not _env(str(r.get("failure") or ""))}
+        if routes and (result.get("pages") or {}).get("ran"):
+            ran |= {("page", rt) for rt in routes}          # a page that was opened again, whatever it showed
+        missing = [f for f in todo if (f["target"], f["slug"]) not in ran]
+        return now + [{**f, "failure": "it could not be run again"} for f in missing]
+
+    try:
+        with usage_scope(agent="journey_fix", output_dir=str(output_dir), kind="review"):
+            usage = RunUsage.for_app(svc, phase="review")
+            from config import FORGE_FIX_BUDGET_USD
+            import time as _time
+            started = _time.time()
+            # The spend is recorded under the folder's name by a run's own scope and under the Blueprint's id by a fix's calls.
+            app_id = {Path(output_dir).name, str((svc.doc.get("application") or {}).get("id") or "")}
+            emit("message", {"text": ("I will spend at most "
+                                      + (f"${FORGE_FIX_BUDGET_USD:.2f}" if FORGE_FIX_BUDGET_USD else "no set limit")
+                                      + " on this.")})
+            outcome = journey_fix.fix_failures(
+                svc, app_root, failed, clients, rerun=rerun, emit=emit, usage=usage,
+                budget_usd=FORGE_FIX_BUDGET_USD, spent=lambda: journey_fix.spent_since(app_id, started))
+    except ReviewUnavailable as exc:
+        emit("review", {"phase": "done", "skipped": True})
+        emit("message", {"text": f"I couldn't start the app to check the fixes: {exc}. Nothing was kept."})
+        return
+    except Exception as exc:  # noqa: BLE001 — said, not crashed
+        logger.warning("[fix] failed for %s: %s", Path(output_dir).name, exc)
+        emit("review", {"phase": "done", "skipped": True})
+        emit("message", {"text": ("I couldn't finish fixing "
+                                  f"({str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__}).")})
+        return
+    emit("review", {"phase": "done", "skipped": False, "converged": not outcome["left"],
+                    "recomposed": [f["name"] for f in outcome["fixed"]],
+                    "remaining": [f["name"] for f in outcome["left"]], "refused": [], "unrepaired": []})
+    journey_fix.save(output_dir, outcome["left"])
+    emit("message", {"text": journey_fix.said(outcome)})
+
+
+def _runner_card(token: str) -> str:
+    """What the person is told to do on their own computer."""
+    from config import FORGE_PUBLIC_URL
+    server = FORGE_PUBLIC_URL
+    return (
+        "A copy of your app is running here and waiting for your computer. To walk it in a Chrome window on YOUR computer:\n\n"
+        f"1. Download the runner: {server}/api/remote-verify/runner.mjs  (save it as forge_runner.mjs)\n"
+        "2. In a terminal, run:\n\n"
+        f"    node forge_runner.mjs {server} {token}\n\n"
+        "You need Node 18 or newer. The first time, it installs Playwright and Chrome (about 150 MB). "
+        "The app and its data stay here; your computer only draws the pages and clicks. "
+        "It works on a copy of your data. I'll wait up to ten minutes for it to connect."
+    )
+
+
+def _run_remote_review(output_dir: str, app_root: str, *, emit, app_name: str = "") -> None:
+    """Verify with Chrome on the person's own computer: bring up the app copy, hand them the command,
+    wait for their runner, and say what it found in the same words as Verify & fix.
+
+    Only the website's journeys are walked this way: the phone screens and the page checks still
+    need the app's own machine, and the report says so rather than passing over them.
+    """
+    from services import remote_verify
+    from services.blueprint.verify_run import REMOTE_NOT_RUN, broken_flows, summarize
+
+    emit("review", {"phase": "start"})
+    emit("message", {"text": "I'll start a copy of your app here, with a copy of your data. A moment."})
+
+    def finish(skipped: bool, *, converged: bool = False) -> None:
+        emit("review", {"phase": "done", "skipped": skipped, "converged": converged,
+                        "recomposed": [], "remaining": [], "refused": [], "unrepaired": []})
+
+    try:
+        run = remote_verify.start(output_dir, app_root)
+        remote_verify.wait_for(run, "ready", 600)
+    except Exception as exc:  # noqa: BLE001 — said, not crashed
+        logger.warning("[remote-verify] could not start for %s: %s", Path(output_dir).name, exc)
+        finish(True)
+        emit("message", {"text": "I couldn't start the app to check it. Nothing was changed."})
+        return
+    if run.status not in ("ready", "running"):
+        finish(True)
+        emit("message", {"text": f"I couldn't start the app to check it ({(run.error or 'it did not come up')[:160]}). "
+                                 "Nothing was changed."})
+        remote_verify.abandon(run, run.error or "did not start")
+        return
+
+    emit("message", {"text": _runner_card(run.token), "status": "asked"})
+    if not remote_verify.wait_until_claimed(run):
+        finish(True)
+        emit("message", {"text": "Nothing connected within ten minutes, so I shut the copy down. "
+                                 "Choose \"Verify on my computer\" again when you're ready.",
+                         "options": [REMOTE_VERIFY_OPTION, "Verify & fix"], "status": "asked"})
+        return
+    emit("message", {"text": "Your computer connected. It is walking the journeys now: watch the Chrome window. "
+                             "This takes a few minutes."})
+    remote_verify.wait_for(run, "finished", remote_verify.RUN_TTL_S)
+    if run.results is None:
+        finish(True)
+        emit("message", {"text": "The runner never sent its results, so I have nothing to report. "
+                                 "The copy is shut down and nothing was changed.",
+                         "options": [REMOTE_VERIFY_OPTION, "Verify & fix"], "status": "asked"})
+        return
+    broken = broken_flows(run.results.get("results") or [])
+    finish(False, converged=not broken and bool(run.results.get("ran")))
+    emit("message", {"text": summarize({"journeys": run.results, "pages": {"ran": False}}) + "\n\n" + REMOTE_NOT_RUN})
+
+
+def _run_look_review(output_dir: str, app_root: str, *, emit,
+                     app_name: str = "", routes: list[str] | None = None) -> None:
     """Smith's OUTER render loop: review the built app, re-compose the pages a
     visual review flags, rebuild, review again — bounded. Best-effort and a
     clean no-op when the app cannot be screenshotted; it must never fail a build

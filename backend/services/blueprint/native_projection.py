@@ -672,6 +672,20 @@ def drawn_auth_files(doc: dict) -> set[str]:
     return {f for p in drawn_pages(doc) if (f := auth_file(p)) and str(p.get("id")) in rows}
 
 
+_DEFAULT_SCREEN = re.compile(r"export\s+default\s+function\s+Screen\s*\(")
+_IMPORTS_SCREEN = re.compile(r"import\s*\{[^}]*\bScreen\b[^}]*\}\s*from")
+
+
+def unclash_screen_name(code: str) -> str:
+    """A screen is `export default function Screen()`, and it often draws the UI kit's `<Screen>` too. Two things named
+    `Screen` in one file is a "Duplicate declaration" the phone app's bundler refuses: the whole app drew a blank page and
+    no journey could sign in (taskMate, 2026-11-25). The default function is renamed, so only that file is touched and
+    every route still re-exports its default."""
+    if _DEFAULT_SCREEN.search(code) and _IMPORTS_SCREEN.search(code):
+        return _DEFAULT_SCREEN.sub("export default function ScreenPage(", code, count=1)
+    return code
+
+
 def project_screens(doc: dict, output_dir: str | Path) -> list[str]:
     """One `src/screens/<PAGE-ID>.tsx` (and its parts) for each `nativeCode`
     row, and the `app/<route>.tsx` that serves it. A page with no row has no
@@ -705,7 +719,7 @@ def project_screens(doc: dict, output_dir: str | Path) -> list[str]:
         page = pages.get(pid)
         if page is None or not row.get("screen"):
             continue
-        files = {screen_path(pid): str(row["screen"])}
+        files = {screen_path(pid): unclash_screen_name(str(row["screen"]))}
         for key, code in (row.get("parts") or {}).items():
             files[f"src/screens/{pid}/{key}.tsx"] = str(code)
         target = auth_file(page) or route_file(str(page.get("route") or "/"), tab=pid in tabs)

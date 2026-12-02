@@ -4,6 +4,7 @@ the work in a thread and stream status → complete over SSE.
 """
 import asyncio
 import subprocess
+from services.proc_compat import bash
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -38,8 +39,9 @@ async def seed_app(
     async def stream():
         yield sse_event("status", {"message": "Seeding the database…"})
         try:
+            from preview import app_env      # the generated project's `start.sh` gets the project's environment, never the platform's
             proc = await asyncio.to_thread(
-                lambda: subprocess.run(["bash", "start.sh", "--seed-only"],
+                lambda: subprocess.run([bash(), "start.sh", "--seed-only"], env=app_env(out),
                                        cwd=out, capture_output=True, text=True, timeout=600))
             from services.post_gen_actions import admin_credentials, post_seed_actions
             ok = "SEEDED_OK" in (proc.stdout or "")

@@ -230,7 +230,7 @@ export function StatusBadge({ status }: { status?: string | null }) {
 export function DateCell({ value }: { value?: string | Date | null }) {
   if (!value) return <span className="text-muted-foreground">—</span>;
   const d = typeof value === "string" ? new Date(value) : value;
-  return <span className="text-body tabular-nums">{isNaN(d.getTime()) ? "—" : d.toLocaleDateString()}</span>;
+  return <span className="text-body tabular-nums">{isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-GB", { timeZone: "UTC" })}</span>;
 }
 
 export function UserAvatar({ name }: { name?: string | null }) {

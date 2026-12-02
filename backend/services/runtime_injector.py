@@ -2632,7 +2632,12 @@ DB_NAME="app_$(printf '%s' "$(basename "$(dirname "$PWD")")" | tr -c 'a-z0-9' '_
 # 5432 and collides the moment a second app is already running.
 is_free() {
   if command -v lsof >/dev/null 2>&1; then ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
-  else ! nc -z localhost "$1" >/dev/null 2>&1; fi
+  elif command -v nc >/dev/null 2>&1; then ! nc -z localhost "$1" >/dev/null 2>&1
+  # Git Bash on Windows has neither lsof nor nc. Without this branch the check
+  # ran `! nc` ("command not found" is a failure, so ! made it succeed), called
+  # every port free, and an app took 5432 from whatever already held it.
+  # bash opens a TCP connection itself: if it connects, something is listening.
+  else ! (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; fi
 }
 DB_PORT="${DB_PORT:-5432}"
 if ! is_free "$DB_PORT"; then
@@ -2760,7 +2765,10 @@ say ""
 npx next dev
 '''
     script_path = output_path / "start.sh"
-    script_path.write_text(script, encoding="utf-8")
+    # LF, always: on Windows `write_text` turns every newline into CR+LF and bash then fails on the
+    # first line ("command not found" for the carriage return), so a freshly built app could not be started.
+    with open(script_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(script)
     script_path.chmod(0o755)  # Make executable
 
 

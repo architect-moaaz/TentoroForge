@@ -27,7 +27,7 @@ browser) is checked first — without it the review is skipped and says why.
 """
 from __future__ import annotations
 
-from services.proc_compat import group_kwargs, kill_group, tool
+from services.proc_compat import bash, group_kwargs, kill_group, tool
 import concurrent.futures as cf
 import json
 import logging
@@ -167,6 +167,93 @@ def _clone_database(app_root: Path) -> tuple[str, str, str] | None:
     return container, copy, base + copy
 
 
+# ── COPIES OF AN APP'S DATA LEFT BEHIND ─────────────────────────────────────────────────────────
+# A review works on a copy (`<name>_review_<id>`) that it drops at the end. A server killed mid-run never got there: two
+# copies were left by hand-stopped runs in one afternoon (2026-11-25), each a full database. Each copy is noted in a small
+# file while it exists; a note whose owner is gone (or very old) is a leftover, and `reap_copies` drops it.
+
+def _copies_dir() -> Path:
+    from services import dev_servers
+    return dev_servers.DIR / "copies"
+
+
+def _pid_running(pid: int) -> bool:
+    """Is this process still there? NOT `os.kill(pid, 0)`: on Windows any signal but Ctrl-C ends the process."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}", "/NH"], capture_output=True, text=True,
+                                 timeout=15).stdout
+        except (OSError, subprocess.SubprocessError):
+            return True                    # unknown is never a reason to drop someone's data
+        return str(int(pid)) in out
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _note_copy(clone: tuple[str, str, str]) -> None:
+    container, copy, _ = clone
+    try:
+        d = _copies_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{copy}.json").write_text(json.dumps({"copy": copy, "container": container, "pid": os.getpid(),
+                                                    "ts": time.time()}), encoding="utf-8")
+    except OSError:
+        pass                                # no note, no cleanup later: never a failed review
+
+
+def _forget_copy(copy: str) -> None:
+    try:
+        (_copies_dir() / f"{copy}.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _drop_database(container: str, copy: str) -> None:
+    if not container:
+        from services import app_databases
+        app_databases.drop(copy)
+    else:
+        subprocess.run(["docker", "exec", container, "dropdb", "-U", "postgres", "--if-exists", copy],
+                       capture_output=True, timeout=120)
+
+
+def reap_copies(max_age_s: float = 4 * 3600) -> list[str]:
+    """Drop the copies whose review is gone: the process that made it has died, or the note is older than any review
+    runs (`max_age_s`: a process id can be reused, so an owner that looks alive after that long is taken as gone). Returns the names
+    dropped. A copy whose owner is alive and within `max_age_s` is never touched."""
+    d = _copies_dir()
+    if not d.is_dir():
+        return []
+    dropped: list[str] = []
+    for note in d.glob("*.json"):
+        try:
+            rec = json.loads(note.read_text(encoding="utf-8"))
+            copy, container = str(rec["copy"]), str(rec.get("container") or "")
+            gone = not _pid_running(int(rec.get("pid") or 0))
+            old = time.time() - float(rec.get("ts") or 0) > max_age_s
+        except (OSError, ValueError, KeyError):
+            note.unlink(missing_ok=True)
+            continue
+        if not (gone or old):
+            continue
+        try:
+            _drop_database(container, copy)
+        except Exception as exc:  # noqa: BLE001 — try again at the next sweep
+            logger.warning("[page_review] could not drop the leftover copy %s: %s", copy, exc)
+            continue
+        note.unlink(missing_ok=True)
+        dropped.append(copy)
+        logger.info("[page_review] dropped the leftover copy %s", copy)
+    return dropped
+
+
 def _database_container(port: int | None) -> str:
     """The Docker container publishing the app's database port, or "" — the
     app's own database, as opposed to anything else that happens to listen
@@ -211,8 +298,14 @@ class RunningApp:
     whatever the person is already running, never over it."""
 
     def __init__(self, app_root: Path, *, log: Path | None = None, dist_dir: str = REVIEW_DIST_DIR,
-                 extra_env: dict[str, str] | None = None):
+                 extra_env: dict[str, str] | None = None, on_wait: Any = None):
         self.root = app_root
+        #: `on_wait(slots, seconds)`: told while every place for a trial server is taken (see `TrialSlot`).
+        self.on_wait = on_wait
+        #: The most the dev server (and everything it started) held, in MB, and when this run began: written down at
+        #: the end (`_record_run`), so how many runs a machine can take at once is read from runs, not guessed.
+        self.peak_mb = 0
+        self._began = time.monotonic()
         #: What this copy's environment holds beyond the platform's — a check's
         #: own signing secrets, so no real value is ever read on a bench.
         self.extra_env: dict[str, str] = dict(extra_env or {})
@@ -241,7 +334,7 @@ class RunningApp:
         # ONE OF A FEW AT ONCE (`dev_servers.TrialSlot`): two trial servers
         # beside each other filled the host (forge-v3, 2026-10-09).
         from services import dev_servers
-        self._slot = dev_servers.TrialSlot()
+        self._slot = dev_servers.TrialSlot(on_wait=self.on_wait)
         try:
             self._slot.acquire()
         except dev_servers.SlotUnavailable as exc:
@@ -250,8 +343,10 @@ class RunningApp:
         try:
             return self._enter()
         except BaseException:
-            self._slot.release()
-            self._slot = None
+            # `_enter` may already have let go of the slot while undoing itself: say the real failure, not "None has no release".
+            slot, self._slot = getattr(self, "_slot", None), None
+            if slot is not None:
+                slot.release()
             raise
 
     def _enter(self) -> "RunningApp":
@@ -281,7 +376,8 @@ class RunningApp:
         if not (_listening(port) and _database_container(port)):
             if not shutil.which("docker"):
                 raise ReviewUnavailable("Docker is not available for the app's database")
-            seeded = subprocess.run(["bash", "start.sh", "--seed-only"], cwd=self.root,
+            # `start.sh` is the generated project's own file: it runs with the project's environment, never the platform's (PR #28).
+            seeded = subprocess.run([bash(), "start.sh", "--seed-only"], cwd=self.root, env=app_env(self.root),
                                     capture_output=True, text=True, timeout=600)
             if seeded.returncode != 0:
                 raise ReviewUnavailable(f"start.sh --seed-only failed: {seeded.stdout[-600:]}{seeded.stderr[-400:]}")
@@ -293,6 +389,7 @@ class RunningApp:
 
     def _serve(self) -> "RunningApp":
         assert self.clone is not None
+        _note_copy(self.clone)
         if self.log is not None:
             self.log.parent.mkdir(parents=True, exist_ok=True)
             self._sink = open(self.log, "ab")  # noqa: SIM115 — closed in __exit__
@@ -372,10 +469,13 @@ class RunningApp:
         from services import dev_servers
         while self._watching.is_set():
             time.sleep(WATCH_EVERY_S)
-            ceiling = dev_servers.TRIAL_RSS_CEILING_MB
-            if not self._watching.is_set() or ceiling <= 0:
+            if not self._watching.is_set():
                 continue
-            held = self.rss_mb()
+            self.peak_mb = max(getattr(self, "peak_mb", 0), self._rss_now())          # measured on every host, for the record only
+            ceiling = dev_servers.TRIAL_RSS_CEILING_MB
+            if ceiling <= 0:
+                continue
+            held = self.rss_mb()                                       # the limit keeps reading what it always read
             if held > ceiling:
                 try:
                     self.restart(f"it held {held} MB, over the {ceiling} MB a check server may",
@@ -397,11 +497,34 @@ class RunningApp:
         watching = getattr(self, "_watching", None)
         if watching is not None:
             watching.clear()
+        # (No last memory reading here: the watcher reads it while the run lasts, and one more would be one more system call on stop.)
         self._stop_server()
         if self._sink is not None:
             self._sink.close()
             self._sink = None
         self._drop_copy()
+        self._record_run()
+
+    def _rss_now(self) -> int:
+        try:
+            if self.proc is None or getattr(self.proc, "poll", lambda: None)() is not None:
+                return 0
+            from services.dev_servers import tree_rss_mb
+            return int(tree_rss_mb(self.proc.pid))
+        except Exception:  # noqa: BLE001 - a reading that cannot be taken is not a reason to fail a stop
+            return 0
+
+    def _record_run(self) -> None:
+        """One line per run: how long it was and the most memory its server held. Read it to set how many may run at once."""
+        try:
+            from services import dev_servers
+            dev_servers.DIR.mkdir(parents=True, exist_ok=True)
+            line = {"ts": time.time(), "app": self.root.parent.name, "seconds": round(time.monotonic() - self._began),
+                    "peak_mb": int(getattr(self, "peak_mb", 0)), "places": dev_servers.MAX_TRIALS}
+            with (dev_servers.DIR / "runs.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line) + chr(10))
+        except (OSError, AttributeError, TypeError):      # a record kept for reading later is never a reason to fail a stop
+            pass
 
     def _stop_server(self) -> None:
         """End the dev server and everything it started; the database copy stays."""
@@ -419,15 +542,11 @@ class RunningApp:
     def _drop_copy(self) -> None:
         if self.clone is not None:
             container, copy, _ = self.clone
-            if not container:
-                from services import app_databases
-                try:
-                    app_databases.drop(copy)
-                except Exception as exc:  # noqa: BLE001 — a leftover copy is not a failed review
-                    logger.warning("[page_review] could not drop %s: %s", copy, exc)
-            else:
-                subprocess.run(["docker", "exec", container, "dropdb", "-U", "postgres", "--if-exists", copy],
-                               capture_output=True, timeout=120)
+            try:
+                _drop_database(container, copy)
+                _forget_copy(copy)
+            except Exception as exc:  # noqa: BLE001 — a leftover copy is not a failed review; the next sweep drops it
+                logger.warning("[page_review] could not drop %s: %s", copy, exc)
         if self.started_db:
             subprocess.run(["docker", "compose", "stop"], cwd=self.root, capture_output=True, timeout=120)
         shutil.rmtree(self.root / self.dist_dir, ignore_errors=True)
@@ -509,7 +628,7 @@ def who_opens(app: RunningApp, doc: dict, page: dict) -> dict[str, Any]:
     return {"as": f"{who.name} ({role})", "cookies": cookies(who, base_url=app.base)}
 
 
-def shoot(app: RunningApp, doc: dict, page_ids: list[str], out_dir: Path) -> list[dict]:
+def shoot(app: RunningApp, doc: dict, page_ids: list[str], out_dir: Path, *, frames_dir: Path | None = None) -> list[dict]:
     """Screenshot the pages, each signed in as someone it is for."""
     ents = {str(e.get("id")): e for e in (doc.get("data") or {}).get("entities") or []}
     pages = []
@@ -518,7 +637,7 @@ def shoot(app: RunningApp, doc: dict, page_ids: list[str], out_dir: Path) -> lis
             ent = ents.get(str((p.get("data") or {}).get("primaryEntity") or ""))
             pages.append({"id": p.get("id"), "route": p.get("route"),
                           "entity": (ent or {}).get("name"), **who_opens(app, doc, p)})
-    return run_shots(app, pages, out_dir)
+    return run_shots(app, pages, out_dir, frames_dir=frames_dir)
 
 
 _IS_WINDOWS = os.name == "nt"
@@ -536,8 +655,24 @@ def _link_node_modules(modules: Path, link: Path) -> None:
         raise ReviewUnavailable("the screenshot tool's packages could not be linked in")
 
 
+def admin_emails(app_root: Path) -> list[str]:
+    """The addresses the test administrator may have: the one a journey changed it to (the journeys run first, on the same
+    copy, and an account form changed it), then the original. The page checks tried only the original and could not sign in."""
+    out = [ADMIN_EMAIL]
+    if app_root is None:
+        return out
+    try:
+        note = json.loads((Path(app_root) / "journeys" / ".test-credentials.json").read_text(encoding="utf-8"))
+        changed = note.get(ADMIN_EMAIL)
+        if changed:
+            out.insert(0, str(changed))
+    except (OSError, ValueError, TypeError):
+        pass
+    return out
+
+
 def run_shots(app: RunningApp, pages: list[dict], out_dir: Path, *, probe: bool = True,
-              states: bool = True, look: bool = False) -> list[dict]:
+              states: bool = True, look: bool = False, frames_dir: Path | None = None) -> list[dict]:
     """`page_shots.mjs` over `pages` (`{id, route, entity?, as?, cookies?,
     anonymous?}`): one result per page, or ReviewUnavailable. `look` adds
     what the browser measured (`look` on each result): pressable things
@@ -545,9 +680,10 @@ def run_shots(app: RunningApp, pages: list[dict], out_dir: Path, *, probe: bool 
     modules = _playwright_modules()
     cfg = out_dir / "shots.json"
     out_dir.mkdir(parents=True, exist_ok=True)
-    cfg.write_text(json.dumps({"baseUrl": app.base, "email": ADMIN_EMAIL,
+    cfg.write_text(json.dumps({"baseUrl": app.base, "email": ADMIN_EMAIL, "emails": admin_emails(app_root=getattr(app, "root", None)),
                                "password": ADMIN_PASSWORD, "outDir": str(out_dir), "pages": pages,
-                               "probe": probe, "states": states, "look": look}))
+                               "probe": probe, "states": states, "look": look,
+                               "framesDir": str(frames_dir) if frames_dir else None}))
     work = out_dir / "run"
     work.mkdir(exist_ok=True)
     link = work / "node_modules"
@@ -556,6 +692,8 @@ def run_shots(app: RunningApp, pages: list[dict], out_dir: Path, *, probe: bool 
     script = work / "page_shots.mjs"
     shutil.copyfile(_SHOTS, script)
     env = app_env(work)  # the browser loads the app's pages, so none of the platform's settings
+    if os.environ.get("JOURNEY_HEADED") == "1":
+        env["JOURNEY_HEADED"] = "1"   # a person watching: show the window
     # WHERE THE BROWSERS ARE: an explicit PLAYWRIGHT_BROWSERS_PATH wins; on a Mac the cache is
     # ~/Library/Caches/ms-playwright; anywhere else Playwright knows its own default (Windows keeps them
     # under %LOCALAPPDATA%\ms-playwright). Forcing the Mac path everywhere sent a Windows run looking for
@@ -702,6 +840,15 @@ def critique(doc: dict, page: dict, shot: dict, client: Any) -> tuple[dict, Any]
     return body, (getattr(reply, "usage", None), time.monotonic() - t0)
 
 
+def unrated(shot: dict, exc: BaseException) -> dict:
+    """The verdict for a page the reviewer could not judge: no score, no opinion on
+    how it looks, and every finding the browser itself proved. Never `pass` — a
+    page nobody judged has not passed — and never a rewrite target."""
+    reason = str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
+    return {"score": None, "verdict": "unrated", "strengths": [], "issues": [],
+            "broken": hard_findings(shot), "unrated": f"{type(exc).__name__}: {reason}"}
+
+
 def review_brief(review: dict, shot: dict) -> str:
     lines = [f"A reviewer looked at this page as it renders and scored it {review.get('score')}/10. "
              "Keep what works and fix every issue:"]
@@ -785,7 +932,16 @@ def review_app(svc: Any, app_root: str | Path, client: Any, *, usage: Any = None
                 if refused:
                     return pid, {"score": 0, "verdict": "revise", "strengths": [], "issues": [],
                                  "broken": [refused], "forbidden": True}
-                body, spent = critique(doc, pages[pid], shots[pid], client)
+                try:
+                    body, spent = critique(doc, pages[pid], shots[pid], client)
+                except Exception as exc:  # noqa: BLE001 — no reviewer is not no findings
+                    # THE BROWSER'S FINDINGS DO NOT NEED THE MODEL. A page that
+                    # errors on load, answers 5xx, or has a control that does
+                    # nothing is proven by Playwright alone. With no key (or the
+                    # provider down) the whole review used to die here, the chat said
+                    # "I couldn't finish checking the pages", and everything the
+                    # browser had just proven was thrown away with it.
+                    return pid, unrated(shots[pid], exc)
                 record("page_review", "page_reviewer", spent)
                 return pid, body
 
@@ -802,6 +958,11 @@ def review_app(svc: Any, app_root: str | Path, client: Any, *, usage: Any = None
                 report[pid]["passed"] = v.get("verdict") == "pass"
                 if v.get("forbidden"):
                     continue                    # reported, not rewritten: the page was never seen
+                if v.get("unrated"):
+                    # Seen by the browser, never judged: its findings stand, and
+                    # a rewrite needs the same model that just failed to answer.
+                    report[pid]["passed"] = False if v.get("broken") else None
+                    continue
                 rank = (0 if v.get("broken") else 1, int(v.get("score") or 0))
                 latest[pid] = rank
                 row = next((r for r in doc.get("pageCode") or [] if str(r.get("page")) == pid), None)

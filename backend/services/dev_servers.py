@@ -120,6 +120,42 @@ def group_rss_mb(pgid: int) -> int:
     return total_kb // 1024
 
 
+def tree_rss_mb(root_pid: int) -> int:
+    """Memory held by a process and everything it started, in MB, on any host: what a run COSTS the machine.
+
+    `group_rss_mb` reads Linux's process groups and gives 0 on Windows, where the limit it feeds therefore never acts. This
+    one walks the parent-child tree there, and is used only to MEASURE: nothing is restarted by what it reads."""
+    root_pid = int(root_pid or 0)
+    if root_pid <= 0:
+        return 0
+    if os.name != "nt":
+        return group_rss_mb(root_pid)
+    script = ("Get-CimInstance Win32_Process | ForEach-Object "
+              "{ \"$($_.ProcessId),$($_.ParentProcessId),$($_.WorkingSetSize)\" }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True,
+                             timeout=30).stdout
+    except Exception:  # noqa: BLE001 - unreadable is unknown, never a reason to act
+        return 0
+    size: dict[int, int] = {}
+    kids: dict[int, list[int]] = {}
+    for line in out.splitlines():
+        parts = line.strip().split(",")
+        if len(parts) == 3 and all(x.isdigit() for x in parts):
+            pid, ppid, ws = (int(x) for x in parts)
+            size[pid] = ws
+            kids.setdefault(ppid, []).append(pid)
+    total, seen, stack = 0, set(), [root_pid]
+    while stack:
+        pid = stack.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        total += size.get(pid, 0)
+        stack.extend(kids.get(pid, []))
+    return total // (1024 * 1024)
+
+
 #: How many dev servers for trying an app — the statements, Smith's trials,
 #: the page review — may run at once. More wait for a slot.
 MAX_TRIALS = int(os.environ.get("FORGE_MAX_TRIAL_SERVERS") or 2)
@@ -183,14 +219,19 @@ class TrialSlot:
     `flock`: released when it is let go, and by the kernel when the process
     holding it dies — a worker killed mid-trial never strands a slot."""
 
-    def __init__(self, *, wait_s: float | None = None, slots: int | None = None):
+    def __init__(self, *, wait_s: float | None = None, slots: int | None = None, on_wait: Any = None):
         self.wait_s = SLOT_WAIT_S if wait_s is None else wait_s
         self.slots = max(1, MAX_TRIALS if slots is None else slots)
         self._fh: Any = None
+        #: Called as `on_wait(slots, seconds_waited)` when every place is taken, then again each minute: how a person
+        #: in the line is told they are waiting and not stuck.
+        self.on_wait = on_wait
 
     def acquire(self) -> int:
         DIR.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + self.wait_s
+        started = time.monotonic()
+        deadline = started + self.wait_s
+        told = -1.0
         while True:
             for i in range(self.slots):
                 fh = open(DIR / f"trial-slot-{i}.lock", "a+")  # noqa: SIM115 — held until release
@@ -199,6 +240,13 @@ class TrialSlot:
                     continue
                 self._fh = fh
                 return i
+            waited = time.monotonic() - started
+            if self.on_wait is not None and (told < 0 or waited - told >= 60):
+                told = waited
+                try:
+                    self.on_wait(self.slots, waited)
+                except Exception:  # noqa: BLE001 - telling someone they wait never stops the wait
+                    pass
             if time.monotonic() >= deadline:
                 raise SlotUnavailable(f"{self.slots} apps were already being tried for the whole "
                                       f"{self.wait_s:.0f}s wait")
@@ -453,4 +501,9 @@ async def reaper() -> None:
             await asyncio.to_thread(reap)
         except Exception:  # noqa: BLE001 — the reaper never takes a worker down
             logger.exception("[dev-servers] reap failed")
+        try:
+            from services.blueprint.page_review import reap_copies
+            await asyncio.to_thread(reap_copies)           # copies of an app's data a killed review left behind
+        except Exception:  # noqa: BLE001
+            logger.exception("[dev-servers] reaping leftover database copies failed")
         await asyncio.sleep(REAP_EVERY_S)

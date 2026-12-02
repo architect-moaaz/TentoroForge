@@ -31,7 +31,10 @@ import path from "node:path";
 
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 fs.mkdirSync(cfg.outDir, { recursive: true });
-const browser = await chromium.launch();
+// JOURNEY_HEADED=1 shows the window (slowMo lets a person follow the presses).
+const headed = process.env.JOURNEY_HEADED === "1";
+// --disable-dev-shm-usage: a container's /dev/shm is 64 MB and Chrome dies on a heavy page without it.
+const browser = await chromium.launch({ headless: !headed, slowMo: headed ? 150 : 0, args: ["--disable-dev-shm-usage"] });
 const viewport = { width: cfg.width ?? 1440, height: cfg.height ?? 900 };
 // The tallest screenshot a reviewer is sent (scale factor 1): under the API's 8000.
 const MAX_SHOT_PX = 7800;
@@ -43,16 +46,23 @@ const ctx = await browser.newContext({ viewport });
 // before one page was opened: three of Refund And Chargeback's Administrator
 // screens were never looked at (pah7lhfz, 2026-10-21).
 let session = null, signInError = "";
+// THE ADDRESS THE ACCOUNT HAS NOW. The journeys ran first on this copy and an account form may have changed the administrator's
+// email; `cfg.emails` lists it first and the original after, and each is tried in turn.
+const signInEmails = (Array.isArray(cfg.emails) && cfg.emails.length ? cfg.emails : [cfg.email]);
+let signedInAs = cfg.email;
 for (const pause of [0, 5000, 15000]) {
   if (pause) await new Promise((r) => setTimeout(r, pause));
   try {
-    const { csrfToken } = await (await ctx.request.get(`${cfg.baseUrl}/api/auth/csrf`, { timeout: 120000 })).json();
-    await ctx.request.post(`${cfg.baseUrl}/api/auth/callback/credentials`, {
-      form: { csrfToken, email: cfg.email, password: cfg.password, json: "true" }, timeout: 120000,
-    });
-    session = await (await ctx.request.get(`${cfg.baseUrl}/api/auth/session`, { timeout: 60000 })).json().catch(() => ({}));
+    for (const email of signInEmails) {
+      const { csrfToken } = await (await ctx.request.get(`${cfg.baseUrl}/api/auth/csrf`, { timeout: 120000 })).json();
+      await ctx.request.post(`${cfg.baseUrl}/api/auth/callback/credentials`, {
+        form: { csrfToken, email, password: cfg.password, json: "true" }, timeout: 120000,
+      });
+      session = await (await ctx.request.get(`${cfg.baseUrl}/api/auth/session`, { timeout: 60000 })).json().catch(() => ({}));
+      if (session?.user) { signedInAs = email; break; }
+      signInError = "the app did not return a session";
+    }
     if (session?.user) break;
-    signInError = "the app did not return a session";
   } catch (e) {
     signInError = String(e?.message || e).split("\n")[0].slice(0, 200);
   }
@@ -198,8 +208,38 @@ function watch(page) {
 // one longer second attempt before anything is recorded against the page.
 let warmed = false;
 
+// A live picture of the check: FRAMES_DIR set (cfg.framesDir), Chrome's screencast of the page being looked at
+// is written to `frame.jpg` there and `now.json` says which page. Written to a temp name and renamed, so a reader
+// never sees half a file. Unset: nothing happens. A picture never fails a check.
+const framesDir = cfg.framesDir || null;
+function say(now) {
+  if (!framesDir) return;
+  try {
+    const tmp = path.join(framesDir, "now.json.tmp");
+    fs.writeFileSync(tmp, JSON.stringify(now));
+    fs.renameSync(tmp, path.join(framesDir, "now.json"));
+  } catch { /* same */ }
+}
+async function liveWatch(page, what, url) {
+  if (!framesDir) return;
+  try {
+    say({ journey: "Checking the pages", step: `${what} ${url}` });
+    const cdp = await page.context().newCDPSession(page);
+    cdp.on("Page.screencastFrame", (f) => {
+      try {
+        const tmp = path.join(framesDir, "frame.jpg.tmp");
+        fs.writeFileSync(tmp, Buffer.from(f.data, "base64"));
+        fs.renameSync(tmp, path.join(framesDir, "frame.jpg"));
+      } catch { /* same */ }
+      cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+    });
+    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800, everyNthFrame: 2 });
+  } catch { /* the check goes on without a picture */ }
+}
+
 async function open(context, url, { shot } = {}) {
   const page = await context.newPage();
+  await liveWatch(page, "Opening", url);
   const errors = watch(page);
   let status = null;
   try {
@@ -318,6 +358,7 @@ function fingerprint(page) {
 
 async function press(context, url, control, firstIndex = null) {
   const page = await context.newPage();
+  await liveWatch(page, "Pressing the controls on", url);
   const errors = watch(page);
   const calls = [];
   let dialog = null;
@@ -344,6 +385,12 @@ async function press(context, url, control, firstIndex = null) {
         .nth(firstIndex).click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
     }
+    // WHAT THE PAGE DID ON LOAD IS THE PAGE'S, NOT THE CONTROL'S. The listener
+    // starts before `goto`, so a load-time error (Gather's hydration mismatch on
+    // /discover) sat in `errors` when the press began and every one of the page's
+    // fifteen controls read as "errors". The page's own load errors are reported
+    // once, on the page; a control is blamed only for what happens after it is pressed.
+    errors.splice(0, errors.length);
     const before = await fingerprint(page);
     const target = page.locator("button, a[href], [role='button'], [role='menuitem'], [role='tab']")
       .nth(control.index);
@@ -632,7 +679,7 @@ async function visit(p) {
         const res = await page.goto(cfg.baseUrl + p.route, { waitUntil: "load", timeout: 120000 });
         status = res?.status() ?? null;
         const before = new URL(page.url()).pathname;
-        await page.locator('input[type="email"], input[name="email"]').first().fill(cfg.email, { timeout: 15000 });
+        await page.locator('input[type="email"], input[name="email"]').first().fill(signedInAs, { timeout: 15000 });
         await page.locator('input[type="password"]').first().fill(cfg.password, { timeout: 15000 });
         await page.locator('button[type="submit"], form button').first().click({ timeout: 15000 });
         await page.waitForURL((u) => new URL(u.toString()).pathname !== before, { timeout: 60000 }).catch(() => {});
