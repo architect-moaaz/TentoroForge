@@ -438,6 +438,12 @@ def account_fields(doc: dict, server_only: set[str] | frozenset[str] = frozenset
         kind = "email" if "email" in name.lower() and ftype == "string" else _KIND.get(ftype, "text")
         if kind == "text" and re.search(r"phone|mobile|tel$", name, re.I):
             kind = "tel"
+        # A STRING THAT ALLOWS ONLY ITS VALUES IS A CHOICE. DITANS's Candidate
+        # `plan` (Free, Premium, Pro) was a text box, and the seed, finding no
+        # values, gave each demo login "Default Candidate (demo)" as its plan
+        # (wzml1sa6, 2026-12-02).
+        if kind in ("text", "textarea") and f.get("enumValues"):
+            kind = "select"
         spec: dict[str, Any] = {"name": name, "label": _humanise(name), "kind": kind,
                                 "required": bool(f.get("required"))}
         if kind == "select":
