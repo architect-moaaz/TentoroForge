@@ -53,7 +53,7 @@ def bash() -> str:
 
 
 def _is_wsl_launcher(path: str) -> bool:
-    low = os.path.normcase(os.path.realpath(path))
+    low = os.path.normcase(os.path.realpath(path)).lower()        # normcase lowercases on Windows only; the check is the same anywhere
     return (os.sep + "system32" + os.sep) in low or (os.sep + "windowsapps" + os.sep) in low
 
 
