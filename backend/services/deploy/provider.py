@@ -21,7 +21,7 @@ table, publish button, and history UI stay unchanged.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import AsyncIterator, Literal, Optional, Protocol, runtime_checkable
+from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Optional, Protocol, runtime_checkable
 
 DeployStage = Literal[
     "snapshot",       # packing app source into the upload payload
@@ -32,6 +32,8 @@ DeployStage = Literal[
     "activate",       # rolling the new version to production
     "done",           # terminal success — data.url must be set
     "error",          # terminal failure — message must be set
+    "smoke",          # the live app is asked whether its database answers
+    "smoke_failed",   # live, with its database unhealthy
 ]
 
 
@@ -86,6 +88,11 @@ class DeploySnapshot:
     #: Vercel's own default, left as it is).
     neon_region: str = "aws-us-east-2"
     vercel_region: Optional[str] = None
+    #: A host whose address is known only once the publish has made its
+    #: resources (Azure) gets the address-dependent settings from here:
+    #: `await address_env(db, "https://…")` → (payments_env, remove_env).
+    #: None: `payments_env` and `remove_env` above already hold them.
+    address_env: Optional[Callable[[Any, str], Awaitable[tuple[dict, tuple]]]] = None
 
 
 @runtime_checkable

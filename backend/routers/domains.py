@@ -72,6 +72,13 @@ async def _run(project_id: uuid.UUID, user: PlatformUser, db: AsyncSession, act,
     from services.deploy import dns_accounts
     from services.deploy.domains import DomainRefused, DomainService, project_root, vercel_project_name
     project = await _project(project_id, user, db)
+    # AN APP IN ITS ORGANISATION'S AZURE SUBSCRIPTION has no Vercel project to
+    # attach an address to; its own domain is set on its container app in Azure.
+    from services.deploy import azure_config
+    if await azure_config.app_target(project.id, db) == azure_config.AZURE:
+        raise HTTPException(400, "This app is hosted in your organisation's Azure subscription. Forge does not "
+                                 "manage its own domains there yet: add the domain to the app's container app in "
+                                 "the Azure portal (Custom domains), and point the DNS records at it.")
     said: list[str] = []
     client = _client()
     providers = await dns_accounts.load(project.org_id, db) if dns else []

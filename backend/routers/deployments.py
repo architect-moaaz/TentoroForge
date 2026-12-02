@@ -178,10 +178,12 @@ async def _collect_integrations(
     return out
 
 
-async def _payments_for(project: Any, side: str, db: AsyncSession) -> tuple[dict[str, str], tuple[str, ...]]:
+async def _payments_for(project: Any, side: str, db: AsyncSession,
+                        address: str | None = None) -> tuple[dict[str, str], tuple[str, ...]]:
     """The app's payment gateways for this side: their webhooks registered (or
     reused), and their keys by name — or nothing, for an app whose payments
-    predate Settings → Integrations → Payments. Never fails a publish."""
+    predate Settings → Integrations → Payments. Never fails a publish.
+    `address`: where the side answers, when it is not on Vercel (Azure)."""
     try:
         from services.deploy import environments as envs
         from services.deploy.sign_in_address import main_domain, production_alias
@@ -190,8 +192,8 @@ async def _payments_for(project: Any, side: str, db: AsyncSession) -> tuple[dict
         if not governs(load_doc(project.output_dir)):
             return {}, ()
         slug = _slugify(project.short_id)
-        address = (f"https://{envs.test_alias(slug)}" if side == envs.TEST
-                   else (main_domain(project.output_dir) or production_alias(slug)))
+        address = address or (f"https://{envs.test_alias(slug)}" if side == envs.TEST
+                              else (main_domain(project.output_dir) or production_alias(slug)))
         hooks = await ensure_webhooks(db, project_id=project.id, output_dir=project.output_dir, org_id=project.org_id,
                                       side=side, address=address)
         env = await payment_env(project.output_dir, project.org_id, db, side=side, webhooks=hooks["secrets"]) or {}
@@ -245,6 +247,14 @@ async def publish(
         if tested is None:
             raise HTTPException(400, "There is no live test version to promote. Publish to Test first.")
         side, promote_from = envs.PRODUCTION, str(tested.id)
+    # WHICH HOST. The organisation's own Azure subscription when every Azure
+    # setting is there (and the app is not already living on Vercel); Vercel
+    # otherwise. A partial Azure setup is refused rather than sent to Vercel.
+    from services.deploy import azure_config
+    try:
+        host, azure = await azure_config.choose(project, db)
+    except (azure_config.AzureIncomplete, azure_config.AzureMissing) as exc:
+        raise HTTPException(400, str(exc)) from exc
     # WHERE IT RUNS. The region the app chose, else its organisation's default;
     # fixed by the first publish — its database is made there — and recorded so
     # a later change of default never moves it.
@@ -260,7 +270,22 @@ async def publish(
     # live app here.
     from services import app_settings
     integrations.update(app_settings.env_for(project.output_dir))
-    payments_env, remove_env = await _payments_for(project, side, db)
+    if host == azure_config.AZURE:
+        # The Azure address is known once the publish has made the app's
+        # environment; the payment webhooks are registered against it then.
+        payments_env, remove_env = {}, ()
+
+        # What the payments need of the project, copied: the request's session
+        # is gone by the time the publish (on its own task) asks.
+        from types import SimpleNamespace
+        held = SimpleNamespace(id=project.id, org_id=project.org_id, short_id=project.short_id,
+                               output_dir=project.output_dir)
+
+        async def address_env(own: AsyncSession, address: str):
+            return await _payments_for(held, side, own, address=address)
+    else:
+        payments_env, remove_env = await _payments_for(project, side, db)
+        address_env = None
     snapshot = DeploySnapshot(
         project_id=str(project.id),
         project_slug=project.short_id,
@@ -275,6 +300,7 @@ async def publish(
         test_recipients=await _member_emails(project.org_id, db) if side == envs.TEST else (),
         neon_region=region["neon"],
         vercel_region=region["vercel"],
+        address_env=address_env,
     )
 
     # THE PUBLISH IS THE SERVER'S TO FINISH. It runs on its own task and its
@@ -286,7 +312,12 @@ async def publish(
 
     async def publish_then_phone_app(own):
         went_live = False
-        async for evt in VercelDeployProvider(db=own).publish(snapshot):
+        if host == azure_config.AZURE:
+            from services.deploy.azure_provider import AzureDeployProvider
+            provider = AzureDeployProvider(db=own, config=azure, org_id=project.org_id)
+        else:
+            provider = VercelDeployProvider(db=own)
+        async for evt in provider.publish(snapshot):
             went_live = went_live or evt.stage == "done"
             yield evt
         if went_live and side == envs.PRODUCTION:
@@ -478,12 +509,27 @@ async def publish_status(
     # THE LIVE APP'S ADDRESS is its main one (own domain, else apps.tentoro.ai)
     # once that answers; until then the Vercel address it was published at.
     production_address = (live_address(project.output_dir, project.short_id) or prod.url) if prod else None
-    return {"target": project.publish_target or envs.PRODUCTION,
+    test_address = f"https://{envs.test_alias(_slugify(project.short_id))}"
+    # AN APP IN ITS ORGANISATION'S AZURE SUBSCRIPTION answers at its container
+    # apps' addresses, and has no Vercel alias or Tentoro domain.
+    from services.deploy import azure_config
+    try:
+        host = (await azure_config.choose(project, db))[0]
+    except azure_config.AzureMissing:
+        host = azure_config.AZURE
+    except azure_config.AzureIncomplete:
+        host = await azure_config.app_target(project.id, db) or azure_config.VERCEL
+    if host == azure_config.AZURE:
+        test_address = test.url if test else None
+        production_address = prod.url if prod else None
+    return {"target": project.publish_target or envs.PRODUCTION, "host": host,
             "test": _side_view(test), "production": _side_view(prod),
-            "test_address": f"https://{envs.test_alias(_slugify(project.short_id))}",
+            "test_address": test_address,
             "production_address": production_address,
             "untested_changes": untested, "test_ahead": test_ahead,
-            "region": await _region_state(db, project)}
+            # The region picker is Neon's and Vercel's; an Azure app runs in
+            # the region its organisation's Azure settings name.
+            "region": None if host == azure_config.AZURE else await _region_state(db, project)}
 
 
 @router.put("/api/projects/{project_id}/publish-target", dependencies=[Depends(feature_gate("publish"))])
@@ -550,6 +596,10 @@ async def rollback(
         raise HTTPException(404, "deployment not found")
     # A ROLLBACK IS THE ORGANISATION'S, like a publish: only its members.
     project = await _require_project(d.project_id, user, db)
+    if d.target == "azure":
+        raise HTTPException(
+            400, "An app hosted on Azure goes back to an earlier version by publishing it again; "
+                 "rolling back in place is not offered for Azure yet.")
     if d.target != "vercel" or not d.vercel_deployment_id:
         raise HTTPException(
             400, "only Vercel deployments with a deployment id can be rolled back"

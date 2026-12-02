@@ -31,7 +31,12 @@ export interface PublishStatus {
   target: Side;
   test: SideState | null;
   production: SideState | null;
-  test_address: string;
+  /** Where the test side answers; null when it is not known before its
+   *  first publish (an app in the organisation's Azure subscription). */
+  test_address: string | null;
+  /** Where Publish puts the app: Forge's hosting, or the organisation's own
+   *  Azure subscription (Settings → Integrations → Microsoft Azure). */
+  host?: "vercel" | "azure";
   /** Where people open the live app: its main address (own domain, else
    *  `<app>.apps.tentoro.ai`) once that answers, else its Vercel address. */
   production_address?: string | null;
@@ -239,8 +244,13 @@ export function SideLink({ side, url }: { side: Side; url: string }) {
 export function SidesSummary({ status }: { status: PublishStatus }) {
   return (
     <div className="space-y-1.5 rounded border bg-muted/20 px-3 py-2">
-      <SideLine label="Test" state={status.test} fallback={`Not published yet — it will be at ${status.test_address.replace(/^https?:\/\//, "")}`} />
+      <SideLine label="Test" state={status.test} fallback={status.test_address
+        ? `Not published yet — it will be at ${status.test_address.replace(/^https?:\/\//, "")}`
+        : "Not published yet"} />
       <SideLine label="Production" state={status.production} address={status.production_address} fallback="Not live yet" />
+      {status.host === "azure" && (
+        <p className="text-xs text-muted-foreground">Hosted in your organisation&apos;s Azure subscription.</p>
+      )}
       {status.test_ahead && (
         <p className="text-xs text-muted-foreground">The test version is newer than the live app.</p>
       )}

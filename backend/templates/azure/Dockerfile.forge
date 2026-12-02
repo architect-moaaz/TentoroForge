@@ -1,0 +1,25 @@
+# The image an app runs as in its organisation's Azure subscription (Container
+# Apps), built there by ACR Tasks from the source Forge uploads at publish.
+# The same image runs the database step (`forge-db.sh`) as a one-off job
+# before a new version takes traffic. Platform-owned: written into the build
+# context at every publish (`services.deploy.azure_provider`).
+FROM node:20-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY . .
+
+# --legacy-peer-deps, as the Vercel build and the preview install (next-auth's
+# optional nodemailer peer). Dev dependencies stay: the database step runs
+# tsx and drizzle-kit.
+RUN npm install --legacy-peer-deps --no-audit --no-fund --loglevel=error
+
+ENV NEXT_TELEMETRY_DISABLED=1
+# NEXT_PUBLIC_* settings are read from .env.production, written by the publish.
+RUN npx next build && if [ -f scripts/fix-rsc-manifest.js ]; then node scripts/fix-rsc-manifest.js; fi
+
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+EXPOSE 3000
+CMD ["npx", "next", "start", "-H", "0.0.0.0", "-p", "3000"]

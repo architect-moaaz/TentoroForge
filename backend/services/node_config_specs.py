@@ -666,6 +666,114 @@ NODE_CONFIG_SPECS: dict[str, list[ConfigKey]] = {
         ),
     ],
 
+    # --- Hosting in the organisation's own Azure subscription ---------- #
+    # When every required key is set, Publish puts the organisation's new
+    # apps in its Azure subscription instead of Vercel
+    # (services/deploy/azure_config, azure_provider). Read by the platform
+    # only; never copied into an app.
+    "__hosting__": [
+        ConfigKey(
+            key="AZURE_TENANT_ID",
+            provider="azure",
+            label="Directory (tenant) ID",
+            kind="text",
+            required=True,
+            help_url="https://learn.microsoft.com/entra/identity-platform/howto-create-service-principal-portal",
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_CLIENT_ID",
+            provider="azure",
+            label="Application (client) ID of the service principal",
+            kind="text",
+            required=True,
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_CLIENT_SECRET",
+            provider="azure",
+            label="Client secret",
+            kind="password",
+            required=True,
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_SUBSCRIPTION_ID",
+            provider="azure",
+            label="Subscription ID",
+            kind="text",
+            required=True,
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_RESOURCE_GROUP",
+            provider="azure",
+            label="Resource group (the service principal is Contributor on it)",
+            kind="text",
+            required=True,
+            help_url="https://learn.microsoft.com/azure/role-based-access-control/role-assignments-portal",
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_LOCATION",
+            provider="azure",
+            label="Region (for example westeurope, uaenorth, centralindia)",
+            kind="text",
+            required=True,
+            help_url="https://learn.microsoft.com/azure/reliability/regions-list",
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_POSTGRES_SERVER",
+            provider="azure",
+            label="Existing PostgreSQL flexible server (blank: Forge makes one)",
+            kind="text",
+            required=False,
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_POSTGRES_ADMIN_USER",
+            provider="azure",
+            label="That server's administrator login",
+            kind="text",
+            required=False,
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_POSTGRES_ADMIN_PASSWORD",
+            provider="azure",
+            label="That server's administrator password",
+            kind="password",
+            required=False,
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_POSTGRES_SKU",
+            provider="azure",
+            label="Server size when Forge makes one (blank: Standard_B2s)",
+            kind="text",
+            required=False,
+            help_url="https://learn.microsoft.com/azure/postgresql/flexible-server/concepts-compute",
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_CONTAINER_REGISTRY",
+            provider="azure",
+            label="Existing container registry (blank: Forge makes one)",
+            kind="text",
+            required=False,
+            platform_only=True,
+        ),
+        ConfigKey(
+            key="AZURE_CONTAINERAPPS_ENVIRONMENT",
+            provider="azure",
+            label="Existing Container Apps environment (blank: Forge makes one)",
+            kind="text",
+            required=False,
+            platform_only=True,
+        ),
+    ],
+
     # --- Mobile builds (MOBILE-B) ------------------------------------ #
     # Synthetic "action type": no workflow ever calls "mobile_build", but
     # the credentials it needs share the registry shape so they surface

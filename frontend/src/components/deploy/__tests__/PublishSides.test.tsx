@@ -112,6 +112,16 @@ describe("Publish, Test and Production", () => {
     expect(started).toEqual([{ environment: "production" }]);
   });
 
+  it("says an app is hosted in the organisation's Azure, whose test address is not known before its first publish", async () => {
+    status = { target: "test", host: "azure", test: null, production: null, test_address: null,
+               untested_changes: true, test_ahead: false };
+    await render();
+    expect(document.body.textContent).toContain("Hosted in your organisation's Azure subscription.");
+    expect(document.body.textContent).not.toContain("vercel.app");
+    await act(async () => { button("Publish to Test")!.click(); });
+    expect(started).toEqual([{ environment: "test", reset_test_data: false }]);
+  });
+
   it("promotes exactly what Test runs", async () => {
     status = { target: "production", test: side("https://acme-test.vercel.app"), production: side("https://acme.vercel.app"),
                test_address: "https://acme-test.vercel.app", untested_changes: false, test_ahead: true };

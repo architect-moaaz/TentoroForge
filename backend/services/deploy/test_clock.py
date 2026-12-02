@@ -67,7 +67,10 @@ async def sites() -> list[Site]:
         rows = (await db.execute(
             select(Deployment.project_id, Deployment.url, Project.short_id, Project.output_dir)
             .join(Project, Project.id == Deployment.project_id)
+            # Vercel's test sides only: an app on Azure runs as one always-on
+            # process whose own clock ticks every minute (instrumentation.ts).
             .where(Deployment.environment == envs.TEST, Deployment.status.in_(LIVE_STATUSES),
+                   Deployment.target == "vercel",
                    Deployment.url.is_not(None), Project.output_dir.is_not(None))
             .order_by(Deployment.created_at.desc()))).all()
     seen: set = set()

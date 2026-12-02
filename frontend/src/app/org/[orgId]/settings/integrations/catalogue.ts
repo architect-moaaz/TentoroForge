@@ -25,7 +25,7 @@ export interface IntegrationEntry extends CatalogEntry {
   updated_at: string | null;
 }
 
-export type GroupId = "email" | "ai" | "payments" | "systems" | "design" | "files" | "domains" | "mobile" | "platform";
+export type GroupId = "email" | "ai" | "payments" | "systems" | "design" | "files" | "domains" | "hosting" | "mobile" | "platform";
 
 export const GROUPS: ReadonlyArray<{ id: GroupId; title: string; blurb: string }> = [
   { id: "email", title: "Email", blurb: "How the apps you build send mail: invitations, reminders, notifications." },
@@ -35,6 +35,7 @@ export const GROUPS: ReadonlyArray<{ id: GroupId; title: string; blurb: string }
   { id: "design", title: "Design & imagery", blurb: "Where a design is read from, and where photographs come from, while an app is built." },
   { id: "files", title: "Files & documents", blurb: "Where uploads live, and how documents are read." },
   { id: "domains", title: "Domains & DNS", blurb: "Lets Forge add the records an app's own domain needs, at your DNS provider." },
+  { id: "hosting", title: "Hosting", blurb: "Where Publish puts the apps: on Forge's hosting, or in your organisation's own Azure subscription." },
   { id: "mobile", title: "Mobile publishing", blurb: "The accounts a native build is signed with and submitted through." },
   { id: "platform", title: "Platform", blurb: "Secrets the generated apps carry for their own machinery." },
 ];
@@ -65,6 +66,8 @@ export const PROVIDERS: Record<string, ProviderInfo> = {
              note: "Forge never replaces mail records, and asks before changing anything already there." },
   godaddy: { name: "GoDaddy", purpose: "Adds the DNS records an app's own domain needs at GoDaddy.", group: "domains",
              note: "Forge never replaces mail records, and asks before changing anything already there." },
+  azure: { name: "Microsoft Azure", purpose: "Publish puts new apps in your organisation's Azure subscription: Container Apps for the app, Azure Database for PostgreSQL for its data, both in the resource group you name.", group: "hosting",
+           note: "Used only when every required setting is there. Apps already published stay where they are. The service principal needs the Contributor role on the resource group." },
   push: { name: "Web push", purpose: "The keys the apps use to send notifications to installed phones and browsers.", group: "platform",
           note: "Generated per app when absent; set here only to share one identity across apps." },
   mews: { name: "Mews", purpose: "The apps read and write hotels' reservations, guests and rooms in Mews. The client token is your integration's, set once here. Each hotel's access token is added by the app's administrator on the app's own Mews properties page; set one here only for a single hotel, or as a portfolio token.", group: "systems" },

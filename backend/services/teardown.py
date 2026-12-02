@@ -67,6 +67,48 @@ async def _delete_neon_projects(db: AsyncSession, project_id: Any, report: dict[
             pass
 
 
+async def _delete_azure_resources(db: AsyncSession, project: Project, report: dict[str, list]) -> None:
+    """An app hosted in its organisation's Azure subscription: each side's
+    container app, job and database. What the organisation's apps share (the
+    registry, the environment, the database server) stays."""
+    rows = (await db.execute(
+        select(Deployment.environment, Deployment.resources)
+        .where(Deployment.project_id == project.id, Deployment.target == "azure",
+               Deployment.resources.is_not(None))
+        .order_by(Deployment.created_at.desc()))).all()
+    sides: dict[str, dict] = {}
+    for environment, resources in rows:
+        if resources and environment not in sides:
+            sides[environment] = resources
+    if not sides:
+        return
+    from services.deploy import azure_config
+    try:
+        config = await azure_config.load(project.org_id, db)
+    except azure_config.AzureIncomplete as exc:
+        config, why = None, str(exc)
+    else:
+        why = "the organisation's Azure settings are gone"
+    if config is None:
+        for resources in sides.values():
+            report["failed"].append({"step": "azure", "target": str(resources.get("app")), "error": why[:200]})
+        return
+    from services.deploy.azure_client import AzureClient
+    from services.deploy.azure_provider import destroy_resources
+    client = AzureClient(config)
+    try:
+        for resources in sides.values():
+            try:
+                for name in await destroy_resources(client, resources):
+                    report["removed"].append({"step": "azure", "target": name})
+            except Exception as exc:  # noqa: BLE001 — said, and the rest goes on
+                logger.warning("[teardown] azure %s failed: %s", resources.get("app"), exc)
+                report["failed"].append({"step": "azure", "target": str(resources.get("app")),
+                                         "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+    finally:
+        await client.close()
+
+
 async def _detach_domains(output_dir: str, short_id: str, report: dict[str, list]) -> None:
     """The app's addresses let go of in Vercel, so the owner (or another app)
     can use them again (`services.deploy.domains.detach_all`)."""
@@ -114,6 +156,7 @@ async def remove_project(db: AsyncSession, project: Project, *, report: dict[str
         _step(report, "app_database", name, lambda: app_databases.drop(name))
 
     await _delete_neon_projects(db, project.id, report)
+    await _delete_azure_resources(db, project, report)
 
     if output_dir and Path(output_dir).exists():
         _step(report, "folder", output_dir, lambda: shutil.rmtree(output_dir))

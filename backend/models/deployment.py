@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -107,3 +107,8 @@ class Deployment(Base):
     #: The test deployment a production row promoted — exactly those files.
     promoted_from: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True)
+    #: WHAT A HOST OTHER THAN VERCEL MADE FOR THIS DEPLOYMENT, by name: on
+    #: Azure the resource group, container app, image, database server and
+    #: database (`services.deploy.azure_provider`). None for a Vercel row,
+    #: whose ids have their own columns.
+    resources: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
