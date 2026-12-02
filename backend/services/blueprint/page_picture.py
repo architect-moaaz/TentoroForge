@@ -35,6 +35,13 @@ logger = logging.getLogger(__name__)
 #: Rounds a picture may take while it is still climbing (`page_look.worth_another_look`).
 #: The prototype was still climbing at its fourth (4, 5, 6, 7).
 PICTURE_ROUNDS = 5
+#: Rounds in a row a picture may fail to beat its best before it stops. One
+#: was the rule, and it stopped pictures that would have climbed: a reviewer's
+#: score is not perfectly repeatable, and a round that tries something and
+#: loses a point is often the one before the gain (the prototype went 4, 5, 6,
+#: 7). Each round after a setback starts again from the BEST picture, never the
+#: one that just got worse (2026-12-03).
+PICTURE_PATIENCE = 2
 
 #: A picture has no data to read.
 EMPTY_LOAD = "export async function load() { return {}; }\n"
@@ -144,7 +151,9 @@ def draw(doc: dict, page: dict, output_dir: str | Path, writer: Any, critic: Any
         ask = ASK + ("The page's contract — what the screen must show and do:\n```json\n"
                      + prompt_json(_page_brief(doc, page), indent=1) + "\n```\n")
         best: tuple[int, str, Path] | None = None
+        best_verdict: dict | None = None
         note, view = "", ""
+        stalls = 0
         for attempt in range(1, max(1, rounds) + 1):
             user = ask + (f"\n\nYour previous picture:\n```tsx\n{view}\n```\n{note}" if note else "")
             t0 = time.monotonic()
@@ -166,10 +175,20 @@ def draw(doc: dict, page: dict, output_dir: str | Path, writer: Any, critic: Any
             climbing = page_look.worth_another_look(verdict, None if best is None else best[0])
             if isinstance(score, (int, float)) and not verdict.get("broken") and (best is None or score > best[0]):
                 best = (int(score), view, home / f"look-{attempt}" / "desktop.png")
-            if verdict.get("verdict") == "pass" or not climbing:
+                best_verdict = verdict
+            if verdict.get("verdict") == "pass" or (isinstance(score, (int, float)) and score >= page_look.GOOD_ENOUGH):
                 break
+            stalls = 0 if climbing else stalls + 1
+            if stalls >= PICTURE_PATIENCE:
+                break
+            setback = not climbing and best is not None and best_verdict is not None and best[1] != view
+            if setback:
+                # BACK TO THE BEST, and told why: the last try scored lower.
+                view, verdict = best[1], best_verdict
             ruled = _picture_findings(doc, page, view)
-            note = ("The reviewer's verdict on it — fix every issue, keep what works:\n"
+            note = (("Your last try scored lower than this one, which is your best so far. Start again "
+                     "from this one and take a different route to the issues below.\n" if setback else "")
+                    + "The reviewer's verdict on it — fix every issue, keep what works:\n"
                     + page_look.look_brief(verdict)
                     + ("\n\nAnd the rules it breaks:\n" + "\n".join(f"- {f}" for f in ruled) if ruled else ""))
         if best is None:

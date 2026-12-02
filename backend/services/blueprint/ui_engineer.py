@@ -2035,6 +2035,9 @@ def _static_findings(load: str, view: str, *, exact: bool = False) -> list[str]:
         out.append(f"load.ts/view.tsx: writes the currency itself ({', '.join(money)}). Money is shown in the "
                    "record's own currency or the application's — `CURRENCY` from \"@/lib/money\" — through "
                    "Intl.NumberFormat or this product's money formatter, so every page says it the same way.")
+    # HOW IT MOVES, as written (`motion_rules`); what the browser computes is the look's to measure.
+    from services.blueprint.motion_rules import motion_faults
+    out += [f"view.tsx: {fault}" for fault in motion_faults(view)]
     return out
 
 
@@ -2921,6 +2924,7 @@ def compose_screen(doc: dict, page: dict, app_root: Path, client: Any, parts: li
 # ---------------------------------------------------------------------------
 
 def direction_prompts(doc: dict) -> tuple[str, str]:
+    from services.blueprint import skills as design_skills
     app = doc.get("application") or {}
     ds = doc.get("designSystem") or {}
     system = ("You are the design director of a software product. You decide, once, what the whole "
@@ -2936,7 +2940,11 @@ def direction_prompts(doc: dict) -> tuple[str, str]:
               # at once — and the writer is told the direction outranks its taste.
               "\n\nEvery convention you write is followed on every page, so none of them may "
               "break how a person sees and uses a screen, or how the palette is spent:\n"
-              + PERCEPTION + "\n" + USABILITY + "\n" + COLOUR_IN_USE)
+              + PERCEPTION + "\n" + USABILITY + "\n" + COLOUR_IN_USE
+              # AND HOW A LOOK IS EARNED: the director decides the page rhythm and
+              # the moments that break the grid, which is where a product stops
+              # reading as a template (backend/skills/visual-direction, 2026-12-03).
+              + "\n\n" + design_skills.for_agent("ui_director"))
     pages = [{k: p.get(k) for k in ("name", "route", "pattern", "purpose")}
              for p in doc.get("pages") or [] if p.get("status") != "DEPRECATED"]
     roles = [r.get("name") for r in doc.get("roles") or []]

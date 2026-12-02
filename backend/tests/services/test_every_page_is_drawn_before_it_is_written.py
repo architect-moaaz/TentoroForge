@@ -62,10 +62,11 @@ class _Writer:
     accepts_images = True
 
     def __init__(self, views):
-        self.views, self.calls = list(views), 0
+        self.views, self.calls, self.users = list(views), 0, []
 
     def __call__(self, *, system, user, schema):
         self.calls += 1
+        self.users.append(user)
         return SimpleNamespace(text=json.dumps({"rationale": "r", "view": self.views.pop(0)}), usage=None)
 
 
@@ -75,7 +76,7 @@ def _doc():
 
 
 def test_a_picture_is_revised_while_it_climbs_and_kept(tmp_path, monkeypatch):
-    scores = iter([4, 6, 6])
+    scores = iter([4, 6, 6, 5])
     shots = []
 
     def look_at(doc, page, app_root, load, view, critic, *, attempt, under, **_):
@@ -90,9 +91,10 @@ def test_a_picture_is_revised_while_it_climbs_and_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(page_look, "look_at", look_at)
     writer = _Writer(['"use client";\nexport default function V(){return <div>one</div>}',
                       '"use client";\nexport default function V(){return <div>two</div>}',
-                      '"use client";\nexport default function V(){return <div>three</div>}'])
+                      '"use client";\nexport default function V(){return <div>three</div>}',
+                      '"use client";\nexport default function V(){return <div>four</div>}'])
     ref, spent = page_picture.draw(_doc(), PAGE, tmp_path, writer, SEES)
-    assert writer.calls == 3                          # stopped once a rewrite failed to climb
+    assert writer.calls == 4                          # stopped after two rounds that did not climb
     assert "two" in ref["html"] and ref["score"] == 6  # the best, not the last
     assert ref["size"] == [1280, 1000] and Path(ref["images"][0]).exists()
 
@@ -128,3 +130,25 @@ def test_a_react_node_in_a_paragraph_is_refused():
     assert _nodes_in_paragraphs(LEAD) == ["value"]
     out = findings({}, [{"file": "LeadCard.tsx", "code": LEAD}])
     assert any("puts `value`" in f and "<div> in a <p>" in f for f in out)
+
+
+def test_a_setback_is_not_the_end_and_the_next_round_starts_from_the_best(tmp_path, monkeypatch):
+    """One round that lost a point stopped every picture, though the prototype
+    climbed 4, 5, 6, 7 — and the round after a setback was built on the worse
+    picture (2026-12-03)."""
+    scores = iter([4, 6, 5, 7, 7, 7])
+
+    def look_at(doc, page, app_root, load, view, critic, *, attempt, under, **_):
+        d = Path(under) / f"look-{attempt}"
+        d.mkdir(parents=True)
+        from PIL import Image
+        Image.new("RGB", (1280, 1000), "white").save(d / "desktop.png")
+        return {"score": next(scores), "verdict": "revise", "issues": [{"problem": "p", "fix": "f"}]}, (None, 0)
+
+    monkeypatch.setattr(page_look, "look_at", look_at)
+    views = [f'"use client";\nexport default function V(){{return <div>v{i}</div>}}' for i in range(1, 7)]
+    writer = _Writer(views)
+    ref, _ = page_picture.draw(_doc(), PAGE, tmp_path, writer, SEES)
+    assert ref["score"] == 7 and "v4" in ref["html"]          # the setback at v3 did not end it
+    assert "v2" in writer.users[3] and "v3" not in writer.users[3]   # round 4 started from the best (v2)
+    assert "scored lower" in writer.users[3]

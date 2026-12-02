@@ -26,6 +26,12 @@ SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
 FOR_AGENT: dict[str, tuple[str, ...]] = {
     "kit_engineer": ("interface-polish", "worst-case-data"),
     "ui_engineer": ("interface-polish", "worst-case-data"),
+    # THE TWO WHO DECIDE WHAT THE PRODUCT LOOKS LIKE read how a look is earned
+    # (2026-12-03): the design system's author (the `accessibility` agent, whose
+    # only model call is `design_system`) and the UI director. Until now only
+    # the parts and the pages read a skill, and they inherit the decisions.
+    "accessibility": ("visual-direction",),
+    "ui_director": ("visual-direction",),
 }
 
 

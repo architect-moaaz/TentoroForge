@@ -2536,6 +2536,21 @@ for _node in ("ux_architecture", "page_contracts", "page_details", "app_flows", 
     NODE_TASKS[_node] += _HOW_A_PERSON_SEES
 
 
+def design_craft(doc: Any, node: str) -> str:
+    """What the design system's author reads beside its task: how a product
+    earns a look of its own (`backend/skills/visual-direction`), and what
+    products like this one tend to look like (`design_references`, reference
+    only). Every generated application chose the same few safe defaults from
+    the description alone (2026-12-03)."""
+    if node != "design_system":
+        return ""
+    from services.blueprint import skills
+    from services.blueprint.design_references import reference_block
+    craft = skills.for_agent(DAG[node].agent)
+    near = reference_block(dict(doc or {}))
+    return ("\n\n" + craft if craft else "") + ("\n\n" + near if near else "")
+
+
 #: Fields never shown to an agent, because it cannot fill them correctly and
 #: offering them invites a guess.
 #:
@@ -2891,7 +2906,8 @@ def _build_prompt(
         reply_rules=(DATA_MODEL_REPLY_RULES if node in SCHEMA_BY_NODE
                      else ENVELOPE_RULES),
         task=NODE_TASKS.get(node, f"Produce the {node} artifacts this stage owns.")
-             + reference_hold(doc, node) + integration_adapters(node) + payments_hold(doc, node),
+             + reference_hold(doc, node) + integration_adapters(node) + payments_hold(doc, node)
+             + design_craft(doc, node),
     )
     if inline_shapes:
         shapes = {k: v for k, v in writable_shapes(agent).items() if k in writes}

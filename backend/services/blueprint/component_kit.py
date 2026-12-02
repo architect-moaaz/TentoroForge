@@ -491,6 +491,9 @@ def findings(doc: dict, parts: list[dict]) -> list[str]:
             out.append(f"{name}: writes the currency `{money}` itself. Money is shown in the record's "
                        "own currency or the application's: take it as an argument and fall back to "
                        "`CURRENCY` from \"@/lib/money\".")
+        # HOW A PART MOVES is how every page that uses it moves, and no page can change it.
+        from services.blueprint.motion_rules import motion_faults
+        out += [f"{name}: {fault}" for fault in motion_faults(code)]
         if "@/sdk/server" in code or re.search(r"\bfetch\(", code):
             out.append(f"{name}: reads data. A kit part is given what to draw; the page loads it.")
         if re.search(r'^\s*"use client"|^\s*\'use client\'', code) is None \

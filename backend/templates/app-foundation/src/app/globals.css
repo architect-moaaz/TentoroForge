@@ -111,6 +111,23 @@ button:active:not(:disabled) {
   transform: scale(0.98);
 }
 
+/* A PERSON WHO ASKED FOR LESS MOTION GETS IT. Nothing slides, grows or
+   spins; colour and opacity still change, quickly, so state stays visible
+   (2026-12-03). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  button:active:not(:disabled) {
+    transform: none;
+  }
+}
+
 :focus-visible {
   outline: 2px solid hsl(var(--primary));
   outline-offset: 2px;

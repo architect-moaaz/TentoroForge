@@ -263,6 +263,58 @@ _MEASURE_JS = r"""(desk) => {
 }"""
 
 
+#: HOW THE PAGE MOVES, measured in the browser (2026-12-03). A screenshot cannot
+#: show motion, so the look never judged it: a control that took 700ms to
+#: answer, a panel that animated its height, an `ease-in` that delays the
+#: moment a person is watching — all looked fine in a still. What the
+#: browser computed for every visible control is read here and said like
+#: contrast, as a measured fault the next round must fix. The bounds are the
+#: review standards the kit and pages already read (`interface-polish`, from
+#: emilkowalski/skills `review-animations`): a control answers within 300ms; a
+#: dialog, drawer or sheet within 500ms; layout properties are never animated;
+#: nothing eases in.
+CONTROL_MS = 300
+SURFACE_MS = 500
+_MOTION_JS = r"""() => {
+  const out = [], seen = new Set();
+  const ms = (s) => (s || "").split(",").map((v) => v.trim().endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000);
+  const LAYOUT = /^(width|height|min-width|min-height|max-width|max-height|top|left|right|bottom|inset|margin.*|padding.*)$/;
+  const EASE_IN = /^(ease-in|cubic-bezier\(0\.42,\s*0,\s*1,\s*1\))$/;
+  const name = (el) => {
+    const t = (el.innerText || el.getAttribute("aria-label") || el.getAttribute("placeholder") || "").trim().replace(/\s+/g, " ");
+    return `${el.tagName.toLowerCase()}${t ? ` "${t.length > 32 ? t.slice(0, 29) + "…" : t}"` : ""}`;
+  };
+  const els = Array.from(document.querySelectorAll("#root *")).slice(0, 4000);
+  for (const el of els) {
+    const cs = getComputedStyle(el);
+    const props = (cs.transitionProperty || "").split(",").map((p) => p.trim());
+    const durs = ms(cs.transitionDuration), eases = (cs.transitionTimingFunction || "").split(/,(?![^(]*\))/).map((e) => e.trim());
+    if (!props.length || durs.every((d) => !d)) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) continue;
+    const surface = el.closest("[role=dialog],dialog,[role=alertdialog],aside,[data-sheet],[data-drawer]");
+    const control = el.matches("button,a,[role=button],[role=tab],[role=menuitem],input,select,textarea,summary,label,tr,li");
+    props.forEach((p, i) => {
+      const d = durs[i % durs.length] || 0, e = eases[i % eases.length] || "";
+      if (!d) return;
+      if (LAYOUT.test(p) && !seen.has("l:" + p)) { seen.add("l:" + p);
+        out.push(`motion: ${name(el)} animates ${p} — a change of size or place animated through layout redraws the page on every frame and stutters; animate transform and opacity instead (a measured height is the only exception, for an accordion).`); }
+      if (EASE_IN.test(e) && !seen.has("e:" + name(el))) { seen.add("e:" + name(el));
+        out.push(`motion: ${name(el)} eases in — it starts slowly at the exact moment a person is watching; use ease-out for something entering or leaving and the design's own easing (\`ease-design\`) for a hover.`); }
+      const bound = surface ? SURFACE_MS : CONTROL_MS;
+      if ((control || surface) && d > bound && !seen.has("d:" + name(el))) { seen.add("d:" + name(el));
+        out.push(`motion: ${name(el)} takes ${Math.round(d)}ms to answer — ${surface ? "a dialog, drawer or sheet opens within SURFACE_MSms" : "a control answers within CONTROL_MSms"}; use the design's own durations (\`duration-fast\`, \`duration-normal\`).`); }
+    });
+    if (out.length >= 6) break;
+  }
+  return out;
+}"""
+
+
+def _motion_script() -> str:
+    return _MOTION_JS.replace("SURFACE_MS", str(SURFACE_MS)).replace("CONTROL_MS", str(CONTROL_MS))
+
+
 def _measure_script() -> str:
     return (_MEASURE_JS.replace("UNREADABLE", str(UNREADABLE_BELOW))
             .replace("HEADLINE_PX", str(HEADLINE_PX)).replace("HEADLINE_LINES", str(HEADLINE_LINES)))
@@ -375,6 +427,8 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
                             # data usually fills it (`_MEASURE_JS`); worst-case data has its own facts above.
                             try:
                                 measured.extend(f"{name}: {m}" for m in (tab.evaluate(_measure_script(), name == "desktop") or []))
+                                if name == "desktop":
+                                    measured.extend(f"{name}: {m}" for m in (tab.evaluate(_motion_script()) or []))
                             except Exception as exc:  # noqa: BLE001 — a measure never costs the look
                                 logger.info("[page_look] could not measure %s: %s", name, exc)
                         tab.close()

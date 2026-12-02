@@ -24,7 +24,9 @@ def test_every_skill_an_agent_reads_is_on_disk_and_says_where_it_came_from():
         for name in names:
             meta, body = skills.skill(name)
             assert meta["name"] == name and meta["description"], (agent, name)
-            assert "emilkowalski/skills" in meta["source"]
+            # every skill says where it comes from: a distilled one names its vendored source,
+            # one written for Forge says so (visual-direction, 2026-12-03)
+            assert "emilkowalski/skills" in meta["source"] or meta["source"].startswith("written for Forge")
             assert not body.startswith("---") and len(body) > 1500
 
 
