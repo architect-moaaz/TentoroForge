@@ -41,4 +41,5 @@ const broke = await engine.executeWorkflow(flow("db_insert"), { status: "doing" 
 eqJson(broke.status, "failed", "a step that broke failed");
 ok(broke.refused !== true, "and is not a refusal");
 ok(String(broke.error).startsWith("Save the new status: "), "its error names the step");
+ok(!String(broke.error).includes("relation"), "and the database's own words stay in the log");
 done("a rule that says no is a refusal");

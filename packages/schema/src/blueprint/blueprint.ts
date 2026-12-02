@@ -883,6 +883,14 @@ export const PageContract = z.object({
 
   components: z.array(ComponentId).default([]),
   ...artifactBase,
+  phone: z
+    .object({
+      experience: z.enum(["screens", "map_first"]).default("screens"),
+      covers: z.array(z.string()).default([]),
+    })
+    .strict()
+    .describe("How the PHONE app draws this page (the web is not affected). `experience: \"map_first\"`: the page is the whole map-first home of a person out and moving (a driver, a courier, a technician on the way): one screen whose map fills the glass and whose bottom sheet changes with where the job is. `covers` names the pages that are STATES of that job (an incoming offer, the current trip, the live position): they get no screen or tab of their own on the phone, and their data and controls become states of this screen's sheet.")
+    .optional(),
 });
 
 // ===========================================================================
@@ -1573,6 +1581,50 @@ export const DrawnPair = z.object({
 });
 
 /**
+ * Zones on a map and what happens at them: written from what the brief says (`services/blueprint/geofence_plan.py`),
+ * present only when the app reacts to something entering, leaving or coming near a place.
+ *
+ * A zone has coordinates only when the brief gave them; the rest are `needsDrawing` (the owner draws them on the zones
+ * screen; nothing guesses where a restaurant is). A rule is bound to a zone by NAME and never finishes a job, takes payment
+ * or marks someone present from a crossing alone: those wait for a confirmation that is not GPS.
+ */
+export const Geofencing = z.object({
+  enabled: z.boolean().default(true),
+  /** delivery | ride | fleet | attendance | retail | restricted */
+  scenario: z.string().default(""),
+  /** The phrases in the brief that said so. */
+  evidence: z.array(z.string()).default([]),
+  zones: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        radiusM: z.number().positive(),
+        purpose: z.string().default(""),
+        lat: z.number().min(-90).max(90).nullable().default(null),
+        lng: z.number().min(-180).max(180).nullable().default(null),
+        needsDrawing: z.boolean().default(true),
+        rules: z
+          .record(z.string(), z.number())
+          .describe("How the zone behaves: approachM (metres out at which 'approaching' is raised), dwellSec (stay time), hysteresisM, minFixes, maxAccuracyM, staleMs, maxGapMs.")
+          .default({}),
+      }),
+    )
+    .default([]),
+  rules: z
+    .array(
+      z.object({
+        /** The zone's name; the rule is created only when that zone exists. */
+        zone: z.string().nullable().default(null),
+        onEvent: z.enum(["geofence.entered", "geofence.exited", "geofence.dwell", "geofence.approaching"]),
+        action: z.record(z.string(), z.unknown()),
+        note: z.string().default(""),
+      }),
+    )
+    .default([]),
+  notes: z.array(z.string()).default([]),
+}).describe("Zones on a map and what happens at them, written from what the brief says; present only when the app reacts to something entering, leaving or coming near a place. A zone has coordinates only when the brief gave them (the rest are drawn by the owner). A rule never finishes a job, takes payment or marks someone present from a crossing alone.");
+
+/**
  * A page as the phone shows it: one native screen per page, written as React
  * Native against the app's native SDK and kit (`templates/native`), beside the
  * web page's `PageCode`. One-to-one by design — the same Blueprint page, so the
@@ -2214,6 +2266,18 @@ export const WorkflowStep = z.object({
        * every login in the role) through the application's mail service.
        */
       channels: z.array(z.enum(["in_app", "push", "email"])).optional(),
+      nearest: z
+        .object({
+          entity: z.string(),
+          from: z.string(),
+          limit: z.number().int().min(1).max(50).optional(),
+          maxKm: z.number().positive().optional(),
+          maxAgeSeconds: z.number().positive().optional(),
+        })
+        .strict()
+        .describe("A send_notification step alerts the people of one kind who are on duty and nearest to a place (a ride's pickup), instead of one named recipient.")
+        .optional(),
+      ttlSeconds: z.number().int().positive().optional(),
     })
     .catchall(z.unknown())
     .default({}),
@@ -2592,6 +2656,12 @@ export const RecordScopeRule = z.object({
       "where the product genuinely grants it every row.",
     )
     .default([]),
+  roles: z.array(z.string()).describe("Apply this rule only to people holding one of these roles. One entity is often reached differently by different roles (an order is a customer's by customerId, a restaurant's by restaurantId, the driver's by driverId): write one rule per role, each naming its `roles`. A person in none of the named roles, and not named in `unscopedRoles`, reaches no row. Omit it for a rule that applies to everyone.").optional(),
+  readsUnclaimed: z.boolean().describe("For work that is OFFERED before anyone holds it (a ride request offered to drivers, a job offered to technicians): signed-in people read the rows that are theirs AND the rows nobody holds yet (the column is empty). Once a row is held, only its holder reads it. Writes stay limited to the holder's own rows. Use it instead of leaving the entity unscoped, which lets every holder read every other holder's rows.").default(false),
+  unclaimedWhere: z
+    .record(z.string(), z.union([z.string(), z.array(z.string())]))
+    .describe("With `readsUnclaimed`: only the rows nobody holds yet whose column has one of these values are readable, e.g. {\"status\": \"ready_for_pickup\"}: a driver sees an order only once it is ready, not while it is being placed or cooked.")
+    .optional(),
   /**
    * WHERE THE ACTOR'S VALUE COMES FROM. A `scope: "workspace"` rule compares
    * the row's column to "the workspace id the session carries", and nothing
@@ -3796,6 +3866,8 @@ export const Blueprint = z.object({
        * existed, which is read as `native.enabled` says.
        */
       surface: z.enum(["web", "web_native", "web_pwa", "native_only", "pwa_only"]).optional(),
+      nativeRoles: z.array(z.string()).describe("The roles that get the phone app, when the person chose a plan role by role (a driver gets phone screens, the administrator stays on the website). A page only those roles may open is drawn as a phone screen; a page only other roles may open is not. Absent or empty: every page is drawn, as before.").optional(),
+      mapFirstRoles: z.array(z.string()).describe("The roles whose phone app is map-first (they share a position as they move, navigate, or take jobs as they arrive): the home page of each has `phone.experience: \"map_first\"` and covers the pages that are states of the job. Absent or empty: every page is its own screen.").optional(),
     })
     .default({}),
 
@@ -3826,6 +3898,8 @@ export const Blueprint = z.object({
   drawnPairs: z.array(DrawnPair).default([]),
   /** The frame files this application owns (see `FrameCode`). */
   frameCode: z.array(FrameCode).default([]),
+  /** Zones and what happens at them, when the app reacts to places (see `Geofencing`). */
+  geofencing: Geofencing.optional(),
 
   requirements: z.array(Requirement).default([]),
   completeness: Completeness.default({}),
