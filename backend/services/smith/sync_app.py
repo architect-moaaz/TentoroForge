@@ -500,6 +500,8 @@ FRAME_FILES: tuple[str, ...] = (
     "src/app/(dashboard)/AccountMenu.tsx", "src/app/(dashboard)/MobileNav.tsx",
     "src/app/(dashboard)/MobileTabBar.tsx", "src/app/(dashboard)/PersonaChrome.tsx",
     "src/app/(dashboard)/RouteBreadcrumb.tsx", "src/app/(dashboard)/PlanPrompt.tsx",
+    # The account menu and the bell open in it, placed against the window (2026-12-04).
+    "src/app/(dashboard)/AnchoredPanel.tsx", "src/app/(dashboard)/anchorPlace.ts",
     # The layout imports these two siblings; without them its refreshed copy
     # has a dangling import and every dashboard route 500s with "module not
     # found". OrgSwitcher (tenancy) and OutsideOrganisation (an app answering

@@ -11,6 +11,7 @@
 import * as React from "react";
 import { Bot, CreditCard, Crown, Hotel, LogOut, User } from "lucide-react";
 import { signOut } from "next-auth/react";
+import { AnchoredPanel } from "./AnchoredPanel";
 import { MemberCrown, planLine, usePlanStatus } from "./PlanPrompt";
 
 function initials(name: string): string {
@@ -30,6 +31,8 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
 }) {
   const [open, setOpen] = React.useState(false);
   const box = React.useRef<HTMLDivElement>(null);
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const panel = React.useRef<HTMLDivElement>(null);
   const who = (name || email || "").trim();
   // "Connect an AI assistant" only where the owner turned the app's MCP
   // server on: asked once, the first time the menu opens.
@@ -59,7 +62,12 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
 
   React.useEffect(() => {
     if (!open) return;
-    const onAway = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    // The menu is drawn outside this box (AnchoredPanel), so a press inside it is not "away".
+    const onAway = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (box.current?.contains(t) || panel.current?.contains(t)) return;
+      setOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", onAway);
     document.addEventListener("keydown", onKey);
@@ -67,13 +75,13 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
   }, [open]);
 
   return (
-    <div className="relative" ref={box}>
-      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+    <div className="relative min-w-0" ref={box}>
+      <button type="button" ref={trigger} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
         title={who ? `Signed in as ${who}${member && plan ? ` · ${planLine(plan)}` : ""}` : "Account"}
         data-member={member ? "" : undefined}
         className={(compact
           ? "inline-flex h-9 w-9 items-center justify-center rounded-full border bg-background text-sm text-foreground hover:bg-muted/50"
-          : "inline-flex h-9 items-center gap-2 rounded-full border bg-background pl-1 pr-3 text-sm text-foreground hover:bg-muted/50")
+          : "inline-flex h-9 max-w-full items-center gap-2 rounded-full border bg-background pl-1 pr-3 text-sm text-foreground hover:bg-muted/50")
           + (member ? " border-amber-400/80 shadow-[0_0_0_3px_rgba(251,191,36,0.18)] dark:border-amber-400/60" : " border-border/60")}>
         <span className={"relative inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium "
           + (member ? "bg-gradient-to-br from-amber-200 via-amber-300 to-amber-500 text-amber-950" : "bg-muted")}>
@@ -82,7 +90,7 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
         </span>
         {!compact && (
           <span className="hidden min-w-0 items-center gap-1.5 sm:inline-flex">
-            <span className={"max-w-[12ch] truncate" + (member ? " font-semibold bg-gradient-to-r from-amber-600 to-amber-500 bg-clip-text text-transparent dark:from-amber-300 dark:to-amber-400" : "")}>
+            <span className={"max-w-[20ch] truncate" + (member ? " font-semibold bg-gradient-to-r from-amber-600 to-amber-500 bg-clip-text text-transparent dark:from-amber-300 dark:to-amber-400" : "")}>
               {who || "Account"}</span>
             {member && plan?.plan && (
               <span data-member-plan="" className="max-w-[17ch] truncate rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
@@ -92,7 +100,8 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
         )}
       </button>
       {open && (
-        <div role="menu" className={"absolute z-50 mt-2 w-60 " + (compact ? "left-0" : "right-0") + " overflow-hidden rounded-lg border border-border/60 bg-background shadow-lg"}>
+        <AnchoredPanel anchor={trigger} panelRef={panel} width={240} role="menu"
+          className="rounded-lg border border-border/60 bg-background shadow-lg">
           <div className="border-b border-border/60 px-3 py-2">
             <p className="truncate text-sm font-medium text-foreground">{who || "Signed in"}</p>
             {role && <p className="mt-0.5 text-xs text-muted-foreground">{role}</p>}
@@ -139,7 +148,7 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground hover:bg-muted/50">
             <LogOut size={14} aria-hidden /> Sign out
           </button>
-        </div>
+        </AnchoredPanel>
       )}
     </div>
   );

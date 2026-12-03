@@ -78,6 +78,10 @@ def test_a_sixty_four_pixel_foot_holds_the_bell_and_the_avatar_only():
     assert 'data-account-extras=""' in ACCOUNT
     # The name (and a member's plan beside it) only where there is room.
     named = ACCOUNT[ACCOUNT.index("{!compact && ("):]
-    assert 'className="hidden min-w-0 items-center gap-1.5 sm:inline-flex"' in named[:200] and "max-w-[12ch] truncate" in named[:400]
-    assert '(compact ? "left-0" : "right-0")' in ACCOUNT
+    assert 'className="hidden min-w-0 items-center gap-1.5 sm:inline-flex"' in named[:200] and "max-w-[20ch] truncate" in named[:400]
+    # It opens rightward from a button in a left rail, and from the right edge of one in a top bar's
+    # corner — decided from where the button is, by `anchorPlace.place` (2026-12-04).
+    assert "<AnchoredPanel anchor={trigger}" in ACCOUNT
+    place = (Path(__file__).resolve().parents[2] / "templates/app-foundation/src/app/(dashboard)/anchorPlace.ts").read_text()
+    assert "const fromLeft = anchor.left + anchor.width / 2 < view.width / 2;" in place
     assert ACCOUNT.index('data-account-extras=""') < ACCOUNT.index("Sign out")

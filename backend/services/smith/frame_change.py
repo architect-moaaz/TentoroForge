@@ -43,6 +43,8 @@ FRAME_PARTS: dict[str, str] = {
         "the bell and the account menu, the breadcrumb, the page container"),
     "src/app/(dashboard)/NotificationBell.tsx": "the bell and its list of notifications",
     "src/app/(dashboard)/AccountMenu.tsx": "the account menu: the person's name, role, sign out",
+    "src/app/(dashboard)/AnchoredPanel.tsx": "the panel the account menu and the bell open in, kept on the screen",
+    "src/app/(dashboard)/anchorPlace.ts": "where that panel goes: above or below its button, inside the window",
     "src/app/(dashboard)/MobileNav.tsx": "the phone's drawer menu (behind the menu button)",
     "src/app/(dashboard)/MobileTabBar.tsx": "the phone's bottom tab bar",
     "src/app/(dashboard)/PersonaChrome.tsx": "the persona frame some applications use instead of a rail",

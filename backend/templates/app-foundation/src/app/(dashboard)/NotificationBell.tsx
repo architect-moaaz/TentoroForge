@@ -6,6 +6,7 @@
 // beside the breadcrumb, so every shell has it.
 
 import { apiPath } from "@/lib/api-path";
+import { AnchoredPanel } from "./AnchoredPanel";
 import { pushState, subscribeToPush } from "@/components/PwaRegister";
 import * as React from "react";
 import { Bell, Check } from "lucide-react";
@@ -29,6 +30,8 @@ export function NotificationBell() {
   const [notes, setNotes] = React.useState<Note[]>([]);
   const [open, setOpen] = React.useState(false);
   const box = React.useRef<HTMLDivElement>(null);
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const panel = React.useRef<HTMLDivElement>(null);
 
   const load = React.useCallback(async () => {
     try {
@@ -58,7 +61,12 @@ export function NotificationBell() {
 
   React.useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    // The panel is drawn outside this box (AnchoredPanel), so a press inside it is not "away".
+    const close = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (box.current?.contains(t) || panel.current?.contains(t)) return;
+      setOpen(false);
+    };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", esc);
@@ -84,7 +92,7 @@ export function NotificationBell() {
 
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" onClick={() => setOpen((o) => !o)}
+      <button type="button" ref={trigger} onClick={() => setOpen((o) => !o)}
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"} aria-expanded={open}
         className="relative grid h-9 w-9 place-items-center rounded-full border border-border bg-card text-foreground transition-colors hover:bg-muted">
         <Bell className="h-4 w-4" />
@@ -95,8 +103,8 @@ export function NotificationBell() {
         )}
       </button>
       {open && (
-        <div role="dialog" aria-label="Notifications"
-          className="absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl">
+        <AnchoredPanel anchor={trigger} panelRef={panel} width={352} role="dialog" aria-label="Notifications"
+          className="rounded-xl border border-border bg-popover text-popover-foreground shadow-xl">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <p className="text-sm font-semibold">Notifications</p>
             {unread > 0 && (
@@ -143,7 +151,7 @@ export function NotificationBell() {
               Open Handoffs
             </a>
           )}
-        </div>
+        </AnchoredPanel>
       )}
     </div>
   );
