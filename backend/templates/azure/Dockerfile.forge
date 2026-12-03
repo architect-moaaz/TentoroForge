@@ -1,5 +1,6 @@
-# The image an app runs as in its organisation's Azure subscription (Container
-# Apps), built there by ACR Tasks from the source Forge uploads at publish.
+# The image an app runs as outside Vercel: in its organisation's Azure
+# subscription (built there by ACR Tasks at publish), or self-hosted from an
+# export (deploy/Dockerfile: Docker Compose or Kubernetes).
 # The same image runs the database step (`forge-db.sh`) as a one-off job
 # before a new version takes traffic. Platform-owned: written into the build
 # context at every publish (`services.deploy.azure_provider`).
@@ -17,7 +18,12 @@ COPY . .
 RUN npm install --legacy-peer-deps --no-audit --no-fund --loglevel=error
 
 ENV NEXT_TELEMETRY_DISABLED=1
-# NEXT_PUBLIC_* settings are read from .env.production, written by the publish.
+# NEXT_PUBLIC_* settings are read from .env.production, written by an Azure
+# publish; a self-hosted build passes the two that matter as build arguments.
+ARG NEXT_PUBLIC_APP_URL=""
+ARG NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=""
+RUN if [ -n "$NEXT_PUBLIC_APP_URL" ]; then echo "NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL" >> .env.production; fi \
+    && if [ -n "$NEXT_PUBLIC_GOOGLE_MAPS_API_KEY" ]; then echo "NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=$NEXT_PUBLIC_GOOGLE_MAPS_API_KEY" >> .env.production; fi
 RUN npx next build && if [ -f scripts/fix-rsc-manifest.js ]; then node scripts/fix-rsc-manifest.js; fi
 
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0

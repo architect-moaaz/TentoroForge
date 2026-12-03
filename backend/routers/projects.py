@@ -206,14 +206,14 @@ async def download_project(
     if not project_dir or not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
 
-    # .forge-jit / .forge-check are the editor's and the compiler's scratch — never part of the app.
-    skip_dirs = {"node_modules", ".next", ".git", ".forge-jit", ".forge-check"}
-    buf = BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path in sorted(project_dir.rglob("*")):
-            if path.is_file() and not any(part in skip_dirs for part in path.parts):
-                arcname = str(path.relative_to(project_dir))
-                zf.write(path, arcname)
+    # WHAT A DOWNLOAD CARRIES (`services.deploy.self_host`): the source, never built
+    # output or the editor's scratch, and NO SETTINGS FILE but the example —
+    # `.env.local` held the local database, the app's own keys and the
+    # organisation's integration keys, and went out in every zip (2026-12-03).
+    # And the files to run it yourself (Docker Compose, Kubernetes), made fresh
+    # from the application, in its `deploy/` folder.
+    from services.deploy import self_host
+    buf = BytesIO(self_host.zip_bytes(project_dir, slug=project.short_id, app_name=project.name))
     buf.seek(0)
     return StreamingResponse(
         buf,

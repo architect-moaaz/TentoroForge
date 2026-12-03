@@ -86,7 +86,8 @@ def test_the_database_step_is_the_vercel_builds_chain_after_the_owner_is_set():
     from services.blueprint.schema_push import PUBLISH_CHAIN
     script = ap.db_script()
     lines = [l for l in script.splitlines() if l and not l.startswith("#")]
-    assert lines[:2] == ["set -e", f"node ./{ap.DB_ADMIN}"]
+    assert lines[0] == "set -e" and f'node "$HERE/{ap.DB_ADMIN}"' in lines[:3]     # beside the script, wherever it is
+    assert "FORGE_KEEP_DB_STATE=1" in script                                    # a database that held the app keeps it
     assert "unset FORGE_ADMIN_DATABASE_URL FORGE_DB_PASSWORD" in script
     assert script.index("reset-schema.ts") < script.index("prepare-schema.ts")
     for cmd in PUBLISH_CHAIN:

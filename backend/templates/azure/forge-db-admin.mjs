@@ -1,7 +1,10 @@
 // THE APP'S OWN LOGIN TO ITS OWN DATABASE, made as the server's administrator
-// by the publish's database job (forge-db.sh). The app never holds the
-// administrator's password: it signs in as this role, which owns its database
-// and nothing else on the server. Platform-owned (services.deploy.azure_provider).
+// by the database step (forge-db.sh) — a job before an Azure publish, a
+// one-off service under Docker Compose, an init container on Kubernetes. The
+// app never holds the administrator's password: it signs in as this role,
+// which owns its database and nothing else on the server. Platform-owned
+// (services.deploy.azure_provider, services.deploy.self_host).
+import { writeFileSync } from "node:fs";
 import postgres from "postgres";
 
 const adminUrl = process.env.FORGE_ADMIN_DATABASE_URL;
@@ -14,9 +17,19 @@ if (!adminUrl || !dbName || !role || !password) {
 }
 const ident = (s) => '"' + String(s).replace(/"/g, '""') + '"';
 const literal = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+// A managed server (Azure, RDS, Cloud SQL) takes TLS; a database beside the app
+// (Compose, a StatefulSet) usually does not: FORGE_DB_SSL=disable says so.
+const ssl = process.env.FORGE_DB_SSL === "disable" ? false : "require";
 
-const admin = postgres(adminUrl, { ssl: "require", max: 1, prepare: false, onnotice: () => {} });
+const admin = postgres(adminUrl, { ssl, max: 1, prepare: false, onnotice: () => {} });
 try {
+  // THE DATABASE ITSELF, when nothing made it yet (Azure makes it beforehand;
+  // a self-hosted server starts with none).
+  const exists = await admin`SELECT 1 FROM pg_database WHERE datname = ${dbName}`;
+  if (!exists.length) {
+    await admin.unsafe(`CREATE DATABASE ${ident(dbName)}`);
+    console.log(`[forge-db] made the database ${dbName}`);
+  }
   const found = await admin`SELECT 1 FROM pg_roles WHERE rolname = ${role}`;
   await admin.unsafe(`${found.length ? "ALTER" : "CREATE"} ROLE ${ident(role)} WITH LOGIN PASSWORD ${literal(password)}`);
   // Handing the database over needs the administrator able to act as the role
@@ -34,8 +47,12 @@ try {
 
 const inside = new URL(adminUrl);
 inside.pathname = "/" + dbName;
-const db = postgres(inside.toString(), { ssl: "require", max: 1, prepare: false, onnotice: () => {} });
+const db = postgres(inside.toString(), { ssl, max: 1, prepare: false, onnotice: () => {} });
 try {
+  // A DATABASE THAT ALREADY HOLDS THE APP is migrated in place, never reset or
+  // seeded over: forge-db.sh reads this mark (FORGE_KEEP_DB_STATE).
+  const held = await db`SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' LIMIT 1`;
+  if (held.length) writeFileSync("/tmp/forge-db-kept", "1");
   // PostgreSQL 15+ gives `public` to the database's owner already; earlier ones need it said.
   await db.unsafe(`ALTER SCHEMA public OWNER TO ${ident(role)}`).catch(() => {});
   // pgvector, in a schema of its own: on Azure only the administrator may

@@ -189,28 +189,28 @@ export function ExportDialog({
       key: "dockerfile",
       endpoint: "dockerfile",
       label: "Dockerfile",
-      description: "Multi-stage production build",
+      description: "The app's image — the same one an Azure publish builds",
       icon: Container,
     },
     {
       key: "docker-compose",
       endpoint: "docker-compose",
       label: "docker-compose.yml",
-      description: "App + PostgreSQL with health checks",
+      description: "Postgres, the database step, then the app",
       icon: Settings,
     },
     {
       key: "readme",
       endpoint: "readme",
       label: "README.md",
-      description: "Setup instructions & documentation",
+      description: "Running it with Docker Compose or Kubernetes",
       icon: FileText,
     },
     {
       key: "env-example",
       endpoint: "env-example",
       label: ".env.example",
-      description: "Documented environment variables",
+      description: "Every setting the app reads, without values",
       icon: FileCode,
     },
   ];
@@ -251,7 +251,8 @@ export function ExportDialog({
                 <div>
                   <p className="text-sm font-medium">Download ZIP</p>
                   <p className="text-xs text-muted-foreground">
-                    Download the full project as a ZIP archive
+                    The source, with a deploy/ folder for Docker Compose and Kubernetes. No
+                    settings file is included: your keys stay on the platform.
                   </p>
                 </div>
                 <Button
@@ -443,9 +444,8 @@ export function ExportDialog({
               <div>
                 <p className="text-sm font-medium">Production Bundle</p>
                 <p className="text-xs text-muted-foreground">
-                  Generate all deployment files (Dockerfile, docker-compose.yml,
-                  .env.example, README.md) and add them directly to the project
-                  output directory.
+                  Write the files to run this app yourself into its deploy/ folder:
+                  Docker Compose on one machine, or Kubernetes.
                 </p>
               </div>
 
@@ -453,16 +453,16 @@ export function ExportDialog({
                 <p className="text-xs font-medium">Files that will be created:</p>
                 <ul className="text-xs text-muted-foreground space-y-0.5">
                   <li className="flex items-center gap-1.5">
-                    <Container className="h-3 w-3" /> Dockerfile — multi-stage Next.js build
+                    <Container className="h-3 w-3" /> Dockerfile — the app&apos;s image
                   </li>
                   <li className="flex items-center gap-1.5">
-                    <Settings className="h-3 w-3" /> docker-compose.yml — app + PostgreSQL
+                    <Settings className="h-3 w-3" /> docker-compose.yml — Postgres, the database step, the app
                   </li>
                   <li className="flex items-center gap-1.5">
-                    <FileCode className="h-3 w-3" /> .env.example — documented env vars
+                    <FileCode className="h-3 w-3" /> .env.example + forge-secrets.mjs — settings, fresh secrets
                   </li>
                   <li className="flex items-center gap-1.5">
-                    <FileText className="h-3 w-3" /> README.md — setup & deployment docs
+                    <FileText className="h-3 w-3" /> k8s/ — kustomize manifests; README.md — how to run either
                   </li>
                 </ul>
               </div>

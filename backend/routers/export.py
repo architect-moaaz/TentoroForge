@@ -11,14 +11,8 @@ from auth import get_current_user
 from database import get_db
 from models.auth import PlatformUser
 from services.project_service import get_project_with_auth
-from services.export_service import (
-    generate_dockerfile,
-    generate_docker_compose,
-    generate_env_example,
-    generate_readme,
-    push_to_git,
-    write_production_bundle,
-)
+from services.export_service import push_to_git
+from services.deploy import self_host
 from services.features import feature_gate
 
 router = APIRouter(tags=["export"], dependencies=[Depends(feature_gate("code_export"))])
@@ -55,6 +49,15 @@ class ProductionBundleResponse(BaseModel):
 # Endpoints
 # ---------------------------------------------------------------------------
 
+def _deploy_file(project, rel: str) -> str:
+    """One file of the application's deployment bundle (`services.deploy.self_host`),
+    made from the application itself."""
+    if not project.output_dir or not Path(project.output_dir).exists():
+        raise HTTPException(status_code=404, detail="Project directory not found")
+    app = self_host.app_dir_of(project.output_dir)
+    return self_host.bundle(app, slug=project.short_id, app_name=project.name)[f"{self_host.DEPLOY}/{rel}"]
+
+
 @router.post(
     "/api/projects/{project_id}/export/dockerfile",
     response_model=FileContentResponse,
@@ -66,8 +69,7 @@ async def export_dockerfile(
 ):
     """Generate and return a production Dockerfile for the project."""
     project = await get_project_with_auth(project_id, user, db)
-    content = generate_dockerfile(project.name)
-    return FileContentResponse(filename="Dockerfile", content=content)
+    return FileContentResponse(filename="Dockerfile", content=_deploy_file(project, "Dockerfile"))
 
 
 @router.post(
@@ -81,8 +83,7 @@ async def export_docker_compose(
 ):
     """Generate and return a docker-compose.yml for the project."""
     project = await get_project_with_auth(project_id, user, db)
-    content = generate_docker_compose(project.name)
-    return FileContentResponse(filename="docker-compose.yml", content=content)
+    return FileContentResponse(filename="docker-compose.yml", content=_deploy_file(project, "docker-compose.yml"))
 
 
 @router.post(
@@ -96,8 +97,7 @@ async def export_readme(
 ):
     """Generate and return a README.md for the project."""
     project = await get_project_with_auth(project_id, user, db)
-    content = generate_readme(project.name, project.description)
-    return FileContentResponse(filename="README.md", content=content)
+    return FileContentResponse(filename="README.md", content=_deploy_file(project, "README.md"))
 
 
 @router.post(
@@ -111,8 +111,7 @@ async def export_env_example(
 ):
     """Generate and return a .env.example for the project."""
     project = await get_project_with_auth(project_id, user, db)
-    content = generate_env_example(project.name)
-    return FileContentResponse(filename=".env.example", content=content)
+    return FileContentResponse(filename=".env.example", content=_deploy_file(project, ".env.example"))
 
 
 @router.post(
@@ -161,11 +160,9 @@ async def export_production_bundle(
         raise HTTPException(status_code=404, detail="Project directory not found")
 
     try:
-        files_written = write_production_bundle(
-            output_dir=project.output_dir,
-            app_name=project.name,
-            description=project.description,
-        )
+        # INTO THE APPLICATION'S `deploy/` folder, beside the code it builds — not
+        # over the docker-compose.yml and start.sh it keeps for local development.
+        files_written = self_host.write(project.output_dir, slug=project.short_id, app_name=project.name)
         return ProductionBundleResponse(
             files_written=files_written,
             message=f"Successfully generated {len(files_written)} production files.",
