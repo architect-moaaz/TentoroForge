@@ -1,0 +1,28 @@
+{
+  "slug": "cohort-analysis",
+  "name": "cohort-analysis",
+  "description": "Perform cohort analysis on user engagement data — retention curves, feature adoption trends, and segment-level insights. Use when analyzing user retention by cohort, studying feature adoption over time, investigating churn patterns, or identifying engagement trends.",
+  "summary": "Analyses retention curves and feature adoption by cohort to see how users stick.",
+  "category": "data",
+  "tags": [
+    "cohorts",
+    "retention",
+    "engagement",
+    "analytics"
+  ],
+  "author": "phuryn",
+  "source": {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-data-analytics/skills/cohort-analysis",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "url": "https://github.com/phuryn/pm-skills/tree/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-data-analytics/skills/cohort-analysis"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 28505,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 5026
+}

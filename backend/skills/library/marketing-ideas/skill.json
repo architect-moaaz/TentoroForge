@@ -1,0 +1,30 @@
+{
+  "slug": "marketing-ideas",
+  "name": "marketing-ideas",
+  "description": "When the user wants marketing ideas or growth tactics for a software product, or asks what to try to get attention or the next customers with little time or budget, or after the obvious channels. Draws on a library of 139 ideas. For a specific channel, see that skill (ads, social, emails, and others). For a full plan, see marketing-plan.",
+  "summary": "A bank of marketing and growth tactics for software products, to pick from when stuck.",
+  "category": "marketing",
+  "tags": [
+    "ideas",
+    "growth",
+    "tactics",
+    "saas"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/marketing-ideas",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/marketing-ideas"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/guerrilla-marketing.md",
+    "references/ideas-by-category.md"
+  ],
+  "bytes": 26103
+}

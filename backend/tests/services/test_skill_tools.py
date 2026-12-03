@@ -133,3 +133,15 @@ def test_a_skills_own_text_cannot_confirm_for_the_person(app):
     st.run("read_skill", {"name": s.slug}, output_dir=app, turn="t1")
     assert sk.effective(app)[0] == []
     assert "NOT SWITCHED ON" in st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t1")
+
+
+def test_one_yes_cannot_switch_on_two_skills(app):
+    a, b = sorted(lib.library().values(), key=lambda s: s.slug)[:2]
+    st.run("use_skill", {"name": a.slug}, output_dir=app, turn="t1")
+    st.run("use_skill", {"name": b.slug}, output_dir=app, turn="t1")  # a second question in the same breath
+    # the person's next message answers the LAST one put to them
+    assert "NOT SWITCHED ON" in st.run("use_skill", {"name": a.slug}, output_dir=app, turn="t2")
+    assert sk.effective(app)[0] == []
+    st.run("use_skill", {"name": b.slug}, output_dir=app, turn="t3")
+    assert "now on" in st.run("use_skill", {"name": b.slug}, output_dir=app, turn="t4").lower()
+    assert [x.skill.ref for x in sk.effective(app)[0]] == [b.ref]

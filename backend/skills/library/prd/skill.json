@@ -1,0 +1,28 @@
+{
+  "slug": "prd",
+  "name": "prd",
+  "description": "Generate high-quality Product Requirements Documents (PRDs) for software systems and AI-powered features. Includes executive summaries, user stories, technical specifications, and risk analysis.",
+  "summary": "Writes clear Product Requirements Documents for software features.",
+  "category": "product",
+  "tags": [
+    "prd",
+    "requirements",
+    "specs",
+    "planning"
+  ],
+  "author": "github",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/prd",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/prd"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 4307
+}

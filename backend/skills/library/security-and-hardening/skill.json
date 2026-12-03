@@ -1,0 +1,30 @@
+{
+  "slug": "security-and-hardening",
+  "name": "security-and-hardening",
+  "description": "Hardens code against vulnerabilities. Use when auditing an input handler for vulnerabilities, when handling user input, authentication, data storage, or external integrations, or when checking a login flow is safe against the OWASP Top Ten. Use when building any feature that accepts untrusted data, manages user sessions or session cookies, or interacts with third-party services. Use when auditing dependencies for known vulnerabilities, triaging package-manager audit findings, or assessing supply-chain risk in a new package. Use when personal data or privacy compliance (GDPR, CCPA) is involved.",
+  "summary": "Hardens code against common vulnerabilities: user input, authentication, data storage and integrations.",
+  "category": "security",
+  "tags": [
+    "security",
+    "owasp",
+    "authentication",
+    "input-validation"
+  ],
+  "author": "addyosmani",
+  "source": {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/security-and-hardening",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "url": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/security-and-hardening"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 122420,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/hardening-patterns.md",
+    "references/shared/security-checklist.md"
+  ],
+  "bytes": 46685
+}

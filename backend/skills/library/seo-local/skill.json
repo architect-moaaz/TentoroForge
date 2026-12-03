@@ -1,0 +1,28 @@
+{
+  "slug": "seo-local",
+  "name": "seo-local",
+  "description": "Audit local SEO, including Google Business Profile, NAP consistency, citations, reviews, local schema, location pages, and multi-location structure. Use when the user asks about local SEO, a local business, the map pack, or a GBP profile; use seo-maps for geo-grid rank tracking.",
+  "summary": "Audits local SEO: Google Business Profile, NAP consistency, citations, reviews and location pages.",
+  "category": "seo",
+  "tags": [
+    "local-seo",
+    "google-business-profile",
+    "citations",
+    "reviews"
+  ],
+  "author": "AgriciDaniel",
+  "source": {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-local",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "url": "https://github.com/AgriciDaniel/claude-seo/tree/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-local"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34474,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 18562
+}

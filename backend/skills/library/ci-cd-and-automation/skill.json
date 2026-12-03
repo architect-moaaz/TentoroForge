@@ -1,0 +1,28 @@
+{
+  "slug": "ci-cd-and-automation",
+  "name": "ci-cd-and-automation",
+  "description": "Automates CI/CD pipeline setup. Use when setting up or modifying build and deployment pipelines. Use when you need to automate quality gates, configure test runners in CI, or establish deployment strategies.",
+  "summary": "Setting up build, test and deployment pipelines with quality gates and safe rollout strategies.",
+  "category": "engineering",
+  "tags": [
+    "ci-cd",
+    "pipelines",
+    "deployment",
+    "quality-gates"
+  ],
+  "author": "addyosmani",
+  "source": {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/ci-cd-and-automation",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "url": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/ci-cd-and-automation"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 122420,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 11677
+}

@@ -1,0 +1,28 @@
+{
+  "slug": "astro",
+  "name": "astro",
+  "description": "Build content-focused websites with Astro — zero JS by default, islands architecture, multi-framework components, and Markdown/MDX support.",
+  "summary": "Builds content-focused sites with Astro: zero JavaScript by default and islands architecture.",
+  "category": "frontend",
+  "tags": [
+    "astro",
+    "static-sites",
+    "islands",
+    "content"
+  ],
+  "author": "suhaibjanjua",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/astro",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/web-development/astro"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 10246
+}

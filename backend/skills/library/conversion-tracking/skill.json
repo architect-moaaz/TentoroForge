@@ -1,0 +1,34 @@
+{
+  "slug": "conversion-tracking",
+  "name": "conversion-tracking",
+  "description": "When the user wants to set up, audit, or fix conversion tracking to Google Ads, Meta, GA4, LinkedIn, and TikTok, or asks why conversions are missing or doubled: GTM, pixels, CAPI, Enhanced Conversions, offline imports. Fire on confirmed success, not the submit click; verify a test conversion arrives; diagnose before changing; offer free paths and disclose partner tools. For tracking plans, see analytics. For attribution, see attribution. For bidding, see ads.",
+  "summary": "Sets up, audits and fixes conversion tracking to Google Ads, Meta, GA4, LinkedIn and TikTok.",
+  "category": "marketing",
+  "tags": [
+    "tracking",
+    "conversions",
+    "ga4",
+    "ad-platforms"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/conversion-tracking",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/conversion-tracking"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/audit-playbook.md",
+    "references/browser-side.md",
+    "references/conversion-moments.md",
+    "references/discrepancies.md",
+    "references/ecommerce-platforms.md",
+    "references/google-ads.md"
+  ],
+  "bytes": 152579
+}

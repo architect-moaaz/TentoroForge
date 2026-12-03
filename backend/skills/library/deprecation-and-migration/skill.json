@@ -1,0 +1,28 @@
+{
+  "slug": "deprecation-and-migration",
+  "name": "deprecation-and-migration",
+  "description": "Manages deprecation and migration. Use when removing old systems, APIs, or features. Use when migrating users from one implementation to another. Use when migrating a database schema in production, such as renaming or dropping a column without downtime (expand/contract). Use when deciding whether to maintain or sunset existing code.",
+  "summary": "Removing old systems or APIs and moving users and data to the replacement safely, including schema changes.",
+  "category": "engineering",
+  "tags": [
+    "migration",
+    "deprecation",
+    "legacy",
+    "rollout"
+  ],
+  "author": "addyosmani",
+  "source": {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/deprecation-and-migration",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "url": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/deprecation-and-migration"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 122420,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 12839
+}

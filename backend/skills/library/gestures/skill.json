@@ -1,0 +1,28 @@
+{
+  "slug": "gestures",
+  "name": "gestures",
+  "description": "Build drag, swipe, and sheet interactions that track the finger 1:1 and stay interruptible. Use when building or fixing anything the user drags, swipes, flings, holds, or dismisses with a gesture — drawers, sheets, swipe-to-dismiss toasts and cards, drag-to-reorder, pull-to-refresh, hold-to-confirm — or when a gesture feels laggy, disconnected from the finger, jumps on release, or can't be caught mid-animation. Triggers on — gesture, drag, swipe, fling, sheet, snap points, Base UI Drawer, Vaul, Motion drag props, rubber-band, pull to refresh, hold to delete, touch-action, \"doesn't follow my finger\", \"jumps when I let go\", \"can't grab it mid-animation\".",
+  "summary": "Drag, swipe and sheet interactions that follow the finger one-to-one and can be interrupted.",
+  "category": "frontend",
+  "tags": [
+    "gestures",
+    "drag",
+    "swipe",
+    "sheets"
+  ],
+  "author": "emilkowalski",
+  "source": {
+    "repo": "emilkowalski/skills",
+    "path": "skills/gestures",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "url": "https://github.com/emilkowalski/skills/tree/f2a50de0df80919bea4a498af1c7d2b38bce5ebf/skills/gestures"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 62484,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 9469
+}

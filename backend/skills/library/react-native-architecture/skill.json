@@ -1,0 +1,29 @@
+{
+  "slug": "react-native-architecture",
+  "name": "react-native-architecture",
+  "description": "Build production React Native apps with Expo, navigation, native modules, offline sync, and cross-platform patterns. Use when developing mobile apps, implementing native integrations, or architecting React Native projects.",
+  "summary": "Production React Native architecture with Expo, navigation, native modules and offline sync.",
+  "category": "frontend",
+  "tags": [
+    "react-native",
+    "expo",
+    "navigation",
+    "offline"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/frontend-mobile-development/skills/react-native-architecture",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/frontend-mobile-development/skills/react-native-architecture"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 17330
+}

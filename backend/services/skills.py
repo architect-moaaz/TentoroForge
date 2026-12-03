@@ -324,10 +324,9 @@ def propose(output_dir: str | Path, skill: "Skill", turn: str) -> None:
     """Record that Smith put `skill` to the person on `turn` and is waiting for a yes."""
     from datetime import datetime, timezone
     with _locked(output_dir):
-        pend = _pending(output_dir)
-        pend[skill.ref] = {"turn": turn, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        for ref in sorted(pend, key=lambda r: pend[r].get("at", ""))[:-8]:  # keep the latest few
-            pend.pop(ref, None)
+        # ONE QUESTION OPEN AT A TIME: a yes answers the skill Smith last put to the person, never an
+        # older one it asked about and was not answered, so one "yes" cannot switch on two skills.
+        pend = {skill.ref: {"turn": turn, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}}
         _atomic_write(Path(output_dir) / PENDING, pend)
 
 

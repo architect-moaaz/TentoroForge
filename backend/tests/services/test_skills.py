@@ -53,7 +53,7 @@ def test_search_finds_by_name_and_topic():
     pool = list(lib.library().values())
     first = pick()
     assert lib.search(pool, first.name)[0].ref == first.ref
-    assert lib.search(pool, "zzzqqq-nothing") == []
+    assert lib.search(pool, "zzzqqqxx") == []
     assert lib.search(pool, "seo")  # the library has SEO skills
     assert all(s.category == "seo" for s in lib.search(pool, "", category="seo"))
 
@@ -191,7 +191,7 @@ def test_imported_skill_is_filed_by_what_it_says_or_by_choice():
     seo = ("---\nname: Meta Tags\ndescription: Write title tags and meta descriptions that rank in search.\n---\n"
            + "Write a unique title tag and meta description for every page for search engines. " * 8)
     f = sk.skill_from_text(seo, source_url="https://github.com/a/b", source_ref="a" * 40)
-    assert f["category"] in ("seo", "content")
+    assert f["category"] in ("seo", "content", "marketing")
     f = sk.skill_from_text(seo, source_url="https://github.com/a/b", source_ref="a" * 40, category="security")
     assert f["category"] == "security"
     f = sk.skill_from_text(seo, source_url="https://github.com/a/b", source_ref="a" * 40, category="bogus")

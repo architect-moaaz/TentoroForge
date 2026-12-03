@@ -1,0 +1,35 @@
+{
+  "slug": "react-expert",
+  "name": "react-expert",
+  "description": "Use when building React 18+ applications in .jsx or .tsx files, Next.js App Router projects, or create-react-app setups. Creates components, implements custom hooks, debugs rendering issues, migrates class components to functional, and implements state management. Invoke for Server Components, Suspense boundaries, useActionState forms, performance optimization, or React 19 features.",
+  "summary": "React 18+ apps: components, hooks, state and Next.js App Router projects.",
+  "category": "frontend",
+  "tags": [
+    "react",
+    "hooks",
+    "components",
+    "typescript"
+  ],
+  "author": "https://github.com/Jeffallan",
+  "source": {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/react-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/91a7ed22e518ffa820e965029e3b9d601b92608f/plugin/skills/react-expert"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 12601,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/hooks-patterns.md",
+    "references/migration-class-to-modern.md",
+    "references/performance.md",
+    "references/react-19-features.md",
+    "references/server-components.md",
+    "references/state-management.md",
+    "references/testing-react.md"
+  ],
+  "bytes": 52597
+}

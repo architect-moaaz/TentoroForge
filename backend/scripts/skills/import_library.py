@@ -785,8 +785,12 @@ EXCLUDED = [{'repo': 'anthropics/skills',
 import concurrent.futures
 import json
 import re
+import os
 import subprocess
 import sys
+import threading
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 try:
@@ -796,6 +800,11 @@ except ImportError:  # pragma: no cover
 
 LIB = Path(__file__).resolve().parents[2] / "skills" / "library"
 IMPORTED_AT = "2026-12-04"
+# GitHub stars of each source repository (the ranking proxy), read on STARS_CHECKED and pinned here so
+# --check stays byte-for-byte reproducible. Re-read with `gh api repos/<repo> --jq .stargazers_count`.
+STARS_CHECKED = "2026-12-04"
+STARS = {"obra/superpowers": 332212, "anthropics/skills": 204014, "wshobson/agents": 43192, "coreyhaines31/marketingskills": 64201,
+         "K-Dense-AI/scientific-agent-skills": 59455}
 ALLOWED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0", "CC-BY-4.0"}
 CATEGORIES = ["design", "frontend", "content", "marketing", "seo", "data", "security",
               "quality", "product", "documents", "integrations", "engineering", "research"]
@@ -838,19 +847,54 @@ def gh(args: list[str], raw: bool = False) -> bytes:
 _tree_cache: dict = {}
 _lic_cache: dict = {}
 
+# Pinned commits never change, so what is fetched for one is kept on disk and reused: re-runs and --check cost
+# (almost) no GitHub API quota. Set FORGE_SKILLS_CACHE=off to verify against GitHub afresh.
+_CACHE_ENV = os.environ.get("FORGE_SKILLS_CACHE", "")
+CACHE = None if _CACHE_ENV == "off" else Path(_CACHE_ENV or Path.home() / ".cache" / "forge-skills")
+
+
+def _cache_get(name: str):
+    if CACHE is None:
+        return None
+    p = CACHE / name
+    return p.read_bytes() if p.is_file() else None
+
+
+def _cache_put(name: str, data: bytes) -> None:
+    if CACHE is None:
+        return
+    p = CACHE / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(p)
+
 
 def tree(repo: str, ref: str) -> list[dict]:
     k = (repo, ref)
     if k not in _tree_cache:
-        data = json.loads(gh([f"repos/{repo}/git/trees/{ref}?recursive=1"]))
-        if data.get("truncated"):
-            raise RuntimeError(f"tree truncated for {repo}")
-        _tree_cache[k] = data["tree"]
+        name = f"trees/{repo.replace('/', '__')}@{ref}.json"
+        blob = _cache_get(name)
+        if blob is None:
+            blob = gh([f"repos/{repo}/git/trees/{ref}?recursive=1"])
+            if json.loads(blob).get("truncated"):
+                raise RuntimeError(f"tree truncated for {repo}")
+            _cache_put(name, blob)
+        _tree_cache[k] = json.loads(blob)["tree"]
     return _tree_cache[k]
 
 
 def raw(repo: str, ref: str, path: str) -> bytes:
-    return gh(["-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{path}?ref={ref}"])
+    name = f"raw/{repo}/{ref}/{path}"
+    blob = _cache_get(name)
+    if blob is None:
+        try:  # raw.githubusercontent.com does not count against the API quota
+            url = f"https://raw.githubusercontent.com/{repo}/{ref}/{urllib.parse.quote(path)}"
+            blob = urllib.request.urlopen(url, timeout=30).read()
+        except Exception:
+            blob = gh(["-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{path}?ref={ref}"])
+        _cache_put(name, blob)
+    return blob
 
 
 def detect_spdx(text: str) -> str | None:
@@ -875,10 +919,19 @@ def repo_license(repo: str, ref: str):
     k = (repo, ref)
     if k in _lic_cache:
         return _lic_cache[k]
+    name = f"license/{repo.replace('/', '__')}@{ref}.json"
+    blob = _cache_get(name)
     try:
-        api = json.loads(gh([f"repos/{repo}/license"])).get("license", {}).get("spdx_id")
-    except RuntimeError:
+        if blob is None:
+            blob = gh([f"repos/{repo}/license"])
+            _cache_put(name, blob)
+        api = json.loads(blob).get("license", {}).get("spdx_id")
+    except RuntimeError as exc:
+        if "rate limit" in str(exc).lower():
+            raise
         api = None
+        if "Not Found" in str(exc):
+            _cache_put(name, b"{}")  # no licence file on the repository: remember it too
     text = None
     for e in tree(repo, ref):
         if e["type"] == "blob" and re.fullmatch(r"license(\.md|\.txt)?", e["path"], re.I):
@@ -924,6 +977,9 @@ def process(entry: dict) -> dict:
     # --- licence
     api, rtext_spdx, rtext = repo_license(repo, ref)
     own = [n for n in folder_files if re.fullmatch(r"license(\.md|\.txt)?", n, re.I)]
+    own_files = list(own)
+    if own and re.search(r"see repository root license", raw(repo, ref, f"{path}/{own[0]}").decode("utf-8", "replace"), re.I):
+        own = []  # a one-line pointer to the repository's own LICENSE: the repo licence (verified below) applies
     if own:
         lt = raw(repo, ref, f"{path}/{own[0]}").decode("utf-8", "replace")
         spdx = detect_spdx(lt)
@@ -969,7 +1025,7 @@ def process(entry: dict) -> dict:
     refs, notes = {}, []
     total = 0
     for rel in sorted(folder_files):
-        if rel in ("SKILL.md",) or rel in own:
+        if rel in ("SKILL.md",) or rel in own_files:
             continue
         parts = rel.split("/")
         ext = Path(rel).suffix.lower()
@@ -1046,7 +1102,8 @@ def build() -> tuple[dict[str, bytes], list[dict], list[dict]]:
               "category": e["category"], "tags": e["tags"], "author": m["author"],
               "source": {"repo": e["repo"], "path": e["path"], "ref": e["ref"],
                          "url": f"https://github.com/{e['repo']}/tree/{e['ref']}/{e['path']}"},
-              "license": m["license"], "imported_at": IMPORTED_AT, "files": rels,
+              "license": m["license"], "imported_at": IMPORTED_AT, "stars": STARS[e["repo"]],
+              "stars_checked": STARS_CHECKED, "files": rels,
               "bytes": sum(len(r["files"][x]) for x in rels)}
         files[f"{slug}/skill.json"] = (json.dumps(sj, indent=2, ensure_ascii=False) + "\n").encode()
         included.append(sj)
@@ -1083,11 +1140,25 @@ def main() -> int:
                 print("EXCLUDED", r["repo"], r["path"], "->", r["reason"])
         print(f"included={len(included)} of {len(SKILLS)}")
         return 0
-    disk = disk_files() if LIB.exists() else {}
+    # This script owns only its own skill folders. manifest.json and THIRD-PARTY-NOTICES.md are shared with
+    # import_more.py (which regenerates them for every skill); here they are only checked for our rows.
+    own = {sj["slug"] for sj in included}
+    files = {k: v for k, v in files.items() if k.split("/")[0] in own}
+    disk = {k: v for k, v in (disk_files() if LIB.exists() else {}).items() if k.split("/")[0] in own}
     if mode == "--check":
         bad = [k for k in sorted(set(files) | set(disk)) if files.get(k) != disk.get(k)]
         for k in bad:
             print("MISMATCH", k, "(missing on disk)" if k not in disk else "(unexpected)" if k not in files else "(differs)")
+        try:
+            rows = {(r["repo"], r["path"]): r for r in json.loads((LIB / "manifest.json").read_text("utf-8"))}
+        except (OSError, ValueError):
+            rows = {}
+        # Only rows of the skills this script installs: a candidate it once left out may since have been
+        # taken by import_more.py, so its "excluded" row is no longer ours to compare.
+        for r in manifest:
+            if r.get("status") == "included" and rows.get((r["repo"], r["path"])) != r:
+                bad.append("manifest.json")
+                print("MISMATCH manifest.json row", r["repo"], r["path"])
         print("OK: library matches pinned sources" if not bad else f"FAILED: {len(bad)} mismatches")
         return 1 if bad else 0
     for k, v in files.items():
@@ -1097,10 +1168,8 @@ def main() -> int:
             p.write_bytes(v)
     for k in set(disk) - set(files):
         (LIB / k).unlink()
-    for d in sorted((p for p in LIB.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
-        if not any(d.iterdir()):
-            d.rmdir()
-    print(f"wrote {len(included)} skills, {len(files)} files")
+    print(f"wrote {len(included)} skills, {len(files)} files "
+          "(run import_more.py to regenerate manifest.json and THIRD-PARTY-NOTICES.md)")
     return 0
 
 

@@ -1,0 +1,29 @@
+{
+  "slug": "seo-technical",
+  "name": "seo-technical",
+  "description": "Audit technical SEO across crawlability, indexability, security, URLs, mobile, Core Web Vitals, rendering, structured data, and IndexNow. Use when the user asks for a technical SEO audit or about crawling, indexing, rendering, or site speed. Exclude content strategy and backlinks.",
+  "summary": "Audits crawlability, indexability, security, mobile, Core Web Vitals and rendering.",
+  "category": "seo",
+  "tags": [
+    "technical-seo",
+    "crawlability",
+    "core-web-vitals",
+    "rendering"
+  ],
+  "author": "AgriciDaniel",
+  "source": {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-technical",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "url": "https://github.com/AgriciDaniel/claude-seo/tree/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-technical"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34474,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/stack-cve-exposure.md"
+  ],
+  "bytes": 26760
+}

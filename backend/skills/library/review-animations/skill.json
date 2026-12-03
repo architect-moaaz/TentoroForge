@@ -1,0 +1,29 @@
+{
+  "slug": "review-animations",
+  "name": "review-animations",
+  "description": "Reviews animation and motion code against a high craft bar derived from Emil Kowalski's design engineering philosophy. Default to flagging; approval is earned.",
+  "summary": "Reviews motion code against a high craft bar, flagging problems rather than approving by default.",
+  "category": "quality",
+  "tags": [
+    "animation",
+    "review",
+    "motion",
+    "polish"
+  ],
+  "author": "emilkowalski",
+  "source": {
+    "repo": "emilkowalski/skills",
+    "path": "skills/review-animations",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "url": "https://github.com/emilkowalski/skills/tree/f2a50de0df80919bea4a498af1c7d2b38bce5ebf/skills/review-animations"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 62484,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "STANDARDS.md"
+  ],
+  "bytes": 18656
+}

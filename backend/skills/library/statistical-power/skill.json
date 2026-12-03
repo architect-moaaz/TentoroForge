@@ -1,0 +1,31 @@
+{
+  "slug": "statistical-power",
+  "name": "statistical-power",
+  "description": "Calculates sample sizes and statistical power for study planning. Applies when someone asks \"how many subjects/samples/replicates do I need\", wants an a priori power analysis, a minimum detectable effect (MDE), a power curve, or needs to justify a sample size for a grant, IRB protocol, or pre-registration. Covers closed-form power for t-tests, ANOVA, proportions, correlations, chi-square, and regression, plus simulation-based (Monte Carlo) power for complex designs — logistic/Poisson regression, mixed models, cluster-randomized trials, survival, and interactions. Also handles requests that only mention an effect size, alpha, or \"80% power\" without saying \"power analysis\" explicitly. For laying out the study (randomization, blocking, factorial/DOE, crossover, sequential designs) use experimental-design; for analyzing data already collected and reporting it use statistical-analysis.",
+  "summary": "Works out the sample size and statistical power needed to plan a study or test.",
+  "category": "data",
+  "tags": [
+    "sample-size",
+    "power",
+    "experiments",
+    "statistics"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/statistical-power",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/statistical-power"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 59455,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/closed_form_recipes.md",
+    "references/effect_sizes.md",
+    "references/simulation_based_power.md"
+  ],
+  "bytes": 45266
+}

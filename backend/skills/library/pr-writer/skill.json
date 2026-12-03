@@ -1,0 +1,28 @@
+{
+  "slug": "pr-writer",
+  "name": "pr-writer",
+  "description": "Create or refresh reviewer-facing PR titles and descriptions. Use when opening a PR, updating its title or body, or preparing branch changes for review.",
+  "summary": "Writes reviewer-friendly pull request titles and descriptions.",
+  "category": "engineering",
+  "tags": [
+    "pull-requests",
+    "descriptions",
+    "review",
+    "git"
+  ],
+  "author": "getsentry",
+  "source": {
+    "repo": "getsentry/skills",
+    "path": "skills/pr-writer",
+    "ref": "a582c51ee29d0f35e6ac321340796f77d43da733",
+    "url": "https://github.com/getsentry/skills/tree/a582c51ee29d0f35e6ac321340796f77d43da733/skills/pr-writer"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "stars": 1228,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 5302
+}

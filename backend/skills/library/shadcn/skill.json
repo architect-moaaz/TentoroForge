@@ -1,0 +1,35 @@
+{
+  "slug": "shadcn",
+  "name": "shadcn",
+  "description": "Manages shadcn/ui components and projects, providing context, documentation, and usage patterns for building modern design systems.",
+  "summary": "Adds and manages shadcn/ui components and projects correctly.",
+  "category": "frontend",
+  "tags": [
+    "shadcn",
+    "react",
+    "components",
+    "tailwind"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/shadcn",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/web-development/shadcn"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "cli.md",
+    "customization.md",
+    "rules/base-vs-radix.md",
+    "rules/composition.md",
+    "rules/forms.md",
+    "rules/icons.md",
+    "rules/styling.md"
+  ],
+  "bytes": 59044
+}

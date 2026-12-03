@@ -1,0 +1,28 @@
+{
+  "slug": "create-technical-spike",
+  "name": "create-technical-spike",
+  "description": "Create time-boxed technical spike documents for researching and resolving critical development decisions before implementation.",
+  "summary": "Creates time-boxed technical spike documents to answer an open question before committing to a design.",
+  "category": "engineering",
+  "tags": [
+    "spike",
+    "research",
+    "decisions",
+    "time-boxing"
+  ],
+  "author": "github",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/create-technical-spike",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/create-technical-spike"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 6578
+}

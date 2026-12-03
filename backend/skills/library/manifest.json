@@ -1,5 +1,126 @@
 [
   {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-cluster",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "slug": "seo-cluster",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-content",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "slug": "seo-content",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-content-brief",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "slug": "seo-content-brief",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-hreflang",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "slug": "seo-hreflang",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-images",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "slug": "seo-images",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-local",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "slug": "seo-local",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-technical",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "slug": "seo-technical",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "DietrichGebert/ponytail",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: steers the assistant's persona and working style rather than giving craft guidance; star count not trusted",
+    "stars": 204269
+  },
+  {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/fastapi-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "slug": "fastapi-expert",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/firebase-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "slug": "firebase-expert",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/nextjs-developer",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "slug": "nextjs-developer",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/playwright-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "slug": "playwright-expert",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/react-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "slug": "react-expert",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/typescript-pro",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "slug": "typescript-pro",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/vue-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "slug": "vue-expert",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
     "repo": "K-Dense-AI/scientific-agent-skills",
     "path": "skills/citation-management",
     "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
@@ -73,6 +194,14 @@
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/matplotlib",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "matplotlib",
+    "status": "excluded",
+    "reason": "front matter licence 'https://github.com/matplotlib/matplotlib/tree/main/LICENSE' not verified"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
     "path": "skills/peer-review",
     "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
     "slug": "peer-review",
@@ -86,6 +215,14 @@
     "slug": "polars",
     "status": "excluded",
     "reason": "front matter licence points to upstream library; script-centred"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/polars",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "polars",
+    "status": "excluded",
+    "reason": "front matter licence 'https://github.com/pola-rs/polars/blob/main/LICENSE' not verified"
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
@@ -113,11 +250,27 @@
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/scientific-critical-thinking",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "scientific-critical-thinking",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
     "path": "skills/scientific-visualization",
     "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
     "slug": "scientific-visualization",
     "status": "excluded",
     "reason": "needs scripts/matplotlib styles; publication-figure focus"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/scientific-visualization",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "scientific-visualization",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (7 script invocations)"
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
@@ -129,11 +282,27 @@
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/scikit-learn",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "scikit-learn",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (2 script invocations)"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
     "path": "skills/seaborn",
     "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
     "slug": "seaborn",
     "status": "excluded",
     "reason": "front matter licence BSD-3-Clause refers to upstream library, ambiguous; script-centred"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/seaborn",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "seaborn",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
@@ -153,11 +322,27 @@
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/statistical-power",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "statistical-power",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
     "path": "skills/statsmodels",
     "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
     "slug": "statsmodels",
     "status": "excluded",
     "reason": "front matter licence BSD-3-Clause refers to upstream library, ambiguous; script-centred"
+  },
+  {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/statsmodels",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "slug": "statsmodels",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "K-Dense-AI/scientific-agent-skills",
@@ -174,6 +359,234 @@
     "slug": "what-if-oracle",
     "status": "excluded",
     "reason": "licence CC BY-NC-SA 4.0 (non-commercial)"
+  },
+  {
+    "repo": "Leonxlnx/taste-skill",
+    "path": "skills/taste-skill",
+    "ref": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
+    "slug": "taste-skill",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE); skipped references/effects-objects.md (120KB budget), skipped references/effects-usage.md (120KB budget), skipped references/gate.md (120KB budget), skipped references/layout-v4.md (120KB budget), skipped references/moments.md (120KB budget), skipped references/motion.md (120KB budget), skipped references/perf.md (120KB budget), skipped references/photos.md (120KB budget), skipped references/scenes.md (120KB budget), skipped references/sections-library.md (66041B > 40KB), skipped references/sections.md (53916B > 40KB), skipped references/system.md (120KB budget)"
+  },
+  {
+    "repo": "NeoLabHQ/context-engineering-kit",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: GPL-3.0 is not an allowed licence",
+    "stars": 1871
+  },
+  {
+    "repo": "VoltAgent/awesome-agent-skills",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "not used directly: a list of links, no skills of its own; linked repositories were reviewed individually",
+    "stars": 37759
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/accessibility-engineering",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "accessibility-engineering",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/ci-cd-and-automation",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "ci-cd-and-automation",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/code-simplification",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "code-simplification",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/deprecation-and-migration",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "deprecation-and-migration",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/frontend-ui-engineering",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "frontend-ui-engineering",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/idea-refine",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "idea-refine",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/observability-and-instrumentation",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "observability-and-instrumentation",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/performance-optimization",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "performance-optimization",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/planning-and-task-breakdown",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "planning-and-task-breakdown",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/security-and-hardening",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "security-and-hardening",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/shipping-and-launch",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "shipping-and-launch",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/spec-driven-development",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "slug": "spec-driven-development",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "alchaincyf/huashu-design",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "not used: skill sits at the repository root with no folder to pin",
+    "stars": 31602
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "engineering-team/skills/email-template-builder",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "email-template-builder",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "engineering/skills/feature-flags-architect",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "feature-flags-architect",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (10 script invocations)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "engineering/skills/i18n-localization",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "i18n-localization",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (4 script invocations)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "engineering/skills/mobile-release",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "mobile-release",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (3 script invocations)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "engineering/skills/runbook-generator",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "runbook-generator",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (2 script invocations)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "marketing-skill/skills/business-name-fit",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "business-name-fit",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "marketing-skill/skills/campaign-analytics",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "campaign-analytics",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (11 script invocations)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "marketing-skill/skills/webinar-marketing",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "webinar-marketing",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (3 script invocations)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "product-team/skills/design-qa",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "design-qa",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (3 script invocations)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "product-team/skills/roadmap-communicator",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "roadmap-communicator",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "product-team/skills/ux-researcher-designer",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "slug": "ux-researcher-designer",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (2 script invocations)"
+  },
+  {
+    "repo": "angular/skills",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: no licence reported by GitHub",
+    "stars": 744
   },
   {
     "repo": "anthropics/skills",
@@ -230,6 +643,14 @@
     "slug": "doc-coauthoring",
     "status": "excluded",
     "reason": "no licence: skill folder has no LICENSE and repo has no licence (NOASSERTION/none)"
+  },
+  {
+    "repo": "anthropics/skills",
+    "path": "skills/doc-coauthoring",
+    "ref": "6e83444ffacecd38b93d1be8381967de84a427f6",
+    "slug": "doc-coauthoring",
+    "status": "excluded",
+    "reason": "repo licence not verified (api=None, text=None)"
   },
   {
     "repo": "anthropics/skills",
@@ -328,6 +749,30 @@
     "reason": "excluded by policy: spreadsheet generation depends on scripts/tools Forge lacks"
   },
   {
+    "repo": "cathrynlavery/diagram-design",
+    "path": "skills/diagram-design",
+    "ref": "8a6398c954b61fd98e0a7cfbd4f384ec10e1b7d6",
+    "slug": "diagram-design",
+    "status": "excluded",
+    "reason": "injection/safety pattern: SKILL.md: send-to-url: 'Send the user to the private advisory form at https://'"
+  },
+  {
+    "repo": "cloudflare/skills",
+    "path": "skills/turnstile-spin",
+    "ref": "47dfc2ce969bf62acf8bc231198ade4bb02712e0",
+    "slug": "turnstile-spin",
+    "status": "included",
+    "reason": "licence Apache-2.0 verified (repo LICENSE)"
+  },
+  {
+    "repo": "cloudflare/skills",
+    "path": "skills/workers-best-practices",
+    "ref": "47dfc2ce969bf62acf8bc231198ade4bb02712e0",
+    "slug": "workers-best-practices",
+    "status": "included",
+    "reason": "licence Apache-2.0 verified (repo LICENSE)"
+  },
+  {
     "repo": "coreyhaines31/marketingskills",
     "path": "skills/ab-testing",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
@@ -345,11 +790,27 @@
   },
   {
     "repo": "coreyhaines31/marketingskills",
+    "path": "skills/ad-creative",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "ad-creative",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE); skipped references/short-form-video-specs.md (120KB budget), skipped references/static-ad-templates.md (120KB budget)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
     "path": "skills/ads",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
     "slug": "ads",
     "status": "excluded",
     "reason": "not selected: paid-ads playbooks, over category cap/size"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/ads",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "ads",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE); skipped references/platform-setup-checklists.md (120KB budget), skipped references/reading-google-ads-data.md (120KB budget)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -377,11 +838,27 @@
   },
   {
     "repo": "coreyhaines31/marketingskills",
+    "path": "skills/aso",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "aso",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
     "path": "skills/attribution",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
     "slug": "attribution",
     "status": "excluded",
     "reason": "not selected: over data cap"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/attribution",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "attribution",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -401,11 +878,27 @@
   },
   {
     "repo": "coreyhaines31/marketingskills",
+    "path": "skills/competitor-profiling",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "competitor-profiling",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
     "path": "skills/competitors",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
     "slug": "competitors",
     "status": "excluded",
     "reason": "not selected: redundant with competitive-landscape"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/competitors",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "competitors",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -422,6 +915,14 @@
     "slug": "conversion-tracking",
     "status": "excluded",
     "reason": "not selected: mostly GTM recipe JSON assets/scripts (74 files)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/conversion-tracking",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "conversion-tracking",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE); skipped references/meta.md (120KB budget), skipped references/other-platforms.md (120KB budget), skipped references/server-side.md (120KB budget)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -505,6 +1006,14 @@
   },
   {
     "repo": "coreyhaines31/marketingskills",
+    "path": "skills/lead-magnets",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "lead-magnets",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
     "path": "skills/link-building",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
     "slug": "link-building",
@@ -513,11 +1022,27 @@
   },
   {
     "repo": "coreyhaines31/marketingskills",
+    "path": "skills/link-building",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "link-building",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
     "path": "skills/marketing-ideas",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
     "slug": "marketing-ideas",
     "status": "excluded",
     "reason": "not selected: over marketing cap"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/marketing-ideas",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "marketing-ideas",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -553,11 +1078,27 @@
   },
   {
     "repo": "coreyhaines31/marketingskills",
+    "path": "skills/paywalls",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "paywalls",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
     "path": "skills/popups",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
     "slug": "popups",
     "status": "excluded",
     "reason": "not selected: over marketing cap"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/popups",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "popups",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -574,6 +1115,14 @@
     "slug": "product-marketing",
     "status": "excluded",
     "reason": "not selected: over marketing cap"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/product-marketing",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "product-marketing",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -598,6 +1147,14 @@
     "slug": "referrals",
     "status": "excluded",
     "reason": "not selected: over marketing cap"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/referrals",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "referrals",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "coreyhaines31/marketingskills",
@@ -649,11 +1206,440 @@
   },
   {
     "repo": "coreyhaines31/marketingskills",
+    "path": "skills/social",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "slug": "social",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "coreyhaines31/marketingskills",
     "path": "skills/video",
     "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
     "slug": "video",
     "status": "excluded",
     "reason": "not selected: needs video tooling"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/c4-architecture",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "c4-architecture",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/claude-d3js-skill",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "claude-d3js-skill",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/mermaid-diagrams",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "mermaid-diagrams",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/mobile-design",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "mobile-design",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE); skipped platform-android.md (120KB budget), skipped platform-ios.md (120KB budget), skipped touch-psychology.md (120KB budget)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/astro",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "astro",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/progressive-web-app",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "progressive-web-app",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/shadcn",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "shadcn",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/tanstack-query-expert",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "tanstack-query-expert",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/web-performance-optimization",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "web-performance-optimization",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/zod-validation-expert",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "slug": "zod-validation-expert",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "deanpeters/Product-Manager-Skills",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: licence not recognised by GitHub (NOASSERTION)",
+    "stars": 8238
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/animate",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "animate",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/animate-expo",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "animate-expo",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/animation-performance",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "animation-performance",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/apple-design",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "apple-design",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/choreograph",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "choreograph",
+    "status": "excluded",
+    "reason": "injection/safety pattern: SKILL.md: ignore-previous-instructions: 'ignore previous instructions'"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/emil-design-eng",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "emil-design-eng",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/fix-layout-shift",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "fix-layout-shift",
+    "status": "excluded",
+    "reason": "injection/safety pattern: SKILL.md: ignore-previous-instructions: 'ignore previous instructions'"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/gestures",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "gestures",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/mobile-native",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "mobile-native",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/pick-ui-library",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "pick-ui-library",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "emilkowalski/skills",
+    "path": "skills/review-animations",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "slug": "review-animations",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "expo/skills",
+    "path": "plugins/expo/skills/eas-app-stores",
+    "ref": "1223b9b2e3e2081f6728369472601990515d9c58",
+    "slug": "eas-app-stores",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "expo/skills",
+    "path": "plugins/expo/skills/expo-data-fetching",
+    "ref": "1223b9b2e3e2081f6728369472601990515d9c58",
+    "slug": "expo-data-fetching",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "expo/skills",
+    "path": "plugins/expo/skills/expo-design-system",
+    "ref": "1223b9b2e3e2081f6728369472601990515d9c58",
+    "slug": "expo-design-system",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "expo/skills",
+    "path": "plugins/expo/skills/expo-router",
+    "ref": "1223b9b2e3e2081f6728369472601990515d9c58",
+    "slug": "expo-router",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "getsentry/skills",
+    "path": "skills/django-perf-review",
+    "ref": "a582c51ee29d0f35e6ac321340796f77d43da733",
+    "slug": "django-perf-review",
+    "status": "excluded",
+    "reason": "front matter licence 'LICENSE' not verified"
+  },
+  {
+    "repo": "getsentry/skills",
+    "path": "skills/find-bugs",
+    "ref": "a582c51ee29d0f35e6ac321340796f77d43da733",
+    "slug": "find-bugs",
+    "status": "included",
+    "reason": "licence Apache-2.0 verified (repo LICENSE)"
+  },
+  {
+    "repo": "getsentry/skills",
+    "path": "skills/pr-writer",
+    "ref": "a582c51ee29d0f35e6ac321340796f77d43da733",
+    "slug": "pr-writer",
+    "status": "included",
+    "reason": "licence Apache-2.0 verified (repo LICENSE)"
+  },
+  {
+    "repo": "getsentry/skills",
+    "path": "skills/security-review",
+    "ref": "a582c51ee29d0f35e6ac321340796f77d43da733",
+    "slug": "security-review",
+    "status": "excluded",
+    "reason": "per-skill licence LICENSE not an allowed licence (detected None)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/create-technical-spike",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "create-technical-spike",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/documentation-writer",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "documentation-writer",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/gdpr-compliant",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "gdpr-compliant",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/github-actions-hardening",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "github-actions-hardening",
+    "status": "excluded",
+    "reason": "injection/safety pattern: references/report-format.md: exfiltrate: 'exfiltrat'; references/supply-chain.md: exfiltrate: 'exfiltrat'"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/gsap-framer-scroll-animation",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "gsap-framer-scroll-animation",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/gtm-positioning-strategy",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "gtm-positioning-strategy",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/gtm-product-led-growth",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "gtm-product-led-growth",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/landing-page-conversion-audit",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "landing-page-conversion-audit",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/multi-stage-dockerfile",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "multi-stage-dockerfile",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/prd",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "prd",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/premium-frontend-ui",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "premium-frontend-ui",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/server-side-conversion-tracking",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "server-side-conversion-tracking",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "github/awesome-copilot",
+    "path": "skills/supabase-rls-policies",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "slug": "supabase-rls-policies",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "google/skills",
+    "path": "skills/analytics/google-analytics-data-api-basics",
+    "ref": "070438eb823484675d5a01b82fe2f5f7c042dd2a",
+    "slug": "google-analytics-data-api-basics",
+    "status": "included",
+    "reason": "licence Apache-2.0 verified (repo LICENSE)"
+  },
+  {
+    "repo": "google/skills",
+    "path": "skills/cloud/firebase-basics",
+    "ref": "070438eb823484675d5a01b82fe2f5f7c042dd2a",
+    "slug": "firebase-basics",
+    "status": "included",
+    "reason": "licence Apache-2.0 verified (repo LICENSE)"
+  },
+  {
+    "repo": "google/skills",
+    "path": "skills/cloud/google-cloud-solution-n-tier-serverless-web-app",
+    "ref": "070438eb823484675d5a01b82fe2f5f7c042dd2a",
+    "slug": "google-cloud-solution-n-tier-serverless-web-app",
+    "status": "excluded",
+    "reason": "injection/safety pattern: references/non-negotiable-architectural-rules.md: exfiltrate: 'exfiltrat'"
+  },
+  {
+    "repo": "google/skills",
+    "path": "skills/identity/sign-in-with-google-web",
+    "ref": "070438eb823484675d5a01b82fe2f5f7c042dd2a",
+    "slug": "sign-in-with-google-web",
+    "status": "excluded",
+    "reason": "injection/safety pattern: references/intermediate_iframe.md: exfiltrate: 'exfiltrat'; references/offline_pwa_encryption.md: exfiltrate: 'exfiltrat'"
+  },
+  {
+    "repo": "huggingface/skills",
+    "path": "skills/transformers-js",
+    "ref": "b76dfd959d2b2efdd4ccd385df702a962b659cf2",
+    "slug": "transformers-js",
+    "status": "included",
+    "reason": "licence Apache-2.0 verified (repo LICENSE)"
+  },
+  {
+    "repo": "microsoft/skills",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "not used: Azure SDK-specific skills, too narrow for general app building",
+    "stars": 3308
+  },
+  {
+    "repo": "morluto/rea",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: reverse-engineering focus; star count is implausibly high for its age and was not trusted",
+    "stars": 488463
+  },
+  {
+    "repo": "mvanhorn/last30days-skill",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: research tool that depends on bundled scripts and external accounts",
+    "stars": 80187
+  },
+  {
+    "repo": "nexu-io/open-design",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "not used: templates tied to the project's own daemon and rendering pipeline",
+    "stars": 110879
   },
   {
     "repo": "obra/superpowers",
@@ -816,12 +1802,247 @@
     "reason": "not relevant: Obsidian-specific note syntax"
   },
   {
+    "repo": "pbakaus/impeccable",
+    "path": "plugin/skills/impeccable",
+    "ref": "6b1eed9ab0ee4ae3b7257ed11024c70f91d5c607",
+    "slug": "impeccable",
+    "status": "excluded",
+    "reason": "vetted scan: asks to hide actions from the person (reference/critique.md)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-data-analytics/skills/ab-test-analysis",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "ab-test-analysis",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-data-analytics/skills/cohort-analysis",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "cohort-analysis",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-data-analytics/skills/sql-queries",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "sql-queries",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/create-prd",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "create-prd",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/pre-mortem",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "pre-mortem",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/prioritization-frameworks",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "prioritization-frameworks",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/release-notes",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "release-notes",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/test-scenarios",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "test-scenarios",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/user-stories",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "user-stories",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-go-to-market/skills/ideal-customer-profile",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "ideal-customer-profile",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-market-research/skills/customer-journey-map",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "customer-journey-map",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-market-research/skills/survey-design",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "survey-design",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-market-research/skills/user-personas",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "user-personas",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-marketing-growth/skills/north-star-metric",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "north-star-metric",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-product-discovery/skills/interview-script",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "interview-script",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-product-discovery/skills/metrics-dashboard",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "metrics-dashboard",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-product-discovery/skills/opportunity-solution-tree",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "opportunity-solution-tree",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-product-strategy/skills/monetization-strategy",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "monetization-strategy",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-product-strategy/skills/product-strategy",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "product-strategy",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-product-strategy/skills/value-proposition",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "slug": "value-proposition",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "sickn33/agentic-awesome-skills",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "not used: a 10k-skill aggregator of copied third-party skills; their original authors and licences cannot be verified from this repository's single MIT licence",
+    "stars": 50793
+  },
+  {
+    "repo": "stripe/ai",
+    "path": "skills/stripe-best-practices",
+    "ref": "8a8b80ffe79d150d1a577b6dfb358b917a3212cb",
+    "slug": "stripe-best-practices",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "stripe/ai",
+    "path": "skills/stripe-implementation-planner",
+    "ref": "8a8b80ffe79d150d1a577b6dfb358b917a3212cb",
+    "slug": "stripe-implementation-planner",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "supabase/agent-skills",
+    "path": "skills/supabase",
+    "ref": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+    "slug": "supabase",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "supabase/agent-skills",
+    "path": "skills/supabase-postgres-best-practices",
+    "ref": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+    "slug": "supabase-postgres-best-practices",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "trailofbits/skills",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: CC-BY-SA-4.0 (share-alike) is not an allowed licence; the content is also security-research oriented",
+    "stars": 8632
+  },
+  {
+    "repo": "vercel-labs/agent-skills",
+    "path": "(repository)",
+    "ref": "(not pinned)",
+    "slug": "",
+    "status": "excluded",
+    "reason": "excluded: repository has no licence file (no licence granted)",
+    "stars": 35415
+  },
+  {
     "repo": "wshobson/agents",
     "path": "plugins/accessibility-compliance/skills/screen-reader-testing",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "screen-reader-testing",
     "status": "excluded",
     "reason": "not selected: over frontend cap"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/accessibility-compliance/skills/screen-reader-testing",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "screen-reader-testing",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "wshobson/agents",
@@ -838,6 +2059,14 @@
     "slug": "fastapi-templates",
     "status": "excluded",
     "reason": "not selected: framework-specific, over engineering cap"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/api-scaffolding/skills/fastapi-templates",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "fastapi-templates",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "wshobson/agents",
@@ -881,6 +2110,14 @@
   },
   {
     "repo": "wshobson/agents",
+    "path": "plugins/brand-landingpage/skills/brand-landingpage",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "brand-landingpage",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
     "path": "plugins/business-analytics/skills/data-storytelling",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "data-storytelling",
@@ -892,6 +2129,22 @@
     "path": "plugins/business-analytics/skills/kpi-dashboard-design",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "kpi-dashboard-design",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/cicd-automation/skills/deployment-pipeline-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "deployment-pipeline-design",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/cicd-automation/skills/secrets-management",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "secrets-management",
     "status": "included",
     "reason": "licence MIT verified (repo LICENSE)"
   },
@@ -945,6 +2198,14 @@
   },
   {
     "repo": "wshobson/agents",
+    "path": "plugins/developer-essentials/skills/error-handling-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "error-handling-patterns",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
     "path": "plugins/developer-essentials/skills/sql-optimization-patterns",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "sql-optimization-patterns",
@@ -977,6 +2238,14 @@
   },
   {
     "repo": "wshobson/agents",
+    "path": "plugins/framework-migration/skills/database-migration",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "database-migration",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
     "path": "plugins/frontend-mobile-development/skills/nextjs-app-router-patterns",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "nextjs-app-router-patterns",
@@ -990,6 +2259,14 @@
     "slug": "react-native-architecture",
     "status": "excluded",
     "reason": "not selected: over frontend cap"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/frontend-mobile-development/skills/react-native-architecture",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "react-native-architecture",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "wshobson/agents",
@@ -1041,6 +2318,14 @@
   },
   {
     "repo": "wshobson/agents",
+    "path": "plugins/javascript-typescript/skills/javascript-testing-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "javascript-testing-patterns",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
     "path": "plugins/javascript-typescript/skills/nodejs-backend-patterns",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "nodejs-backend-patterns",
@@ -1049,11 +2334,43 @@
   },
   {
     "repo": "wshobson/agents",
+    "path": "plugins/javascript-typescript/skills/nodejs-backend-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "nodejs-backend-patterns",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
     "path": "plugins/javascript-typescript/skills/typescript-advanced-types",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "typescript-advanced-types",
     "status": "excluded",
     "reason": "not selected: over engineering cap"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/javascript-typescript/skills/typescript-advanced-types",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "typescript-advanced-types",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/llm-application-dev/skills/prompt-engineering-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "prompt-engineering-patterns",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
+    "path": "plugins/llm-application-dev/skills/rag-implementation",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "rag-implementation",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
   },
   {
     "repo": "wshobson/agents",
@@ -1185,6 +2502,14 @@
   },
   {
     "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/mobile-ios-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "slug": "mobile-ios-design",
+    "status": "included",
+    "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "wshobson/agents",
     "path": "plugins/ui-design/skills/react-native-design",
     "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
     "slug": "react-native-design",
@@ -1214,5 +2539,13 @@
     "slug": "web-component-design",
     "status": "included",
     "reason": "licence MIT verified (repo LICENSE)"
+  },
+  {
+    "repo": "zarazhangrui/frontend-slides",
+    "path": "plugins/frontend-slides/skills/frontend-slides",
+    "ref": "9906a34d640d2111f724544cbc50f7f130569ae1",
+    "slug": "frontend-slides",
+    "status": "excluded",
+    "reason": "requires running bundled scripts (5 script invocations)"
   }
 ]

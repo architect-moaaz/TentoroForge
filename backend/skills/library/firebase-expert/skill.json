@@ -1,0 +1,35 @@
+{
+  "slug": "firebase-expert",
+  "name": "firebase-expert",
+  "description": "Builds, secures and reviews Firebase apps with the modular JS SDK (firebase 13), firebase-admin 14 and Cloud Functions 2nd gen: Firestore data modeling, queries, indexes, transactions and offline cache, Firestore and Storage Security Rules with emulator tests, Firebase Authentication and Identity Platform (custom claims, session cookies, blocking functions), callable and event-triggered functions with secrets, App Check, Firebase Hosting and App Hosting deploys, and Firestore cost control. Use when code imports from firebase/*, firebase-admin or firebase-functions, when editing firestore.rules, storage.rules, firestore.indexes.json, firebase.json or apphosting.yaml, when choosing between Firestore, Realtime Database and SQL Connect, or when diagnosing permission-denied errors, missing-index errors, runaway read costs or functions that loop on their own writes. Not for Supabase, AWS Amplify or plain Google Cloud projects with no Firebase.",
+  "summary": "Builds, secures and reviews Firebase apps: Firestore, Auth, rules and Cloud Functions.",
+  "category": "integrations",
+  "tags": [
+    "firebase",
+    "firestore",
+    "auth",
+    "cloud-functions"
+  ],
+  "author": "https://github.com/Jeffallan",
+  "source": {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/firebase-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/91a7ed22e518ffa820e965029e3b9d601b92608f/plugin/skills/firebase-expert"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 12601,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/authentication.md",
+    "references/cloud-functions.md",
+    "references/emulators-testing.md",
+    "references/firestore.md",
+    "references/hosting-deployment.md",
+    "references/security-rules.md",
+    "references/storage-app-check.md"
+  ],
+  "bytes": 78834
+}

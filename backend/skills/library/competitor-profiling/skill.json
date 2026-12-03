@@ -1,0 +1,30 @@
+{
+  "slug": "competitor-profiling",
+  "name": "competitor-profiling",
+  "description": "When the user wants to research competitors into dated profiles, or asks what a rival charges, claims, or is doing, or whether a conclusion about them is fair: positioning, pricing, features, reviews, SEO, observed facts kept apart from inference. For comparison pages, see competitors. For battle cards, see sales-enablement. For accounts you sell to, see prospecting. For how a competitor grew, see reverse-engineer-marketing.",
+  "summary": "Researches competitors into dated profiles: what they charge, claim and are doing.",
+  "category": "research",
+  "tags": [
+    "competitors",
+    "research",
+    "pricing",
+    "positioning"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/competitor-profiling",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/competitor-profiling"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/templates.md",
+    "references/tool-reference.md"
+  ],
+  "bytes": 35196
+}

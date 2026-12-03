@@ -1,0 +1,34 @@
+{
+  "slug": "mermaid-diagrams",
+  "name": "mermaid-diagrams",
+  "description": "Comprehensive guide for creating software diagrams using Mermaid syntax. Use when users need to create, visualize, or document software through diagrams including class diagrams (domain modeling, object-oriented design), sequence diagrams (application flows, API interactions, code execution), flowcharts (processes, algorithms, user journeys), entity relationship diagrams (database schemas), C4 architecture diagrams (system context, containers, components), state diagrams, git graphs, pie charts, gantt charts, or any other diagram type. Triggers include requests to \"diagram\", \"visualize\", \"model\", \"map out\", \"show the flow\", or when explaining system architecture, database design, code structure, or user/application flows.",
+  "summary": "Creates software diagrams in Mermaid: flowcharts, sequences, class and entity diagrams.",
+  "category": "documents",
+  "tags": [
+    "mermaid",
+    "diagrams",
+    "uml",
+    "flowcharts"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/mermaid-diagrams",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/creative-design/mermaid-diagrams"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/advanced-features.md",
+    "references/c4-diagrams.md",
+    "references/class-diagrams.md",
+    "references/erd-diagrams.md",
+    "references/flowcharts.md",
+    "references/sequence-diagrams.md"
+  ],
+  "bytes": 71317
+}

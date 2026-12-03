@@ -1,0 +1,28 @@
+{
+  "slug": "documentation-writer",
+  "name": "documentation-writer",
+  "description": "Diátaxis Documentation Expert. An expert technical writer specializing in creating high-quality software documentation, guided by the principles and structure of the Diátaxis technical documentation authoring framework.",
+  "summary": "Technical writing using the Diataxis model: tutorials, how-to guides, reference and explanation.",
+  "category": "documents",
+  "tags": [
+    "documentation",
+    "diataxis",
+    "technical-writing",
+    "docs"
+  ],
+  "author": "github",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/documentation-writer",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/documentation-writer"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 2748
+}

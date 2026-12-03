@@ -1,0 +1,48 @@
+{
+  "slug": "firebase-basics",
+  "name": "firebase-basics",
+  "description": "Provides foundational Firebase CLI setup, CLI installation, version checks (`firebase-tools@latest --version`), CLI login (including --no-localhost), project creation, project selection (`firebase use`), and app config file downloads (`google-services.json`, `GoogleService-Info.plist`). Use ONLY for CLI login, project creation/switching, or downloading app config files. Don't use for Firebase Hosting deploy, Firestore, Auth, App Hosting, Data Connect, Crashlytics, or Remote Config.",
+  "summary": "Gets started with Firebase: project setup, selecting projects and registering apps.",
+  "category": "integrations",
+  "tags": [
+    "firebase",
+    "setup",
+    "projects",
+    "hosting"
+  ],
+  "author": "google",
+  "source": {
+    "repo": "google/skills",
+    "path": "skills/cloud/firebase-basics",
+    "ref": "070438eb823484675d5a01b82fe2f5f7c042dd2a",
+    "url": "https://github.com/google/skills/tree/070438eb823484675d5a01b82fe2f5f7c042dd2a/skills/cloud/firebase-basics"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "stars": 25537,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/android_setup.md",
+    "references/attribution.md",
+    "references/firebase-cli-guide.md",
+    "references/firebase-service-init.md",
+    "references/flutter_setup.md",
+    "references/ios_setup.md",
+    "references/local-env-setup.md",
+    "references/refresh/android_studio.md",
+    "references/refresh/antigravity.md",
+    "references/refresh/claude.md",
+    "references/refresh/gemini-cli.md",
+    "references/refresh/other-agents.md",
+    "references/setup/android_studio.md",
+    "references/setup/antigravity.md",
+    "references/setup/claude_code.md",
+    "references/setup/cursor.md",
+    "references/setup/gemini_cli.md",
+    "references/setup/github_copilot.md",
+    "references/setup/other_agents.md",
+    "references/web_setup.md"
+  ],
+  "bytes": 51521
+}

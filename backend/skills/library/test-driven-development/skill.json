@@ -19,6 +19,8 @@
   },
   "license": "MIT",
   "imported_at": "2026-12-04",
+  "stars": 332212,
+  "stars_checked": "2026-12-04",
   "files": [
     "SKILL.md",
     "writing-good-tests.md"

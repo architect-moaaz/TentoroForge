@@ -1,0 +1,28 @@
+{
+  "slug": "seo-content",
+  "name": "seo-content",
+  "description": "Evaluate page content for usefulness, E-E-A-T, readability, thinness, and AI citation readiness, plus last-mile draft cleanup (AI-typical phrasing and invisible Unicode watermark characters). Use for content-only analysis, not full-page technical checks.",
+  "summary": "Evaluates page content for usefulness, E-E-A-T, readability and thin-content risk.",
+  "category": "seo",
+  "tags": [
+    "content",
+    "eeat",
+    "readability",
+    "quality"
+  ],
+  "author": "AgriciDaniel",
+  "source": {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-content",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "url": "https://github.com/AgriciDaniel/claude-seo/tree/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-content"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34474,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 13886
+}

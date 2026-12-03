@@ -1,0 +1,28 @@
+{
+  "slug": "prioritization-frameworks",
+  "name": "prioritization-frameworks",
+  "description": "Reference guide to 9 prioritization frameworks with formulas, when-to-use guidance, and templates — RICE, ICE, Kano, MoSCoW, Opportunity Score, and more. Use when selecting a prioritization method, comparing frameworks like RICE vs ICE, or learning how different prioritization approaches work.",
+  "summary": "A guide to nine prioritisation methods with formulas and when to use each.",
+  "category": "product",
+  "tags": [
+    "prioritization",
+    "rice",
+    "kano",
+    "moscow"
+  ],
+  "author": "phuryn",
+  "source": {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/prioritization-frameworks",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "url": "https://github.com/phuryn/pm-skills/tree/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/prioritization-frameworks"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 28505,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 4455
+}

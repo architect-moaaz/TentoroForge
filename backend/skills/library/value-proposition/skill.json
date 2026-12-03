@@ -1,0 +1,28 @@
+{
+  "slug": "value-proposition",
+  "name": "value-proposition",
+  "description": "Design a detailed value proposition using a 6-part JTBD template — Who, Why, What before, How, What after, Alternatives. Use when creating a value proposition, analyzing customer value delivery, or articulating why customers should choose your product.",
+  "summary": "Designs a value proposition: who, why, what before, how, what after and alternatives.",
+  "category": "marketing",
+  "tags": [
+    "value-proposition",
+    "jtbd",
+    "messaging",
+    "customers"
+  ],
+  "author": "phuryn",
+  "source": {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-product-strategy/skills/value-proposition",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "url": "https://github.com/phuryn/pm-skills/tree/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-product-strategy/skills/value-proposition"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 28505,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 5836
+}

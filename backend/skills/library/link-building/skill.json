@@ -1,0 +1,31 @@
+{
+  "slug": "link-building",
+  "name": "link-building",
+  "description": "When the user wants backlinks and mentions that lift rankings and AI citations, or asks how to get sites to link, whether a link tactic is safe, or where to buy placements: link gaps, unlinked mentions, broken links, guest posts, link marketplaces. On paid links, state Google's rule (rel=sponsored or nofollow) and the risk, then let the user decide. For press, see public-relations. For directories, see directory-submissions. For reviews, see referrals. For communities, see community-marketing.",
+  "summary": "Earns backlinks that lift rankings and AI citations, and decides which links are worth chasing.",
+  "category": "seo",
+  "tags": [
+    "backlinks",
+    "outreach",
+    "authority",
+    "seo"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/link-building",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/link-building"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/prospecting-and-outreach.md",
+    "references/risk-policy.md",
+    "references/tactics.md"
+  ],
+  "bytes": 34561
+}

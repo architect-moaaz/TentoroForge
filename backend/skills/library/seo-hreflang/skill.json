@@ -1,0 +1,32 @@
+{
+  "slug": "seo-hreflang",
+  "name": "seo-hreflang",
+  "description": "Hreflang and international SEO audit, validation, and generation. Detects common mistakes, validates language/region codes, and generates correct hreflang implementations. Use when user says \"hreflang\", \"i18n SEO\", \"international SEO\", \"multi-language\", \"multi-region\", or \"language tags\".",
+  "summary": "Audits, validates and generates hreflang tags for multi-language and multi-region sites.",
+  "category": "seo",
+  "tags": [
+    "hreflang",
+    "international",
+    "multilingual",
+    "seo"
+  ],
+  "author": "AgriciDaniel",
+  "source": {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-hreflang",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "url": "https://github.com/AgriciDaniel/claude-seo/tree/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-hreflang"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34474,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/content-parity.md",
+    "references/cultural-profiles.md",
+    "references/locale-formats.md",
+    "references/machine-translation-qa.md"
+  ],
+  "bytes": 30318
+}

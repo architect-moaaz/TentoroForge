@@ -1,0 +1,29 @@
+{
+  "slug": "supabase",
+  "name": "supabase",
+  "description": "Use when doing ANY task involving Supabase. Triggers: Supabase products (Database, Auth, Edge Functions, Realtime, Storage, Vectors, Cron, Queues); client libraries and SSR integrations (supabase-js, @supabase/ssr) in Next.js, React, SvelteKit, Astro, Remix; auth issues (login, logout, sessions, JWT, cookies, getSession, getUser, getClaims, RLS); Supabase CLI or MCP server; schema changes, migrations, declarative schemas, security audits, Postgres extensions (pg_graphql, pg_cron, pg_vector); debugging and troubleshooting errors or unexpected behavior on Supabase projects (HTTP errors, Postgres errors, RLS surprises, permission denied, schema cache issues, timeouts, Edge Function crashes, Realtime drops, Storage failures) and reading or querying logs (Logs Explorer, ClickHouse).",
+  "summary": "Working with Supabase: Database, Auth, Edge Functions, Realtime, Storage and cron.",
+  "category": "integrations",
+  "tags": [
+    "supabase",
+    "auth",
+    "database",
+    "realtime"
+  ],
+  "author": "supabase",
+  "source": {
+    "repo": "supabase/agent-skills",
+    "path": "skills/supabase",
+    "ref": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+    "url": "https://github.com/supabase/agent-skills/tree/c9be0e931b7930f7d02126d04774d904c381e7d7/skills/supabase"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 3184,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/skill-feedback.md"
+  ],
+  "bytes": 15342
+}

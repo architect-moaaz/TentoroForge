@@ -1,0 +1,31 @@
+{
+  "slug": "c4-architecture",
+  "name": "c4-architecture",
+  "description": "Generate architecture documentation using C4 model Mermaid diagrams. Use when asked to create architecture diagrams, document system architecture, visualize software structure, create C4 diagrams, or generate context/container/component/deployment diagrams. Triggers include \"architecture diagram\", \"C4 diagram\", \"system context\", \"container diagram\", \"component diagram\", \"deployment diagram\", \"document architecture\", \"visualize architecture\".",
+  "summary": "Writes architecture documentation with C4-model Mermaid diagrams.",
+  "category": "documents",
+  "tags": [
+    "c4",
+    "architecture",
+    "mermaid",
+    "diagrams"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/c4-architecture",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/creative-design/c4-architecture"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/advanced-patterns.md",
+    "references/c4-syntax.md",
+    "references/common-mistakes.md"
+  ],
+  "bytes": 55926
+}

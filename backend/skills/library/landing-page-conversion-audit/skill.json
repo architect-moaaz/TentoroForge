@@ -1,0 +1,28 @@
+{
+  "slug": "landing-page-conversion-audit",
+  "name": "landing-page-conversion-audit",
+  "description": "Audit a landing page, sales page or checkout page for conversion leaks and return a fix list ordered by expected revenue impact. Use when asked to review, critique or improve a landing page, sales page, opt-in page, product page or checkout flow, when conversion rate is low, when paid traffic is not converting, or when someone asks \"why isn't this page converting\" or wants a CRO / landing page review.",
+  "summary": "Audits a landing, sales or checkout page for conversion leaks and ranks the fixes.",
+  "category": "marketing",
+  "tags": [
+    "landing-page",
+    "cro",
+    "audit",
+    "conversion"
+  ],
+  "author": "github",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/landing-page-conversion-audit",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/landing-page-conversion-audit"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 7379
+}

@@ -1,0 +1,30 @@
+{
+  "slug": "competitors",
+  "name": "competitors",
+  "description": "When the user wants to create or audit comparison and alternative pages ('X vs Y', 'X alternative', 'best X alternatives'), or asks what a public page may say about a competitor: page formats, fair claims, and outdated pages. For researching competitors, see competitor-profiling. For internal battle cards, see sales-enablement.",
+  "summary": "Creates and audits \"X vs Y\" and \"alternatives to X\" pages that rank and convert.",
+  "category": "seo",
+  "tags": [
+    "comparison-pages",
+    "alternatives",
+    "vs-pages",
+    "seo"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/competitors",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/competitors"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/content-architecture.md",
+    "references/templates.md"
+  ],
+  "bytes": 24905
+}
