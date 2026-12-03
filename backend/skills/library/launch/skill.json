@@ -1,0 +1,28 @@
+{
+  "slug": "launch",
+  "name": "launch",
+  "description": "When the user wants to plan a product or feature launch, or asks whether it's ready, when to announce, or how to get noticed: Product Hunt, beta and early access, waitlists, release go-to-market, launch checklists, release notes. For marketing after launch, see marketing-ideas. For the offer, see offers.",
+  "summary": "Planning a product or feature launch, including announcements, site QA, and release communication.",
+  "category": "marketing",
+  "tags": [
+    "launch",
+    "release",
+    "announcement",
+    "go-to-market"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/launch",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/launch"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/shipped-changes.md",
+    "references/site-launch-qa.md"
+  ],
+  "bytes": 23746
+}

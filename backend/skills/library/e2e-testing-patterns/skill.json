@@ -1,0 +1,27 @@
+{
+  "slug": "e2e-testing-patterns",
+  "name": "e2e-testing-patterns",
+  "description": "Master end-to-end testing with Playwright and Cypress to build reliable test suites that catch bugs, improve confidence, and enable fast deployment. Use when implementing E2E tests, debugging flaky tests, or establishing testing standards.",
+  "summary": "End-to-end testing patterns that keep browser tests reliable and fast.",
+  "category": "quality",
+  "tags": [
+    "e2e",
+    "testing",
+    "playwright",
+    "cypress"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/developer-essentials/skills/e2e-testing-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/developer-essentials/skills/e2e-testing-patterns"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 14531
+}

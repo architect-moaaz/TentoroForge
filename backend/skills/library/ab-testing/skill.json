@@ -1,0 +1,28 @@
+{
+  "slug": "ab-testing",
+  "name": "ab-testing",
+  "description": "When the user wants to plan, run, or read A/B tests, or asks a judgement call on one: is the result real, can we stop, which version won, is this worth testing at all: sample size, duration, significance, hypotheses, and experiment backlogs. For tracking setup, see analytics. For page-level conversion fixes, see cro.",
+  "summary": "Designing A/B tests: hypotheses, sample sizes, and reading results correctly.",
+  "category": "data",
+  "tags": [
+    "experiments",
+    "ab-testing",
+    "sample-size",
+    "statistics"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/ab-testing",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/ab-testing"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/sample-size-guide.md",
+    "references/test-templates.md"
+  ],
+  "bytes": 28537
+}

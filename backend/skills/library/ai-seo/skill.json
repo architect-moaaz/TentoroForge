@@ -1,0 +1,39 @@
+{
+  "slug": "ai-seo",
+  "name": "ai-seo",
+  "description": "When the user wants to get cited and recommended in AI answers (ChatGPT, Perplexity, AI Overviews), or asks why AI cites a competitor, which content gets cited, or whether llms.txt or a page format is worth it: AEO, GEO, AI visibility, agent-readable sites. For technical and on-page SEO, see seo-audit. For structured data, see schema.",
+  "summary": "Optimising content so AI assistants and answer engines can find, cite, and recommend it.",
+  "category": "seo",
+  "tags": [
+    "ai-search",
+    "seo",
+    "citations",
+    "content"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/ai-seo",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/ai-seo"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/agent-defaults.md",
+    "references/agent-readiness.md",
+    "references/ai-attribution.md",
+    "references/answer-accuracy.md",
+    "references/citations-vs-recommendations.md",
+    "references/content-patterns.md",
+    "references/content-types.md",
+    "references/format-volatility.md",
+    "references/linkedin-ai-citations.md",
+    "references/multilingual-and-commerce.md",
+    "references/okf.md",
+    "references/platform-ranking-factors.md",
+    "references/positioning-and-consensus.md"
+  ],
+  "bytes": 156826
+}

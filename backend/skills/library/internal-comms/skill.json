@@ -1,0 +1,30 @@
+{
+  "slug": "internal-comms",
+  "name": "internal-comms",
+  "description": "A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use. Claude should use this skill whenever asked to write some sort of internal communications (status reports, leadership updates, 3P updates, company newsletters, FAQs, incident reports, project updates, etc.).",
+  "summary": "Templates for internal communications such as status reports, leadership updates, FAQs, and incident reports.",
+  "category": "content",
+  "tags": [
+    "communication",
+    "updates",
+    "newsletters",
+    "reports"
+  ],
+  "author": "anthropics",
+  "source": {
+    "repo": "anthropics/skills",
+    "path": "skills/internal-comms",
+    "ref": "6e83444ffacecd38b93d1be8381967de84a427f6",
+    "url": "https://github.com/anthropics/skills/tree/6e83444ffacecd38b93d1be8381967de84a427f6/skills/internal-comms"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "examples/3p-updates.md",
+    "examples/company-newsletter.md",
+    "examples/faq-answers.md",
+    "examples/general-comms.md"
+  ],
+  "bytes": 11048
+}

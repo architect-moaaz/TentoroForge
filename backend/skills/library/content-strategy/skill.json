@@ -1,0 +1,28 @@
+{
+  "slug": "content-strategy",
+  "name": "content-strategy",
+  "description": "When the user wants to plan content, or asks which topic or piece to prioritize, what to write about, or why posts bring no customers: topic clusters, editorial calendars, roadmaps tied to customers and search. For writing pieces, see copywriting. For SEO audits, see seo-audit. For social content, see social.",
+  "summary": "Planning what content to create, for whom, and how to distribute it to support growth.",
+  "category": "content",
+  "tags": [
+    "content",
+    "strategy",
+    "planning",
+    "blog"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/content-strategy",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/content-strategy"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/content-distribution.md",
+    "references/headless-cms.md"
+  ],
+  "bytes": 33199
+}

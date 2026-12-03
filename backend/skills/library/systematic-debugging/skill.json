@@ -1,0 +1,29 @@
+{
+  "slug": "systematic-debugging",
+  "name": "systematic-debugging",
+  "description": "Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes",
+  "summary": "Find the root cause before fixing: a four-phase debugging method with supporting techniques.",
+  "category": "quality",
+  "tags": [
+    "debugging",
+    "root-cause",
+    "investigation",
+    "testing"
+  ],
+  "author": "obra",
+  "source": {
+    "repo": "obra/superpowers",
+    "path": "skills/systematic-debugging",
+    "ref": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "url": "https://github.com/obra/superpowers/tree/22f0b463e7a5e579904dd6211a520321035526f7/skills/systematic-debugging"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "condition-based-waiting.md",
+    "defense-in-depth.md",
+    "root-cause-tracing.md"
+  ],
+  "bytes": 22017
+}

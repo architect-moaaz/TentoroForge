@@ -1,0 +1,29 @@
+{
+  "slug": "analytics",
+  "name": "analytics",
+  "description": "When the user wants to set up or audit analytics, or asks whether a metric or number is calculated right, what to track, or how to name events: tracking plans, GA4, GTM, Mixpanel, PostHog, UTMs. Rate metrics divide matching closed windows, never full-period spend by partial-period results. For conversions in ad platforms, see conversion-tracking. For attribution or platforms that over-claim, see attribution. For tests, see ab-testing.",
+  "summary": "Setting up product and web analytics: event design, GA4, and tag manager implementation.",
+  "category": "data",
+  "tags": [
+    "analytics",
+    "ga4",
+    "events",
+    "tracking"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/analytics",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/analytics"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/event-library.md",
+    "references/ga4-implementation.md",
+    "references/gtm-implementation.md"
+  ],
+  "bytes": 38940
+}

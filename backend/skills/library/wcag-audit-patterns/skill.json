@@ -1,0 +1,27 @@
+{
+  "slug": "wcag-audit-patterns",
+  "name": "wcag-audit-patterns",
+  "description": "Conduct WCAG 2.2 accessibility audits with automated testing, manual verification, and remediation guidance. Use when auditing websites for accessibility, fixing WCAG violations, or implementing accessible design patterns.",
+  "summary": "Auditing a site against WCAG 2.2 and planning the fixes for the issues found.",
+  "category": "frontend",
+  "tags": [
+    "accessibility",
+    "wcag",
+    "audit",
+    "remediation"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/accessibility-compliance/skills/wcag-audit-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/accessibility-compliance/skills/wcag-audit-patterns"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 12483
+}

@@ -1,0 +1,27 @@
+{
+  "slug": "kpi-dashboard-design",
+  "name": "kpi-dashboard-design",
+  "description": "Design effective KPI dashboards with metrics selection, visualization best practices, and real-time monitoring patterns. Use this skill when building an executive SaaS metrics dashboard tracking MRR, churn, and LTV/CAC ratios; designing an operations center with live service health and request throughput; creating a cohort retention analysis view for a product team; or debugging a dashboard where metrics contradict each other due to inconsistent calculation methodology.",
+  "summary": "Designing KPI dashboards: choosing metrics, layout, and visuals people can act on.",
+  "category": "data",
+  "tags": [
+    "dashboard",
+    "kpi",
+    "metrics",
+    "visualization"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/business-analytics/skills/kpi-dashboard-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/business-analytics/skills/kpi-dashboard-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 20498
+}

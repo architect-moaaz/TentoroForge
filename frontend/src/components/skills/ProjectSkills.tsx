@@ -1,0 +1,139 @@
+"use client";
+
+/**
+ * Skills for ONE app, from its workspace: what is on, what could be, and a way
+ * to ask Smith to use one. Smith sees the same list (the backend keeps one
+ * truth), so a skill added here is known to Smith on its next turn, and one
+ * Smith adds shows up here when its turn ends (`refreshKey`).
+ *
+ *   GET /api/projects/{id}/skills                       → ProjectSkills
+ *   PUT /api/projects/{id}/skills/{source}/{slug}       { on }
+ */
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Check, Loader2, MessageSquare, Plus, Search, Sparkles, X } from "lucide-react";
+import { api } from "@/lib/api";
+import { errorText, filterSkills, viaLabel, type ProjectSkills, type Skill } from "@/lib/skills";
+import { useSmithDraftStore } from "@/stores/smithDraft";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+
+export function ProjectSkillsButton({ projectId, refreshKey = 0 }: { projectId: string; refreshKey?: number }) {
+  const qc = useQueryClient();
+  const key = ["project-skills", projectId, refreshKey] as const;
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const ask = useSmithDraftStore((s) => s.ask);
+
+  const { data, isLoading, isError } = useQuery<ProjectSkills>({
+    queryKey: key,
+    queryFn: () => api.get<ProjectSkills>(`/api/projects/${projectId}/skills`),
+    enabled: !!projectId,
+    staleTime: 15_000,
+  });
+  const inUse = data?.in_use ?? [];
+  const max = data?.max_in_use ?? 12;
+  const onRefs = useMemo(() => new Set(inUse.map((a) => a.skill.ref)), [inUse]);
+  const rest = useMemo(
+    () => filterSkills((data?.catalogue ?? []).filter((s) => !onRefs.has(s.ref)), query, ""),
+    [data, onRefs, query],
+  );
+
+  const change = useMutation({
+    mutationFn: (v: { skill: Skill; on: boolean }) =>
+      api.put(`/api/projects/${projectId}/skills/${v.skill.source}/${v.skill.slug}`, { on: v.on }),
+    onSuccess: (_r, v) => {
+      toast.success(v.on ? `${v.skill.name} is on for this app.` : `${v.skill.name} is off for this app.`);
+      qc.invalidateQueries({ queryKey: ["project-skills", projectId] });
+    },
+    onError: (err) => toast.error(errorText(err, "That did not change.")),
+  });
+
+  const applyWithSmith = (s: Skill) => {
+    ask(`Use the “${s.name}” skill on this app: review what is built against it and fix what it says is wrong.`);
+    setOpen(false);
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <button type="button" data-testid="skills-button"
+          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+          <Sparkles className="h-3.5 w-3.5" />
+          Skills{inUse.length > 0 && <span className="rounded-full bg-slate-900 px-1.5 text-[10px] text-white dark:bg-slate-100 dark:text-slate-900" data-testid="skills-badge">{inUse.length}</span>}
+        </button>
+      </SheetTrigger>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 sm:max-w-md" data-testid="project-skills">
+        <SheetHeader className="border-b pb-4">
+          <SheetTitle>Skills for this app</SheetTitle>
+          <SheetDescription>
+            Guidance Smith and the builders follow here. You can also just tell Smith: “use the SEO audit skill”.
+          </SheetDescription>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto py-4">
+          {isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
+          {isError && <p className="text-sm text-red-600">Skills could not be loaded.</p>}
+          {data && (
+            <>
+              <section aria-label="In use">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">In use · {inUse.length} of {max}</h3>
+                {inUse.length === 0 ? (
+                  <p className="text-sm text-muted-foreground" data-testid="none-in-use">None yet. Pick one below, or ask Smith.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {inUse.map((a) => (
+                      <li key={a.skill.ref} className="flex items-start gap-2 rounded-lg border p-3" data-testid="in-use-row">
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium">{a.skill.name}</p>
+                          <p className="text-xs text-muted-foreground">{viaLabel(a.via, a.skill.on_for_org)}</p>
+                        </div>
+                        <Button size="sm" variant="ghost" aria-label={`Apply ${a.skill.name} with Smith`} title="Ask Smith to apply it" onClick={() => applyWithSmith(a.skill)}>
+                          <MessageSquare className="h-4 w-4" />
+                        </Button>
+                        <Button size="sm" variant="ghost" aria-label={`Turn off ${a.skill.name}`} disabled={change.isPending} onClick={() => change.mutate({ skill: a.skill, on: false })}>
+                          <X className="h-4 w-4" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {data.gone.length > 0 && (
+                  <p className="mt-2 text-xs text-amber-600">{data.gone.length} skill{data.gone.length === 1 ? "" : "s"} this app used {data.gone.length === 1 ? "is" : "are"} no longer available.</p>
+                )}
+              </section>
+              <section aria-label="Available">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Available</h3>
+                <div className="relative mb-3">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" aria-label="Search skills" className="pl-9" />
+                </div>
+                {rest.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">{query ? "No skill matches that." : "Every skill is already in use."}</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {rest.map((s) => (
+                      <li key={s.ref} className="flex items-start gap-2 rounded-lg border p-3" data-testid="available-row">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium">{s.name}</p>
+                          <p className="line-clamp-2 text-xs text-muted-foreground">{s.summary}</p>
+                        </div>
+                        <Button size="sm" variant="outline" aria-label={`Use ${s.name}`} disabled={change.isPending || inUse.length >= max}
+                          title={inUse.length >= max ? `An app follows up to ${max} skills at once` : undefined}
+                          onClick={() => change.mutate({ skill: s, on: true })}>
+                          <Plus className="mr-1 h-3.5 w-3.5" />Use
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}

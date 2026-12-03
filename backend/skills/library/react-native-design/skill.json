@@ -1,0 +1,30 @@
+{
+  "slug": "react-native-design",
+  "name": "react-native-design",
+  "description": "Master React Native styling, navigation, and Reanimated animations for cross-platform mobile development. Use when building React Native apps, implementing navigation patterns, or creating performant animations.",
+  "summary": "Styling, navigation, and animation patterns for React Native mobile apps.",
+  "category": "frontend",
+  "tags": [
+    "react-native",
+    "mobile",
+    "styling",
+    "navigation"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/react-native-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/ui-design/skills/react-native-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md",
+    "references/navigation-patterns.md",
+    "references/reanimated-patterns.md",
+    "references/styling-patterns.md"
+  ],
+  "bytes": 66947
+}

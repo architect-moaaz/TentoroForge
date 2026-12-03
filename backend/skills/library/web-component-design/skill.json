@@ -1,0 +1,29 @@
+{
+  "slug": "web-component-design",
+  "name": "web-component-design",
+  "description": "Master React, Vue, and Svelte component patterns including CSS-in-JS, composition strategies, and reusable component architecture. Use when building UI component libraries, designing component APIs, or implementing frontend design systems.",
+  "summary": "Designing reusable web components with clear APIs, composition patterns, and accessible markup.",
+  "category": "frontend",
+  "tags": [
+    "components",
+    "react",
+    "css",
+    "accessibility"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/web-component-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/ui-design/skills/web-component-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/accessibility-patterns.md",
+    "references/component-patterns.md",
+    "references/css-styling-approaches.md"
+  ],
+  "bytes": 45836
+}

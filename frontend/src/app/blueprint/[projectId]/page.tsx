@@ -23,6 +23,7 @@ import { ChevronRight, ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { SmithPanel } from "@/components/smith/SmithPanel";
+import { ProjectSkillsButton } from "@/components/skills/ProjectSkills";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
 
@@ -211,13 +212,16 @@ export function Workspace({
     <div className="flex h-screen flex-col">
       <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
         <h1 className="text-sm font-semibold">Application Workspace</h1>
-        <button
-          onClick={onRunComplete}
-          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh
-        </button>
+        <div className="flex items-center gap-4">
+          <ProjectSkillsButton projectId={projectId} refreshKey={previewNonce} />
+          <button
+            onClick={onRunComplete}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
+          </button>
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1">

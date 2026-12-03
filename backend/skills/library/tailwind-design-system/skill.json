@@ -1,0 +1,28 @@
+{
+  "slug": "tailwind-design-system",
+  "name": "tailwind-design-system",
+  "description": "Build scalable design systems with Tailwind CSS v4, design tokens, component libraries, and responsive patterns. Use when creating component libraries, implementing design systems, or standardizing UI patterns.",
+  "summary": "Setting up a Tailwind CSS design system with tokens, variants, and reusable component styles.",
+  "category": "frontend",
+  "tags": [
+    "tailwind",
+    "css",
+    "design-system",
+    "tokens"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/frontend-mobile-development/skills/tailwind-design-system",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/frontend-mobile-development/skills/tailwind-design-system"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/advanced-patterns.md",
+    "references/details.md"
+  ],
+  "bytes": 24059
+}

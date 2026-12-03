@@ -1,0 +1,31 @@
+{
+  "slug": "literature-review",
+  "name": "literature-review",
+  "description": "Conducts systematic, scoping, and narrative literature reviews using PubMed, arXiv, bioRxiv, Semantic Scholar, and other appropriate sources. Use for research synthesis, reproducible literature searches, screening, citation checking, or preparing Markdown and PDF reviews. Tracks search coverage, records versus studies, and evidence limitations; supports meta-analysis planning but does not supply a meta-analysis engine.",
+  "summary": "Running a systematic literature search and synthesising what the sources say.",
+  "category": "research",
+  "tags": [
+    "literature",
+    "review",
+    "sources",
+    "synthesis"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/literature-review",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/literature-review"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/citation_styles.md",
+    "references/core_workflow.md",
+    "references/database_strategies.md",
+    "references/example_workflow.md",
+    "references/search_and_citation.md"
+  ],
+  "bytes": 50566
+}

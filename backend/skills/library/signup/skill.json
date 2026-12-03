@@ -1,0 +1,26 @@
+{
+  "slug": "signup",
+  "name": "signup",
+  "description": "When the user wants better signup, registration, and trial start flows, or asks which fields or steps to cut or whether to require a card: SSO and drop-off before an account exists. For what happens after signup, see onboarding. For lead forms that don't create an account, see cro.",
+  "summary": "Improving signup and registration flows to cut drop-off and capture the right information.",
+  "category": "marketing",
+  "tags": [
+    "signup",
+    "registration",
+    "forms",
+    "conversion"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/signup",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/signup"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 10445
+}

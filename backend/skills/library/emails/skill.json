@@ -1,0 +1,29 @@
+{
+  "slug": "emails",
+  "name": "emails",
+  "description": "When the user wants to create or improve automated email sequences, or asks what to send, when, or whether an email or flow is working: welcome, onboarding, nurture, and win-back flows. No AI tells like 'it's not X, it's Y', 'no X, no Y, no Z' lists, or fake 'Re:' subject lines. For cold outreach, see cold-email. For in-app onboarding, see onboarding. For texts, see sms.",
+  "summary": "Writing lifecycle and marketing emails and sequences, with templates and copy guidelines.",
+  "category": "marketing",
+  "tags": [
+    "email",
+    "lifecycle",
+    "sequences",
+    "copy"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/emails",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/emails"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/copy-guidelines.md",
+    "references/email-types.md",
+    "references/sequence-templates.md"
+  ],
+  "bytes": 31814
+}

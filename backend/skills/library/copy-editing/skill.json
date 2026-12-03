@@ -1,0 +1,29 @@
+{
+  "slug": "copy-editing",
+  "name": "copy-editing",
+  "description": "When the user wants to edit, tighten, proofread, or refresh existing copy, or asks whether to keep, cut, or change a line in it, without rewriting from scratch. Every edit removes AI tells: 'it's not X, it's Y' reveals, 'no X, no Y, no Z' lists, and sentences that trail into extra comma clauses. A request to fix one line gets a point edit to that line only. For new copy, see copywriting.",
+  "summary": "A structured pass for tightening existing copy: clarity, tone, consistency, and content refreshes.",
+  "category": "content",
+  "tags": [
+    "editing",
+    "copy",
+    "proofreading",
+    "clarity"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/copy-editing",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/copy-editing"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/checklist.md",
+    "references/content-refresh.md",
+    "references/plain-english-alternatives.md"
+  ],
+  "bytes": 35388
+}

@@ -1,0 +1,29 @@
+{
+  "slug": "visual-design-foundations",
+  "name": "visual-design-foundations",
+  "description": "Apply typography, color theory, spacing systems, and iconography principles to create cohesive visual designs. Use when establishing design tokens, building style guides, or improving visual hierarchy and consistency.",
+  "summary": "Core visual design principles: type scales, colour systems, spacing, and iconography for consistent interfaces.",
+  "category": "design",
+  "tags": [
+    "color",
+    "typography",
+    "spacing",
+    "iconography"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/visual-design-foundations",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/ui-design/skills/visual-design-foundations"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/color-systems.md",
+    "references/spacing-iconography.md",
+    "references/typography-systems.md"
+  ],
+  "bytes": 37548
+}

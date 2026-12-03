@@ -1,0 +1,27 @@
+{
+  "slug": "nextjs-app-router-patterns",
+  "name": "nextjs-app-router-patterns",
+  "description": "Master Next.js 14+ App Router with Server Components, streaming, parallel routes, and advanced data fetching. Use when building Next.js applications, implementing SSR/SSG, or optimizing React Server Components.",
+  "summary": "Next.js App Router patterns: server components, data fetching, layouts, and caching.",
+  "category": "frontend",
+  "tags": [
+    "nextjs",
+    "react",
+    "routing",
+    "server-components"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/frontend-mobile-development/skills/nextjs-app-router-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/frontend-mobile-development/skills/nextjs-app-router-patterns"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 13653
+}

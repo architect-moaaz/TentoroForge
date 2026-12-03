@@ -1,0 +1,27 @@
+{
+  "slug": "postgresql-table-design",
+  "name": "postgresql-table-design",
+  "description": "Use this skill when designing or reviewing a PostgreSQL-specific schema. Covers best-practices, data types, indexing, constraints, performance patterns, and advanced features",
+  "summary": "Designing PostgreSQL tables: data types, constraints, indexes, and common pitfalls.",
+  "category": "engineering",
+  "tags": [
+    "postgresql",
+    "schema",
+    "database",
+    "indexes"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/database-design/skills/postgresql-table-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/database-design/skills/postgresql-table-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 20006
+}

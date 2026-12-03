@@ -1065,6 +1065,14 @@ def _look(doc: dict) -> str:
     return "\n".join(x for x in lines if x)
 
 
+def _owner_skills(agent: str) -> str:
+    """The skills the owner turned on for THIS app, for `agent` — "" when none
+    (`services.skills`; the project is the one the turn or build is for)."""
+    from services import skills as owner_skills
+    block = owner_skills.block_for(agent)
+    return "\n" + block if block else ""
+
+
 def system_prompt(doc: dict) -> str:
     """Identical for every page of one application — the cached prefix."""
     from services.blueprint import skills as design_skills
@@ -1153,7 +1161,7 @@ summarises through `onSelect`. You may add a chart the brief does not list when 
 
 # Design
 {DESIGN_PRINCIPLES}
-{design_skills.for_agent("ui_engineer")}
+{design_skills.for_agent("ui_engineer")}{_owner_skills("ui_engineer")}
 Reply with the rationale and the full contents of both files."""
 
 
@@ -2944,7 +2952,7 @@ def direction_prompts(doc: dict) -> tuple[str, str]:
               # AND HOW A LOOK IS EARNED: the director decides the page rhythm and
               # the moments that break the grid, which is where a product stops
               # reading as a template (backend/skills/visual-direction, 2026-12-03).
-              + "\n\n" + design_skills.for_agent("ui_director"))
+              + "\n\n" + design_skills.for_agent("ui_director") + _owner_skills("ui_director"))
     pages = [{k: p.get(k) for k in ("name", "route", "pattern", "purpose")}
              for p in doc.get("pages") or [] if p.get("status") != "DEPRECATED"]
     roles = [r.get("name") for r in doc.get("roles") or []]

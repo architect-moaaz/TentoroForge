@@ -826,6 +826,14 @@ def _run(ctx: Ctx, choose: Choose, history: list, observations: list[Observation
             observations.append(Observation(tool=tool, args=args, status="read", said=seen))
             continue
 
+        if tools.is_skill(tool):
+            from services.smith import skill_tools
+            seen = skill_tools.run(tool, args, output_dir=ctx.out, user=str(getattr(ctx, "user_id", "") or ""),
+                                   unattended=ctx.unattended)
+            logger.info("[smith-skill] %s %s -> %s", tool, {k: str(v)[:60] for k, v in args.items()}, seen.splitlines()[0][:200])
+            observations.append(Observation(tool=tool, args=args, status="read", said=seen))
+            continue
+
         if tools.is_act(tool):
             step_ = act.run(tool, args, said=web.person_said(ctx.ask, history), output_dir=ctx.out,
                             unattended=ctx.unattended, doc=ctx.doc())

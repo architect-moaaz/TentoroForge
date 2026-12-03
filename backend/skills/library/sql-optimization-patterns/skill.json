@@ -1,0 +1,27 @@
+{
+  "slug": "sql-optimization-patterns",
+  "name": "sql-optimization-patterns",
+  "description": "Master SQL query optimization, indexing strategies, and EXPLAIN analysis to dramatically improve database performance and eliminate slow queries. Use when debugging slow queries, designing database schemas, or optimizing application performance.",
+  "summary": "Speeding up slow SQL queries with indexing and query rewrite patterns.",
+  "category": "engineering",
+  "tags": [
+    "sql",
+    "performance",
+    "indexes",
+    "queries"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/developer-essentials/skills/sql-optimization-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/developer-essentials/skills/sql-optimization-patterns"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 12911
+}

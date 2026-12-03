@@ -66,6 +66,7 @@ CATALOGUE: tuple[Feature, ...] = (
     # Integrations
     Feature("integrations", "Integrations", "Keys and services the organisation connects to its apps.", "integrations", True),
     Feature("mcp_servers", "MCP servers", "Tool servers Smith may call while building.", "integrations", True),
+    Feature("skills", "Skills", "Written guidance Smith and the builders follow when they make or change an app.", "integrations", True),
 )
 BY_KEY: dict[str, Feature] = {f.key: f for f in CATALOGUE}
 GROUPS = ("build", "workspace", "ship", "integrations")

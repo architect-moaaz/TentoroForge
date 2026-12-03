@@ -1,0 +1,26 @@
+{
+  "slug": "frontend-design",
+  "name": "frontend-design",
+  "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.",
+  "summary": "Guides distinctive visual direction for new interfaces: aesthetic choices, typography, and avoiding generic template looks.",
+  "category": "design",
+  "tags": [
+    "ui",
+    "visual-design",
+    "typography",
+    "layout"
+  ],
+  "author": "anthropics",
+  "source": {
+    "repo": "anthropics/skills",
+    "path": "skills/frontend-design",
+    "ref": "6e83444ffacecd38b93d1be8381967de84a427f6",
+    "url": "https://github.com/anthropics/skills/tree/6e83444ffacecd38b93d1be8381967de84a427f6/skills/frontend-design"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 9390
+}

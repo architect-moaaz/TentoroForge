@@ -1,0 +1,27 @@
+{
+  "slug": "stripe-integration",
+  "name": "stripe-integration",
+  "description": "Implement Stripe payment processing for robust, PCI-compliant payment flows including checkout, subscriptions, and webhooks. Use when integrating Stripe payments, building subscription systems, or implementing secure checkout flows.",
+  "summary": "Integrating Stripe for checkout, subscriptions, and webhooks.",
+  "category": "integrations",
+  "tags": [
+    "stripe",
+    "payments",
+    "subscriptions",
+    "webhooks"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/payment-processing/skills/stripe-integration",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/payment-processing/skills/stripe-integration"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 14533
+}

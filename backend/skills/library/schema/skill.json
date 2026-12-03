@@ -1,0 +1,27 @@
+{
+  "slug": "schema",
+  "name": "schema",
+  "description": "When the user wants to add, fix, or validate schema markup (JSON-LD), or asks which type fits a page or whether some markup is allowed: product, review, recipe, FAQ, rich result eligibility (FAQ no longer earns Google rich results), Search Console errors. For broader SEO, see seo-audit. For AI search, see ai-seo.",
+  "summary": "Adding schema.org structured data so pages qualify for rich results in search.",
+  "category": "seo",
+  "tags": [
+    "structured-data",
+    "schema-org",
+    "json-ld",
+    "rich-results"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/schema",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/schema"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/schema-examples.md"
+  ],
+  "bytes": 16212
+}

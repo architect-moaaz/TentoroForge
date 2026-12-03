@@ -1,0 +1,27 @@
+{
+  "slug": "threat-mitigation-mapping",
+  "name": "threat-mitigation-mapping",
+  "description": "Map identified threats to appropriate security controls and mitigations. Use when prioritizing security investments, creating remediation plans, or validating control effectiveness.",
+  "summary": "Mapping identified threats to security controls and tracking residual risk.",
+  "category": "security",
+  "tags": [
+    "mitigation",
+    "controls",
+    "threats",
+    "risk"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/security-scanning/skills/threat-mitigation-mapping",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/security-scanning/skills/threat-mitigation-mapping"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 26927
+}
