@@ -3,7 +3,7 @@
 Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build agents follow when they make or change an app.
 
 ## Where skills come from
-- **Platform library** — `backend/skills/library/<slug>/` (SKILL.md, LICENSE, skill.json, references/). Vendored from public GitHub repos under permissive licences (MIT, Apache-2.0, …), each pinned to a commit. `THIRD-PARTY-NOTICES.md` and `manifest.json` list sources and exclusions. Refresh/verify with `backend/.venv/bin/python backend/scripts/skills/import_library.py [--check]`.
+- **Platform library** — `backend/skills/library/<slug>/` (SKILL.md, LICENSE, skill.json, references/). Vendored from public GitHub repos under permissive licences (MIT, Apache-2.0, …), each pinned to a commit. `THIRD-PARTY-NOTICES.md` and `manifest.json` list sources and exclusions. The library holds **199 skills from 21 repos** (original 70 via `import_library.py`, 129 more via `import_more.py` + `more_picks.py`). Both importers are re-runnable, pin commits, check licence, size and `scan(vetted=True)`, cache GitHub responses under `~/.cache/forge-skills`, and take `--check` to verify the library against `manifest.json`. Run with `backend/.venv/bin/python backend/scripts/skills/<script>.py [--check]`. GitHub allows 5000 API calls/hour per account, so big imports can pause until the hourly reset.
 - **Organisation skills** — an admin pastes a public GitHub address in Settings → Skills (`POST /api/orgs/{id}/skills/import`). Fetched from github.com only, no redirects, pinned to the commit, scanned for prompt-injection phrases, max 50 per org.
 
 ## Who uses them
@@ -19,6 +19,9 @@ Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build 
 
 ## Smith confirms first
 `use_skill` never switches a skill on in the same turn it is first named: the first call records a proposal (`.forge/skills-pending.json`) and returns the skill's summary; Smith must `ask_user` (Yes/No chips). A call on a *later* turn (per-turn id `ctx.skill_turn`) switches it on. Proposals expire after 6 h. An offer the owner picked in Settings counts as already put to them. Unattended turns can neither propose nor apply. Removing needs no confirmation.
+
+## One open question at a time
+Smith keeps a single pending proposal per app (`propose()` overwrites). A "yes" can therefore switch on only the skill most recently put to the person, never an older one.
 
 ## Stars ("top rated")
 `skill.json` holds `stars` (GitHub stars of the source repo when imported) and `stars_checked`. There is no live lookup and no per-request cost: the number is a snapshot, refreshed only when the library importers are re-run. It orders search ties and the default "Top rated" sort.
