@@ -48,7 +48,7 @@ vi.mock("@/lib/api", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
-import { SkillsSettings } from "@/app/org/[orgId]/settings/skills/page";
+import { SkillsSettings } from "@/components/skills/SkillsSettings";
 
 const mk = (slug: string, name: string, category: string, extra: any = {}) => ({
   ref: `library:${slug}`, slug, source: "library", name, summary: `${name} summary`, description: "",

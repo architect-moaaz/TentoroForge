@@ -1766,8 +1766,15 @@ async def _adopt_skills(output_dir: Path, project: Any, db: AsyncSession) -> Non
     if org_id is None:
         return
     try:
+        from services import features as _features
         from services import skills as owner_skills
         async with db.begin_nested():
+            if not await _features.is_enabled(db, org_id, "skills"):
+                # Switched off for this organisation: nothing it chose reaches Smith or the builders.
+                owner_skills.write_org_snapshot(output_dir, [], [])
+                owner_skills.mark_disabled(output_dir)
+                return
+            owner_skills.clear_disabled(output_dir)
             await owner_skills.adopt(output_dir, org_id, db)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[smith-chat] skills not read for %s: %s", output_dir.name, exc)

@@ -106,6 +106,30 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+OFF_MARK = ".forge/skills.disabled"
+
+
+def disabled(output_dir: str | Path | None) -> bool:
+    """The organisation switched the Skills feature off: nothing reaches this app's agents."""
+    return bool(output_dir) and (Path(output_dir) / OFF_MARK).exists()
+
+
+def mark_disabled(output_dir: str | Path) -> None:
+    try:
+        path = Path(output_dir) / OFF_MARK
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("off\n")
+    except OSError:
+        logger.warning("[skills] could not mark %s", output_dir, exc_info=True)
+
+
+def clear_disabled(output_dir: str | Path) -> None:
+    try:
+        (Path(output_dir) / OFF_MARK).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def read_app(output_dir: str | Path) -> dict:
     """`{"uses": [{ref, by, via, at}], "off": [ref]}` — an unreadable or absent
     file is an app that chose nothing."""
@@ -173,10 +197,14 @@ async def adopt(output_dir: str | Path, org_id: Any, db: Any) -> dict:
 
     from models.skills import OrgSkill, SkillUse
 
+    import asyncio
+
+    if not Path(output_dir).is_dir():
+        return {"uses": [], "custom": {}}
     uses = [r.skill_ref for r in (await db.execute(select(SkillUse).where(SkillUse.org_id == org_id))).scalars()]
     rows = list((await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id))).scalars())
-    write_org_snapshot(output_dir, uses, rows)
-    return read_org(output_dir)
+    await asyncio.to_thread(write_org_snapshot, output_dir, uses, rows)
+    return await asyncio.to_thread(read_org, output_dir)
 
 
 # --------------------------------------------------------------------------- #
@@ -253,6 +281,8 @@ class Active:
 def effective(output_dir: str | Path) -> tuple[list[Active], list[str]]:
     """`(in force, refs that no longer resolve)` for the app at `output_dir`.
     The app's own come first, then the organisation's, each in the order added."""
+    if disabled(output_dir):
+        return [], []
     app, org = read_app(output_dir), read_org(output_dir)
     cat = catalogue(output_dir)
     active: list[Active] = []
@@ -275,7 +305,9 @@ def effective(output_dir: str | Path) -> tuple[list[Active], list[str]]:
             active.append(Active(cat[ref], "organisation"))
         else:
             gone.append(ref)
-    return active, gone
+    # An app follows MAX_IN_USE at most, even if the organisation later switched
+    # more on for every app: the app's own choices come first and keep their place.
+    return active[:MAX_IN_USE], gone
 
 
 class SkillError(ValueError):
@@ -391,7 +423,7 @@ def smith_section(output_dir: str | Path | None) -> str:
     """What Smith always knows: which skills are in use here, and which exist.
     Names only for the catalogue — `find_skills` gives the detail — so the
     section stays small enough to sit in every turn's cached prefix."""
-    if not output_dir:
+    if not output_dir or disabled(output_dir):
         return ""
     try:
         active, gone = effective(output_dir)
@@ -486,6 +518,8 @@ def parse_github_url(url: str) -> GithubTarget:
 
 
 def _target(owner: str, repo: str, ref: str, path: str) -> GithubTarget:
+    if ".." in ref.split("/") or ref.startswith(("/", "-")) or "//" in ref:
+        raise SkillError("That address is not allowed.")
     if ".." in path.split("/") or path.startswith("/"):
         raise SkillError("That address is not allowed.")
     return GithubTarget(owner, repo.removesuffix(".git"), ref, path)
@@ -496,8 +530,21 @@ def slugify(name: str) -> str:
     return slug if lib.SLUG_RE.match(slug or "") else ""
 
 
+def _category_for(chosen: str, name: str, description: str) -> str:
+    """The category an imported skill is filed under, which decides which
+    builders read it: the one the admin picked, else the library category its
+    words match best, else engineering."""
+    if chosen in lib.CATEGORIES:
+        return chosen
+    hits = lib.search(list(lib.library().values()), f"{name} {description}"[:400], limit=3)
+    if hits:
+        from collections import Counter
+        return Counter(h.category for h in hits).most_common(1)[0][0]
+    return "engineering"
+
+
 def skill_from_text(text: str, *, source_url: str, source_ref: str, license_id: str = "",
-                    author: str = "", slug: str = "") -> dict:
+                    author: str = "", slug: str = "", category: str = "") -> dict:
     """Check an imported SKILL.md and turn it into the fields of an `OrgSkill`.
     Raises `SkillError` in words for the person."""
     if len(text.encode("utf-8")) > MAX_IMPORT_BYTES:
@@ -522,11 +569,11 @@ def skill_from_text(text: str, *, source_url: str, source_ref: str, license_id: 
         chosen = f"{chosen}-custom"[:62]
     return {
         "slug": chosen, "name": lib.display_name(name)[:128], "description": description, "summary": lib._first_sentence(description),
-        "category": "engineering", "tags": [], "body": body, "author": author[:128], "license": license_id[:64],
+        "category": _category_for(category, name, description), "tags": [], "body": body, "author": author[:128], "license": license_id[:64],
         "source_url": source_url[:1024], "source_ref": source_ref[:64],
     }
 
 
 __all__ = ["Active", "GithubTarget", "MAX_IN_USE", "READS", "SkillError", "adopt", "block_for", "bound", "catalogue",
-           "current", "effective", "forget", "from_row", "parse_github_url", "read_app", "read_org", "resolve",
+           "clear_disabled", "current", "disabled", "effective", "mark_disabled", "forget", "from_row", "parse_github_url", "read_app", "read_org", "resolve",
            "skill_from_text", "slugify", "smith_section", "turn_off", "turn_on", "write_org_snapshot"]

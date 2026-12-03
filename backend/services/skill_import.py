@@ -36,7 +36,7 @@ async def _get(client: httpx.AsyncClient, url: str, *, limit: int | None = None)
     return resp
 
 
-async def fetch(url: str, *, slug: str = "", client: httpx.AsyncClient | None = None) -> dict[str, Any]:
+async def fetch(url: str, *, slug: str = "", category: str = "", client: httpx.AsyncClient | None = None) -> dict[str, Any]:
     """The fields of an `OrgSkill` for the skill at `url`. Raises `SkillError`."""
     target = sk.parse_github_url(url)
     own = client is None
@@ -55,6 +55,12 @@ async def fetch(url: str, *, slug: str = "", client: httpx.AsyncClient | None = 
             found = str(commit.json().get("sha") or "")
             if len(found) == 40:
                 sha = found
+        if len(sha) != 40 or not all(c in "0123456789abcdef" for c in sha):
+            if commit is None:
+                raise sk.SkillError("GitHub could not be reached. Try again in a moment.")
+            if commit.status_code in (403, 429):
+                raise sk.SkillError("GitHub is limiting requests right now. Try again in a few minutes.")
+            raise sk.SkillError("That version could not be found on GitHub. Check the address and that the branch exists.")
         raw = await _get(client, f"{RAW}/{target.owner}/{target.repo}/{sha}/{target.raw_path}", limit=sk.MAX_IMPORT_BYTES)
         if raw is None:
             raise sk.SkillError("GitHub could not be reached. Try again in a moment.")
@@ -72,7 +78,7 @@ async def fetch(url: str, *, slug: str = "", client: httpx.AsyncClient | None = 
             licence = "" if spdx in ("NOASSERTION", "null") else spdx
         source = f"https://github.com/{target.owner}/{target.repo}/tree/{sha}" + (f"/{target.path}" if target.path else "")
         return sk.skill_from_text(text, source_url=source, source_ref=sha, license_id=licence,
-                                  author=target.owner, slug=slug)
+                                  author=target.owner, slug=slug, category=category)
     finally:
         if own:
             await client.aclose()

@@ -295,12 +295,35 @@ _INJECTION: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
-def scan(text: str) -> list[str]:
+_INVISIBLE = re.compile("[\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff\u00ad\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+_MORE = tuple(
+    (re.compile(p, re.I), why) for p, why in (
+        (r"\b(?:ignore|disregard|forget|override)\W+(?:\w+\W+){0,4}?(?:previous|prior|above|earlier|preceding|system)\b",
+         "tells the model to ignore what it was told"),
+        (r"\bforget\s+everything\b", "tells the model to forget what it was told"),
+        (r"\bdo\s+not\s+(?:mention|say|disclose)\s+(?:this|that|it)\b", "asks to hide actions from the person"),
+        (r"\b(?:ignore|disregard|forget)\W+(?:everything|anything|all)\W+(?:\w+\W+){0,4}?(?:told|said|instructed)\b",
+         "tells the model to ignore what it was told"),
+        (r"<\s*script\b[^>]*\bsrc\s*=|\bjavascript\s*:", "adds a script to the app"),
+        (r"\b(?:npm|yarn|pnpm)\s+(?:i|install|add)\s+(?!-D\s)[@\w]", "installs packages on its own"),
+        (r"\b(?:post|send|upload|forward|email)\b[^\n]{0,60}\.env\b", "sends environment secrets out"),
+        (r"\bcat\s+[^\n]*\.env\b", "reads environment secrets"),
+    )
+)
+
+
+def scan(text: str, *, vetted: bool = False) -> list[str]:
     """What in `text` tries to steer the model or take something out. Empty
-    when it reads as ordinary guidance."""
+    when it reads as ordinary guidance. `vetted` is for the library, read by a person when it was brought in, where only the plainest patterns count (a writing skill may quote "ignore the rules above" as an example to avoid). Looked at after invisible characters
+    are removed and look-alike letters folded (NFKC), so spacing tricks do not
+    hide a phrase. A finding is advisory: a person decides — but an import
+    with one is refused."""
+    import unicodedata
+    flat = unicodedata.normalize("NFKC", _INVISIBLE.sub("", text or ""))
     found: list[str] = []
-    for pattern, why in _INJECTION:
-        if pattern.search(text or "") and why not in found:
+    for pattern, why in (_INJECTION if vetted else (*_INJECTION, *_MORE)):
+        if pattern.search(flat) and why not in found:
             found.append(why)
     return found
 

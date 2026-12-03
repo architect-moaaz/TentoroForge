@@ -25,7 +25,8 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import get_current_user
@@ -93,6 +94,8 @@ class UseBody(BaseModel):
 class ImportBody(BaseModel):
     url: str = Field(..., min_length=8, max_length=600)
     slug: str | None = Field(default=None, max_length=62)
+    #: Which builders read it; blank = chosen from what the skill says.
+    category: str | None = Field(default=None, max_length=40)
 
 
 class ActiveOut(BaseModel):
@@ -146,6 +149,14 @@ def _skill_or_404(source: str, slug: str, custom: list[lib.Skill]) -> lib.Skill:
     return found
 
 
+async def _adopt_quietly(out_dir: Path, org_id: uuid.UUID, db: AsyncSession) -> None:
+    """Read the organisation's choices into the app; a disk fault leaves the last reading."""
+    try:
+        await sk.adopt(out_dir, org_id, db)
+    except Exception:  # noqa: BLE001
+        logger.warning("[skills] could not refresh %s", out_dir, exc_info=True)
+
+
 def _project_dir(project: Project) -> Path:
     from routers.blueprint_generate import _output_dir
     return Path(_output_dir(project))
@@ -165,8 +176,8 @@ def _count_apps(dirs: list[Path], org_uses: set[str]) -> dict[str, int]:
 
 async def _app_counts(db: AsyncSession, org_id: uuid.UUID, org_uses: set[str]) -> dict[str, int]:
     projects = (await db.execute(select(Project).where(Project.org_id == org_id).limit(500))).scalars().all()
-    dirs = [d for d in (_project_dir(p) for p in projects) if d.is_dir()]
-    return await asyncio.to_thread(_count_apps, dirs, org_uses)
+    paths = [_project_dir(p) for p in projects]
+    return await asyncio.to_thread(lambda: _count_apps([d for d in paths if d.is_dir()], org_uses))
 
 
 # --------------------------------------------------------------------------- #
@@ -222,6 +233,12 @@ async def use_for_every_app(org_id: uuid.UUID, source: str, slug: str, body: Use
             raise HTTPException(status_code=409, detail=f"At most {sk.MAX_IN_USE} skills can be on for every app. Turn one off first.")
         db.add(SkillUse(org_id=org_id, skill_ref=skill.ref, added_by=user.id))
         uses.add(skill.ref)
+        try:
+            await db.flush()
+        except IntegrityError:
+            await db.rollback()
+            _c, uses = await _org_state(db, org_id)
+            return _out(skill, on_org=skill.ref in uses)
     elif not body.on and skill.ref in uses:
         await db.execute(delete(SkillUse).where(SkillUse.org_id == org_id, SkillUse.skill_ref == skill.ref))
         uses.discard(skill.ref)
@@ -233,8 +250,10 @@ async def use_for_every_app(org_id: uuid.UUID, source: str, slug: str, body: Use
 async def import_skill(org_id: uuid.UUID, body: ImportBody, user: PlatformUser = Depends(get_current_user),
                        db: AsyncSession = Depends(get_db)) -> SkillOut:
     await _require_org_admin(org_id, user, db)
+    if body.category and body.category not in lib.CATEGORIES:
+        raise HTTPException(status_code=422, detail="Choose one of the listed categories.")
     try:
-        fields = await skill_import.fetch(body.url, slug=body.slug or "")
+        fields = await skill_import.fetch(body.url, slug=body.slug or "", category=body.category or "")
     except sk.SkillError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     existing = (await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id, OrgSkill.slug == fields["slug"]))).scalar_one_or_none()
@@ -243,7 +262,7 @@ async def import_skill(org_id: uuid.UUID, body: ImportBody, user: PlatformUser =
             setattr(existing, key, value)
         row = existing
     else:
-        if (await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id))).scalars().all().__len__() >= 50:
+        if ((await db.execute(select(func.count()).select_from(OrgSkill).where(OrgSkill.org_id == org_id))).scalar() or 0) >= 50:
             raise HTTPException(status_code=409, detail="An organisation can bring in at most 50 skills of its own.")
         row = OrgSkill(org_id=org_id, created_by=user.id, **fields)
         db.add(row)
@@ -277,7 +296,7 @@ async def project_skills(project_id: uuid.UUID, user: PlatformUser = Depends(get
                          db: AsyncSession = Depends(get_db)) -> ProjectSkillsOut:
     project = await get_project_with_auth(project_id, user, db)
     out_dir = _project_dir(project)
-    await sk.adopt(out_dir, project.org_id, db)
+    await _adopt_quietly(out_dir, project.org_id, db)
     custom, uses = await _org_state(db, project.org_id)
     in_use, gone = await asyncio.to_thread(_active_out, out_dir, uses)
     cat = sorted(sk.catalogue(out_dir, custom).values(),
@@ -292,7 +311,7 @@ async def set_project_skill(project_id: uuid.UUID, source: str, slug: str, body:
                             db: AsyncSession = Depends(get_db)) -> ChangeOut:
     project = await get_project_with_auth(project_id, user, db)
     out_dir = _project_dir(project)
-    await sk.adopt(out_dir, project.org_id, db)
+    await _adopt_quietly(out_dir, project.org_id, db)
     custom, uses = await _org_state(db, project.org_id)
     if source not in ("library", "org") or not _SLUG.match(slug):
         raise HTTPException(status_code=404, detail="Skill not found")

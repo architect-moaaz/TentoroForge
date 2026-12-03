@@ -71,7 +71,7 @@ async def test_org_wide_limit_is_twelve(auth_client, org_id):
 async def test_import_from_github_and_delete(auth_client, org_id, monkeypatch):
     from services import skills as sk
 
-    async def fake_fetch(url, slug="", client=None):
+    async def fake_fetch(url, slug="", category="", client=None):
         f = sk.skill_from_text(GOOD, source_url=url, source_ref="a" * 40, license_id="MIT")
         return f if isinstance(f, dict) else vars(f)
     monkeypatch.setattr("services.skill_import.fetch", fake_fetch)
@@ -89,12 +89,14 @@ async def test_import_from_github_and_delete(auth_client, org_id, monkeypatch):
 async def test_import_failure_is_422_with_reason(auth_client, org_id, monkeypatch):
     from services import skills as sk
 
-    async def boom(url, slug="", client=None):
+    async def boom(url, slug="", category="", client=None):
         raise sk.SkillError("That repository was not found, or it is private.")
     monkeypatch.setattr("services.skill_import.fetch", boom)
     r = await auth_client.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://github.com/a/b"})
     assert r.status_code == 422 and "private" in r.text
     r = await auth_client.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://evil.com/a/b"})
+    assert r.status_code == 422
+    r = await auth_client.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://github.com/a/b", "category": "nope"})
     assert r.status_code == 422
 
 
@@ -128,3 +130,92 @@ async def test_project_skills_flow(auth_client, org_id, tmp_path, monkeypatch):
     got = (await auth_client.get(f"/api/projects/{project.id}/skills")).json()
     assert other not in [a["skill"]["slug"] for a in got["in_use"]]
     assert (await auth_client.put(f"/api/projects/{project.id}/skills/library/nope", json={"on": True})).status_code == 404
+
+
+# ---- who may do what ---------------------------------------------------------
+
+import pytest_asyncio  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+
+from main import app  # noqa: E402
+
+
+async def _signup(email: str):
+    c = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    r = await c.post("/api/auth/signup", json={"email": email, "name": email.split("@")[0], "password": "Testpass123"})
+    assert r.status_code == 201, r.text
+    c.headers["Authorization"] = f"Bearer {r.json()['access_token']}"
+    return c, (await c.get("/api/auth/me")).json()["id"]
+
+
+@pytest_asyncio.fixture
+async def people(auth_client, org_id):
+    from database import async_session
+    from models.org import InviteStatus, OrgMember, OrgMemberRole
+    member, mid = await _signup("skills-member@example.com")
+    async with async_session() as db:
+        db.add(OrgMember(org_id=uuid.UUID(org_id), user_id=uuid.UUID(mid), role=OrgMemberRole.member,
+                         invite_status=InviteStatus.accepted))
+        await db.commit()
+    outsider, _ = await _signup("skills-outsider@example.com")
+    try:
+        yield {"member": member, "outsider": outsider}
+    finally:
+        await member.aclose()
+        await outsider.aclose()
+
+
+@pytest.mark.asyncio
+async def test_member_reads_but_cannot_manage(auth_client, org_id, people, monkeypatch):
+    m = people["member"]
+    slug = first_slug()
+    r = await m.get(f"/api/orgs/{org_id}/skills")
+    assert r.status_code == 200 and r.json()["can_manage"] is False
+    assert (await m.get(f"/api/orgs/{org_id}/skills/library/{slug}")).status_code == 200
+    assert (await m.put(f"/api/orgs/{org_id}/skills/library/{slug}/use", json={"on": True})).status_code == 403
+    assert (await m.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://github.com/a/b"})).status_code == 403
+    assert (await m.delete(f"/api/orgs/{org_id}/skills/org/whatever")).status_code in (403, 404)
+
+
+@pytest.mark.asyncio
+async def test_outsider_sees_nothing(org_id, people):
+    o = people["outsider"]
+    slug = first_slug()
+    assert (await o.get(f"/api/orgs/{org_id}/skills")).status_code in (403, 404)
+    assert (await o.get(f"/api/orgs/{org_id}/skills/library/{slug}")).status_code in (403, 404)
+    assert (await o.put(f"/api/orgs/{org_id}/skills/library/{slug}/use", json={"on": True})).status_code in (403, 404)
+
+
+@pytest.mark.asyncio
+async def test_org_skill_of_one_org_is_invisible_to_another(auth_client, org_id, monkeypatch):
+    from services import skills as sk
+
+    async def fake_fetch(url, slug="", category="", client=None):
+        f = sk.skill_from_text(GOOD, source_url=url, source_ref="a" * 40, license_id="MIT")
+        return f if isinstance(f, dict) else vars(f)
+    monkeypatch.setattr("services.skill_import.fetch", fake_fetch)
+    await auth_client.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://github.com/a/b"})
+    other = (await auth_client.post("/api/orgs", json={"name": "Other", "slug": "other-org"})).json()["id"]
+    rows = (await auth_client.get(f"/api/orgs/{other}/skills")).json()["skills"]
+    assert not any(s["source"] == "org" for s in rows)
+
+
+@pytest.mark.asyncio
+async def test_import_twice_does_not_duplicate_or_crash(auth_client, org_id, monkeypatch):
+    from services import skills as sk
+
+    async def fake_fetch(url, slug="", category="", client=None):
+        f = sk.skill_from_text(GOOD, source_url=url, source_ref="a" * 40, license_id="MIT")
+        return f if isinstance(f, dict) else vars(f)
+    monkeypatch.setattr("services.skill_import.fetch", fake_fetch)
+    a = await auth_client.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://github.com/a/b"})
+    b = await auth_client.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://github.com/a/b"})
+    assert a.status_code in (200, 201) and b.status_code in (200, 201, 409, 422), b.text
+    rows = [s for s in (await auth_client.get(f"/api/orgs/{org_id}/skills")).json()["skills"] if s["source"] == "org"]
+    assert len({s["slug"] for s in rows}) == len(rows) and len(rows) <= 2
+
+
+@pytest.mark.asyncio
+async def test_signed_out_project_routes_refused(client):
+    assert (await client.get(f"/api/projects/{uuid.uuid4()}/skills")).status_code in (401, 403)
+    assert (await client.put(f"/api/projects/{uuid.uuid4()}/skills/library/x", json={"on": True})).status_code in (401, 403)

@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button";
 // routers/generate.py, which never imports services.blueprint, so the chat
 // people actually used could not reach the Blueprint engine at all.
 import { SmithPanel } from "@/components/smith/SmithPanel";
+import { ProjectSkillsButton } from "@/components/skills/ProjectSkills";
 import { PreviewFrame } from "@/components/preview/PreviewFrame";
 import { CodePanel } from "@/components/code/CodePanel";
 import { HistoryPanel } from "@/components/deploy/HistoryPanel";
@@ -479,6 +480,8 @@ function ProjectWorkspace({
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "navigation"] });
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "modules-layout"] });
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "app-model"] });
+    // Smith may have switched a skill on or off during the turn.
+    queryClient.invalidateQueries({ queryKey: ["project-skills", projectId] });
     // The define run just wrote it — without this the gate would show the
     // Blueprint as it stood before the run that produced it.
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "blueprint"] });
@@ -528,6 +531,9 @@ function ProjectWorkspace({
           >
             <KeyRound className={`h-4 w-4 ${syncIntegrations.isPending ? "animate-pulse" : ""}`} />
           </HeaderIcon>
+          {feat.allowed("skills") && (
+            <ProjectSkillsButton projectId={projectId} variant="icon" onAsk={() => setActiveTab("chat")} />
+          )}
           <SaveAsTemplateButton projectId={projectId} orgId={orgId} projectName={project?.name} />
           <HeaderIcon label="App settings" onClick={() => setActiveTab("app-settings")} active={activeTab === "app-settings"}>
             <Settings className="h-4 w-4" />

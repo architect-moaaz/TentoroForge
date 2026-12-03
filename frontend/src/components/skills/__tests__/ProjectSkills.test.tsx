@@ -55,10 +55,10 @@ const state = (n = 0) => ({
 });
 
 let container: HTMLDivElement; let root: Root; let client: QueryClient;
-async function renderIt() {
+async function renderIt(props: Record<string, unknown> = {}) {
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  await act(async () => { root.render(<QueryClientProvider client={client}><ProjectSkillsButton projectId="p1" /></QueryClientProvider>); });
+  await act(async () => { root.render(<QueryClientProvider client={client}><ProjectSkillsButton projectId="p1" {...props} /></QueryClientProvider>); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   await act(async () => { (container.querySelector('[data-testid="skills-button"]') as HTMLButtonElement).click(); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -95,10 +95,21 @@ describe("Skills in one app", () => {
     expect(useSmithDraftStore.getState().text).toContain("SEO Audit");
   });
 
+  it("icon variant opens the same sheet and hands over to the chat after asking Smith", async () => {
+    apiGet.mockResolvedValue(state());
+    const onAsk = vi.fn();
+    await renderIt({ variant: "icon", onAsk });
+    expect(container.querySelector('[data-testid="skills-button"]')?.getAttribute("aria-label")).toBe("Skills");
+    await act(async () => { (document.querySelector('button[aria-label="Apply SEO Audit with Smith"]') as HTMLButtonElement).click(); });
+    expect(onAsk).toHaveBeenCalledTimes(1);
+  });
+
   it("says when a skill the app used is gone", async () => {
     apiGet.mockResolvedValue(state(1));
     await renderIt();
     expect(document.body.textContent).toContain("no longer available");
+    await act(async () => { (document.querySelector('button[aria-label="Clear library:old"]') as HTMLButtonElement).click(); });
+    expect(apiPut).toHaveBeenCalledWith("/api/projects/p1/skills/library/old", { on: false });
   });
 
   it("disables adding at the limit", async () => {

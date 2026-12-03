@@ -146,6 +146,8 @@ def run(name: str, args: dict, *, output_dir: str = "", user: str = "", unattend
     args = {k: v for k, v in (args or {}).items() if v not in (None, "")}
     if not output_dir:
         return "There is no project to read skills for."
+    if sk.disabled(output_dir):
+        return "Skills are switched off for this organisation, so none can be found or used. An admin can turn them on in the platform settings."
     if name == "find_skills":
         return find_skills(args, output_dir=output_dir)
     if name == "read_skill":

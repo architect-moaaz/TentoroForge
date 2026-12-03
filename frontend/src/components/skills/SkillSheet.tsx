@@ -27,12 +27,13 @@ export function SkillSheet({
     queryKey: ["skill-detail", orgId, skill?.ref],
     queryFn: () => api.get<Skill>(`/api/orgs/${orgId}/skills/${skill!.source}/${skill!.slug}`),
     enabled: open && !!skill && !!orgId,
-    staleTime: 60_000,
+    staleTime: 5_000,
   });
   const link = skill ? safeSourceUrl(skill.source_url) : "";
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="flex w-full flex-col gap-0 sm:max-w-2xl" data-testid="skill-sheet">
+        {!skill && <SheetTitle className="sr-only">Skill</SheetTitle>}
         {skill && (
           <>
             <SheetHeader className="border-b pb-4">
@@ -60,7 +61,7 @@ export function SkillSheet({
               {isError && <p className="text-sm text-red-600">This skill could not be loaded.</p>}
               {data?.body && (
                 <article className="prose prose-sm max-w-none dark:prose-invert" data-testid="skill-body">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{data.body}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]} unwrapDisallowed>{data.body}</ReactMarkdown>
                 </article>
               )}
             </div>

@@ -20,7 +20,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
-export function ProjectSkillsButton({ projectId, refreshKey = 0 }: { projectId: string; refreshKey?: number }) {
+export function ProjectSkillsButton({
+  projectId, refreshKey = 0, variant = "text", onAsk,
+}: {
+  projectId: string;
+  /** Bump to read the list again (a Smith turn may have changed it). */
+  refreshKey?: number;
+  variant?: "text" | "icon";
+  /** Called after "apply with Smith" fills the composer, so the host can show the chat. */
+  onAsk?: () => void;
+}) {
   const qc = useQueryClient();
   const key = ["project-skills", projectId, refreshKey] as const;
   const [open, setOpen] = useState(false);
@@ -51,18 +60,30 @@ export function ProjectSkillsButton({ projectId, refreshKey = 0 }: { projectId: 
     onError: (err) => toast.error(errorText(err, "That did not change.")),
   });
 
+  const clear = useMutation({
+    mutationFn: (ref: string) => {
+      const [source, ...rest] = ref.split(":");
+      return api.put(`/api/projects/${projectId}/skills/${source}/${rest.join(":")}`, { on: false });
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["project-skills", projectId] }),
+    onError: (err) => toast.error(errorText(err, "Could not clear it.")),
+  });
+
   const applyWithSmith = (s: Skill) => {
     ask(`Use the “${s.name}” skill on this app: review what is built against it and fix what it says is wrong.`);
     setOpen(false);
+    onAsk?.();
   };
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <button type="button" data-testid="skills-button"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
-          <Sparkles className="h-3.5 w-3.5" />
-          Skills{inUse.length > 0 && <span className="rounded-full bg-slate-900 px-1.5 text-[10px] text-white dark:bg-slate-100 dark:text-slate-900" data-testid="skills-badge">{inUse.length}</span>}
+        <button type="button" data-testid="skills-button" aria-label="Skills" title="Skills"
+          className={variant === "icon"
+            ? "relative flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            : "flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"}>
+          <Sparkles className={variant === "icon" ? "h-4 w-4" : "h-3.5 w-3.5"} />
+          {variant === "text" && "Skills"}{inUse.length > 0 && <span className={`rounded-full bg-slate-900 px-1.5 text-[10px] text-white dark:bg-slate-100 dark:text-slate-900 ${variant === "icon" ? "absolute -right-0.5 -top-0.5" : ""}`} data-testid="skills-badge">{inUse.length}</span>}
         </button>
       </SheetTrigger>
       <SheetContent side="right" className="flex w-full flex-col gap-0 sm:max-w-md" data-testid="project-skills">
@@ -101,7 +122,17 @@ export function ProjectSkillsButton({ projectId, refreshKey = 0 }: { projectId: 
                   </ul>
                 )}
                 {data.gone.length > 0 && (
-                  <p className="mt-2 text-xs text-amber-600">{data.gone.length} skill{data.gone.length === 1 ? "" : "s"} this app used {data.gone.length === 1 ? "is" : "are"} no longer available.</p>
+                  <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200" data-testid="gone">
+                    <p>{data.gone.length} skill{data.gone.length === 1 ? "" : "s"} this app used {data.gone.length === 1 ? "is" : "are"} no longer available.</p>
+                    <ul className="mt-1 space-y-1">
+                      {data.gone.map((ref) => (
+                        <li key={ref} className="flex items-center justify-between gap-2">
+                          <span className="truncate">{ref.split(":").pop()}</span>
+                          <Button size="sm" variant="ghost" aria-label={`Clear ${ref}`} disabled={clear.isPending} onClick={() => clear.mutate(ref)}>Clear</Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </section>
               <section aria-label="Available">
