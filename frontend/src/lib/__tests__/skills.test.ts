@@ -31,3 +31,21 @@ describe("skills helpers", () => {
     expect(viaLabel("app", false)).toBe("This app");
   });
 });
+
+import { compactStars, sortSkills } from "@/lib/skills";
+
+describe("stars", () => {
+  it("compacts counts", () => {
+    expect(compactStars(950)).toBe("950");
+    expect(compactStars(1234)).toBe("1.2k");
+    expect(compactStars(31000)).toBe("31k");
+  });
+  it("sorts top rated first, unknown last, ties by name", () => {
+    const a = mk({ slug: "a", name: "Bravo", stars: 10 });
+    const b = mk({ slug: "b", name: "Alpha", stars: 10 });
+    const c = mk({ slug: "c", name: "Zed", stars: 500 });
+    const d = mk({ slug: "d", name: "Aaa" });
+    expect(sortSkills([a, b, c, d], "top").map((s) => s.slug)).toEqual(["c", "b", "a", "d"]);
+    expect(sortSkills([a, b, c, d], "az").map((s) => s.slug)).toEqual(["d", "b", "a", "c"]);
+  });
+});

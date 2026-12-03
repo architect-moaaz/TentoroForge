@@ -12,6 +12,17 @@ Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build 
 - **Smith**: always sees what is in use plus a names index (`services/skills.smith_section`) and has `find_skills`, `read_skill`, `use_skill` (`services/smith/skill_tools.py`). `use_skill` is refused in unattended runs.
 - **Build agents**: `services/skills.block_for(agent)` adds the app's skills to the prompt of agents whose category matches (`READS`). No skills → prompts unchanged.
 
+## Choosing skills for apps (Settings → Skills → a skill → "Use in apps…")
+- Pick some apps, or all; **Ask me in each app first** (default) or **Switch on now**.
+- "Ask" writes an *offer* (`.forge/skills-offers.json`). When the owner opens the app, a card asks "You picked X for this app — use it?" with **Yes, use it / Use it and review my app / Not now**. The review option puts a request in Smith's composer to check what is built against the skill. Smith also sees the pending offer, so a yes typed in chat accepts it.
+- API: `GET/POST /api/orgs/{id}/skills/{source}/{slug}/apps|apply`, `POST /api/projects/{id}/skills/{source}/{slug}/answer`.
+
+## Smith confirms first
+`use_skill` never switches a skill on in the same turn it is first named: the first call records a proposal (`.forge/skills-pending.json`) and returns the skill's summary; Smith must `ask_user` (Yes/No chips). A call on a *later* turn (per-turn id `ctx.skill_turn`) switches it on. Proposals expire after 6 h. An offer the owner picked in Settings counts as already put to them. Unattended turns can neither propose nor apply. Removing needs no confirmation.
+
+## Stars ("top rated")
+`skill.json` holds `stars` (GitHub stars of the source repo when imported) and `stars_checked`. There is no live lookup and no per-request cost: the number is a snapshot, refreshed only when the library importers are re-run. It orders search ties and the default "Top rated" sort.
+
 ## State
 - Org choices: DB (`org_skills`, `skill_uses`) → copied each turn to `<app>/.forge/skills-org.json` (`adopt`).
 - App choices: `<app>/.forge/skills.json` (`uses`, `off`), edited by the API and by Smith under a file lock.

@@ -64,6 +64,8 @@ class SkillOut(BaseModel):
     source_ref: str
     size: int
     files: list[str]
+    #: GitHub stars of the source repository (0 when unknown).
+    stars: int = 0
     #: Switched on for every app of the organisation.
     on_for_org: bool = False
     #: How many of the organisation's apps follow it.
@@ -105,7 +107,55 @@ class ActiveOut(BaseModel):
     at: str = ""
 
 
+class OfferOut(BaseModel):
+    skill: SkillOut
+    by: str = ""
+    note: str = ""
+    at: str = ""
+
+
+class ApplyBody(BaseModel):
+    #: The apps to use the skill in: some, or all of the organisation's.
+    project_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    all: bool = False
+    #: "ask": each app asks its owner when opened (the default); "now": switched on at once.
+    mode: Literal["ask", "now"] = "ask"
+    note: str = Field(default="", max_length=300)
+
+
+class AppStatusOut(BaseModel):
+    id: uuid.UUID
+    short_id: str = ""
+    name: str
+    status: Literal["on", "offered", "off"]
+    via: str = ""
+
+
+class AppsOut(BaseModel):
+    apps: list[AppStatusOut]
+    max_in_use: int
+
+
+class ApplyResult(BaseModel):
+    id: uuid.UUID
+    name: str
+    result: Literal["offered", "on", "already", "full", "error"]
+    note: str = ""
+
+
+class ApplyOut(BaseModel):
+    results: list[ApplyResult]
+    offered: int
+    switched_on: int
+    skipped: int
+
+
+class AnswerBody(BaseModel):
+    accept: bool
+
+
 class ProjectSkillsOut(BaseModel):
+    offers: list[OfferOut] = Field(default_factory=list)
     in_use: list[ActiveOut]
     catalogue: list[SkillOut]
     categories: list[CategoryOut]
@@ -123,7 +173,7 @@ def _out(s: lib.Skill, *, on_org: bool = False, apps: int | None = None) -> Skil
     return SkillOut(ref=s.ref, slug=s.slug, source=s.source, name=s.name, summary=s.summary, description=s.description,
                     category=s.category, category_name=s.category_name, tags=list(s.tags), author=s.author,
                     license=s.license, source_url=s.source_url, source_ref=s.source_ref, size=s.size,
-                    files=list(s.files), on_for_org=on_org, apps_using=apps)
+                    files=list(s.files), stars=s.stars, on_for_org=on_org, apps_using=apps)
 
 
 def _categories(skills: list[lib.Skill]) -> list[CategoryOut]:
@@ -301,7 +351,11 @@ async def project_skills(project_id: uuid.UUID, user: PlatformUser = Depends(get
     in_use, gone = await asyncio.to_thread(_active_out, out_dir, uses)
     cat = sorted(sk.catalogue(out_dir, custom).values(),
                  key=lambda s: (list(lib.CATEGORIES).index(s.category) if s.category in lib.CATEGORIES else 99, s.name.lower()))
-    return ProjectSkillsOut(in_use=in_use, catalogue=[_out(s, on_org=s.ref in uses) for s in cat],
+    catalogue_by_ref = {s.ref: s for s in cat}
+    pending = [OfferOut(skill=_out(catalogue_by_ref[o["ref"]], on_org=o["ref"] in uses), by=str(o.get("by") or ""),
+                        note=str(o.get("note") or ""), at=str(o.get("at") or ""))
+               for o in await asyncio.to_thread(sk.offers, out_dir) if o["ref"] in catalogue_by_ref]
+    return ProjectSkillsOut(offers=pending, in_use=in_use, catalogue=[_out(s, on_org=s.ref in uses) for s in cat],
                             categories=_categories(cat), gone=gone, max_in_use=sk.MAX_IN_USE)
 
 
@@ -327,6 +381,115 @@ async def set_project_skill(project_id: uuid.UUID, source: str, slug: str, body:
             changed, note = await asyncio.to_thread(sk.turn_on, out_dir, skill, by=str(user.email or ""), via="app")
         else:
             changed, note = await asyncio.to_thread(sk.turn_off, out_dir, skill)
+    except sk.SkillError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    in_use, _ = await asyncio.to_thread(_active_out, out_dir, uses)
+    return ChangeOut(changed=changed, note=note, in_use=in_use)
+
+
+# --------------------------------------------------------------------------- #
+# Choosing a skill for apps from Settings, and the app's answer
+# --------------------------------------------------------------------------- #
+
+async def _org_projects(db: AsyncSession, org_id: uuid.UUID) -> list[Project]:
+    return list((await db.execute(select(Project).where(Project.org_id == org_id).order_by(Project.name).limit(500))).scalars())
+
+
+def _status_of(out_dir: Path, skill: lib.Skill) -> tuple[str, str]:
+    if not out_dir.is_dir():
+        return "off", ""
+    for a in sk.effective(out_dir)[0]:
+        if a.skill.ref == skill.ref:
+            return "on", a.via
+    return ("offered", "") if sk.is_offered(out_dir, skill.ref) else ("off", "")
+
+
+@router.get("/api/orgs/{org_id}/skills/{source}/{slug}/apps", response_model=AppsOut)
+async def skill_apps(org_id: uuid.UUID, source: str, slug: str, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> AppsOut:
+    """Every app of the organisation, and whether this skill is on in it, offered to it, or neither."""
+    await require_org_member(org_id, user, db)
+    custom, uses = await _org_state(db, org_id)
+    skill = _skill_or_404(source, slug, custom)
+    projects = await _org_projects(db, org_id)
+    dirs = [(p, _project_dir(p)) for p in projects]
+    on_for_org = skill.ref in uses
+
+    def read() -> list[AppStatusOut]:
+        rows = []
+        for p, d in dirs:
+            status, via = _status_of(d, skill) if d.is_dir() else ("off", "")
+            if on_for_org and status == "off" and d.is_dir() and skill.ref not in sk.read_app(d)["off"]:
+                status, via = "on", "organisation"
+            rows.append(AppStatusOut(id=p.id, short_id=str(getattr(p, "short_id", "") or ""), name=p.name or "Untitled",
+                                     status=status, via=via))  # type: ignore[arg-type]
+        return rows
+    return AppsOut(apps=await asyncio.to_thread(read), max_in_use=sk.MAX_IN_USE)
+
+
+@router.post("/api/orgs/{org_id}/skills/{source}/{slug}/apply", response_model=ApplyOut)
+async def apply_to_apps(org_id: uuid.UUID, source: str, slug: str, body: ApplyBody,
+                        user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> ApplyOut:
+    """Use a skill in some apps, or all. "ask" leaves a question in each app — it asks its owner on
+    opening, and Smith knows — "now" switches it on at once. Nothing already built is changed."""
+    await require_org_member(org_id, user, db)
+    custom, _uses = await _org_state(db, org_id)
+    skill = _skill_or_404(source, slug, custom)
+    projects = await _org_projects(db, org_id)
+    if not body.all:
+        wanted = set(body.project_ids)
+        if not wanted:
+            raise HTTPException(status_code=422, detail="Choose at least one app.")
+        projects = [p for p in projects if p.id in wanted]
+        if not projects:
+            raise HTTPException(status_code=404, detail="None of those apps belong to this organisation.")
+    who = str(user.email or "")
+
+    def run() -> list[ApplyResult]:
+        out = []
+        for p in projects:
+            d = _project_dir(p)
+            name = p.name or "Untitled"
+            try:
+                if not d.is_dir():
+                    out.append(ApplyResult(id=p.id, name=name, result="error", note="This app has nothing built yet."))
+                    continue
+                if body.mode == "now":
+                    changed, note = sk.turn_on(d, skill, by=who, via="app")
+                    out.append(ApplyResult(id=p.id, name=name, result="on" if changed else "already", note=note))
+                elif sk.offer(d, skill, by=who, note=body.note):
+                    out.append(ApplyResult(id=p.id, name=name, result="offered"))
+                else:
+                    out.append(ApplyResult(id=p.id, name=name, result="already", note="Already in use or already offered."))
+            except sk.SkillError as exc:
+                out.append(ApplyResult(id=p.id, name=name, result="full", note=str(exc)))
+            except OSError:
+                logger.warning("[skills] apply failed for %s", d, exc_info=True)
+                out.append(ApplyResult(id=p.id, name=name, result="error", note="Could not be saved for this app."))
+        return out
+    results = await asyncio.to_thread(run)
+    return ApplyOut(results=results, offered=sum(r.result == "offered" for r in results),
+                    switched_on=sum(r.result == "on" for r in results),
+                    skipped=sum(r.result in ("already", "full", "error") for r in results))
+
+
+@router.post("/api/projects/{project_id}/skills/{source}/{slug}/answer", response_model=ChangeOut)
+async def answer_offer(project_id: uuid.UUID, source: str, slug: str, body: AnswerBody,
+                       user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> ChangeOut:
+    """The app's owner answers a skill picked for it in Settings: yes switches it on, no drops the offer."""
+    project = await get_project_with_auth(project_id, user, db)
+    out_dir = _project_dir(project)
+    await _adopt_quietly(out_dir, project.org_id, db)
+    custom, uses = await _org_state(db, project.org_id)
+    skill = _skill_or_404(source, slug, custom)
+    if not await asyncio.to_thread(sk.is_offered, out_dir, skill.ref):
+        raise HTTPException(status_code=404, detail="That skill is not waiting for an answer in this app.")
+    try:
+        if body.accept:
+            changed, note = await asyncio.to_thread(sk.turn_on, out_dir, skill, by=str(user.email or ""), via="app")
+        else:
+            await asyncio.to_thread(sk.clear_offer, out_dir, skill.ref)
+            changed, note = True, f"{skill.name} was not added to this app."
     except sk.SkillError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     in_use, _ = await asyncio.to_thread(_active_out, out_dir, uses)

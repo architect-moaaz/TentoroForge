@@ -79,6 +79,9 @@ class Skill:
     files: tuple[str, ...] = ("SKILL.md",)
     size: int = 0
     imported_at: str = ""
+    #: GitHub stars of the repository it came from, when it was imported: the nearest
+    #: thing to a rating there is (GitHub has no stars per skill).
+    stars: int = 0
     #: A skill the organisation imported keeps its text here; a library skill
     #: reads it from disk (`body_of`).
     inline_body: str | None = field(default=None, repr=False, compare=False)
@@ -86,6 +89,13 @@ class Skill:
     @property
     def category_name(self) -> str:
         return CATEGORIES.get(self.category, self.category.title())
+
+
+def _stars(value: object) -> int:
+    try:
+        return max(0, int(value))  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return 0
 
 
 class LibraryError(ValueError):
@@ -191,6 +201,7 @@ def load_one(folder: Path) -> Skill:
         license=licence, source_url=str(source.get("url") or ""), source_ref=str(source.get("ref") or ""),
         repo=str(source.get("repo") or ""), files=tuple(str(f) for f in files), size=total,
         imported_at=str(info.get("imported_at") or ""),
+        stars=_stars(info.get("stars")),
     )
 
 
@@ -380,10 +391,10 @@ def search(skills: list[Skill], query: str = "", category: str = "", limit: int 
     pool = [s for s in skills if not category or s.category == category]
     q = collapse(query).lower()
     if not q:
-        return sorted(pool, key=lambda s: (list(CATEGORIES).index(s.category) if s.category in CATEGORIES else 99, s.name.lower()))[:limit]
+        return sorted(pool, key=lambda s: (list(CATEGORIES).index(s.category) if s.category in CATEGORIES else 99, -s.stars, s.name.lower()))[:limit]
     exact = [s for s in pool if q in (s.slug, s.name.lower(), s.ref.lower())]
     qw = words(q)
-    ranked = sorted(((score(s, qw), s) for s in pool if s not in exact), key=lambda t: (-t[0], t[1].name.lower()))
+    ranked = sorted(((score(s, qw), s) for s in pool if s not in exact), key=lambda t: (-t[0], -t[1].stars, t[1].name.lower()))
     return (exact + [s for sc, s in ranked if sc > 0])[:limit]
 
 

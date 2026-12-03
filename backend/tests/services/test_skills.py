@@ -246,3 +246,40 @@ def test_feature_off_means_nothing_reaches_anyone(app):
 def test_ref_tricks_refused(url):
     with pytest.raises(sk.SkillError):
         sk.parse_github_url(url)
+
+
+# ---- picked in Settings, answered in the app --------------------------------------
+
+def test_offer_lifecycle(app):
+    s = pick("design")
+    assert sk.offer(app, s, by="a@b.c", note="for the new site") is True
+    assert sk.offer(app, s) is False  # not twice
+    assert [o["ref"] for o in sk.offers(app)] == [s.ref] and sk.offers(app)[0]["note"] == "for the new site"
+    assert s.name in sk.smith_section(app) and "NOT YET ANSWERED" in sk.smith_section(app)
+    changed, _ = sk.turn_on(app, s)
+    assert changed and sk.offers(app) == []  # answering yes spends the offer
+    assert sk.offer(app, s) is False  # already in use
+
+
+def test_decline_drops_the_offer_and_changes_nothing(app):
+    s = pick("design")
+    sk.offer(app, s)
+    assert sk.clear_offer(app, s.ref) is True and sk.clear_offer(app, s.ref) is False
+    assert sk.effective(app)[0] == []
+
+
+def test_offered_skill_can_be_confirmed_by_smith_on_the_first_call(app):
+    from services.smith import skill_tools as st
+    s = pick("design")
+    sk.offer(app, s)
+    assert "now on" in st.run("use_skill", {"name": s.slug}, output_dir=str(app), turn="t1").lower()
+    assert sk.offers(app) == []
+
+
+def test_offers_are_capped_and_survive_garbage(app):
+    skills = sorted(lib.library().values(), key=lambda s: s.ref)
+    for s in skills[:20]:
+        sk.offer(app, s)
+    assert len(sk.offers(app)) == sk.MAX_OFFERS
+    (app / ".forge" / "skills-offers.json").write_text("[1,2")
+    assert sk.offers(app) == []

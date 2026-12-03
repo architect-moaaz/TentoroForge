@@ -219,3 +219,98 @@ async def test_import_twice_does_not_duplicate_or_crash(auth_client, org_id, mon
 async def test_signed_out_project_routes_refused(client):
     assert (await client.get(f"/api/projects/{uuid.uuid4()}/skills")).status_code in (401, 403)
     assert (await client.put(f"/api/projects/{uuid.uuid4()}/skills/library/x", json={"on": True})).status_code in (401, 403)
+
+
+# ---- use a skill in some apps, or all -----------------------------------------
+
+def _apps(tmp_path, n=3, built=True):
+    out = []
+    for i in range(n):
+        d = tmp_path / f"app{i}"
+        if built:
+            (d / ".forge").mkdir(parents=True)
+        out.append(SimpleNamespace(id=uuid.uuid4(), name=f"App {i}", short_id=f"a{i}", org_id=None, dir=d))
+    return out
+
+
+@pytest.fixture
+def three_apps(tmp_path, monkeypatch):
+    apps = _apps(tmp_path)
+    async def fake(db, org_id):
+        return apps
+    monkeypatch.setattr("routers.skills._org_projects", fake)
+    monkeypatch.setattr("routers.skills._project_dir", lambda p: p.dir)
+    return apps
+
+
+@pytest.mark.asyncio
+async def test_apply_to_some_asks_each_app(auth_client, org_id, three_apps):
+    slug = first_slug()
+    r = await auth_client.post(f"/api/orgs/{org_id}/skills/library/{slug}/apply",
+                               json={"project_ids": [str(three_apps[0].id), str(three_apps[2].id)], "note": "for launch"})
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["offered"] == 2 and b["switched_on"] == 0
+    st = {a["name"]: a["status"] for a in (await auth_client.get(f"/api/orgs/{org_id}/skills/library/{slug}/apps")).json()["apps"]}
+    assert st == {"App 0": "offered", "App 1": "off", "App 2": "offered"}
+    again = (await auth_client.post(f"/api/orgs/{org_id}/skills/library/{slug}/apply",
+                                    json={"project_ids": [str(three_apps[0].id)]})).json()
+    assert again["offered"] == 0 and again["skipped"] == 1
+
+
+@pytest.mark.asyncio
+async def test_apply_all_now_switches_on(auth_client, org_id, three_apps):
+    slug = first_slug()
+    b = (await auth_client.post(f"/api/orgs/{org_id}/skills/library/{slug}/apply", json={"all": True, "mode": "now"})).json()
+    assert b["switched_on"] == 3
+    st = [a["status"] for a in (await auth_client.get(f"/api/orgs/{org_id}/skills/library/{slug}/apps")).json()["apps"]]
+    assert st == ["on", "on", "on"]
+
+
+@pytest.mark.asyncio
+async def test_apply_needs_a_choice_and_skips_full_and_unbuilt(auth_client, org_id, three_apps, tmp_path, monkeypatch):
+    slug = first_slug()
+    assert (await auth_client.post(f"/api/orgs/{org_id}/skills/library/{slug}/apply", json={})).status_code == 422
+    assert (await auth_client.post(f"/api/orgs/{org_id}/skills/library/{slug}/apply",
+                                   json={"project_ids": [str(uuid.uuid4())]})).status_code == 404
+    from services import skills as sk
+    full = [s for s in sorted(lib.library().values(), key=lambda s: s.slug) if s.slug != slug][: sk.MAX_IN_USE]
+    for s in full:
+        sk.turn_on(three_apps[1].dir, s)
+    import shutil
+    shutil.rmtree(three_apps[2].dir)
+    b = (await auth_client.post(f"/api/orgs/{org_id}/skills/library/{slug}/apply", json={"all": True, "mode": "now"})).json()
+    res = {r["name"]: r["result"] for r in b["results"]}
+    assert res == {"App 0": "on", "App 1": "full", "App 2": "error"}
+
+
+@pytest.mark.asyncio
+async def test_member_can_apply_outsider_cannot(auth_client, org_id, three_apps, people):
+    slug = first_slug()
+    ok = await people["member"].post(f"/api/orgs/{org_id}/skills/library/{slug}/apply", json={"all": True})
+    assert ok.status_code == 200
+    no = await people["outsider"].post(f"/api/orgs/{org_id}/skills/library/{slug}/apply", json={"all": True})
+    assert no.status_code in (403, 404)
+    assert (await people["outsider"].get(f"/api/orgs/{org_id}/skills/library/{slug}/apps")).status_code in (403, 404)
+
+
+@pytest.mark.asyncio
+async def test_app_answers_an_offer(auth_client, org_id, tmp_path, monkeypatch):
+    from services import skills as sk
+    project = SimpleNamespace(id=uuid.uuid4(), org_id=uuid.UUID(org_id), output_dir=str(tmp_path), short_id="x1")
+    (tmp_path / ".forge").mkdir()
+    async def fake_get(project_id, user, db):
+        return project
+    monkeypatch.setattr("routers.skills.get_project_with_auth", fake_get)
+    monkeypatch.setattr("routers.skills._project_dir", lambda p: tmp_path)
+    a, b = sorted(lib.library().values(), key=lambda s: s.slug)[:2]
+    sk.offer(tmp_path, a); sk.offer(tmp_path, b)
+    got = (await auth_client.get(f"/api/projects/{project.id}/skills")).json()
+    assert {o["skill"]["slug"] for o in got["offers"]} == {a.slug, b.slug}
+    r = await auth_client.post(f"/api/projects/{project.id}/skills/library/{a.slug}/answer", json={"accept": True})
+    assert r.status_code == 200 and [x["skill"]["slug"] for x in r.json()["in_use"]] == [a.slug]
+    r = await auth_client.post(f"/api/projects/{project.id}/skills/library/{b.slug}/answer", json={"accept": False})
+    assert r.status_code == 200
+    got = (await auth_client.get(f"/api/projects/{project.id}/skills")).json()
+    assert got["offers"] == [] and [x["skill"]["slug"] for x in got["in_use"]] == [a.slug]
+    assert (await auth_client.post(f"/api/projects/{project.id}/skills/library/{a.slug}/answer", json={"accept": True})).status_code == 404

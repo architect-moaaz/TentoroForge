@@ -15,10 +15,11 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Github, Loader2, Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import { Github, Loader2, Plus, Search, Sparkles, Star, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { errorText, filterSkills, type Skill, type SkillCatalogue } from "@/lib/skills";
+import { compactStars, errorText, filterSkills, sortSkills, type Skill, type SkillCatalogue, type SkillSort } from "@/lib/skills";
 import { SkillSheet } from "@/components/skills/SkillSheet";
+import { ApplyToApps } from "@/components/skills/ApplyToApps";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,8 +31,10 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
   const key = ["skills", orgId] as const;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  const [sort, setSort] = useState<SkillSort>("top");
   const [open, setOpen] = useState<Skill | null>(null);
   const [importing, setImporting] = useState(false);
+  const [applying, setApplying] = useState<Skill | null>(null);
   const [url, setUrl] = useState("");
   const [importCategory, setImportCategory] = useState("");
   const [importError, setImportError] = useState("");
@@ -43,7 +46,7 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
   const skills = data?.skills ?? [];
   const canManage = !!data?.can_manage;
   const max = data?.max_in_use ?? 12;
-  const shown = useMemo(() => filterSkills(skills, query, category), [skills, query, category]);
+  const shown = useMemo(() => sortSkills(filterSkills(skills, query, category), sort), [skills, query, category, sort]);
   const onCount = skills.filter((s) => s.on_for_org).length;
 
   const toggle = useMutation({
@@ -100,6 +103,14 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" aria-label="Search skills" className="pl-9" />
         </div>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Sort
+          <select value={sort} onChange={(e) => setSort(e.target.value as SkillSort)} aria-label="Sort skills"
+            className="h-9 rounded-md border bg-transparent px-2 text-sm text-foreground">
+            <option value="top">Top rated (GitHub stars)</option>
+            <option value="az">A to Z</option>
+          </select>
+        </label>
         {skills.length > 0 && (
           <span className="text-sm text-muted-foreground" data-testid="skills-count">
             {shown.length} of {skills.length} skills{onCount > 0 ? ` · ${onCount} on for every app (up to ${max} at once)` : ""}
@@ -141,7 +152,14 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
                 <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{s.summary}</p>
               </button>
               <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="truncate">{s.source === "org" ? "Added by your team" : s.author}{s.license ? ` · ${s.license}` : ""}</span>
+                <span className="flex min-w-0 items-center gap-2 truncate">
+                  {(s.stars ?? 0) > 0 && (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-amber-600" title="GitHub stars of the repository this skill comes from" data-testid="stars">
+                      <Star className="h-3 w-3 fill-current" />{compactStars(s.stars ?? 0)}
+                    </span>
+                  )}
+                  <span className="truncate">{s.source === "org" ? "Added by your team" : s.author}{s.license ? ` · ${s.license}` : ""}</span>
+                </span>
                 {canManage ? (
                   <label className="flex shrink-0 items-center gap-2">
                     <span>All apps</span>
@@ -158,19 +176,24 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
       )}
 
       <SkillSheet orgId={orgId} skill={open} open={!!open} onOpenChange={(o) => { if (!o) setOpen(null); }}
-        actions={open && canManage ? (
+        actions={open ? (
           <>
-            {open.source === "org" && (
+            <Button variant={canManage ? "outline" : "default"} onClick={() => { setApplying(open); setOpen(null); }} data-testid="use-in-apps">
+              <Sparkles className="mr-1 h-4 w-4" />Use in apps…
+            </Button>
+            {canManage && open.source === "org" && (
               <Button variant="outline" onClick={() => remove.mutate(open)} disabled={remove.isPending} data-testid="remove-skill">
                 <Trash2 className="mr-1 h-4 w-4" />Remove
               </Button>
             )}
-            <Button variant={open.on_for_org ? "outline" : "default"} disabled={toggle.isPending}
+            {canManage && <Button variant={open.on_for_org ? "outline" : "default"} disabled={toggle.isPending}
               onClick={() => toggle.mutate({ skill: open, on: !open.on_for_org })}>
               {open.on_for_org ? "Turn off for all apps" : "Use in all apps"}
-            </Button>
+            </Button>}
           </>
         ) : undefined} />
+
+      {applying && <ApplyToApps orgId={orgId} skill={applying} open onOpenChange={(o) => { if (!o) setApplying(null); }} />}
 
       <Dialog open={importing} onOpenChange={setImporting}>
         <DialogContent>

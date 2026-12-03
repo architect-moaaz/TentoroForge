@@ -28,6 +28,7 @@ vi.mock("next/navigation", () => ({
 
 // Smith is a column of its own with its own transport; not under test here.
 vi.mock("@/components/skills/ProjectSkills", () => ({ ProjectSkillsButton: () => null }));
+vi.mock("@/components/skills/SkillOffers", () => ({ SkillOffers: () => null }));
 vi.mock("@/components/smith/SmithPanel", () => ({
   SmithPanel: () => null,
 }));

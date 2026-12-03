@@ -16,6 +16,8 @@ export interface Skill {
   source_ref: string;
   size: number;
   files: string[];
+  /** GitHub stars of the repository it came from (0 = unknown). */
+  stars?: number;
   on_for_org: boolean;
   apps_using?: number | null;
   body?: string;
@@ -32,7 +34,15 @@ export interface SkillCatalogue {
 
 export interface ActiveSkill { skill: Skill; via: string; by: string; at: string }
 
+export interface SkillOffer { skill: Skill; by: string; note: string; at: string }
+
+export interface AppStatus { id: string; short_id: string; name: string; status: "on" | "offered" | "off"; via: string }
+
+export interface ApplyResult { id: string; name: string; result: "offered" | "on" | "already" | "full" | "error"; note: string }
+export interface ApplyOutcome { results: ApplyResult[]; offered: number; switched_on: number; skipped: number }
+
 export interface ProjectSkills {
+  offers?: SkillOffer[];
   in_use: ActiveSkill[];
   catalogue: Skill[];
   categories: SkillCategory[];
@@ -59,6 +69,25 @@ export function filterSkills(skills: Skill[], query: string, category: string): 
   });
 }
 
+/** 1234 → "1.2k", 31000 → "31k". */
+export function compactStars(n: number): string {
+  if (n < 1000) return String(n);
+  const k = n / 1000;
+  return `${k >= 10 ? Math.round(k) : Math.round(k * 10) / 10}k`;
+}
+
+export type SkillSort = "top" | "az";
+
+/** "top": most GitHub stars first (unknown last), then A–Z; "az": by name. */
+export function sortSkills(skills: Skill[], by: SkillSort): Skill[] {
+  const copy = [...skills];
+  copy.sort((a, b) =>
+    by === "top"
+      ? (b.stars ?? 0) - (a.stars ?? 0) || a.name.localeCompare(b.name)
+      : a.name.localeCompare(b.name));
+  return copy;
+}
+
 /** The GitHub address a skill came from, for a link; "" when it is not a github.com address. */
 export function safeSourceUrl(url: string): string {
   try {
@@ -71,4 +100,15 @@ export function safeSourceUrl(url: string): string {
 
 export function errorText(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/** What happened, in a sentence a person reads after choosing apps. */
+export function applySummary(o: ApplyOutcome, mode: "ask" | "now"): string {
+  const bits: string[] = [];
+  if (o.offered) bits.push(`${o.offered} app${o.offered === 1 ? "" : "s"} will ask when opened`);
+  if (o.switched_on) bits.push(`on in ${o.switched_on} app${o.switched_on === 1 ? "" : "s"}`);
+  if (o.skipped) bits.push(`${o.skipped} skipped`);
+  if (!bits.length) return mode === "ask" ? "Nothing to offer." : "Nothing changed.";
+  const text = bits.join(" · ");
+  return text.charAt(0).toUpperCase() + text.slice(1) + ".";
 }

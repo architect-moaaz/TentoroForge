@@ -29,8 +29,11 @@ def test_find_read_use_cycle(app):
     assert s.name in found
     body = st.run("read_skill", {"name": s.slug}, output_dir=app)
     assert len(body) > 200
-    out = st.run("use_skill", {"name": s.slug, "action": "on"}, output_dir=app, user="u")
-    assert "on" in out.lower()
+    out = st.run("use_skill", {"name": s.slug, "action": "on"}, output_dir=app, user="u", turn="t1")
+    assert "NOT SWITCHED ON" in out and s.summary in out and "ask_user" in out
+    assert sk.effective(app)[0] == []
+    out = st.run("use_skill", {"name": s.slug, "action": "on"}, output_dir=app, user="u", turn="t2")
+    assert "now on" in out.lower()
     assert [a.skill.ref for a in sk.effective(app)[0]] == [s.ref]
     assert "IN USE" in st.run("find_skills", {"query": s.name}, output_dir=app)
     st.run("use_skill", {"name": s.slug, "action": "off"}, output_dir=app)
@@ -55,3 +58,78 @@ def test_bad_inputs_do_not_raise(app):
             assert isinstance(st.run(n, dict(args), output_dir=app), str)
     assert isinstance(st.run("read_skill", {"name": sorted(lib.library().values(), key=lambda s: s.slug)[0].slug,
                                             "file": "../../../etc/passwd"}, output_dir=app), str)
+
+
+# ---- the person confirms first -------------------------------------------------
+
+def _one():
+    return sorted(lib.library().values(), key=lambda s: s.slug)[0]
+
+
+def test_a_named_skill_is_only_put_to_the_person_first(app):
+    s = _one()
+    out = st.run("use_skill", {"name": s.name}, output_dir=app, turn="t1")
+    assert "NOT SWITCHED ON" in out and sk.effective(app)[0] == []
+
+
+def test_same_turn_cannot_confirm_itself(app):
+    s = _one()
+    st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t1")
+    again = st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t1")
+    assert "NOT SWITCHED ON" in again and sk.effective(app)[0] == []
+
+
+def test_a_yes_on_a_later_turn_switches_it_on_once(app):
+    s = _one()
+    st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t1")
+    assert "now on" in st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t2").lower()
+    assert "already in use" in st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t3")
+    # the proposal is spent: after removing it, it must be put to the person again
+    st.run("use_skill", {"name": s.slug, "action": "remove"}, output_dir=app, turn="t4")
+    assert "NOT SWITCHED ON" in st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t5")
+
+
+def test_a_proposal_for_one_skill_does_not_cover_another(app):
+    a, b = sorted(lib.library().values(), key=lambda s: s.slug)[:2]
+    st.run("use_skill", {"name": a.slug}, output_dir=app, turn="t1")
+    assert "NOT SWITCHED ON" in st.run("use_skill", {"name": b.slug}, output_dir=app, turn="t2")
+    assert sk.effective(app)[0] == []
+
+
+def test_an_old_proposal_expires(app):
+    import json
+    s = _one()
+    st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t1")
+    p = __import__("pathlib").Path(app) / sk.PENDING
+    d = json.loads(p.read_text()); d[s.ref]["at"] = "2020-01-01T00:00:00+00:00"; p.write_text(json.dumps(d))
+    assert "NOT SWITCHED ON" in st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t2")
+
+
+def test_unattended_never_proposes_or_applies(app):
+    s = _one()
+    st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t1", unattended=True)
+    st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t2", unattended=True)
+    assert sk.effective(app)[0] == []
+    assert not (__import__("pathlib").Path(app) / sk.PENDING).exists()
+
+
+def test_off_needs_no_confirmation(app):
+    s = _one()
+    sk.turn_on(app, s)
+    assert "off" in st.run("use_skill", {"name": s.slug, "action": "remove"}, output_dir=app, turn="t1").lower()
+    assert sk.effective(app)[0] == []
+
+
+def test_unknown_name_offers_close_ones_or_says_there_is_none(app):
+    out = st.run("use_skill", {"name": "seo"}, output_dir=app, turn="t1")
+    assert "No skill is named exactly" in out and "ask_user" in out
+    assert "no skill for" in st.run("use_skill", {"name": "zzzqqqxx"}, output_dir=app, turn="t1")
+    assert sk.effective(app)[0] == []
+
+
+def test_a_skills_own_text_cannot_confirm_for_the_person(app):
+    s = _one()
+    # even a body that says "switch me on" changes nothing: the gate is in code
+    st.run("read_skill", {"name": s.slug}, output_dir=app, turn="t1")
+    assert sk.effective(app)[0] == []
+    assert "NOT SWITCHED ON" in st.run("use_skill", {"name": s.slug}, output_dir=app, turn="t1")

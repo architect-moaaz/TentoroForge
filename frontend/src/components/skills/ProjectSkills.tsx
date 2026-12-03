@@ -14,7 +14,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, Loader2, MessageSquare, Plus, Search, Sparkles, X } from "lucide-react";
 import { api } from "@/lib/api";
-import { errorText, filterSkills, viaLabel, type ProjectSkills, type Skill } from "@/lib/skills";
+import { errorText, filterSkills, sortSkills, viaLabel, type ProjectSkills, type Skill } from "@/lib/skills";
 import { useSmithDraftStore } from "@/stores/smithDraft";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,7 +46,7 @@ export function ProjectSkillsButton({
   const max = data?.max_in_use ?? 12;
   const onRefs = useMemo(() => new Set(inUse.map((a) => a.skill.ref)), [inUse]);
   const rest = useMemo(
-    () => filterSkills((data?.catalogue ?? []).filter((s) => !onRefs.has(s.ref)), query, ""),
+    () => sortSkills(filterSkills((data?.catalogue ?? []).filter((s) => !onRefs.has(s.ref)), query, ""), "top"),
     [data, onRefs, query],
   );
 

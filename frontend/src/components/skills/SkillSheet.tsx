@@ -10,7 +10,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { safeSourceUrl, type Skill } from "@/lib/skills";
+import { compactStars, safeSourceUrl, type Skill } from "@/lib/skills";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 export function SkillSheet({
@@ -42,6 +42,7 @@ export function SkillSheet({
               <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 <dt>Category</dt><dd>{skill.category_name}</dd>
                 <dt>Author</dt><dd>{skill.author || "—"}</dd>
+                {(skill.stars ?? 0) > 0 && (<><dt>GitHub stars</dt><dd>{compactStars(skill.stars ?? 0)} (source repository)</dd></>)}
                 <dt>Licence</dt><dd>{skill.license || "not stated"}</dd>
                 <dt>Version</dt><dd className="font-mono">{skill.source_ref.slice(0, 7) || "—"}</dd>
                 {link && (

@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { SmithPanel } from "@/components/smith/SmithPanel";
 import { ProjectSkillsButton } from "@/components/skills/ProjectSkills";
+import { SkillOffers } from "@/components/skills/SkillOffers";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
 
@@ -252,14 +253,17 @@ export function Workspace({
           )}
         </main>
 
-        <SmithPanel
-          projectId={projectId}
-          initialBrief={brief}
-          evidence={evidence}
-          blueprint={doc}
-          onRunComplete={onRunComplete}
-          className="w-[380px] shrink-0"
-        />
+        <div className="flex w-[380px] shrink-0 flex-col">
+          <SkillOffers projectId={projectId} />
+          <SmithPanel
+            projectId={projectId}
+            initialBrief={brief}
+            evidence={evidence}
+            blueprint={doc}
+            onRunComplete={onRunComplete}
+            className="min-h-0 w-full flex-1"
+          />
+        </div>
       </div>
     </div>
   );
