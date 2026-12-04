@@ -46,6 +46,7 @@ from models.person_connection import PersonConnection
 from models.run_job import RunJob
 from models.payment_gateway import PaymentGateway, PaymentGatewayWebhook
 from models.platform_mcp_server import PlatformMcpServer
+from models.skills import OrgSkill, SkillUse
 from models.mobile_build import MobileBuild
 from models.verify_run import VerifyRun
 from models.fault_record import FaultRecord
@@ -106,6 +107,8 @@ __all__ = [
     "PaymentGateway",
     "PaymentGatewayWebhook",
     "PlatformMcpServer",
+    "OrgSkill",
+    "SkillUse",
     "MobileBuild",
     "VerifyRun",
     "FaultRecord",

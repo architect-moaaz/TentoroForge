@@ -1,0 +1,29 @@
+{
+  "slug": "changelog-automation",
+  "name": "changelog-automation",
+  "description": "Automate changelog generation from commits, PRs, and releases following Keep a Changelog format. Use when setting up release workflows, generating release notes, or standardizing commit conventions.",
+  "summary": "Keeping a clear changelog and release notes from commits and versions.",
+  "category": "documents",
+  "tags": [
+    "changelog",
+    "releases",
+    "semver",
+    "commits"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/documentation-generation/skills/changelog-automation",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/documentation-generation/skills/changelog-automation"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 14093
+}

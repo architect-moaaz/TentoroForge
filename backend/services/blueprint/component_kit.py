@@ -70,6 +70,13 @@ _KIT_VAR = re.compile(r"--kit-([A-Za-z0-9_-]+)")
 #: the kit was outside it.
 
 
+def _owner_skills(agent: str) -> str:
+    """Skills the owner turned on for this app, for `agent` ("" when none)."""
+    from services import skills as owner_skills
+    block = owner_skills.block_for(agent)
+    return "\n\n" + block if block else ""
+
+
 def _kebab(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "-", str(name)).replace("_", "-").replace(" ", "-").lower()
 
@@ -740,7 +747,7 @@ def kit_prompts(doc: dict) -> tuple[str, str]:
         # HOW THE PARTS FEEL AND WHETHER THEY HOLD, decided here once: every
         # page inherits the kit's press, focus and motion, and its formatters'
         # answer to a missing value (backend/skills, read by the pages too).
-        + design_skills.for_agent("kit_engineer")
+        + design_skills.for_agent("kit_engineer") + _owner_skills("kit_engineer")
     )
 
     look = {k: ds.get(k) for k in ("register", "visualPersonality", "informationDensity",

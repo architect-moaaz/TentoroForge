@@ -1,0 +1,29 @@
+{
+  "slug": "startup-metrics-framework",
+  "name": "startup-metrics-framework",
+  "description": "Track, calculate, and optimize key performance metrics for SaaS, marketplace, consumer, and B2B startups from seed through Series A, including unit economics, growth efficiency, and cash management. Use this skill when defining a metrics framework, calculating CAC/LTV/burn multiple, benchmarking business health, or preparing metrics dashboards for investors or board reporting.",
+  "summary": "Choosing and reading the core metrics for a startup or SaaS business.",
+  "category": "product",
+  "tags": [
+    "metrics",
+    "saas",
+    "growth",
+    "kpis"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/startup-business-analyst/skills/startup-metrics-framework",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/startup-business-analyst/skills/startup-metrics-framework"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/universal-and-saas-metrics.md"
+  ],
+  "bytes": 11164
+}

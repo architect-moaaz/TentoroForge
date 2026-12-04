@@ -1,0 +1,28 @@
+{
+  "slug": "secrets-management",
+  "name": "secrets-management",
+  "description": "Implement secure secrets management for CI/CD pipelines using Vault, AWS Secrets Manager, or native platform solutions. Use when handling sensitive credentials, rotating secrets, or securing CI/CD environments.",
+  "summary": "Keeps secrets out of code and pipelines with vaults, rotation and least-privilege access.",
+  "category": "security",
+  "tags": [
+    "secrets",
+    "ci-cd",
+    "vault",
+    "credentials"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/cicd-automation/skills/secrets-management",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/cicd-automation/skills/secrets-management"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 7670
+}

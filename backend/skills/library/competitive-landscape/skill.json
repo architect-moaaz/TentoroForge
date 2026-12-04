@@ -1,0 +1,29 @@
+{
+  "slug": "competitive-landscape",
+  "name": "competitive-landscape",
+  "description": "Analyze competition, identify differentiation opportunities, and develop winning market positioning strategies using Porter's Five Forces, Blue Ocean Strategy, and positioning maps. Use this skill when evaluating competitors, assessing market positioning, identifying sustainable competitive advantages, or preparing competitive strategy analysis for a startup or investor pitch.",
+  "summary": "Mapping competitors and finding positioning gaps using market-forces analysis.",
+  "category": "product",
+  "tags": [
+    "competitors",
+    "positioning",
+    "strategy",
+    "market"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/startup-business-analyst/skills/competitive-landscape",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/startup-business-analyst/skills/competitive-landscape"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/market-forces-and-blue-ocean.md"
+  ],
+  "bytes": 12111
+}

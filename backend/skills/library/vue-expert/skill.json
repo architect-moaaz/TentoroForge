@@ -1,0 +1,35 @@
+{
+  "slug": "vue-expert",
+  "name": "vue-expert",
+  "description": "Builds Vue 3 components with Composition API patterns, renders Vue on the server without Nuxt, sets up Pinia stores, scaffolds Quasar/Capacitor mobile apps, implements PWA features, and optimises Vite builds. Use when creating Vue 3 applications with Composition API, writing reusable composables, managing state with Pinia, building hybrid mobile apps with Quasar or Capacitor, configuring service workers, or tuning Vite configuration and TypeScript integration. For Nuxt projects, use nuxt-expert.",
+  "summary": "Vue 3 components with the Composition API, Pinia stores and server rendering.",
+  "category": "frontend",
+  "tags": [
+    "vue",
+    "composition-api",
+    "pinia",
+    "components"
+  ],
+  "author": "https://github.com/Jeffallan",
+  "source": {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/vue-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/91a7ed22e518ffa820e965029e3b9d601b92608f/plugin/skills/vue-expert"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 12601,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/build-tooling.md",
+    "references/components.md",
+    "references/composition-api.md",
+    "references/mobile-hybrid.md",
+    "references/ssr.md",
+    "references/state-management.md",
+    "references/typescript.md"
+  ],
+  "bytes": 68272
+}

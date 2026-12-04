@@ -1,0 +1,39 @@
+{
+  "slug": "social",
+  "name": "social",
+  "description": "When the user wants organic social content for LinkedIn, X, Instagram, TikTok, or Facebook, or asks what to post, which format to favor, or from which account: posts, threads, carousels, short-form video scripts, calendars, build-in-public posts from commits, listening. No AI tells like 'it's not X, it's Y' or broetry. For content strategy, see content-strategy. For paid ads, see ad-creative. For press, see public-relations.",
+  "summary": "Plans organic social content for LinkedIn, X, Instagram, TikTok and Facebook.",
+  "category": "marketing",
+  "tags": [
+    "social-media",
+    "linkedin",
+    "x",
+    "content"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/social",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/social"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/carousel-frameworks.md",
+    "references/chinese-platforms.md",
+    "references/listening-sources-template.md",
+    "references/listening.md",
+    "references/platform-limits.md",
+    "references/platforms.md",
+    "references/post-templates.md",
+    "references/reverse-engineering.md",
+    "references/ship-post.md",
+    "references/short-form-video.md",
+    "references/x-algorithm.md"
+  ],
+  "bytes": 108136
+}

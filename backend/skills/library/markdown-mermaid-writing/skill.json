@@ -1,0 +1,51 @@
+{
+  "slug": "markdown-mermaid-writing",
+  "name": "markdown-mermaid-writing",
+  "description": "Writes scientific Markdown documentation and Mermaid diagrams for workflows, relationships, timelines, and schemas. Provides syntax references, document templates, accessibility guidance, and version-aware rendering checks. Use when a user requests Markdown, Mermaid, or a text-based structural diagram; quantitative scientific figures require suitable plotting tools.",
+  "summary": "Writing clear documentation in Markdown with Mermaid diagrams to explain systems and flows.",
+  "category": "content",
+  "tags": [
+    "markdown",
+    "mermaid",
+    "diagrams",
+    "documentation"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/markdown-mermaid-writing",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/markdown-mermaid-writing"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 59455,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/current-rendering.md",
+    "references/diagrams/architecture.md",
+    "references/diagrams/block.md",
+    "references/diagrams/c4.md",
+    "references/diagrams/class.md",
+    "references/diagrams/complex_examples.md",
+    "references/diagrams/er.md",
+    "references/diagrams/flowchart.md",
+    "references/diagrams/gantt.md",
+    "references/diagrams/git_graph.md",
+    "references/diagrams/kanban.md",
+    "references/diagrams/mindmap.md",
+    "references/diagrams/packet.md",
+    "references/diagrams/pie.md",
+    "references/diagrams/quadrant.md",
+    "references/diagrams/radar.md",
+    "references/diagrams/requirement.md",
+    "references/diagrams/sankey.md",
+    "references/diagrams/sequence.md",
+    "references/diagrams/state.md",
+    "references/diagrams/timeline.md",
+    "references/diagrams/treemap.md",
+    "references/diagrams/user_journey.md"
+  ],
+  "bytes": 138188
+}

@@ -1,0 +1,30 @@
+{
+  "slug": "openapi-spec-generation",
+  "name": "openapi-spec-generation",
+  "description": "Generate and maintain OpenAPI 3.1 specifications from code, design-first specs, and validation patterns. Use when creating API documentation, generating SDKs, or ensuring API contract compliance.",
+  "summary": "Writing and maintaining OpenAPI specifications for an API.",
+  "category": "integrations",
+  "tags": [
+    "openapi",
+    "api-docs",
+    "swagger",
+    "specification"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/documentation-generation/skills/openapi-spec-generation",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/documentation-generation/skills/openapi-spec-generation"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/code-first-and-tooling.md",
+    "references/details.md"
+  ],
+  "bytes": 25733
+}

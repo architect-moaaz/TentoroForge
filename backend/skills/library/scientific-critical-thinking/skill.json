@@ -1,0 +1,36 @@
+{
+  "slug": "scientific-critical-thinking",
+  "name": "scientific-critical-thinking",
+  "description": "Evaluates scientific claims and evidence quality. Applies to experimental design validity, biases and confounders, statistical interpretation, evidence grading frameworks (GRADE, Cochrane Risk of Bias), and teaching critical analysis. Supports evidence appraisal and identifying flaws; formal peer review writing belongs to peer-review.",
+  "summary": "Judges the quality of claims and evidence: study design, bias, and whether conclusions follow.",
+  "category": "research",
+  "tags": [
+    "evidence",
+    "critical-thinking",
+    "claims",
+    "methods"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/scientific-critical-thinking",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/scientific-critical-thinking"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 59455,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/common_biases.md",
+    "references/core_capabilities.md",
+    "references/evidence_hierarchy.md",
+    "references/experimental_design.md",
+    "references/logical_fallacies.md",
+    "references/review_sources.md",
+    "references/scientific_method.md",
+    "references/statistical_pitfalls.md"
+  ],
+  "bytes": 133159
+}

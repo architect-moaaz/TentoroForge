@@ -1,0 +1,30 @@
+{
+  "slug": "churn-prevention",
+  "name": "churn-prevention",
+  "description": "When the user wants to reduce churn, or asks why customers cancel, whether to offer a discount or pause: cancellation flows, exit surveys, save offers, dunning and failed-payment recovery. For win-back emails, see emails. For in-app upgrade screens, see paywalls.",
+  "summary": "Reducing churn with cancel flows, save offers, and failed-payment recovery.",
+  "category": "marketing",
+  "tags": [
+    "churn",
+    "retention",
+    "cancel-flow",
+    "billing"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/churn-prevention",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/churn-prevention"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/cancel-flow-patterns.md",
+    "references/dunning-playbook.md"
+  ],
+  "bytes": 44352
+}

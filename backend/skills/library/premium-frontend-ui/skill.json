@@ -1,0 +1,28 @@
+{
+  "slug": "premium-frontend-ui",
+  "name": "premium-frontend-ui",
+  "description": "A comprehensive guide for GitHub Copilot to craft immersive, high-performance web experiences with advanced motion, typography, and architectural craftsmanship.",
+  "summary": "A guide to building immersive, high-performance interfaces with careful motion and visual detail.",
+  "category": "design",
+  "tags": [
+    "frontend",
+    "ui",
+    "motion",
+    "polish"
+  ],
+  "author": "Utkarsh Patrikar",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/premium-frontend-ui",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/premium-frontend-ui"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 7188
+}

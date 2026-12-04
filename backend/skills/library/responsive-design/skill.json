@@ -1,0 +1,32 @@
+{
+  "slug": "responsive-design",
+  "name": "responsive-design",
+  "description": "Implement modern responsive layouts using container queries, fluid typography, CSS Grid, and mobile-first breakpoint strategies. Use when building adaptive interfaces, implementing fluid layouts, or creating component-level responsive behavior.",
+  "summary": "Responsive layouts with fluid sizing, breakpoints, and container queries for any screen size.",
+  "category": "design",
+  "tags": [
+    "responsive",
+    "css",
+    "layout",
+    "mobile-first"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/responsive-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/ui-design/skills/responsive-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/breakpoint-strategies.md",
+    "references/container-queries.md",
+    "references/details.md",
+    "references/fluid-layouts.md"
+  ],
+  "bytes": 43958
+}

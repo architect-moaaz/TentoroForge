@@ -1,0 +1,29 @@
+{
+  "slug": "gdpr-data-handling",
+  "name": "gdpr-data-handling",
+  "description": "Implement GDPR-compliant data handling with consent management, data subject rights, and privacy by design. Use when building systems that process EU personal data, implementing privacy controls, or conducting GDPR compliance reviews.",
+  "summary": "Handling personal data under GDPR: consent, data subject rights, retention, and breach response.",
+  "category": "security",
+  "tags": [
+    "gdpr",
+    "privacy",
+    "consent",
+    "data-protection"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/hr-legal-compliance/skills/gdpr-data-handling",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/hr-legal-compliance/skills/gdpr-data-handling"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 20119
+}

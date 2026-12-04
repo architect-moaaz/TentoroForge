@@ -1,0 +1,43 @@
+# Skills
+
+Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build agents follow when they make or change an app.
+
+## Where skills come from
+- **Platform library** — `backend/skills/library/<slug>/` (SKILL.md, LICENSE, skill.json, references/). Vendored from public GitHub repos under permissive licences (MIT, Apache-2.0, …), each pinned to a commit. `THIRD-PARTY-NOTICES.md` and `manifest.json` list sources and exclusions. The library holds **199 skills from 21 repos** (original 70 via `import_library.py`, 129 more via `import_more.py` + `more_picks.py`). Both importers are re-runnable, pin commits, check licence, size and `scan(vetted=True)`, cache GitHub responses under `~/.cache/forge-skills`, and take `--check` to verify the library against `manifest.json`. Run with `backend/.venv/bin/python backend/scripts/skills/<script>.py [--check]`. GitHub allows 5000 API calls/hour per account, so big imports can pause until the hourly reset.
+- **Organisation skills** — an admin pastes a public GitHub address in Settings → Skills (`POST /api/orgs/{id}/skills/import`). Fetched from github.com only, no redirects, pinned to the commit, scanned for prompt-injection phrases, max 50 per org.
+
+## Who uses them
+- **Settings → Skills** (right after MCP Servers): browse, search, read the full SKILL.md with source/licence/commit; an admin switches a skill on for **every app** (max 12).
+- **Workspace → Skills** (header): per-app on/off, "apply with Smith".
+- **Smith**: always sees what is in use plus a names index (`services/skills.smith_section`) and has `find_skills`, `read_skill`, `use_skill` (`services/smith/skill_tools.py`). `use_skill` is refused in unattended runs.
+- **Build agents**: `services/skills.block_for(agent)` adds the app's skills to the prompt of agents whose category matches (`READS`). No skills → prompts unchanged.
+
+## Choosing skills for apps (Settings → Skills → a skill → "Use in apps…")
+- Pick some apps, or all; **Ask me in each app first** (default) or **Switch on now**.
+- "Ask" writes an *offer* (`.forge/skills-offers.json`). When the owner opens the app, a card asks "You picked X for this app — use it?" with **Yes, use it / Use it and review my app / Not now**. The review option puts a request in Smith's composer to check what is built against the skill. Smith also sees the pending offer, so a yes typed in chat accepts it.
+- API: `GET/POST /api/orgs/{id}/skills/{source}/{slug}/apps|apply`, `POST /api/projects/{id}/skills/{source}/{slug}/answer`.
+
+## Smith confirms first
+`use_skill` never switches a skill on in the same turn it is first named: the first call records a proposal (`.forge/skills-pending.json`) and returns the skill's summary; Smith must `ask_user` (Yes/No chips). A call on a *later* turn (per-turn id `ctx.skill_turn`) switches it on. Proposals expire after 6 h. An offer the owner picked in Settings counts as already put to them. Unattended turns can neither propose nor apply. Removing needs no confirmation.
+
+## Is a skill really used? (proof, not hope)
+- Which agent reads which categories is the `READS` table in `services/skills.py`. Every build agent must be in `READS` or in `READS_NONE` (a test enforces it), and every call site must name an agent `READS` knows (a test enforces that too).
+- The text of each skill that is on goes into the prompt of the agents that read its category (UI/design, copy, data, workflow, security...), and into **Smith's page** (up to `SMITH_CHARS`, "MUST follow"; a skill left out for length is read with `read_skill`).
+- Each time a block is handed to an agent it is recorded in `<app>/.forge/skills-used.json` (`agents → {skills, left_out, at}`). Look there to see exactly which skills reached which agent.
+- Fixed 2026-12-04: the workflow-steps author asked for skills under a name `READS` didn't know (got none); Smith only saw skill summaries, not their text.
+
+## One open question at a time
+Smith keeps a single pending proposal per app (`propose()` overwrites). A "yes" can therefore switch on only the skill most recently put to the person, never an older one.
+
+## Stars ("top rated")
+`skill.json` holds `stars` (GitHub stars of the source repo when imported) and `stars_checked`. There is no live lookup and no per-request cost: the number is a snapshot, refreshed only when the library importers are re-run. It orders search ties and the default "Top rated" sort.
+
+## State
+- Org choices: DB (`org_skills`, `skill_uses`) → copied each turn to `<app>/.forge/skills-org.json` (`adopt`).
+- App choices: `<app>/.forge/skills.json` (`uses`, `off`), edited by the API and by Smith under a file lock.
+- Effective = app uses first, then org uses minus the app's `off`. Org-wide skills are only turned off *for the app*.
+
+## Safety
+Skills are framed as craft advice that never outranks the owner, platform rules or secrets. Size and per-agent budgets bound prompt growth. Feature flag: `skills` (`services/features.py`).
+
+Rollback: `alembic downgrade az1202_azure_hosting`, remove the router/tab.

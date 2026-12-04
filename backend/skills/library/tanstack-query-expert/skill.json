@@ -1,0 +1,28 @@
+{
+  "slug": "tanstack-query-expert",
+  "name": "tanstack-query-expert",
+  "description": "Expert in TanStack Query (React Query) — asynchronous state management. Covers data fetching, stale time configuration, mutations, optimistic updates, and Next.js App Router (SSR) integration.",
+  "summary": "Server-state management with TanStack Query: fetching, caching, mutations and invalidation.",
+  "category": "frontend",
+  "tags": [
+    "tanstack-query",
+    "react-query",
+    "caching",
+    "data-fetching"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/tanstack-query-expert",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/web-development/tanstack-query-expert"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 9070
+}

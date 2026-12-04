@@ -1,0 +1,38 @@
+{
+  "slug": "taste-skill",
+  "name": "design-taste-frontend",
+  "description": "tasteskill 2.5.1, the anti-slop frontend skill. Builds professional company websites at the level of figma.com and x.ai: plain copy in a voice of its own, one system, one section per screen, equal edges, real photographs and real product UI (licensed stand-in photographs when the client has none; a product render only when the brief asks for 3D), a hero entrance and one or two dealt moments on every page, shader effects and scenes only on tech, gaming and software pages, quiet micro-interactions, and a checker and finish gate that enforce it in a real browser. Use this whenever you build, design, redesign, restyle, polish or review a landing page, company, product, shop, cafe, hotel, studio, SaaS, AI, developer-tool or game site, as static HTML/CSS or inside an existing React, Next.js, Vue, Svelte, Astro or Tailwind project, or when the user says a page looks generic, templated or \"AI-made\".",
+  "summary": "An anti-generic frontend skill for professional company sites: plain copy, one system, one section per screen.",
+  "category": "design",
+  "tags": [
+    "frontend",
+    "design",
+    "websites",
+    "copy"
+  ],
+  "author": "Leonxlnx",
+  "source": {
+    "repo": "Leonxlnx/taste-skill",
+    "path": "skills/taste-skill",
+    "ref": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
+    "url": "https://github.com/Leonxlnx/taste-skill/tree/952435f63acece7d2fcb4b4d3c1786c1c43603e0/skills/taste-skill"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 125167,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/backgrounds.md",
+    "references/cards.md",
+    "references/copy-moves.md",
+    "references/copy-registers.md",
+    "references/copy-tells.md",
+    "references/copy-voice.md",
+    "references/copy.md",
+    "references/diagrams.md",
+    "references/effects-creative.md",
+    "references/icons.md"
+  ],
+  "bytes": 149013
+}

@@ -1,0 +1,37 @@
+{
+  "slug": "ad-creative",
+  "name": "ad-creative",
+  "description": "When the user wants to write or judge ad creative, or asks which ad, hook, or angle to run or kill: headlines, primary text, and variations for Google, Meta, LinkedIn, and TikTok, fresh angles when creative fatigues. Test hypotheses name the metric, comparison, and expected direction. No AI tells like 'it's not X, it's Y'. For campaign strategy, see ads. For landing pages, see copywriting.",
+  "summary": "Writes and judges ad creative: headlines, descriptions and angles, and which to run or kill.",
+  "category": "marketing",
+  "tags": [
+    "ads",
+    "creative",
+    "headlines",
+    "testing"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/ad-creative",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/ad-creative"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/awareness-headlines.md",
+    "references/creative-review-page.md",
+    "references/creative-roadmap.md",
+    "references/generative-tools.md",
+    "references/hook-system.md",
+    "references/imessage-video-ads.md",
+    "references/meta-creative-formats.md",
+    "references/motion-video-ads.md",
+    "references/platform-specs.md"
+  ],
+  "bytes": 138620
+}

@@ -38,6 +38,7 @@ placements are marked and are the parts to argue with.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import re
 import threading
@@ -1571,7 +1572,7 @@ def with_toolchain(order: Sequence[str], app_root: str | None) -> list[str]:
     return ["install", *plan]
 
 
-def run(
+def _run(
     svc: BlueprintService,
     executor: Executor,
     *,
@@ -4295,3 +4296,12 @@ def build_plan_summary(doc: dict) -> dict[str, int]:
         "integrations": len(doc.get("integrations") or []),
         "tests": len(doc.get("tests") or []),
     }
+
+
+@functools.wraps(_run)
+def run(svc: BlueprintService, *args: Any, **kwargs: Any) -> RunReport:
+    """`_run`, with the app's own skills (`services.skills`) bound for the
+    build agents — and, through `carrying`, for the threads they fan out to."""
+    from services import skills as owner_skills
+    with owner_skills.bound(getattr(svc, "output_dir", None)):
+        return _run(svc, *args, **kwargs)

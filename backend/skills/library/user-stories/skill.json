@@ -1,0 +1,28 @@
+{
+  "slug": "user-stories",
+  "name": "user-stories",
+  "description": "Create user stories following the 3 C's (Card, Conversation, Confirmation) and INVEST criteria with descriptions, design links, and acceptance criteria. Use when writing user stories, breaking down features into backlog items, or defining acceptance criteria.",
+  "summary": "Writes user stories with acceptance criteria using the 3 C's and INVEST checks.",
+  "category": "product",
+  "tags": [
+    "user-stories",
+    "acceptance-criteria",
+    "backlog",
+    "invest"
+  ],
+  "author": "phuryn",
+  "source": {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/user-stories",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "url": "https://github.com/phuryn/pm-skills/tree/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/user-stories"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 28505,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 2991
+}

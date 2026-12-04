@@ -28,7 +28,9 @@ def handle(**kwargs: Any) -> Outcome:
     # twelve minutes behind the check of the page it reached (cxz95dd1,
     # 2026-10-17).
     check_after = bool(kwargs.pop("check_after", True))
-    with usage_scope(agent="smith", output_dir=str(kwargs.get("output_dir") or ""), kind="smith"):
+    from services import skills as owner_skills
+    with usage_scope(agent="smith", output_dir=str(kwargs.get("output_dir") or ""), kind="smith"), \
+            owner_skills.bound(kwargs.get("output_dir") or None):
         out = _handle(**kwargs)
     if check_after and not kwargs.get("unattended"):
         out = _checked(str(kwargs.get("output_dir") or ""), out, asked=str(kwargs.get("message") or ""))

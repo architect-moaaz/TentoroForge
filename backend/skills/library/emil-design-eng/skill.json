@@ -1,0 +1,28 @@
+{
+  "slug": "emil-design-eng",
+  "name": "emil-design-eng",
+  "description": "Emil Kowalski's design-engineering philosophy for UI polish, component design, animation decisions, and the invisible details that make software feel great. Use when building or reviewing a UI component's interactions and polish (press and hover states, popover origin, tooltip timing, transitions vs keyframes, clip-path techniques, drag details) and no narrower skill fits.",
+  "summary": "Design-engineering habits for the invisible details that make interface components feel great.",
+  "category": "design",
+  "tags": [
+    "ui-polish",
+    "components",
+    "details",
+    "interaction"
+  ],
+  "author": "emilkowalski",
+  "source": {
+    "repo": "emilkowalski/skills",
+    "path": "skills/emil-design-eng",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "url": "https://github.com/emilkowalski/skills/tree/f2a50de0df80919bea4a498af1c7d2b38bce5ebf/skills/emil-design-eng"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 62484,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 28257
+}

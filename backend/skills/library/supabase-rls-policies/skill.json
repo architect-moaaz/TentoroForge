@@ -1,0 +1,28 @@
+{
+  "slug": "supabase-rls-policies",
+  "name": "supabase-rls-policies",
+  "description": "Write, review, and test Supabase Row Level Security (RLS) policies so that one user cannot read or change another user's rows. Use when creating or changing tables, policies, views, or security definer functions in a Supabase project, when reviewing a migration that touches RLS, or when asked to prove user isolation with pgTAP tests that sign in as two users.",
+  "summary": "Writes, reviews and tests Supabase Row Level Security policies so users only reach their own data.",
+  "category": "security",
+  "tags": [
+    "supabase",
+    "rls",
+    "postgres",
+    "authorization"
+  ],
+  "author": "github",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/supabase-rls-policies",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/supabase-rls-policies"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 14083
+}

@@ -1,0 +1,31 @@
+{
+  "slug": "interaction-design",
+  "name": "interaction-design",
+  "description": "Design and implement microinteractions, motion design, transitions, and user feedback patterns. Use when adding polish to UI interactions, implementing loading states, or creating delightful user experiences.",
+  "summary": "Micro-interactions, transitions, and scroll animation patterns that make interfaces feel responsive.",
+  "category": "design",
+  "tags": [
+    "motion",
+    "microinteractions",
+    "animation",
+    "ux"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/interaction-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/ui-design/skills/interaction-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/animation-libraries.md",
+    "references/microinteraction-patterns.md",
+    "references/scroll-animations.md"
+  ],
+  "bytes": 41346
+}

@@ -1,0 +1,30 @@
+{
+  "slug": "code-review-excellence",
+  "name": "code-review-excellence",
+  "description": "Master effective code review practices to provide constructive feedback, catch bugs early, and foster knowledge sharing while maintaining team morale. Use when reviewing pull requests, establishing review standards, or mentoring developers.",
+  "summary": "Reviewing code effectively: what to check, how to give feedback, and review patterns.",
+  "category": "quality",
+  "tags": [
+    "code-review",
+    "feedback",
+    "quality",
+    "collaboration"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/developer-essentials/skills/code-review-excellence",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/developer-essentials/skills/code-review-excellence"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/review-patterns.md",
+    "references/review-techniques.md"
+  ],
+  "bytes": 13526
+}

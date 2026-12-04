@@ -1,0 +1,33 @@
+{
+  "slug": "aso",
+  "name": "aso",
+  "description": "When the user wants to audit or optimize an App Store or Google Play listing, or asks which title, keywords, or screenshots to pick or why downloads are low: subtitle, description, ratings, and comparing listings with competitors.",
+  "summary": "Audits and improves an App Store or Google Play listing: title, keywords, screenshots and ratings.",
+  "category": "marketing",
+  "tags": [
+    "app-store",
+    "aso",
+    "keywords",
+    "screenshots"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/aso",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/aso"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/apple-specs.md",
+    "references/benchmarks.md",
+    "references/google-play-specs.md",
+    "references/report-template.md",
+    "references/scoring-criteria.md"
+  ],
+  "bytes": 54150
+}

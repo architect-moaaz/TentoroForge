@@ -213,6 +213,8 @@ def turn(ctx: Ctx, *, choose: Choose, history: list | None = None,
     own budget — a fault dispatched by the journey verifier gets a few steps,
     a person's ask gets the full cap."""
     observations: list[Observation] = []
+    import uuid as _uuid
+    ctx.skill_turn = _uuid.uuid4().hex  # one id per turn: a skill is put to the person on one turn, switched on on a later one
     # A TEMPLATE WAITING TO BE USED IS ALREADY READ. Its facts are on the page
     # (`context.template_page`), and the first move is usually to ask "the
     # exact same app, or something like it?" — which LOOK_FIRST would refuse
@@ -823,6 +825,14 @@ def _run(ctx: Ctx, choose: Choose, history: list, observations: list[Observation
         if tools.is_web(tool):
             seen = web.run(tool, args, said=web.person_said(ctx.ask, history), output_dir=ctx.out)
             logger.info("[smith-web] %s %s -> %s", tool, args, " | ".join(seen.splitlines()[:2])[:300])
+            observations.append(Observation(tool=tool, args=args, status="read", said=seen))
+            continue
+
+        if tools.is_skill(tool):
+            from services.smith import skill_tools
+            seen = skill_tools.run(tool, args, output_dir=ctx.out, user=str(getattr(ctx, "user_id", "") or ""),
+                                   unattended=ctx.unattended, turn=getattr(ctx, "skill_turn", ""))
+            logger.info("[smith-skill] %s %s -> %s", tool, {k: str(v)[:60] for k, v in args.items()}, seen.splitlines()[0][:200])
             observations.append(Observation(tool=tool, args=args, status="read", said=seen))
             continue
 

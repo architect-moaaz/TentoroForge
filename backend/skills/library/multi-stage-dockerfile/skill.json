@@ -1,0 +1,28 @@
+{
+  "slug": "multi-stage-dockerfile",
+  "name": "multi-stage-dockerfile",
+  "description": "Create optimized multi-stage Dockerfiles for any language or framework",
+  "summary": "Optimised multi-stage Dockerfiles for any language: smaller images and faster builds.",
+  "category": "engineering",
+  "tags": [
+    "docker",
+    "containers",
+    "build",
+    "optimization"
+  ],
+  "author": "github",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/multi-stage-dockerfile",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/multi-stage-dockerfile"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 2314
+}

@@ -1,0 +1,29 @@
+{
+  "slug": "product-marketing",
+  "name": "product-marketing",
+  "description": "When the user wants to create or update the product marketing context doc (.agents/product-marketing.md), or asks what belongs in it or whether positioning or ICP is clear enough: product, ICP, positioning, competitors, customer language, brand voice. Use it before other marketing skills on a new project, when the audience or positioning changes, and to log learnings.",
+  "summary": "Builds the product marketing context document that other marketing work can build on.",
+  "category": "marketing",
+  "tags": [
+    "positioning",
+    "messaging",
+    "context",
+    "icp"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/product-marketing",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/product-marketing"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/brand-voice.md"
+  ],
+  "bytes": 21930
+}

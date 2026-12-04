@@ -1,0 +1,29 @@
+{
+  "slug": "postmortem-writing",
+  "name": "postmortem-writing",
+  "description": "Write effective blameless postmortems with root cause analysis, timelines, and action items. Use when conducting incident reviews, writing postmortem documents, or improving incident response processes.",
+  "summary": "Writing blameless postmortems that capture causes, impact, and follow-up actions.",
+  "category": "documents",
+  "tags": [
+    "postmortem",
+    "incidents",
+    "blameless",
+    "reports"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/incident-response/skills/postmortem-writing",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/incident-response/skills/postmortem-writing"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 12646
+}

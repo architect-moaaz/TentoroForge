@@ -1,0 +1,29 @@
+{
+  "slug": "accessibility-engineering",
+  "name": "accessibility-engineering",
+  "description": "Audits existing interfaces for WCAG 2.2 AA conformance and remediates the violations found. Use when auditing a page or component for accessibility, running axe-core or pa11y, triaging a11y violations, or checking screen reader and contrast issues before shipping.",
+  "summary": "Audits a page or component for WCAG 2.2 AA problems and fixes the violations found.",
+  "category": "frontend",
+  "tags": [
+    "accessibility",
+    "wcag",
+    "audit",
+    "remediation"
+  ],
+  "author": "addyosmani",
+  "source": {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/accessibility-engineering",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "url": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/accessibility-engineering"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 122420,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/shared/accessibility-checklist.md"
+  ],
+  "bytes": 13415
+}

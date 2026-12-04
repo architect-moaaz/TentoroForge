@@ -1,0 +1,29 @@
+{
+  "slug": "database-migration",
+  "name": "database-migration",
+  "description": "Execute database migrations across ORMs and platforms with zero-downtime strategies, data transformation, and rollback procedures. Use when migrating databases, changing schemas, performing data transformations, or implementing zero-downtime deployment strategies.",
+  "summary": "Runs database migrations across ORMs and platforms with zero-downtime and rollback plans.",
+  "category": "engineering",
+  "tags": [
+    "database",
+    "migrations",
+    "zero-downtime",
+    "orm"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/framework-migration/skills/database-migration",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/framework-migration/skills/database-migration"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 9876
+}

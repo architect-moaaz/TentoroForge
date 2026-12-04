@@ -1,0 +1,28 @@
+{
+  "slug": "verification-before-completion",
+  "name": "verification-before-completion",
+  "description": "Use when about to claim work is complete, fixed, or passing, before committing or creating PRs - requires running verification commands and confirming output before making any success claims; evidence before assertions always",
+  "summary": "Requiring evidence that work actually works before calling it finished.",
+  "category": "quality",
+  "tags": [
+    "verification",
+    "testing",
+    "done",
+    "checks"
+  ],
+  "author": "obra",
+  "source": {
+    "repo": "obra/superpowers",
+    "path": "skills/verification-before-completion",
+    "ref": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "url": "https://github.com/obra/superpowers/tree/22f0b463e7a5e579904dd6211a520321035526f7/skills/verification-before-completion"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 332212,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 3646
+}

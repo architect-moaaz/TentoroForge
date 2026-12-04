@@ -1,0 +1,30 @@
+{
+  "slug": "programmatic-seo",
+  "name": "programmatic-seo",
+  "description": "When the user wants SEO pages at scale from templates and data, or asks whether a page set will rank or look thin: location, integration, comparison, directory, and '[X] for [Y]' pages, each useful rather than thin. For SEO audits, see seo-audit. For content planning, see content-strategy.",
+  "summary": "Generating many search-targeted pages from templates and data without producing thin content.",
+  "category": "seo",
+  "tags": [
+    "programmatic-seo",
+    "templates",
+    "scale",
+    "pages"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/programmatic-seo",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/programmatic-seo"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/implementation-platforms.md",
+    "references/playbooks.md"
+  ],
+  "bytes": 21276
+}

@@ -1,0 +1,30 @@
+{
+  "slug": "roadmap-communicator",
+  "name": "roadmap-communicator",
+  "description": "Write roadmap narratives, release notes, changelogs, stakeholder updates. Use whenever the user explains plans to execs, engineers or customers.",
+  "summary": "Writes roadmap narratives, release notes and stakeholder updates.",
+  "category": "product",
+  "tags": [
+    "roadmap",
+    "release-notes",
+    "changelog",
+    "stakeholders"
+  ],
+  "author": "alirezarezvani",
+  "source": {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "product-team/skills/roadmap-communicator",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "url": "https://github.com/alirezarezvani/claude-skills/tree/40b19f35dbeb989f87fae219f700cbc7af635a61/product-team/skills/roadmap-communicator"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 30879,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/communication-templates.md",
+    "references/roadmap-templates.md"
+  ],
+  "bytes": 4614
+}

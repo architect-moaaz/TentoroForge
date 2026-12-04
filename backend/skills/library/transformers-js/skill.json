@@ -1,0 +1,35 @@
+{
+  "slug": "transformers-js",
+  "name": "transformers-js",
+  "description": "Use Transformers.js to run state-of-the-art machine learning models directly in JavaScript/TypeScript. Supports NLP (text classification, translation, summarization), computer vision (image classification, object detection), audio (speech recognition, audio classification), and multimodal tasks. Works in browsers and server-side runtimes (Node.js, Bun, Deno) with WebGPU/WASM using pre-trained models from Hugging Face Hub.",
+  "summary": "Runs machine-learning models directly in JavaScript, in the browser or Node, with Transformers.js.",
+  "category": "engineering",
+  "tags": [
+    "transformers-js",
+    "machine-learning",
+    "javascript",
+    "browser"
+  ],
+  "author": "huggingface",
+  "source": {
+    "repo": "huggingface/skills",
+    "path": "skills/transformers-js",
+    "ref": "b76dfd959d2b2efdd4ccd385df702a962b659cf2",
+    "url": "https://github.com/huggingface/skills/tree/b76dfd959d2b2efdd4ccd385df702a962b659cf2/skills/transformers-js"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "stars": 11470,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/CACHE.md",
+    "references/CONFIGURATION.md",
+    "references/EXAMPLES.md",
+    "references/MODEL_ARCHITECTURES.md",
+    "references/MODEL_REGISTRY.md",
+    "references/PIPELINE_OPTIONS.md",
+    "references/TEXT_GENERATION.md"
+  ],
+  "bytes": 95308
+}

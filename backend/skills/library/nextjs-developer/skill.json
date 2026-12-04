@@ -1,0 +1,33 @@
+{
+  "slug": "nextjs-developer",
+  "name": "nextjs-developer",
+  "description": "Use when building Next.js 15+ applications with App Router, server components, or server actions. Invoke to configure route handlers, implement middleware, set up API routes, add streaming SSR, write generateMetadata for SEO, scaffold loading.tsx/error.tsx boundaries, or deploy to Vercel. Triggers on: Next.js, Next.js 15, Next.js 16, App Router, RSC, use server, Server Components, Server Actions, React Server Components, generateMetadata, loading.tsx, Next.js deployment, Vercel, Next.js performance.",
+  "summary": "Next.js 15+ apps with the App Router, server components and server actions.",
+  "category": "frontend",
+  "tags": [
+    "nextjs",
+    "app-router",
+    "server-components",
+    "server-actions"
+  ],
+  "author": "https://github.com/Jeffallan",
+  "source": {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/nextjs-developer",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/91a7ed22e518ffa820e965029e3b9d601b92608f/plugin/skills/nextjs-developer"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 12601,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/app-router.md",
+    "references/data-fetching.md",
+    "references/deployment.md",
+    "references/server-actions.md",
+    "references/server-components.md"
+  ],
+  "bytes": 52786
+}

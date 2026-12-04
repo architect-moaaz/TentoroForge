@@ -1,0 +1,35 @@
+{
+  "slug": "market-research-reports",
+  "name": "market-research-reports",
+  "description": "Builds evidence-traceable market research reports and assumption-driven market sizing or forecast scenarios. Use for market definition, industry and customer evidence, competitive landscapes, TAM/SAM/SOM reconciliation, forecast sensitivity, and auditable report scaffolds.",
+  "summary": "Producing structured market research reports with sourced claims and consistent analysis.",
+  "category": "research",
+  "tags": [
+    "market-research",
+    "reports",
+    "analysis",
+    "competitors"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/market-research-reports",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/market-research-reports"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 59455,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/data_analysis_patterns.md",
+    "references/evidence_model.md",
+    "references/methods_and_ethics.md",
+    "references/official_data_sources.md",
+    "references/report_structure_guide.md",
+    "references/sources.md",
+    "references/visual_generation_guide.md"
+  ],
+  "bytes": 74980
+}

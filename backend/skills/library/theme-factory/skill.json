@@ -1,0 +1,28 @@
+{
+  "slug": "theme-factory",
+  "name": "theme-factory",
+  "description": "Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with colors/fonts that you can apply to any artifact that has been creating, or can generate a new theme on-the-fly.",
+  "summary": "Ten ready-made colour and font themes, plus a method for building a custom theme for pages and documents.",
+  "category": "design",
+  "tags": [
+    "themes",
+    "color",
+    "fonts",
+    "styling"
+  ],
+  "author": "anthropics",
+  "source": {
+    "repo": "anthropics/skills",
+    "path": "skills/theme-factory",
+    "ref": "6e83444ffacecd38b93d1be8381967de84a427f6",
+    "url": "https://github.com/anthropics/skills/tree/6e83444ffacecd38b93d1be8381967de84a427f6/skills/theme-factory"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "stars": 204014,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 3124
+}

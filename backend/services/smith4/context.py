@@ -30,6 +30,16 @@ def defined(output_dir: str) -> bool:
         return False
 
 
+def _with_skills(page: str, output_dir: str) -> str:
+    """The page, with the platform's skills and the app's own below it."""
+    try:
+        from services import skills
+        extra = skills.smith_section(output_dir)
+    except Exception:  # noqa: BLE001 — the page stands without it
+        extra = ""
+    return (page + "\n\n" + extra) if extra else page
+
+
 def opening(project_id: str, output_dir: str, ask: str, *, brief: str = "",
             head: str | None = None) -> str:
     """The Blueprint slice for `ask`, with the turn-to-turn state on top.
@@ -48,14 +58,14 @@ def opening(project_id: str, output_dir: str, ask: str, *, brief: str = "",
         from services import project_templates
         staged = project_templates.pending(output_dir)
         if staged:
-            return template_page(staged, brief)
-        return ("THERE IS NO APPLICATION YET. Nothing is defined, so there is nothing to "
+            return _with_skills(template_page(staged, brief), output_dir)
+        return _with_skills("THERE IS NO APPLICATION YET. Nothing is defined, so there is nothing to "
                 "change, read or compose: the verbs below do not apply. What the person has "
                 "said so far is the brief:\n\n" + (brief.strip() or "(nothing yet)")
                 + "\n\nRead `open_decisions` to see what it leaves unsaid; ask ONE of them "
                 "with `ask_user` and its chips (where people will use the app is always asked first, in the "
                 "words it gives you); when nothing is open, `define_application`. "
-                "Do not ask what the brief already answers.")
+                "Do not ask what the brief already answers.", output_dir)
     bp = Blueprint.load(project_id=project_id, output_dir=output_dir)
     page = blueprint_to_context(pick_relevant_slice(bp, ask=ask))
     # WHERE THINGS LIVE, UNDER THE SLICE. The slice says what a screen does;
@@ -68,7 +78,7 @@ def opening(project_id: str, output_dir: str, ask: str, *, brief: str = "",
     except Exception:  # noqa: BLE001 — the page stands without it
         pass
     top = turn_head(output_dir) if head is None else head
-    return (top + "\n\n" + page) if top else page
+    return _with_skills((top + "\n\n" + page) if top else page, output_dir)
 
 
 def turn_head(output_dir: str) -> str:

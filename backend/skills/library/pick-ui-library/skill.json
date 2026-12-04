@@ -1,0 +1,28 @@
+{
+  "slug": "pick-ui-library",
+  "name": "pick-ui-library",
+  "description": "Pick the library for a frontend task from a curated list — primitives, toasts, drawers, command menus, OTP, numbers, charts, virtualization, drag and drop, state, styling.",
+  "summary": "Picks the right library for a frontend need from a curated list: primitives, toasts, drawers, charts and more.",
+  "category": "frontend",
+  "tags": [
+    "libraries",
+    "components",
+    "tooling",
+    "selection"
+  ],
+  "author": "emilkowalski",
+  "source": {
+    "repo": "emilkowalski/skills",
+    "path": "skills/pick-ui-library",
+    "ref": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "url": "https://github.com/emilkowalski/skills/tree/f2a50de0df80919bea4a498af1c7d2b38bce5ebf/skills/pick-ui-library"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 62484,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 4726
+}

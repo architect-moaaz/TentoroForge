@@ -1,0 +1,29 @@
+{
+  "slug": "security-requirement-extraction",
+  "name": "security-requirement-extraction",
+  "description": "Derive security requirements from threat models and business context. Use when translating threats into actionable requirements, creating security user stories, or building security test cases.",
+  "summary": "Turning threats and compliance needs into concrete security requirements and tests.",
+  "category": "security",
+  "tags": [
+    "requirements",
+    "threats",
+    "compliance",
+    "design"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/security-scanning/skills/security-requirement-extraction",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/security-scanning/skills/security-requirement-extraction"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 24426
+}
