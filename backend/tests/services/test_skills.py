@@ -283,3 +283,61 @@ def test_offers_are_capped_and_survive_garbage(app):
     assert len(sk.offers(app)) == sk.MAX_OFFERS
     (app / ".forge" / "skills-offers.json").write_text("[1,2")
     assert sk.offers(app) == []
+
+
+# --- "Is my skill really used?" ---------------------------------------------
+
+def test_every_build_agent_reads_skills_or_says_it_does_not():
+    from services.blueprint.orchestrator import DAG
+    agents = {n.agent for n in DAG.values() if getattr(n, "agent", None)}
+    forgotten = agents - set(sk.READS) - sk.READS_NONE
+    assert not forgotten, f"build agents that neither read skills nor opt out: {sorted(forgotten)}"
+
+
+def test_every_agent_that_reads_skills_gets_a_skill_of_its_category(app):
+    """For each agent, switch on one library skill of a category it reads and
+    require the text to land in that agent's block (no silent empty block)."""
+    for agent, cats in sk.READS.items():
+        match = next((s for s in sorted(lib.library().values(), key=lambda s: s.ref)
+                      if s.category in cats), None)
+        assert match is not None, f"no library skill for {agent} ({cats})"
+        sk.turn_on(app, match)
+        try:
+            block = sk.block_for(agent, app)
+            assert match.name in block, f"{agent} did not receive {match.slug}"
+        finally:
+            sk.turn_off(app, match)
+
+
+def test_every_call_site_asks_for_a_name_the_table_knows():
+    """A call site that names an agent READS lacks gets nothing, silently."""
+    import pathlib, re
+    root = pathlib.Path(__file__).resolve().parents[2] / "services"
+    asked = set()
+    for f in root.rglob("*.py"):
+        for m in re.finditer(r'(?:block_for|_owner_skills)\(\s*"([a-z_]+)"', f.read_text()):
+            asked.add(m.group(1))
+    assert asked, "found no call sites"
+    assert asked <= set(sk.READS), f"call sites use unknown agents: {sorted(asked - set(sk.READS))}"
+
+
+def test_use_is_recorded_per_agent(app):
+    s = pick("design")
+    sk.turn_on(app, s)
+    sk.block_for("ui_engineer", app)
+    used = json.loads((__import__("pathlib").Path(app) / sk.USED).read_text())
+    assert s.slug in used["agents"]["ui_engineer"]["skills"]
+
+
+def test_smith_carries_the_text_of_skills_in_use_not_only_their_names(app):
+    d = pick("design")
+    sk.turn_on(app, d)
+    section = sk.smith_section(app)
+    body = lib.body_of(d).strip()[:60]
+    assert "MUST follow" in section and body in section
+    assert d.slug in json.loads((app / sk.USED).read_text())["agents"]["smith"]["skills"]
+    assert len(section) < sk.SMITH_CHARS + 12_000
+
+
+def test_smith_section_has_no_skill_text_when_none_in_use(app):
+    assert "MUST follow" not in sk.smith_section(app)

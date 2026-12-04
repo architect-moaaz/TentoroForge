@@ -3678,7 +3678,7 @@ def _workflow_steps_prompt(doc: dict, system: str, subject: str,
     from services.blueprint.mcp_catalog import load as _mcp_servers, prompt_block
     system += prompt_block(_mcp_servers(output_dir))
     from services import skills as _owner_skills
-    _skills = _owner_skills.block_for("workflow_steps", output_dir)
+    _skills = _owner_skills.block_for("workflow", output_dir)
     if _skills:
         system += "\n\n" + _skills
     from services.blueprint import api_reference as _api_reference

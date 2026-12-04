@@ -20,6 +20,12 @@ Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build 
 ## Smith confirms first
 `use_skill` never switches a skill on in the same turn it is first named: the first call records a proposal (`.forge/skills-pending.json`) and returns the skill's summary; Smith must `ask_user` (Yes/No chips). A call on a *later* turn (per-turn id `ctx.skill_turn`) switches it on. Proposals expire after 6 h. An offer the owner picked in Settings counts as already put to them. Unattended turns can neither propose nor apply. Removing needs no confirmation.
 
+## Is a skill really used? (proof, not hope)
+- Which agent reads which categories is the `READS` table in `services/skills.py`. Every build agent must be in `READS` or in `READS_NONE` (a test enforces it), and every call site must name an agent `READS` knows (a test enforces that too).
+- The text of each skill that is on goes into the prompt of the agents that read its category (UI/design, copy, data, workflow, security...), and into **Smith's page** (up to `SMITH_CHARS`, "MUST follow"; a skill left out for length is read with `read_skill`).
+- Each time a block is handed to an agent it is recorded in `<app>/.forge/skills-used.json` (`agents → {skills, left_out, at}`). Look there to see exactly which skills reached which agent.
+- Fixed 2026-12-04: the workflow-steps author asked for skills under a name `READS` didn't know (got none); Smith only saw skill summaries, not their text.
+
 ## One open question at a time
 Smith keeps a single pending proposal per app (`propose()` overwrites). A "yes" can therefore switch on only the skill most recently put to the person, never an older one.
 

@@ -41,6 +41,8 @@ from typing import Any, Iterator
 from services import skill_library as lib
 from services.skill_library import Skill
 
+from datetime import datetime, timezone
+
 logger = logging.getLogger(__name__)
 
 APP_STATE = Path(".forge") / "skills.json"
@@ -72,7 +74,25 @@ READS: dict[str, tuple[str, ...]] = {
     "integration": ("integrations", "engineering", "security"),
     "api": ("integrations", "engineering"),
     "security": ("security", "quality"),
+    # Layout composition and the code-writing stages read the craft skills too.
+    "page_template": ("design", "frontend", "content"),
+    "backend": ("engineering", "integrations", "security"),
+    "frontend": ("frontend", "design", "content"),
+    # Smith edits anything, so it reads whatever is on; its budget is smaller (SMITH_CHARS).
+    "smith": tuple(lib.CATEGORIES),
 }
+#: What Smith's page may carry of the skills in use (it sits in every turn's cached prefix).
+SMITH_CHARS = 24_000
+SMITH_PER_SKILL = 8_000
+
+#: Build agents that deliberately read no skills (they assemble, check or
+#: remember; they never author prose, design or code from the owner's guidance).
+#: A test requires every build agent to be in READS or here, so a new agent
+#: cannot be left out by accident.
+READS_NONE: frozenset[str] = frozenset({"figma_intelligence", "memory", "verification", "build"})
+
+#: What each agent was last handed, so "is my skill really used?" has an answer.
+USED = ".forge/skills-used.json"
 
 #: The project the work in this context is for. Set where a turn or a build
 #: starts, so a prompt built deep inside (a page's author, a design director)
@@ -476,7 +496,26 @@ def _clip(text: str, limit: int) -> str:
     return cut.rstrip() + "\n\n(…shortened; the owner can ask Smith to read the whole skill)"
 
 
-def block_for(agent: str, output_dir: str | Path | None = None) -> str:
+def _note_used(output_dir, agent: str, slugs: list[str], left_out: list[str]) -> None:
+    """Record, per agent, which skills went into its prompt. Written only when
+    it changes, and never allowed to break a build."""
+    try:
+        path = Path(output_dir) / USED
+        data = _read_json(path)
+        row = {"skills": sorted(slugs), "left_out": sorted(left_out)}
+        agents = data.get("agents") or {}
+        if (agents.get(agent) or {}).get("skills") == row["skills"] \
+                and (agents.get(agent) or {}).get("left_out") == row["left_out"]:
+            return
+        row["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        agents[agent] = row
+        _atomic_write(path, {"agents": agents})
+    except Exception:  # noqa: BLE001 — a note about use is not worth a failed build
+        logger.debug("[skills] could not record use for %s", agent, exc_info=True)
+
+
+def block_for(agent: str, output_dir: str | Path | None = None, *,
+              total: int = TOTAL_CHARS, per: int = PER_SKILL_CHARS) -> str:
     """The skills `agent` reads for the app, as one block for its prompt; ""
     when the app has none in use for this agent."""
     output_dir = output_dir or current()
@@ -491,18 +530,20 @@ def block_for(agent: str, output_dir: str | Path | None = None) -> str:
     mine = [a for a in active if a.skill.category in cats]
     if not mine:
         return ""
-    parts, used, left_out = [], 0, []
+    parts, used, left_out, given = [], 0, [], []
     for a in mine:
-        body = _clip(lib.body_of(a.skill), PER_SKILL_CHARS)
+        body = _clip(lib.body_of(a.skill), per)
         if not body:
             continue
-        if used + len(body) > TOTAL_CHARS:
+        if used + len(body) > total:
             left_out.append(a.skill.name)
             continue
         used += len(body)
+        given.append(a.skill.slug)
         parts.append(f"## Skill: {a.skill.name}\n\n{body}")
     if not parts:
         return ""
+    _note_used(output_dir, agent, given, left_out)
     tail = f"\n\n(Left out for length: {', '.join(left_out)}.)" if left_out else ""
     return _FRAME + "\n" + "\n\n".join(parts) + tail + "\n"
 
@@ -527,6 +568,10 @@ def smith_section(output_dir: str | Path | None) -> str:
             where = {"organisation": "on for every app", "app": "chosen for this app",
                      "smith": "switched on by Smith"}[a.via]
             lines.append(f"- {a.skill.name} [{a.skill.slug}] ({where}): {a.skill.summary}")
+        text = block_for("smith", output_dir, total=SMITH_CHARS, per=SMITH_PER_SKILL)
+        if text:
+            lines.append("Their text, which you MUST follow for what you write or change in this app "
+                         "(a skill left out for length: `read_skill` it first):\n" + text)
     else:
         lines.append("In use in THIS app: none.")
     pending = [o for o in offers(output_dir) if o["ref"] in cat]
