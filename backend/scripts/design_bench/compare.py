@@ -10,7 +10,9 @@ it was built, in name order.
 from __future__ import annotations
 
 import argparse
+import base64
 import html
+import io
 import json
 import os
 from pathlib import Path
@@ -107,7 +109,7 @@ def _cards(entry: dict[str, Any] | None, page_html: Path) -> str:
         img = ""
         if shot:
             rel = os.path.relpath(shot, page_html.parent)
-            img = f'<a href="{html.escape(rel)}"><img loading="lazy" src="{html.escape(rel)}" alt="{name}"></a>'
+            img = f'<a href="{html.escape(rel)}"><img loading="lazy" src="{embedded(Path(shot)) or html.escape(rel)}" alt="{name}"></a>'
         issues = "".join(f'<li class="{html.escape(str(i.get("severity")))}">{html.escape(str(i.get("problem") or ""))[:240]}</li>'
                          for i in (p.get("issues") or [])[:3])
         measured = "".join(f"<li class=\"measured\">{html.escape(str(m))[:200]}</li>" for m in (p.get("measured") or [])[:3])
@@ -116,6 +118,30 @@ def _cards(entry: dict[str, Any] | None, page_html: Path) -> str:
                      f'<span class="score">{_fmt(p.get("score"))}/10 · {html.escape(str(p.get("verdict")))}</span>'
                      f'<ul>{measured}{issues}</ul></figcaption></figure>')
     return "".join(cards)
+
+
+#: Width of a shot as the page carries it; the full-size file stays one click away.
+THUMB_WIDTH = 720
+
+
+def embedded(shot: Path) -> str:
+    """The shot as a data URI, scaled to `THUMB_WIDTH` — the page is one file
+    that shows its pictures wherever it is opened. A relative path did not: the
+    app's file preview opens a file outside the project as a snapshot of the
+    page alone, and every picture was blank (2026-12-04). Empty when the shot
+    cannot be read, and the page falls back to the path."""
+    try:
+        from PIL import Image
+
+        with Image.open(shot) as im:
+            im = im.convert("RGB")
+            if im.width > THUMB_WIDTH:
+                im = im.resize((THUMB_WIDTH, round(im.height * THUMB_WIDTH / im.width)), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=72, optimize=True)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:  # noqa: BLE001 — a missing or unreadable shot falls back to its path
+        return ""
 
 
 _STYLE = """

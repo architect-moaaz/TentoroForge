@@ -100,7 +100,8 @@ def _fake_run(root: Path, label: str, brief: str, *, median=None, minutes=40.0, 
     run = common.run_dir(root, label, brief)
     (run / "judged" / "PAGE-001").mkdir(parents=True)
     shot = run / "judged" / "PAGE-001" / "desktop.png"
-    shot.write_bytes(b"png")
+    from PIL import Image
+    Image.new("RGB", (1280, 900), (240, 240, 235)).save(shot)
     (run / "bench.json").write_text(json.dumps({"brief": brief, "status": status, "minutes": minutes,
                                                 "spend": {"usd": usd}, "checkout": {"commit": label[-4:]}}))
     if judged:
@@ -129,7 +130,9 @@ def test_the_comparison_page_shows_both_sides_and_what_never_built(tmp_path):
     assert compare.main(["base-aaaa", "new-bbbb", "--root", str(tmp_path)]) == 0
     page = (tmp_path / "compare-base-aaaa-vs-new-bbbb.html").read_text()
     assert page.count("<img") == 2
-    assert 'src="base-aaaa/bench-base-aaaa-claimsdesk/judged/PAGE-001/desktop.png"' in page   # relative
+    # the pictures travel inside the page — a file preview shows nothing it would have to fetch
+    assert page.count('src="data:image/jpeg;base64,') == 2
+    assert 'href="base-aaaa/bench-base-aaaa-claimsdesk/judged/PAGE-001/desktop.png"' in page   # full size, relative
     assert "Queue &lt;1&gt;" in page                       # names are escaped
     assert "one count drawn twice" in page
     assert "the build crashed" in page and "Not built under this label" in page
