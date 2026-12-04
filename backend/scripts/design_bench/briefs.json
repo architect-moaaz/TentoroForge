@@ -1,0 +1,20 @@
+[
+  {
+    "id": "claimsdesk",
+    "app_name": "Claimsdesk",
+    "why": "A back office with three roles, a queue, a record with a timeline, a dashboard and an approval over a threshold. The baseline A/B of 2026-12-03 used it.",
+    "brief": "Claimsdesk — a back-office for a freight forwarder's cargo claims team. When a shipment arrives damaged, short or late, the customer files a claim against the consignment. Claims handlers log the claim, attach photos and the delivery note, record the carrier and the consignment, and work it through intake, investigation, carrier recovery and settlement. Adjusters review evidence and propose a payout; a claims manager approves payouts over 5,000 USD. The team needs a queue of open claims by age and status, each claim's full record with its timeline and documents, a carriers list with each carrier's open claims and recovery rate, and a dashboard of open value, average days to settle and recoveries this month. Roles: Claims Handler, Adjuster, Claims Manager."
+  },
+  {
+    "id": "stay",
+    "app_name": "Stay",
+    "why": "A small guest-facing app: one person's own records, a booking, messages. November's measurements used it.",
+    "brief": "A guest app for a boutique hotel group. A guest signs in and sees their stay — which hotel, which room, when they arrive and leave. They can browse the hotel's restaurants and book a table, and they can message the front desk and read the replies. Four screens: the stay, the restaurants, a booking, and the messages."
+  },
+  {
+    "id": "lending",
+    "app_name": "Toolshed",
+    "why": "A public site that signed-out visitors browse, people who sign up and own their records, and a volunteer who runs it — the audiences the other two do not have.",
+    "brief": "Toolshed — a neighbourhood tool library. Anyone can browse the catalogue of tools without signing in: what each tool is, a photo, whether it is in or out, and when it is due back. Members sign up, reserve a tool for given days, see their own loans and return dates, and leave a short note on a tool after using it. A volunteer at the shed checks tools out and in, marks a tool as needing repair, and sees what is overdue today. Roles: Member, Volunteer."
+  }
+]
