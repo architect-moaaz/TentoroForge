@@ -50,6 +50,9 @@ class KeyField:
     #: What a value for each mode starts with; None: anything.
     prefix: dict[str, tuple[str, ...]] | None = None
     help: str = ""
+    #: The longest value accepted. Gateway keys are short, except a token that is
+    #: a whole signed JWT (Tamara's API token is about 600 characters).
+    max_length: int = 300
 
 
 @dataclass(frozen=True)
@@ -142,9 +145,9 @@ PROVIDERS: dict[str, Provider] = {
         currencies=("SAR", "AED", "KWD", "BHD", "OMR"),
         default_currencies=("SAR", "AED"),
         fields=(
-            KeyField("api_token", "API token", secret=True,
+            KeyField("api_token", "API token", secret=True, max_length=4096,
                      help="From Tamara's Partners Portal (its sandbox portal for Sandbox keys)."),
-            KeyField("notification_token", "Notification token", secret=True, required=False,
+            KeyField("notification_token", "Notification token", secret=True, required=False, max_length=4096,
                      help="From the same page as the API token. It proves a notification came from Tamara. Optional: "
                           "without it Forge does not register Tamara's notifications, a payment is confirmed when the "
                           "payer comes back, and the app asks Tamara again every hour about one still waiting."),
@@ -205,7 +208,7 @@ def clean_keys(pid: str, mode: str, keys: dict[str, Any] | None) -> dict[str, st
             if f.required:
                 raise KeyProblem(f"{p.name} {mode_word}: add the {f.label.lower()}.")
             continue
-        if re.search(r"\s", v) or len(v) > 300:
+        if re.search(r"\s", v) or len(v) > f.max_length:
             raise KeyProblem(f"{p.name} {mode_word}: the {f.label.lower()} has spaces or is far too long — "
                              "copy it again from the dashboard.")
         if f.prefix:

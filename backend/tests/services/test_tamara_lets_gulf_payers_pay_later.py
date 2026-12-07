@@ -61,6 +61,17 @@ def test_tamara_is_one_time_payments_in_gulf_currencies():
     assert "api token" in str(exc.value)
 
 
+def test_a_tamara_token_is_a_whole_jwt(tmp_path):
+    # Tamara's sandbox API token is a signed JWT of about 600 characters; a 300-character cap refused it.
+    jwt = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9." + "e" * 220 + "." + "s" * 349
+    assert len(jwt) > 600
+    assert P.clean_keys("tamara", P.TEST, {"api_token": jwt})["api_token"] == jwt
+    with pytest.raises(P.KeyProblem):
+        P.clean_keys("tamara", P.TEST, {"api_token": jwt[:300] + " " + jwt[300:]})
+    with pytest.raises(P.KeyProblem):
+        P.clean_keys("stripe", P.TEST, {"secret_key": "sk_test_" + "x" * 400, "publishable_key": "pk_test_x"})
+
+
 def test_plans_need_a_gateway_that_holds_them(tmp_path):
     svc = _svc(tmp_path)
     plans = [{"name": "Premium", "interval": "month", "prices": {"SAR": 49}}]
