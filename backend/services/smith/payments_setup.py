@@ -31,7 +31,7 @@ _OPEN_APP = re.compile(r"\b(?:free\s+to\s+use|stays?\s+open|optional)\b", re.I)
 #: Words that ADD money to the app: beside a "don't"/"remove", the request is
 #: still about taking payments ("don't forget to add a Pro plan with payments",
 #: "remove the old billing page and charge through Razorpay").
-_ADDS = re.compile(r"\b(?:add|create|set\s*up|connect|through|via|razorpay|stripe|paypal|plans?|prices?|priced|tiers?)\b", re.I)
+_ADDS = re.compile(r"\b(?:add|create|set\s*up|connect|through|via|razorpay|stripe|paypal|tamara|plans?|prices?|priced|tiers?)\b", re.I)
 
 
 def _says(name: str, text: str) -> bool:
@@ -113,7 +113,7 @@ def run(output_dir: str, *, change: str = "", reasoning: Any = None) -> dict[str
     access = "app" if _GATE_APP.search(text) else "none" if _OPEN_APP.search(text) else current.get("access") or "none"
     if not rows:
         return {"applied": False, "edited_paths": [], "options": [AP.PAYMENT_CHIP],
-                "reason": ("Your organisation has no payment gateway connected yet. An admin connects Razorpay, Stripe or PayPal "
+                "reason": ("Your organisation has no payment gateway connected yet. An admin connects Razorpay, Stripe, PayPal or Tamara "
                            "once in Settings → Integrations → Payments; then I build it in. Until then the app can take test payments that "
                            "charge nobody.")}
     if not chosen:

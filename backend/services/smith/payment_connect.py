@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 SERVES = "take_payment"
 LIVE_KEY: dict[str, str] = {"stripe": "STRIPE_SECRET_KEY", "razorpay": "RAZORPAY_KEY_SECRET",
-                            "paypal": "PAYPAL_CLIENT_SECRET"}
+                            "paypal": "PAYPAL_CLIENT_SECRET", "tamara": "TAMARA_API_TOKEN"}
 FROM_KEY = ""
 EVENTS = ["payment.succeeded", "payment.failed", "refund.succeeded", "account.updated"]
 
@@ -40,6 +40,10 @@ SERVICES: tuple[PaymentService, ...] = (
     PaymentService("PayPal", "paypal", ("paypal", "pay pal"),
                    ("PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID", "PAYPAL_ENV"),
                    "PAYPAL_WEBHOOK_ID", "PayPal checkout and subscriptions, worldwide."),
+    PaymentService("Tamara", "tamara", ("tamara",),
+                   ("TAMARA_API_TOKEN", "TAMARA_NOTIFICATION_TOKEN", "TAMARA_ENV"),
+                   "TAMARA_NOTIFICATION_TOKEN", "Buy now, pay later in Saudi Arabia, the UAE, Kuwait, Bahrain and Oman; "
+                   "one-time payments only, offered when the payment step names it."),
 )
 CHOICES: tuple[str, ...] = tuple(s.name for s in SERVICES)
 
@@ -120,7 +124,7 @@ def summarise(out: dict[str, Any]) -> str:
     return (f"Payments now go through {out.get('name')}. "
             + ("It is live. " if out.get("connected") else
                (f"Connect {out.get('name')} under Settings → Integrations → Payments (test and live keys, checked when saved) to make it live; "
-                if out.get("provider") in ("razorpay", "paypal") else f"Set {missing} under Settings → Integrations to make it live; ")
+                if out.get("provider") in ("razorpay", "paypal", "tamara") else f"Set {missing} under Settings → Integrations to make it live; ")
                + "until then a stand-in takes payments and says so. ")
             + f"Register this address at {out.get('name')} for its events: `/api/webhooks/{slug}` (its signed calls settle the ledger).")
 

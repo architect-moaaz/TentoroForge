@@ -18,16 +18,19 @@ def test_payments_are_an_adapter_the_agent_and_the_projection_know():
         "stripe": ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PUBLISHABLE_KEY"],
         "razorpay": ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
         "paypal": ["PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID", "PAYPAL_ENV"],
+        "tamara": ["TAMARA_API_TOKEN", "TAMARA_NOTIFICATION_TOKEN", "TAMARA_ENV"],
     }
     assert connect_service.live_key("take_payment", "stripe") == "STRIPE_SECRET_KEY"
     assert connect_service.live_key("take_payment", "razorpay") == "RAZORPAY_KEY_SECRET"
     assert connect_service.live_key("take_payment", "paypal") == "PAYPAL_CLIENT_SECRET"
+    assert connect_service.live_key("take_payment", "tamara") == "TAMARA_API_TOKEN"
     lines = connect_service.adapter_lines()
-    for provider in ("stripe", "razorpay", "paypal"):
+    for provider in ("stripe", "razorpay", "paypal", "tamara"):
         assert f"take_payment — provider `{provider}`" in lines
     assert payment_connect.service_for("connect our Stripe account").provider == "stripe"
     assert payment_connect.service_for("take payments through Razorpay").provider == "razorpay"
     assert payment_connect.service_for("PayPal").provider == "paypal"
+    assert payment_connect.service_for("let them pay later with Tamara").provider == "tamara"
     assert payment_connect.service_for("Square") is None
 
 
@@ -40,7 +43,7 @@ def _ts_keys(source: str) -> dict[str, str]:
 def test_the_runtime_registry_and_the_platform_keys_agree():
     index = (ROOT / "templates/runtime/payments/index.ts").read_text()
     assert re.search(r"ADAPTERS: Record<string, PaymentAdapter> = \{\s*stripe: stripeAdapter, razorpay: razorpayAdapter, "
-                     r"paypal: paypalAdapter, stand_in: standInAdapter,?\s*\}", index)
+                     r"paypal: paypalAdapter, tamara: tamaraAdapter, stand_in: standInAdapter,?\s*\}", index)
     from services.payments.app_payments import FIELD_ENV, WEBHOOK_ENV
     for svc in payment_connect.SERVICES:
         ts = _ts_keys((ROOT / f"templates/runtime/payments/{svc.provider}.ts").read_text())

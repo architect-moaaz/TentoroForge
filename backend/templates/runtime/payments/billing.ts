@@ -230,7 +230,7 @@ export async function subscribe(input: { user: { id: string; email?: string | nu
   const before = _rows(await db.execute(sql`
     SELECT 1 FROM forge_subscriptions WHERE user_id = ${input.user.id} AND status <> 'incomplete' LIMIT 1`));
   const offered = before.length && plan.trialDays ? { ...plan, trialDays: 0 } : plan;
-  const chosen = await gatewayFor({ currency, country: input.country });
+  const chosen = await gatewayFor({ currency, country: input.country, subscriptions: true });
   const adapter = chosen.adapter;
   if (!adapter.subscriptions) throw new Error(`${adapter.provider} cannot take a subscription`);
   const spec = specFor(offered, currency);

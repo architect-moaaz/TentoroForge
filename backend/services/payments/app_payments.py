@@ -41,14 +41,18 @@ FIELD_ENV: dict[str, dict[str, str]] = {
     "stripe": {"secret_key": "STRIPE_SECRET_KEY", "publishable_key": "STRIPE_PUBLISHABLE_KEY"},
     "razorpay": {"key_id": "RAZORPAY_KEY_ID", "key_secret": "RAZORPAY_KEY_SECRET"},
     "paypal": {"client_id": "PAYPAL_CLIENT_ID", "client_secret": "PAYPAL_CLIENT_SECRET"},
+    # Tamara's notification token is the account's own, not one per webhook:
+    # it is a key the owner saves, and the webhook's secret at the same time.
+    "tamara": {"api_token": "TAMARA_API_TOKEN", "notification_token": "TAMARA_NOTIFICATION_TOKEN"},
 }
 #: The variable the webhook's signing secret (PayPal: its webhook id) goes into.
-WEBHOOK_ENV = {"stripe": "STRIPE_WEBHOOK_SECRET", "razorpay": "RAZORPAY_WEBHOOK_SECRET", "paypal": "PAYPAL_WEBHOOK_ID"}
+WEBHOOK_ENV = {"stripe": "STRIPE_WEBHOOK_SECRET", "razorpay": "RAZORPAY_WEBHOOK_SECRET", "paypal": "PAYPAL_WEBHOOK_ID",
+               "tamara": "TAMARA_NOTIFICATION_TOKEN"}
 #: Every name any gateway reads — what a side WITHOUT that gateway must not carry.
 #: Which side a copy of the app runs on ("local", "test", "production"). The
 #: runtime reads it: production NEVER takes a payment through the stand-in.
 SIDE_ENV = "FORGE_PAYMENTS_SIDE"
-ALL_ENV = sorted({n for m in FIELD_ENV.values() for n in m.values()} | set(WEBHOOK_ENV.values()) | {"PAYPAL_ENV", SIDE_ENV})
+ALL_ENV = sorted({n for m in FIELD_ENV.values() for n in m.values()} | set(WEBHOOK_ENV.values()) | {"PAYPAL_ENV", "TAMARA_ENV", SIDE_ENV})
 
 #: The events each gateway's webhook is registered for.
 WEBHOOK_EVENTS: dict[str, list[str]] = {
@@ -61,6 +65,10 @@ WEBHOOK_EVENTS: dict[str, list[str]] = {
     "paypal": ["PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.REFUNDED", "PAYMENT.SALE.COMPLETED",
                "BILLING.SUBSCRIPTION.ACTIVATED", "BILLING.SUBSCRIPTION.UPDATED", "BILLING.SUBSCRIPTION.SUSPENDED",
                "BILLING.SUBSCRIPTION.CANCELLED", "BILLING.SUBSCRIPTION.EXPIRED", "BILLING.SUBSCRIPTION.PAYMENT.FAILED"],
+    # Tamara requires `order_approved`: the app authorises and captures an
+    # approved order even when the payer never came back.
+    "tamara": ["order_approved", "order_declined", "order_authorised", "order_canceled", "order_captured", "order_refunded",
+               "order_expired"],
 }
 
 _RETIRED = ("DEPRECATED", "REMOVED", "SUPERSEDED", "REJECTED")
@@ -138,6 +146,13 @@ def agent_note(doc: dict, node: str) -> str:
                          "ends with `create_checkout` and a second process, triggered by `webhook` on the payment "
                          "integration's `payment.succeeded`, records the outcome on the record it was for. The app routes "
                          "each payer to the right gateway by itself.")
+            # A gateway the payer chooses on purpose is never routed to by currency: the page offers it.
+            later = [g for g in chosen if not P.PROVIDERS.get(str(g.get("provider")), P.PROVIDERS["stripe"]).subscriptions]
+            for g in later:
+                parts.append(f"{g.get('label') or g.get('provider')} (provider `{g.get('provider')}`) is used only when a "
+                             "step names it: where a person may pay that way, the page offers it as its own choice, and "
+                             f"that process's `create_checkout` has `provider: \"{g.get('provider')}\"`, `customerName` and "
+                             "`customerPhone` (the payer's mobile number) from the person's record.")
         else:
             parts.append("Write no `create_checkout` step: nothing here is a one-time purchase.")
         if "subscription" in models:
@@ -285,6 +300,12 @@ def choose(svc: Any, *, gateways: list[Any], needed: bool, models: list[str] | N
             if "subscription" in models else []
         if "subscription" in models and not clean:
             raise ChoiceError("A subscription needs at least one plan with a price.")
+        # A PLAN IS HELD WHERE PLANS CAN BE HELD: Tamara takes one-time payments only.
+        if "subscription" in models and chosen and not any(P.PROVIDERS[g["provider"]].subscriptions
+                                                          for g in chosen if g["provider"] in P.PROVIDERS):
+            names = " and ".join(P.PROVIDERS[g["provider"]].name for g in chosen if g["provider"] in P.PROVIDERS)
+            raise ChoiceError(f"{names} takes one-time payments only, and this app sells subscriptions. "
+                              "Add Stripe, Razorpay or PayPal for the plans.")
         # Razorpay bills a plan at most once a week.
         if any(g["provider"] == "razorpay" for g in chosen):
             for pl in clean:
@@ -659,8 +680,11 @@ def env_for_side(doc: dict, rows: Iterable[Any], side: str, *, webhooks: dict[st
                 out[name] = keys[field]
         if row.provider == "paypal":
             out["PAYPAL_ENV"] = "live" if mode == P.LIVE else "sandbox"
+        if row.provider == "tamara":
+            out["TAMARA_ENV"] = "live" if mode == P.LIVE else "sandbox"
         hook = (webhooks or {}).get(row.provider)
-        if hook:
+        # Tamara's notification token came with its keys, above; its webhook has no secret of its own.
+        if hook and row.provider != "tamara":
             out[WEBHOOK_ENV[row.provider]] = hook
     return out
 
@@ -748,5 +772,6 @@ def sense_after_change(output_dir: str | Path, asked: str = "") -> dict[str, Any
     # Said the same whether or not this turn changed anything ("nothing in the
     # model needed to change" was followed by "With this change…").
     return {"said": f"This app {what}, and no payment gateway is chosen for it yet. Choose which of your gateways it "
-                    "uses — Razorpay for India, Stripe or PayPal for everyone else — and I will build it in.",
+                    "uses — Razorpay for India, Stripe or PayPal for everyone else, Tamara to let Gulf payers pay later — "
+                    "and I will build it in.",
             "options": [PAYMENT_CHIP]}
