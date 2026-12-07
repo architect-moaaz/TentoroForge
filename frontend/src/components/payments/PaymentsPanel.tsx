@@ -175,6 +175,7 @@ export function PaymentsPanel({ projectId, orgId }: { projectId: string; orgId: 
                   {w.status === "registered" ? <span className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" />Registered by Forge</span>
                     : w.status === "failed" ? <span className="text-xs text-amber-700 dark:text-amber-300">Could not register: {w.detail}</span>
                     : w.status === "stale" ? <span className="text-xs text-amber-700 dark:text-amber-300">Registered again at the next publish</span>
+                    : w.status === "off" ? <span className="text-xs text-muted-foreground" title={w.detail}>Not used · confirmed on return and hourly</span>
                     : <span className="text-xs text-amber-700 dark:text-amber-300">Paste into {w.label} once</span>}
                 </div>
                 {w.status === "manual" && w.secretHidden && (

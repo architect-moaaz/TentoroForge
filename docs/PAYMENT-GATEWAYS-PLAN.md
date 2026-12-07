@@ -305,3 +305,19 @@ The emulator's Stripe page now takes Stripe's test cards (4242 4242 4242 4242 pa
 is declined; 4000 0000 0000 9995 has insufficient funds; an expired date or a missing CVC is refused),
 keeping the payer on the page with Stripe's words. Its Tamara page declines Tamara's sandbox decline
 number, 536422337. A form posted without a card still pays, as the older checks expect.
+
+## Tamara without its notification token; a payer who never came back (7 Dec 2026)
+Tamara's notification token is optional. Without it Forge registers no address with Tamara (the app's
+webhook row says "Not used · confirmed on return and hourly") and the app's side carries no
+`TAMARA_NOTIFICATION_TOKEN`. A payment is confirmed when the payer comes back, as before.
+
+The payer who approved on the gateway's page and never came back (closed the tab, lost the
+connection) is no longer lost: the app's hourly tick (`/api/cron/tick`) calls `recheckPending`, which
+asks the gateway again about every payment still pending after 15 minutes and less than a week old,
+through the same `confirm` the return uses — only for gateways whose `confirm` needs nothing from the
+return (`confirmsAlone`: Stripe, Tamara; not Razorpay's signed return). An app that takes no money is
+not looked in.
+
+Checked on 7 December 2026 against Tamara's real sandbox (UAE merchant): a payer approved and paid the
+first instalment, the return to the app was blocked, Tamara held the order `approved`; the next tick
+authorised and captured it (`fully_captured`) and the licensing fee was marked paid.

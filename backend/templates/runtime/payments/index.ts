@@ -134,6 +134,40 @@ export async function gatewayFor(opts: { currency?: string; country?: string | n
   return { adapter, secrets, live: true, declared: gw.provider, gateway: gw };
 }
 
+/**
+ * THE PAYER WHO NEVER CAME BACK. A payment is settled when the payer returns
+ * from the gateway or when the gateway's notification arrives; a payer who
+ * approved on the gateway's page and closed the tab, where the app hears no
+ * notifications (Tamara without its notification token, a preview the
+ * gateway cannot reach), left it pending: Tamara's approved order expired
+ * uncollected. The hourly tick asks the gateway again about each payment
+ * still pending after `olderThanMinutes` (and not older than `withinDays`),
+ * through the same `confirm` the return uses — only for gateways whose
+ * `confirm` needs nothing from the return (`confirmsAlone`).
+ */
+export async function recheckPending(now: Date = new Date(), opts: { olderThanMinutes?: number; withinDays?: number; limit?: number } = {}):
+  Promise<{ checked: number; settled: number; errors: number }> {
+  const older = new Date(now.getTime() - (opts.olderThanMinutes ?? 15) * 60_000).toISOString();
+  const newer = new Date(now.getTime() - (opts.withinDays ?? 7) * 86_400_000).toISOString();
+  const providers = Object.entries(ADAPTERS).filter(([, a]) => a.confirmsAlone).map(([p]) => p);
+  const out = { checked: 0, settled: 0, errors: 0 };
+  // An app that takes no money has no ledger to look in.
+  if (!providers.length || !gateways().length) return out;
+  const list = sql.join(providers.map((p) => sql`${p}`), sql`, `);
+  const res = await db.execute(sql`
+    SELECT id FROM forge_payments
+    WHERE status = 'pending' AND provider_ref IS NOT NULL AND provider IN (${list})
+      AND created_at < ${older}::timestamptz AND created_at > ${newer}::timestamptz
+    ORDER BY created_at LIMIT ${opts.limit ?? 25}`);
+  for (const r of _rows(res)) {
+    out.checked += 1;
+    const got = await confirmPayment(String(r.id), {});
+    if (got.error) out.errors += 1;
+    else if (got.status !== "pending") out.settled += 1;
+  }
+  return out;
+}
+
 /** Kept for the steps written before gateways were chosen per payer. */
 export async function adapterFor(): Promise<Chosen> {
   return gatewayFor({});

@@ -54,9 +54,11 @@ def test_tamara_is_one_time_payments_in_gulf_currencies():
     t = P.provider("tamara")
     assert t.currencies == ("SAR", "AED", "KWD", "BHD", "OMR") and t.subscriptions is False and t.webhooks == "auto"
     assert all(p.subscriptions for pid, p in P.PROVIDERS.items() if pid != "tamara")
+    # The notification token is optional: without it, payments are confirmed on the payer's return and re-checked hourly.
+    assert P.clean_keys("tamara", P.TEST, {"api_token": "only-this"})["api_token"] == "only-this"
     with pytest.raises(P.KeyProblem) as exc:
-        P.clean_keys("tamara", P.TEST, {"api_token": "only-this"})
-    assert "notification token" in str(exc.value)
+        P.clean_keys("tamara", P.TEST, {"notification_token": "only-this"})
+    assert "api token" in str(exc.value)
 
 
 def test_plans_need_a_gateway_that_holds_them(tmp_path):
@@ -141,3 +143,25 @@ async def test_a_refused_registration_says_tamaras_words(monkeypatch):
     with pytest.raises(RuntimeError) as exc:
         await W._tamara(hook, TAMARA_TEST, "http://localhost/api/webhooks/tamara", P.TEST)
     assert "Tamara answered 400: url must be https" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_without_a_notification_token_nothing_is_registered(monkeypatch):
+    sent: list[httpx.Request] = []
+    monkeypatch.setattr(W, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda r: (sent.append(r), httpx.Response(200, json={"webhook_id": "wh-1"}))[1])))
+    hook = types.SimpleNamespace(id=uuid.uuid4(), provider_ref=None, url="", status="manual", detail="", secret_ct=None, secret_iv=None)
+    url = "https://app-test.vercel.app/api/webhooks/tamara"
+    await W._tamara(hook, {"api_token": "tamara-sandbox-token"}, url, P.TEST)
+    assert sent == [], "nothing Tamara sends could be checked, so no address is registered"
+    assert (hook.status, hook.url) == ("off", url) and "every hour" in hook.detail
+    await W._tamara(hook, TAMARA_TEST, url, P.TEST)
+    assert len(sent) == 1 and (hook.status, hook.provider_ref) == ("registered", "wh-1"), "the token added later registers it at the next publish"
+
+
+def test_without_a_notification_token_the_side_carries_none(tmp_path):
+    svc = _svc(tmp_path, currency="AED")
+    tamara = _row("tamara", currencies=["AED"], test={"api_token": "tamara-sandbox-token"})
+    AP.choose(svc, gateways=[tamara], needed=True, models=["one_time"])
+    env = AP.env_for_side(BlueprintService.load(output_dir=tmp_path).doc, [tamara], "test")
+    assert (env["TAMARA_API_TOKEN"], env["TAMARA_NOTIFICATION_TOKEN"], env["TAMARA_ENV"]) == ("tamara-sandbox-token", None, "sandbox")
