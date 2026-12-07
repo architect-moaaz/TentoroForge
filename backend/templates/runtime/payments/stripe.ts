@@ -86,6 +86,7 @@ async function subscriptionOf(providerRef: string, secret: string): Promise<any 
 export const stripeAdapter: PaymentAdapter = {
   provider: "stripe",
   keys: { secret: "STRIPE_SECRET_KEY", webhookSecret: "STRIPE_WEBHOOK_SECRET", publishable: "STRIPE_PUBLISHABLE_KEY" },
+  confirmsAlone: true,
 
   async createCheckout(input: CheckoutInput, secrets: Secrets) {
     const items = input.lineItems?.length

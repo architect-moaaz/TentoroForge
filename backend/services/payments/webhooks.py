@@ -212,6 +212,14 @@ async def _tamara(hook: PaymentGatewayWebhook, keys: dict[str, str], url: str, m
     order it does not hold. Registered once per address; an address that
     moved is registered anew (Tamara's own portal removes the old one)."""
     from services.payments.providers import _base
+    # WITHOUT A NOTIFICATION TOKEN NOTHING TAMARA SENDS CAN BE CHECKED, so no
+    # address is registered. The payer's return confirms a payment, and the
+    # app's hourly tick asks Tamara about one still waiting (`recheckPending`).
+    if not str(keys.get("notification_token") or "").strip():
+        hook.url, hook.status = url, "off"
+        hook.detail = ("Not used: Tamara's notification token is not set. Payments are confirmed when the payer comes back, "
+                       "and the app asks Tamara every hour about any still waiting. Add the token to get them at once.")
+        return
     if hook.provider_ref and hook.url == url and hook.status == "registered":
         return
     base = _base("tamara", mode)

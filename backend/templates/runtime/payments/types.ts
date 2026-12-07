@@ -149,6 +149,11 @@ export interface PaymentAdapter {
   /** Used only when a payment step names it, never chosen for a payer by
    * currency alone: paying later is the payer's choice (Tamara). */
   askedFor?: boolean;
+  /** Its `confirm` needs nothing from the payer's return (it reads the
+   * gateway by the payment's own reference), so a payment still pending can
+   * be asked about again later (`recheckPending`): the payer who approved
+   * and never came back is still paid for. */
+  confirmsAlone?: boolean;
   subscriptions?: Subscriptions;
   connect?: {
     createAccount(input: { reference: string; email?: string }, secrets: Secrets): Promise<{ accountRef: string }>;

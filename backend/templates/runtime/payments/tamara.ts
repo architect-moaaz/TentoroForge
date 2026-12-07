@@ -123,6 +123,7 @@ export const tamaraAdapter: PaymentAdapter = {
   provider: "tamara",
   keys: { secret: "TAMARA_API_TOKEN", webhookSecret: "TAMARA_NOTIFICATION_TOKEN", env: "TAMARA_ENV" },
   askedFor: true,
+  confirmsAlone: true,
 
   async createCheckout(input, secrets) {
     const currency = input.currency.toUpperCase();

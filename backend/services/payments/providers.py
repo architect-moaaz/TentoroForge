@@ -144,8 +144,10 @@ PROVIDERS: dict[str, Provider] = {
         fields=(
             KeyField("api_token", "API token", secret=True,
                      help="From Tamara's Partners Portal (its sandbox portal for Sandbox keys)."),
-            KeyField("notification_token", "Notification token", secret=True,
-                     help="From the same page as the API token. It proves a notification came from Tamara."),
+            KeyField("notification_token", "Notification token", secret=True, required=False,
+                     help="From the same page as the API token. It proves a notification came from Tamara. Optional: "
+                          "without it Forge does not register Tamara's notifications, a payment is confirmed when the "
+                          "payer comes back, and the app asks Tamara again every hour about one still waiting."),
         ),
         test_name="Sandbox",
         webhooks="auto",
