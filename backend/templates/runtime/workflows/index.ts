@@ -2188,7 +2188,9 @@ export function registerDefaultActions(): void {
       // THE PAYER'S GATEWAY: by the currency they pay in and, when the request
       // said, where they are (`payments/routing.ts`).
       const country = (ctx.variables as any).__country ? String((ctx.variables as any).__country) : null;
-      const { adapter, secrets, live, notice } = await pay.gatewayFor({ currency, country });
+      // A GATEWAY THE PAYER CHOSE ("Pay later with Tamara"): the step names it.
+      const named = cfg.provider ? String(_resolveRef(cfg.provider, ctx) ?? "").trim().toLowerCase() : "";
+      const { adapter, secrets, live, notice } = await pay.gatewayFor({ currency, country, ...(named ? { provider: named } : {}) });
       const user = (ctx as any)?.user;
       const paymentId = await pay.ledgerInsert({ provider: adapter.provider, provider_ref: null, amount_minor: amountMinor, currency,
         entity: ref?.entity ? String(ref.entity) : null, entity_id: ref?.id != null ? String(ref.id) : null,
@@ -2197,6 +2199,9 @@ export function registerDefaultActions(): void {
         metadata: { workflow: String((ctx as any)?.workflowId ?? ""), ...(ref?.entity ? { entity: String(ref.entity) } : {}), ...(ref?.id != null ? { entityId: String(ref.id) } : {}) } });
       const out = await adapter.createCheckout({ paymentId, amountMinor, currency, description: cfg.description ? String(_resolveRef(cfg.description, ctx) ?? "") : undefined,
         lineItems: lines.length ? lines : undefined, customerEmail: cfg.customerEmail ? String(_resolveRef(cfg.customerEmail, ctx) ?? "") : (user?.email ? String(user.email) : undefined),
+        customerName: cfg.customerName ? String(_resolveRef(cfg.customerName, ctx) ?? "") : (user?.name ? String(user.name) : undefined),
+        customerPhone: cfg.customerPhone ? String(_resolveRef(cfg.customerPhone, ctx) ?? "") : (user?.phone ? String(user.phone) : undefined),
+        locale: cfg.locale ? String(_resolveRef(cfg.locale, ctx) ?? "") : undefined,
         // BACK THROUGH THE APP, WHICH ASKS THE GATEWAY: the return confirms the
         // payment (and captures PayPal's) before the person reaches the page.
         successUrl: `${origin}${base}/api/pay/return?payment=${paymentId}`, cancelUrl: `${origin}${base}/api/pay/return?payment=${paymentId}&cancelled=1`,

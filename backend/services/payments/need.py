@@ -135,7 +135,7 @@ def basis(doc: dict) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
-_PROMPT = """You decide whether a business application must TAKE MONEY from its users through a payment gateway (Razorpay, Stripe, PayPal), and how.
+_PROMPT = """You decide whether a business application must TAKE MONEY from its users through a payment gateway (Razorpay, Stripe, PayPal, Tamara), and how.
 
 Answer "needed": true ONLY when the application itself charges people: they buy something in it, pay a fee, pay a deposit, donate, or pay a recurring subscription/membership to use it or its premium parts.
 Answer "needed": false when money is only RECORDED or TRACKED (an expense tracker, an accounting ledger, invoices sent and paid elsewhere, a payroll or budgeting tool, a CRM that notes deal values), when the app is internal to a company, or when the request says it is free.

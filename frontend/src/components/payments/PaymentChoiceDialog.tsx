@@ -288,7 +288,7 @@ export function PaymentChoiceDialog({ projectId, appName, mode, onClose, onDone 
                 <div className="rounded-lg border border-dashed p-4 text-sm" data-no-gateways="">
                   <p className="font-medium">No payment gateway is connected yet.</p>
                   <p className="mt-1 text-muted-foreground">
-                    {data?.canManageGateways ? "Connect Razorpay, Stripe or PayPal in Settings → Integrations → Payments (it opens in a new tab; come back and it appears here)."
+                    {data?.canManageGateways ? "Connect Razorpay, Stripe, PayPal or Tamara in Settings → Integrations → Payments (it opens in a new tab; come back and it appears here)."
                                              : "Ask an admin of your organisation to connect one in Settings → Integrations → Payments."}{" "}
                     Or build now: the app uses a test checkout that charges nobody until a gateway is chosen.
                   </p>

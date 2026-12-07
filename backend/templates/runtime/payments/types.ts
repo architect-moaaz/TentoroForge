@@ -1,6 +1,6 @@
 /**
  * What a payment gateway does for the application — the one interface each
- * gateway is written to (Stripe, Razorpay, PayPal, and the stand-in). The
+ * gateway is written to (Stripe, Razorpay, PayPal, Tamara, and the stand-in). The
  * runtime holds no card data: a payer pays on the gateway's own page or
  * window, and a payment is believed only from the gateway — its signed
  * event, or a server-side read of the payment (`confirm`) — never from the
@@ -12,13 +12,13 @@ export type NormalizedEvent =
   | "payment.succeeded" | "payment.failed" | "refund.succeeded" | "account.updated" | "subscription.updated";
 
 export interface Secrets {
-  /** The secret the gateway's API is called with (Stripe secret key, Razorpay key secret, PayPal client secret). */
+  /** The secret the gateway's API is called with (Stripe secret key, Razorpay key secret, PayPal client secret, Tamara API token). */
   secret: string;
   webhookSecret?: string;
   publishable?: string;
   /** Razorpay's key id; PayPal's client id. */
   keyId?: string;
-  /** PayPal: "sandbox" or "live". */
+  /** PayPal, Tamara: "sandbox" or "live". */
   env?: string;
 }
 
@@ -38,6 +38,11 @@ export interface CheckoutInput {
   description?: string;
   lineItems?: Array<{ name: string; amountMinor: number; quantity: number }>;
   customerEmail?: string;
+  /** The payer's name and mobile number: Tamara cannot open a checkout without both. */
+  customerName?: string;
+  customerPhone?: string;
+  /** The language the gateway's page is shown in ("ar", "en"), where it offers one. */
+  locale?: string;
   successUrl: string;
   cancelUrl: string;
   metadata: Record<string, string>;
@@ -130,9 +135,20 @@ export interface PaymentAdapter {
   /** `amountMinor` absent refunds it all; present, that much, in the payment's `currency`. */
   /** `idempotencyKey`: the same refund asked twice (a retried step) is made once. */
   refund(input: { providerRef: string; amountMinor?: number; currency?: string; metadata?: Record<string, unknown>; idempotencyKey?: string }, secrets: Secrets): Promise<{ refundId: string; status: "pending" | "succeeded" | "failed" }>;
-  retrieve(providerRef: string, secrets: Secrets): Promise<{ status: PaymentStatus; amountMinor: number; currency: string }>;
+  /** `refundedMinor`: how much of it has been refunded so far, where the gateway says. */
+  retrieve(providerRef: string, secrets: Secrets): Promise<{ status: PaymentStatus; amountMinor: number; currency: string; refundedMinor?: number }>;
   verifyWebhook(rawBody: string, headers: Headers, webhookSecret: string, secrets?: Secrets): Verified | Promise<Verified>;
   normalizeEvent(raw: unknown): Normalized | null;
+  /**
+   * A gateway whose signature vouches for the SENDER but not the body
+   * (Tamara signs a token, not the event): its event only names a payment,
+   * and what became of it is read from the gateway itself (`confirm`,
+   * `retrieve`). Null: an event about nothing this app holds.
+   */
+  namesPayment?(raw: unknown): { providerRef: string; refund?: { refundId: string; amountMinor?: number } } | null;
+  /** Used only when a payment step names it, never chosen for a payer by
+   * currency alone: paying later is the payer's choice (Tamara). */
+  askedFor?: boolean;
   subscriptions?: Subscriptions;
   connect?: {
     createAccount(input: { reference: string; email?: string }, secrets: Secrets): Promise<{ accountRef: string }>;

@@ -3019,7 +3019,8 @@
                 "enum": [
                   "stripe",
                   "razorpay",
-                  "paypal"
+                  "paypal",
+                  "tamara"
                 ]
               },
               "label": {

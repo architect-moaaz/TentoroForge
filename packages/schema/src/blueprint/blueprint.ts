@@ -2616,7 +2616,7 @@ export const PaymentPlan = z.object({
  */
 export const PaymentGatewayChoice = z.object({
   gateway: z.string().min(1),
-  provider: z.enum(["stripe", "razorpay", "paypal"]),
+  provider: z.enum(["stripe", "razorpay", "paypal", "tamara"]),
   label: z.string().default(""),
   coverage: z.enum(["domestic", "international", "both"]).default("both"),
   homeCountry: z.string().nullable().optional(),

@@ -228,7 +228,7 @@ choice.
   tab (`components/payments/*`), the shared rule (`lib/payment-gateways.ts`).
 
 ## Testing locally without gateway accounts
-`backend/scripts/payments_emulator.py` answers the Stripe, Razorpay and PayPal endpoints Forge and the apps
+`backend/scripts/payments_emulator.py` answers the Stripe, Razorpay, PayPal and Tamara endpoints Forge and the apps
 call, serves stand-ins for their checkout pages and signs webhooks as they do. Run it, then set
 `FORGE_PAYMENTS_EMULATOR=http://127.0.0.1:6599` for the backend and `FORGE_PAY_EMULATOR=http://127.0.0.1:6599`
 in an app's `.env.local`. Any key works except one containing "bad". Never set either in production. Its
@@ -242,7 +242,46 @@ and Stripe (forged and swapped signatures refused, paid once, cancelled); refund
 browser through a subscribe and a cancel.
 
 Tests: `tests/routers/test_payment_gateways_api.py`, `tests/services/test_an_app_takes_money_the_way_its_owner_chose.py`,
-`templates/runtime/__tests__/run-payment-tests.sh`, `frontend/src/__tests__/a-payer-goes-to-the-right-gateway.test.ts`.
+`tests/services/test_tamara_lets_gulf_payers_pay_later.py`, `templates/runtime/__tests__/run-payment-tests.sh`, `frontend/src/__tests__/a-payer-goes-to-the-right-gateway.test.ts`.
+
+## Tamara: pay later in the Gulf (7 Dec 2026)
+Tamara is the fourth gateway: buy now, pay later in Saudi Arabia, the UAE, Kuwait, Bahrain and Oman
+(SAR, AED, KWD, BHD, OMR). It differs from the card gateways in four ways, and each is built in:
+
+- **One-time payments only.** Tamara holds no subscriptions. `choose` refuses an app that sells plans
+  through Tamara alone ("add Stripe, Razorpay or PayPal for the plans"), and the app's billing never
+  sends a subscription there (`gatewayFor({subscriptions: true})`).
+- **The payer chooses it.** Paying later is a choice, so a payer is never routed to Tamara by currency
+  while another gateway takes that currency. A page offers it as its own button, and that process's
+  `create_checkout` names it: `provider: "tamara"`, with `customerName` and `customerPhone` (a Gulf
+  mobile number, which Tamara requires). The build's agents are told so when Tamara is chosen. A
+  currency only Tamara takes goes to Tamara.
+- **Approved is not paid.** The payer is approved on Tamara's page; the app then authorises the order
+  and captures it in full (what is sold is delivered at once). `confirm` does both, on the payer's
+  return or on Tamara's `order_approved` notification, whichever comes first; a step already taken
+  answers 409 and the order is read again.
+- **Tamara signs the sender, not the body.** Its notification carries `Authorization: Bearer <JWT>`,
+  HS256 with the account's notification token, whose claims hold no part of the event. So a
+  notification only says "look at order X" (`namesPayment`): the order is read from Tamara with the
+  app's API token, checked to be the ledger's own (`order_reference_id` is the ledger id), and only
+  then authorised, captured or settled. An order of another app on the same Tamara account is left
+  alone (webhooks are per account, not per app).
+
+Keys: an API token and a notification token per mode (Sandbox, Live), checked when saved by reading an
+order that does not exist (404 = accepted, 401 = refused). Env: `TAMARA_API_TOKEN`,
+`TAMARA_NOTIFICATION_TOKEN`, `TAMARA_ENV` (`sandbox`/`live`). Forge registers the app's webhook at
+publish (`POST /webhooks`, type `order`, `order_approved` among the events); the notification token is
+the webhook's secret and comes from the keys, not the registration.
+
+Checked end to end on 7 December 2026 against the emulator (`/tamara/...`): a checkout, approval, the
+notification alone authorising and capturing it, the payer's late return finding it paid, a refund in
+two parts read back from Tamara, a declined order, a forged notification refused.
+
+**Not yet checked against Tamara's real sandbox** (no account). Before going live, confirm with a sandbox
+token: that `risk_assessment: {}` is accepted (Tamara's schema lists it as required); the item fields
+Tamara insists on for the merchant's category; whether a notification's token `exp` is always set; how
+to remove an old webhook address by API (Forge leaves it and says so); and that Tamara's widgets are
+shown where its guidelines require them (not built).
 
 ## Known limits (v1)
 - Razorpay webhooks are pasted by the owner once (Razorpay registers webhooks by API only for its partners);

@@ -7,6 +7,7 @@ documented shapes, at:
     http://127.0.0.1:6599/stripe/...           (Stripe's /v1 API)
     http://127.0.0.1:6599/razorpay/...         (Razorpay's /v1 API)
     http://127.0.0.1:6599/paypal/sandbox/...   (PayPal's sandbox API)
+    http://127.0.0.1:6599/tamara/sandbox/...   (Tamara's sandbox API)
 
 and serves stand-ins for each gateway's own page (Stripe Checkout, PayPal's
 approval) where the tester presses "Pay" or "Cancel". Paying signs a webhook
@@ -15,7 +16,11 @@ X-Razorpay-Signature (HMAC of the body), PayPal's transmission headers
 (verified by `verify-webhook-signature` here) — and sends it to every
 endpoint registered for that gateway. `POST /razorpay/_checkout` plays
 Razorpay's Checkout window: it captures a payment and answers with the
-`razorpay_signature` the handler would get.
+`razorpay_signature` the handler would get. Tamara's page approves or
+declines an order; its notification carries `Authorization: Bearer <JWT>`,
+HS256 with the notification token — `EMULATOR_TAMARA_NOTIFICATION_TOKEN`
+(default "emulated-tamara-notification"), which the app's
+TAMARA_NOTIFICATION_TOKEN must match.
 
 Keys: any key works except one containing "bad" (answered 401).
 State is in memory. Run:  .venv/bin/python scripts/payments_emulator.py
@@ -32,6 +37,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -51,7 +57,7 @@ BASE = os.environ.get("EMULATOR_BASE", "http://127.0.0.1:6599")
 _ids = itertools.count(int(time.time() * 1000))
 S: dict[str, dict[str, Any]] = {"sessions": {}, "subs": {}, "prices": {}, "hooks": {}, "rz_orders": {}, "rz_payments": {},
                                  "rz_plans": {}, "rz_subs": {}, "pp_orders": {}, "pp_products": {}, "pp_plans": {}, "pp_subs": {},
-                                 "sent": {}, "rz_keys": {}}
+                                 "sent": {}, "rz_keys": {}, "tm_orders": {}}
 LOG: list[dict] = []
 
 
@@ -114,6 +120,8 @@ def deliver(gateway: str, event: dict) -> None:
             elif gateway == "razorpay":
                 headers["x-razorpay-signature"] = hmac.new(hook["secret"].encode(), raw.encode(), hashlib.sha256).hexdigest()
                 headers["x-razorpay-event-id"] = nid("evt_")
+            elif gateway == "tamara":
+                headers["authorization"] = f"Bearer {tamara_token()}"
             else:
                 tid = nid("tx-")
                 S["sent"][tid] = raw
@@ -713,6 +721,198 @@ async def pp_cancel(env: str, sid: str):
     deliver("paypal", {"id": nid("WH-EVT-"), "event_type": "BILLING.SUBSCRIPTION.CANCELLED",
                        "resource": {"id": sid, "custom_id": S["pp_subs"][sid]["custom_id"]}})
     return Response(status_code=204)
+
+
+# ------------------------------------------------------------------ Tamara ---
+
+TAMARA_NOTIFY = os.environ.get("EMULATOR_TAMARA_NOTIFICATION_TOKEN", "emulated-tamara-notification")
+TAMARA_CURRENCIES = {"SAR": "SA", "AED": "AE", "KWD": "KW", "BHD": "BH", "OMR": "OM"}
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def tamara_token() -> str:
+    """Tamara's notification token: a JWT, HS256, claims with no part of the body."""
+    head = _b64(json.dumps({"typ": "JWT", "alg": "HS256"}).encode())
+    body = _b64(json.dumps({"iss": "Tamara", "iat": now(), "exp": now() + 900}).encode())
+    sig = _b64(hmac.new(TAMARA_NOTIFY.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest())
+    return f"{head}.{body}.{sig}"
+
+
+def tm_deny() -> JSONResponse:
+    return JSONResponse({"message": "Invalid credentials"}, 401)
+
+
+def tm_money(amount: float, currency: str) -> dict:
+    return {"amount": round(amount, 3 if currency in ("KWD", "BHD", "OMR") else 2), "currency": currency}
+
+
+def tm_view(oid: str) -> dict:
+    o = S["tm_orders"][oid]
+    cur = o["currency"]
+    return {"order_id": oid, "order_reference_id": o["ref"], "order_number": o["ref"], "status": o["status"],
+            "payment_type": "PAY_BY_INSTALMENTS", "total_amount": tm_money(o["total"], cur),
+            "captured_amount": tm_money(o["captured"], cur), "refunded_amount": tm_money(o["refunded"], cur),
+            "canceled_amount": tm_money(0, cur), "consumer": o["consumer"],
+            "transactions": {"captures": [{"capture_id": c} for c in o["captures"]], "refunds": o["refunds"], "cancels": []}}
+
+
+def tm_conflict(oid: str, new_state: str) -> JSONResponse:
+    return JSONResponse({"message": "Not allowed", "errors": [{"error_code": "transition_not_allowed",
+                         "data": {"order_id": oid, "old_state": S["tm_orders"][oid]["status"], "new_state": new_state}}]}, 409)
+
+
+def tm_event(oid: str, event_type: str, data: Any = None) -> None:
+    o = S["tm_orders"][oid]
+    deliver("tamara", {"order_id": oid, "order_reference_id": o["ref"], "order_number": o["ref"], "event_type": event_type,
+                       "data": data if data is not None else []})
+
+
+@app.post("/tamara/{env}/checkout")
+@app.post("/tamara/checkout")
+async def tm_checkout(request: Request, env: str = "live"):
+    if refused(request):
+        return tm_deny()
+    b = await request.json()
+    total = b.get("total_amount") or {}
+    cur = str(total.get("currency") or "")
+    consumer = b.get("consumer") or {}
+    errors = []
+    if not isinstance(total.get("amount"), (int, float)) or total["amount"] < 0.1:
+        errors.append("total_amount is invalid")
+    if cur not in TAMARA_CURRENCIES or b.get("country_code") != TAMARA_CURRENCIES.get(cur):
+        errors.append("not_supported_country_currency")
+    if not consumer.get("phone_number") or not consumer.get("first_name") or not consumer.get("last_name"):
+        errors.append("consumer is incomplete")
+    for f in ("order_reference_id", "items", "merchant_url", "shipping_amount", "tax_amount", "description", "locale"):
+        if not b.get(f) and b.get(f) != 0:
+            errors.append(f"{f} is required")
+    if errors:
+        return JSONResponse({"message": "Invalid request", "errors": [{"error_code": e} for e in errors]}, 400)
+    oid = str(uuid.uuid4())
+    S["tm_orders"][oid] = {"ref": str(b["order_reference_id"]), "status": "new", "total": float(total["amount"]), "currency": cur,
+                           "captured": 0.0, "refunded": 0.0, "captures": [], "refunds": [], "urls": b["merchant_url"],
+                           "consumer": consumer}
+    record("tamara.checkout", id=oid, amount=total["amount"], currency=cur)
+    return {"order_id": oid, "checkout_id": str(uuid.uuid4()), "checkout_url": f"{BASE}/tamara/pay/{oid}", "status": "new"}
+
+
+@app.get("/tamara/pay/{oid}", response_class=HTMLResponse)
+async def tm_page(oid: str):
+    o = S["tm_orders"][oid]
+    return f"""<html><body style="font-family:sans-serif;max-width:420px;margin:60px auto" data-emulator="tamara">
+      <h2>Tamara (emulated sandbox)</h2><p>{o['total']} {o['currency']} — pay in instalments</p>
+      <form method="post" action="/tamara/pay/{oid}">
+        <button name="action" value="approve">Approve</button>
+        <button name="action" value="decline">Decline</button>
+        <button name="action" value="cancel">Cancel</button></form></body></html>"""
+
+
+@app.post("/tamara/pay/{oid}")
+async def tm_decide(oid: str, request: Request):
+    o = S["tm_orders"][oid]
+    action = (await body_of(request)).get("action")
+    if action == "approve" and o["status"] == "new":
+        o["status"] = "approved"
+        tm_event(oid, "order_approved")
+        return RedirectResponse(o["urls"]["success"], 303)
+    if action == "decline" and o["status"] == "new":
+        o["status"] = "declined"
+        tm_event(oid, "order_declined", {"declined_reason": "Emulated decline", "declined_code": "emulated", "decline_type": "soft"})
+        return RedirectResponse(o["urls"]["failure"], 303)
+    return RedirectResponse(o["urls"]["cancel"], 303)
+
+
+@app.get("/tamara/{env}/orders/{oid}")
+@app.get("/tamara/orders/{oid}")
+async def tm_order(oid: str, request: Request, env: str = "live"):
+    if refused(request):
+        return tm_deny()
+    if oid not in S["tm_orders"]:
+        return JSONResponse({"message": "Order not found"}, 404)
+    return tm_view(oid)
+
+
+@app.post("/tamara/{env}/orders/{oid}/authorise")
+@app.post("/tamara/orders/{oid}/authorise")
+async def tm_authorise(oid: str, request: Request, env: str = "live"):
+    if refused(request):
+        return tm_deny()
+    if oid not in S["tm_orders"]:
+        return JSONResponse({"message": "Order not found"}, 404)
+    o = S["tm_orders"][oid]
+    if o["status"] != "approved":
+        return tm_conflict(oid, "authorised")
+    o["status"] = "authorised"
+    tm_event(oid, "order_authorised")
+    return {"order_id": oid, "status": "authorised", "auto_captured": False, "capture_id": "",
+            "authorized_amount": tm_money(o["total"], o["currency"])}
+
+
+@app.post("/tamara/{env}/payments/capture")
+@app.post("/tamara/payments/capture")
+async def tm_capture(request: Request, env: str = "live"):
+    if refused(request):
+        return tm_deny()
+    b = await request.json()
+    oid = str(b.get("order_id") or "")
+    if oid not in S["tm_orders"]:
+        return JSONResponse({"message": "order_id is mandatory"}, 400)
+    o = S["tm_orders"][oid]
+    if not (b.get("shipping_info") or {}).get("shipped_at") or not (b.get("shipping_info") or {}).get("shipping_company"):
+        return JSONResponse({"message": "shipping_info is required"}, 400)
+    if o["status"] != "authorised":
+        return tm_conflict(oid, "fully_captured")
+    amount = float((b.get("total_amount") or {}).get("amount") or 0)
+    if amount <= 0 or amount > o["total"]:
+        return tm_conflict(oid, "fully_captured")
+    cid = str(uuid.uuid4())
+    o["captured"] += amount
+    o["captures"].append(cid)
+    o["status"] = "fully_captured" if o["captured"] >= o["total"] else "partially_captured"
+    record("tamara.capture", id=oid, amount=amount)
+    tm_event(oid, "order_captured", {"capture_id": cid, "captured_amount": tm_money(amount, o["currency"])})
+    return {"capture_id": cid, "order_id": oid, "status": o["status"], "captured_amount": tm_money(amount, o["currency"])}
+
+
+@app.post("/tamara/{env}/payments/simplified-refund/{oid}")
+@app.post("/tamara/payments/simplified-refund/{oid}")
+async def tm_refund(oid: str, request: Request, env: str = "live"):
+    if refused(request):
+        return tm_deny()
+    if oid not in S["tm_orders"]:
+        return JSONResponse({"message": "Order not found"}, 404)
+    o = S["tm_orders"][oid]
+    b = await request.json()
+    amount = float((b.get("total_amount") or {}).get("amount") or 0)
+    if not b.get("comment"):
+        return JSONResponse({"message": "comment is required"}, 400)
+    if amount <= 0 or amount > round(o["captured"] - o["refunded"], 3) + 1e-9:
+        return JSONResponse({"message": "refund_amount_greater_than_remaining_captured_amount"}, 400)
+    rid = str(uuid.uuid4())
+    o["refunded"] += amount
+    o["refunds"].append({"refund_id": rid, "merchant_refund_id": b.get("merchant_refund_id")})
+    o["status"] = "fully_refunded" if o["refunded"] >= o["captured"] - 1e-9 else "partially_refunded"
+    record("tamara.refund", id=oid, amount=amount)
+    tm_event(oid, "order_refunded", {"refund_id": rid, "capture_id": o["captures"][0] if o["captures"] else "",
+                                     "refunded_amount": tm_money(amount, o["currency"]), "comment": b["comment"]})
+    return {"order_id": oid, "comment": b["comment"], "refund_id": rid, "capture_id": o["captures"][0] if o["captures"] else "",
+            "status": o["status"], "refunded_amount": tm_money(amount, o["currency"])}
+
+
+@app.post("/tamara/{env}/webhooks")
+@app.post("/tamara/webhooks")
+async def tm_hook(request: Request, env: str = "live"):
+    if refused(request):
+        return tm_deny()
+    b = await request.json()
+    if not str(b.get("url") or "").startswith(("http://", "https://")):
+        return JSONResponse({"message": "url is invalid"}, 400)
+    wid = str(uuid.uuid4())
+    S["hooks"][wid] = {"gateway": "tamara", "url": b["url"], "secret": TAMARA_NOTIFY}
+    return {"merchant_id": "emulated-merchant", "webhook_id": wid, "url": b["url"], "events": b.get("events", []), "headers": {}}
 
 
 if __name__ == "__main__":

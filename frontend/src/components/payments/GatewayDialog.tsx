@@ -26,6 +26,7 @@ const BEST_FOR: Record<string, string> = {
   razorpay: "Best for taking money in India — UPI, cards, netbanking, wallets and UPI AutoPay for subscriptions.",
   stripe: "Best for customers outside India — cards, Apple Pay and Google Pay in their own currency.",
   paypal: "For buyers who pay with PayPal, worldwide. PayPal does not take INR, AED or SAR.",
+  tamara: "Lets payers in Saudi Arabia, the UAE, Kuwait, Bahrain and Oman split the price or pay later. One-time payments only; offered beside a card gateway, when the payer chooses it.",
 };
 
 const COVERAGE_TEXT: Record<Coverage, { title: string; text: string }> = {

@@ -32,6 +32,14 @@ describe("routing", () => {
     const lines = routingLines([rzp, stripe, paypal]);
     expect(lines.map((l) => `${l.currency}:${l.gateway.id}`)).toEqual(["INR:r", "USD:s", "EUR:s", "AED:s"]);
   });
+  it("never sends a payer to Tamara by currency while another gateway takes it: paying later is the payer's choice", () => {
+    const tamara = g({ id: "t", provider: "tamara", label: "Tamara", coverage: "domestic", homeCountry: "SA", currencies: ["SAR", "AED", "KWD"] });
+    const gulfStripe = g({ id: "s", provider: "stripe", label: "Stripe", coverage: "international", currencies: ["USD", "SAR", "AED"], isDefault: true });
+    expect(routeFor([gulfStripe, tamara], "SAR", "SA")?.id).toBe("s");
+    expect(routeFor([gulfStripe, tamara], "AED")?.id).toBe("s");
+    expect(routeFor([gulfStripe, tamara], "KWD", "KW")?.id).toBe("t");
+    expect(routeFor([tamara], "SAR", "SA")?.id).toBe("t");
+  });
 });
 
 describe("suggested gateways for a new app", () => {
