@@ -19,6 +19,8 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { connectedService } from "@/lib/integrations/connected";
+// The whole module, so an app whose map predates `INBOUND` (and a test's stand-in) still loads.
+import * as connectedMap from "@/lib/integrations/connected";
 import { getSecret } from "@/lib/integrations/resolver";
 import { PAYMENTS } from "@/lib/payments-config";
 import { stripeAdapter } from "./stripe";
@@ -199,7 +201,16 @@ export async function ledgerMove(id: string, to: PaymentStatus, providerRef?: st
 
 /** The integration slugs a payment outcome is told under: every payment gateway's, so a process listening on any of them hears it. */
 function slugsFor(integrationSlug: string): string[] {
-  return Array.from(new Set([integrationSlug, ...gateways().map((g) => g.integration)].filter(Boolean)));
+  // A PROCESS WRITTEN BEFORE THE GATEWAYS WERE CHOSEN listens under the name its
+  // payment integration had then (`licensing-fee-payments.payment.succeeded`);
+  // the gateways announce under their own (`stripe.…`, `tamara.…`). Choosing
+  // gateways for such an app left its "fee paid" process deaf: the money was
+  // taken and the fee stayed unpaid (DITANS, 2026-12-07). Every payment
+  // integration the app answers under is told.
+  const older = Object.entries(((connectedMap as any).INBOUND ?? {}) as Record<string, { provider?: string }>)
+    .filter(([, s]) => s && ADAPTERS[String(s.provider)] && s.provider !== "stand_in")
+    .map(([slug]) => slug);
+  return Array.from(new Set([integrationSlug, ...gateways().map((g) => g.integration), ...older].filter(Boolean)));
 }
 
 /**

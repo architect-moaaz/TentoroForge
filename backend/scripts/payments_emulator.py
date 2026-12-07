@@ -10,7 +10,9 @@ documented shapes, at:
     http://127.0.0.1:6599/tamara/sandbox/...   (Tamara's sandbox API)
 
 and serves stand-ins for each gateway's own page (Stripe Checkout, PayPal's
-approval) where the tester presses "Pay" or "Cancel". Paying signs a webhook
+approval) where the tester presses "Pay" or "Cancel". Stripe's page takes
+Stripe's test cards (4242 4242 4242 4242 pays, 4000 0000 0000 0002 is
+declined, …); Tamara's declines its sandbox's decline number, 536422337. Paying signs a webhook
 exactly as the gateway does — Stripe-Signature (HMAC over `t.body`),
 X-Razorpay-Signature (HMAC of the body), PayPal's transmission headers
 (verified by `verify-webhook-signature` here) — and sends it to every
@@ -321,14 +323,57 @@ async def st_portal(request: Request):
     return {"url": f"{BASE}/stripe/portal?return={b.get('return_url', '')}"}
 
 
+#: Stripe's own test cards (docs.stripe.com/testing): these succeed ...
+TEST_CARDS_OK = {"4242424242424242": "Visa", "4000056655665556": "Visa (debit)", "5555555555554444": "Mastercard",
+                 "2223003122003222": "Mastercard (2-series)", "378282246310005": "American Express", "6011111111111117": "Discover"}
+#: ... and these are declined, with Stripe's words. The session stays open, as on Stripe, so the payer can try another card.
+TEST_CARDS_DECLINED = {"4000000000000002": "Your card was declined.", "4000000000009995": "Your card has insufficient funds.",
+                       "4000000000009987": "Your card was declined.", "4000000000000069": "Your card has expired.",
+                       "4000000000000127": "Your card's security code is incorrect.", "4000000000000119": "An error occurred while processing your card. Try again in a little bit."}
+
+
+def card_problem(form: dict) -> str | None:
+    """What Stripe's test mode says about the card typed, or None when it is paid. No card typed: paid (the older checks)."""
+    number = "".join(ch for ch in str(form.get("card") or "") if ch.isdigit())
+    if not number:
+        return None
+    if number in TEST_CARDS_DECLINED:
+        return TEST_CARDS_DECLINED[number]
+    if number not in TEST_CARDS_OK:
+        return "Your card number is invalid. In test mode, use a test card such as 4242 4242 4242 4242."
+    exp = "".join(ch for ch in str(form.get("exp") or "") if ch.isdigit())
+    if len(exp) not in (4, 6) or not 1 <= int(exp[:2]) <= 12:
+        return "Your card's expiration date is incomplete."
+    year = int(exp[2:]) + (2000 if len(exp) == 4 else 0)
+    if (year, int(exp[:2])) < time.gmtime()[:2]:
+        return "Your card's expiration year is in the past."
+    if len("".join(ch for ch in str(form.get("cvc") or "") if ch.isdigit())) < 3:
+        return "Your card's security code is incomplete."
+    return None
+
+
+def st_page_html(cs: str, error: str = "", form: dict | None = None) -> str:
+    s = S["sessions"][cs]
+    form = form or {}
+    what = f"{s['amount_total'] / 100:.2f} {s['currency'].upper()}" + (" / subscription" if s["mode"] == "subscription" else "")
+    err = f'<p id="error" role="alert" style="color:#b42318">{error}</p>' if error else ""
+    field = 'style="display:block;width:100%;padding:10px;margin:4px 0 12px;font-size:15px;box-sizing:border-box"'
+    return f"""<html><body style="font-family:sans-serif;max-width:420px;margin:60px auto" data-emulator="stripe">
+      <h2>Stripe Checkout (emulated, test mode)</h2><p data-amount>{what}</p>
+      <form method="post" action="/stripe/pay/{cs}">
+        <label>Card number<input name="card" id="card" inputmode="numeric" autocomplete="cc-number" placeholder="4242 4242 4242 4242" value="{form.get('card', '')}" {field}></label>
+        <label>Expiry (MM/YY)<input name="exp" id="exp" placeholder="12/34" value="{form.get('exp', '')}" {field}></label>
+        <label>CVC<input name="cvc" id="cvc" placeholder="123" value="{form.get('cvc', '')}" {field}></label>
+        {err}
+        <button name="outcome" value="paid" id="pay">Pay</button>
+        <button name="outcome" value="cancel" id="cancel">Cancel</button></form>
+      <p style="color:#666;font-size:13px">Test cards: 4242 4242 4242 4242 pays; 4000 0000 0000 0002 is declined; 4000 0000 0000 9995 has insufficient funds. Any future expiry, any CVC.</p>
+      </body></html>"""
+
+
 @app.get("/stripe/pay/{cs}", response_class=HTMLResponse)
 async def st_page(cs: str):
-    s = S["sessions"][cs]
-    what = f"{s['amount_total'] / 100:.2f} {s['currency'].upper()}" + (" / subscription" if s["mode"] == "subscription" else "")
-    return f"""<html><body style="font-family:sans-serif;max-width:420px;margin:60px auto" data-emulator="stripe">
-      <h2>Stripe Checkout (emulated)</h2><p data-amount>{what}</p>
-      <form method="post" action="/stripe/pay/{cs}"><button name="outcome" value="paid" id="pay">Pay</button>
-      <button name="outcome" value="cancel" id="cancel">Cancel</button></form></body></html>"""
+    return st_page_html(cs)
 
 
 @app.post("/stripe/pay/{cs}")
@@ -340,6 +385,11 @@ async def st_pay(cs: str, request: Request):
         return RedirectResponse(s["cancel_url"], 303)
     if s.get("status") != "open":
         return JSONResponse({"error": {"message": "This Checkout Session is no longer active."}}, 400)
+    problem = card_problem(form)
+    if problem:
+        # As Stripe Checkout: the payer stays on the page, told why, and the session stays open.
+        record("stripe.declined", id=cs, reason=problem)
+        return HTMLResponse(st_page_html(cs, problem, {k: form.get(k, "") for k in ("card", "exp", "cvc")}), 402)
     s["status"], s["payment_status"] = "complete", "paid"
     if s["mode"] == "subscription":
         sid = nid("sub_")
@@ -799,21 +849,30 @@ async def tm_checkout(request: Request, env: str = "live"):
     return {"order_id": oid, "checkout_id": str(uuid.uuid4()), "checkout_url": f"{BASE}/tamara/pay/{oid}", "status": "new"}
 
 
+#: Tamara's sandbox declines this Saudi mobile number (its test-data page); any other 5xxxxxxxx is approved.
+TAMARA_DECLINE_PHONE = "536422337"
+
+
 @app.get("/tamara/pay/{oid}", response_class=HTMLResponse)
 async def tm_page(oid: str):
     o = S["tm_orders"][oid]
+    phone = str((o.get("consumer") or {}).get("phone_number") or "")
     return f"""<html><body style="font-family:sans-serif;max-width:420px;margin:60px auto" data-emulator="tamara">
-      <h2>Tamara (emulated sandbox)</h2><p>{o['total']} {o['currency']} — pay in instalments</p>
+      <h2>Tamara (emulated sandbox)</h2><p data-amount>{o['total']} {o['currency']} — pay in instalments</p>
+      <p>Mobile: <b data-phone>{phone}</b> (the sandbox declines {TAMARA_DECLINE_PHONE})</p>
       <form method="post" action="/tamara/pay/{oid}">
-        <button name="action" value="approve">Approve</button>
-        <button name="action" value="decline">Decline</button>
-        <button name="action" value="cancel">Cancel</button></form></body></html>"""
+        <button name="action" value="approve" id="approve">Approve</button>
+        <button name="action" value="decline" id="decline">Decline</button>
+        <button name="action" value="cancel" id="cancel">Cancel</button></form></body></html>"""
 
 
 @app.post("/tamara/pay/{oid}")
 async def tm_decide(oid: str, request: Request):
     o = S["tm_orders"][oid]
     action = (await body_of(request)).get("action")
+    digits = "".join(ch for ch in str((o.get("consumer") or {}).get("phone_number") or "") if ch.isdigit())
+    if action == "approve" and digits.endswith(TAMARA_DECLINE_PHONE):
+        action = "decline"
     if action == "approve" and o["status"] == "new":
         o["status"] = "approved"
         tm_event(oid, "order_approved")

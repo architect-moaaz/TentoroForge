@@ -291,3 +291,17 @@ shown where its guidelines require them (not built).
 - Stripe allows 16 webhook endpoints per account and PayPal 10 per app: an organisation publishing more apps
   than that on one account needs a relay (not built).
 - Switching plans starts the new plan at once and stops the old one renewing (no proration).
+
+## A process from before the gateways still hears its payments (7 Dec 2026)
+An app made before gateways were chosen per app has processes listening under its old payment
+integration's name (DITANS: `licensing-fee-payments.payment.succeeded`, which marks a licensing fee
+paid). Once its owner chose gateways (Stripe and Tamara), payments were announced only as `stripe.…`
+and `tamara.…`: the money was taken and the fee stayed unpaid. `settle` now also announces under every
+inbound payment integration the app answers to (`INBOUND` in `connected.ts`), so those processes hear
+it; a service that takes no payments is never told. Checked on DITANS locally: a Tamara payment and a
+Stripe card payment each mark the fee paid.
+
+The emulator's Stripe page now takes Stripe's test cards (4242 4242 4242 4242 pays; 4000 0000 0000 0002
+is declined; 4000 0000 0000 9995 has insufficient funds; an expired date or a missing CVC is refused),
+keeping the payer on the page with Stripe's words. Its Tamara page declines Tamara's sandbox decline
+number, 536422337. A form posted without a card still pays, as the older checks expect.
