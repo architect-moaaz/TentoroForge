@@ -799,6 +799,11 @@ def check_workflow_triggers(result: "AgentResult", doc: dict | None = None) -> N
                     if not (isinstance(v, bool) or (isinstance(v, str) and "{{" in v)):
                         problems.append(f"{name}/{key}: `set_account_access` `{f}` is true or false (or a template "
                                         f"to one); got {v!r}")
+                allowed = cfg.get("allowedRoles")
+                if allowed is not None and not (isinstance(allowed, list) and allowed
+                                                and all(isinstance(r, str) and r in role_names for r in allowed)):
+                    problems.append(f"{name}/{key}: `set_account_access` `allowedRoles` lists declared roles' names; "
+                                    f"got {allowed!r}")
                 if not ("active" in flags or flags.get("resetAuthenticator") not in (None, False)
                         or flags.get("endSessions") not in (None, False)):
                     problems.append(f"{name}/{key}: `set_account_access` says what changes — `active` (true or false), "

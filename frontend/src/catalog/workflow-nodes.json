@@ -543,7 +543,7 @@
           "label": "Turn a person's access on or off",
           "icon": "Users",
           "gradient": "bg-gradient-to-br from-sky-500 to-sky-700",
-          "description": "Turn an existing login off (their open sessions end) or on again, reset their authenticator so they enrol again, or end their sessions",
+          "description": "Turn an existing login off (their open sessions end) or on again, reset their authenticator so they enrol again, or end their sessions. Put it behind launch roles (only the pages of the roles that manage people start it) and name those roles in allowedRoles; a run nobody signed in started is refused, the application's own scheduled run is not",
           "config": {
             "required": [
               [

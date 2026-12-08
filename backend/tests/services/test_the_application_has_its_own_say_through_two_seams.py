@@ -133,3 +133,68 @@ def test_the_engine_asks_before_a_message_step_sends():
         assert 'askTuneMessage({ ...step, channel: "' in body, handler
         assert "TURNED_OFF_NOTICE" in body, handler
     assert "__loopNodeId: (config as any).__nodeId" in engine, "an inner step is asked about with the loop it runs in"
+
+
+# --------------------------------------------------------------------------- #
+# r19 review, MED 6: the actor is the session or nobody, at every door
+# --------------------------------------------------------------------------- #
+
+def _routes(tmp_path: Path) -> tuple[str, str]:
+    _generate_workflow_api_route(tmp_path)
+    return ((tmp_path / "src/app/api/workflows/[id]/execute/route.ts").read_text(),
+            (tmp_path / "src/app/api/workflows/event/[event]/route.ts").read_text())
+
+
+def _strip(regex_line: str, keys: list[str]) -> list[str]:
+    """Run the execute route's own key filter (the regex as shipped) in node."""
+    import json
+    import re
+    import subprocess
+    rx = re.search(r"if \((/\^__.*?/)\.test\(k\)", regex_line).group(1)
+    js = (f"const input = Object.fromEntries({json.dumps(keys)}.map(k => [k, 1]));"
+          f"for (const k of Object.keys(input)) {{ if ({rx}.test(k) || k === 'user' || k === 'actor') delete input[k]; }}"
+          "console.log(JSON.stringify(Object.keys(input)));")
+    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+
+
+def test_the_execute_route_keeps_only_the_callers_own_keys(tmp_path):
+    execute, _ = _routes(tmp_path)
+    line = next(ln for ln in execute.splitlines() if ".test(k)" in ln and "delete (input as any)[k]" in ln)
+    kept = _strip(line, ["title", "__decision", "__form", "__byEvent", "__user", "__step_x_completed",
+                         "__anonymousCaller", "__appRefused", "user", "actor"])
+    assert kept == ["title", "__decision", "__form"]
+    # marked only by the route, after the caller's keys are gone
+    assert execute.index(".test(k)") < execute.index("if (!user?.id) (input as any).__anonymousCaller = true;")
+
+
+def test_the_event_route_drops_any_actor_and_asks_the_application(tmp_path):
+    _, event = _routes(tmp_path)
+    assert 'if (k.startsWith("__") || k === "user" || k === "actor") continue;' in event
+    assert "if (!user) input.__anonymousCaller = true;" in event
+    assert "payload: { ...input, ...(user ? { user } : {}) }" in event, "the session user, and only it, rides as the actor"
+    assert 'await import("@/lib/app-hooks/access")' in event and "findWorkflowsForEvent(await listWorkflows(), event)" in event
+    assert '{ kind: "workflow", workflowId: String(wf.id), flowId:' in event
+    assert "if (refused.length) input.__appRefused = refused;" in event
+    assert 'code: "APP_REFUSED" }, { status: 403 }' in event, "an event whose every workflow is refused is not put"
+    bus = (TEMPLATES / "runtime/events/bus.ts").read_text("utf-8")
+    assert "(payload as Record<string, unknown>).__appRefused" in bus and "continue;" in bus.split("__appRefused")[1][:400]
+
+
+def test_a_run_nobody_signed_in_started_stays_marked_in_what_it_starts():
+    engine = (TEMPLATES / "runtime/workflows/index.ts").read_text("utf-8")
+    mark = "...(!(ctx as any).user?.id && (ctx.variables as any)?.__anonymousCaller ? { __anonymousCaller: true } : {}),"
+    assert engine.count(mark) == 2, "a record change and an emit_event both carry it"
+
+
+def test_a_delivery_never_names_an_actor():
+    hook = (TEMPLATES / "runtime/api-webhooks/route.ts").read_text("utf-8")
+    assert '.filter(([k]) => !k.startsWith("__") && k !== "user" && k !== "actor")' in hook
+
+
+def test_a_reorder_is_an_update_the_application_is_asked_about():
+    route = (TEMPLATES / "runtime/api-reorder/route.ts").read_text("utf-8")
+    assert 'await import("@/lib/app-hooks/access")' in route
+    assert '{ kind: "entity", entity, table, op: "update" }' in route
+    assert '{ error: why, code: "APP_REFUSED" }, { status: 403 }' in route
+    assert route.index("hooks.mayUse(") < route.index("(engine as any).update(")
+    assert "update(entity, id, { sortOrder }, { user: session.user as any })" in route

@@ -1867,8 +1867,12 @@ export async function POST(
     // names is dropped. `__decision` and `__form` are the caller's, on a resume.
     // `__eventChain` is the bus's (events/triggers.ts): a caller who wrote it
     // would keep the processes it names from starting on this run's changes.
+    // EVERY OTHER ENGINE KEY TOO, and any actor: `__byEvent` made a run read
+    // and write as the application, and a `user` (or `__user`) in the body
+    // answered `$user.id` for a caller who was not signed in (r19 review).
+    // Only `__decision` and `__form` are the caller's to send.
     for (const k of Object.keys(input)) {
-      if (/^__(step_|user$|guest$|origin$|eventChain$)/.test(k)) delete (input as any)[k];
+      if (/^__(?!decision$|form$)/.test(k) || k === "user" || k === "actor") delete (input as any)[k];
     }
     // WHERE THE APPLICATION IS, for a step that builds an absolute address
     // (a checkout's return pages): the request's own origin, behind a proxy too.
@@ -1900,6 +1904,11 @@ export async function POST(
     // The ROLE, which is the owner's own vocabulary — never the id or the
     // email beside it, which are a person.
     actingRole = user?.role ? String(user.role) : undefined;
+    // A RUN NOBODY SIGNED IN STARTED is marked, so a step that changes who may
+    // sign in (`set_account_access`) can tell it from the application's own
+    // scheduled run, which has no person either. Only this route sets it: the
+    // caller's own `__` keys were dropped above.
+    if (!user?.id) (input as any).__anonymousCaller = true;
     // A SIGNED-OUT VISITOR IS SOMEBODY TOO. Their guest token (the
     // `forge-guest` cookie) is what a record they make before signing in — a
     // guest's cart — is theirs by; the engine stamps it and reads by it. Made
@@ -2197,14 +2206,58 @@ export async function POST(
   try {
     const { event } = await params;
     const body = await request.json().catch(() => ({}));
-    const input = body.input || body || {};
-    // Acting user from the SERVER session (workflow runtime defaults owner FKs
-    // from ctx.user.id — see the [id]/execute route).
+    const raw = body && typeof body === "object" ? (body.input && typeof body.input === "object" ? body.input : body) : {};
+    // THE ACTOR IS THE SESSION OR NOBODY. The bus starts each workflow as the
+    // payload's `user`: a body carrying one let a signed-out caller act as
+    // anyone (r19 review). Any actor and every engine key (`__byEvent`,
+    // `__eventChain`, `__user`, …) the caller wrote is dropped.
+    const input: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (k.startsWith("__") || k === "user" || k === "actor") continue;
+      input[k] = v;
+    }
     const session = await auth();
     const su = session?.user as { id?: string; role?: string; email?: string | null } | undefined;
-    // The actor is the session or nobody — never a `user` the caller wrote
-    // into the body (any caller could have acted as anyone).
     const user = su?.id ? { id: su.id, role: su.role, email: su.email ?? undefined } : undefined;
+    // A signed-out caller's event is marked (see the execute route).
+    if (!user) input.__anonymousCaller = true;
+
+    // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`) for each
+    // workflow this event starts, asked for a signed-in person as the execute
+    // route asks: the bus skips the ones refused. All refused: 403, nothing put.
+    if (user) {
+      try {
+        const hooks: any = await import("@/lib/app-hooks/access");
+        if (typeof hooks?.mayUse === "function") {
+          const { listWorkflows } = await import("@/lib/workflows");
+          const { findWorkflowsForEvent } = await import("@/lib/events/triggers");
+          const starts = findWorkflowsForEvent(await listWorkflows(), event) as any[];
+          const refused: string[] = [];
+          let why = "";
+          for (const wf of starts) {
+            let verdict: unknown = true;
+            try {
+              verdict = await hooks.mayUse(
+                { id: String(user.id), email: user.email == null ? null : String(user.email), role: user.role == null ? null : String(user.role) },
+                { kind: "workflow", workflowId: String(wf.id), flowId: wf.blueprintId ? String(wf.blueprintId) : null },
+              );
+            } catch (hookErr) {
+              console.warn(`[app-hooks] mayUse threw for workflow ${wf.id}; let through as by default:`, hookErr);
+            }
+            if (verdict && typeof verdict === "object" && "refused" in (verdict as object)) {
+              refused.push(String(wf.id));
+              why = why || String((verdict as { refused?: unknown }).refused ?? "").trim();
+            }
+          }
+          if (starts.length && refused.length === starts.length) {
+            return NextResponse.json({ error: why || "Not available to you", code: "APP_REFUSED" }, { status: 403 });
+          }
+          if (refused.length) input.__appRefused = refused;
+        }
+      } catch (hookErr) {
+        console.warn("[app-hooks] the event's workflows could not be asked about; let through as by default:", hookErr);
+      }
+    }
 
     const put = await emitEventAndProcess(event, { payload: { ...input, ...(user ? { user } : {}) } });
     if (!put) return NextResponse.json({ error: "the event could not be recorded" }, { status: 500 });
