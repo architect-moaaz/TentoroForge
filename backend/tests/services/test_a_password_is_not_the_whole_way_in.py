@@ -69,7 +69,9 @@ def test_the_reset_answers_the_same_for_anyone():
     post = route.split("export async function POST", 1)[1].split("export async function PUT", 1)[0]
     assert post.count("return Response.json({ ok: true") == 1 and "notice" not in post.split("return Response.json({ ok: true", 1)[1]
     put = route.split("export async function PUT", 1)[1]
-    assert put.count('said(400, "WRONG_CODE", NOT_RIGHT)') == 2, "an unknown address and a wrong code read the same"
+    # an unknown address, a wrong code, and (the code checked before the password, 2026-12-08) its spending
+    assert put.count('said(400, "WRONG_CODE", NOT_RIGHT)') == 3, "an unknown address and a wrong code read the same"
+    assert put.index("{ keep: true }") < put.index("passwordRefusal("), "the code is checked before the password is judged"
     assert "guard.afterReset(" in put
 
 

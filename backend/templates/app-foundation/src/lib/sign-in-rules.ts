@@ -5,9 +5,12 @@
  * after so many hours and after so long idle, an email from a new device, and
  * the roles told when a sign-in pauses.
  *
- * A person is held by the FIRST rule naming their role (or the account type
- * that stands in for it). No rule, or an app projected before rules existed:
- * null, and every caller behaves as it always did.
+ * A person is held by EVERY rule naming one of their roles — the role on
+ * their row, the account type that stands in for it, and the role their
+ * organisation gives them in a multi-organisation app (`sessionRole`) — and
+ * where several hold, the strictest of each wins. No rule, or an app
+ * projected before rules existed: null, and every caller behaves as it
+ * always did.
  *
  * Safe in the browser: it reads only the projected policy.
  *
@@ -28,6 +31,8 @@ export interface RoleRule {
   idleMinutes?: number;
   newDeviceAlert?: boolean;
   pauseAlertRoles?: string[];
+  /** A company identity provider that enforces its own second factor stands in for the authenticator. */
+  ssoSatisfiesAuthenticator?: boolean;
 }
 
 type Policy = { roleRules?: RoleRule[]; appName?: string };
@@ -44,11 +49,44 @@ export function appName(): string {
   return String(policy().appName ?? "").trim();
 }
 
-/** The roles a person holds for these rules: the role, and the account type
- *  that stands in for it where the users table has no role. */
-export function rolesOf(who: { role?: unknown; accountType?: unknown } | null | undefined): string[] {
+/** The roles a person holds for these rules: the role, the account type that
+ *  stands in for it where the users table has no role, and the role the
+ *  session resolved in their organisation (`sessionRole`, or a token's `baseRole`). */
+export function rolesOf(who: { role?: unknown; accountType?: unknown; sessionRole?: unknown; baseRole?: unknown } | null | undefined): string[] {
   const out: string[] = [];
-  for (const v of [who?.role, who?.accountType]) if (typeof v === "string" && v && !out.includes(v)) out.push(v);
+  for (const v of [who?.role, who?.accountType, who?.sessionRole, who?.baseRole]) if (typeof v === "string" && v && !out.includes(v)) out.push(v);
+  return out;
+}
+
+const STRENGTH = { off: 0, optional: 1, required: 2 } as const;
+
+/** Several rules holding one person, as one: the strongest authenticator, the
+ *  most backup codes, the shortest session and idle time, any alert, every
+ *  role told, an identity provider accepted only if every rule accepts it, and
+ *  the strictest of each password rule. */
+export function strictest(rules: RoleRule[]): RoleRule | null {
+  if (!rules.length) return null;
+  if (rules.length === 1) return rules[0];
+  const min = (xs: (number | undefined)[]) => { const v = xs.filter((x): x is number => typeof x === "number" && x > 0); return v.length ? Math.min(...v) : undefined; };
+  const auth = rules.map((r) => r.authenticator).reduce((a, b) => (STRENGTH[b] > STRENGTH[a] ? b : a), "off" as RoleRule["authenticator"]);
+  const pws = rules.map((r) => r.passwordRules).filter((x): x is RolePasswordRules => !!x);
+  const out: RoleRule = { roles: [...new Set(rules.flatMap((r) => r.roles))], authenticator: auth,
+    backupCodes: Math.max(...rules.map((r) => Number(r.backupCodes) || 0)) };
+  if (pws.length) {
+    const minLength = Math.max(...pws.map((r) => r.minLength));
+    out.passwordRules = {
+      minLength, maxLength: Math.max(minLength, Math.min(...pws.map((r) => r.maxLength))),
+      upper: pws.some((r) => r.upper), lower: pws.some((r) => r.lower), number: pws.some((r) => r.number), symbol: pws.some((r) => r.symbol),
+      ...(pws.some((r) => r.leakCheck) ? { leakCheck: true } : {}), ...(pws.some((r) => r.notPersonal) ? { notPersonal: true } : {}),
+    };
+  }
+  const maxH = min(rules.map((r) => r.sessionMaxHours)), idle = min(rules.map((r) => r.idleMinutes));
+  if (maxH) out.sessionMaxHours = maxH;
+  if (idle) out.idleMinutes = idle;
+  if (rules.some((r) => r.newDeviceAlert)) out.newDeviceAlert = true;
+  const told = [...new Set(rules.flatMap((r) => r.pauseAlertRoles ?? []))];
+  if (told.length) out.pauseAlertRoles = told;
+  if (rules.every((r) => r.ssoSatisfiesAuthenticator)) out.ssoSatisfiesAuthenticator = true;
   return out;
 }
 
@@ -60,7 +98,7 @@ export function ruleFor(who: RoleHolder): RoleRule | null {
   const roles = typeof who === "string" ? [who] : Array.isArray(who) ? who.map(String) : rolesOf(who as { role?: unknown; accountType?: unknown });
   if (!roles.length) return null;
   const lower = roles.map((r) => r.toLowerCase());
-  return roleRules().find((r) => r.roles.some((x) => lower.includes(String(x).toLowerCase()))) ?? null;
+  return strictest(roleRules().filter((r) => r.roles.some((x) => lower.includes(String(x).toLowerCase()))));
 }
 
 /** "off" | "optional" | "required" for a person. */

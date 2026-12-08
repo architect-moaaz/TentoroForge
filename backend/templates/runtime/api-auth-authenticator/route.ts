@@ -25,10 +25,14 @@ import { backupCodesLeft } from "@/lib/authenticator";
 export const runtime = "nodejs";
 
 const said = (status: number, code: string, message: string) => Response.json({ error: { code, message } }, { status });
+const UNREADABLE = "Your authenticator app cannot be checked here any more. Ask an administrator to reset it, then set it up again.";
 
+/** The signed-in person's row, with the role their session carries beside it
+ *  (an organisation's role counts for the rules as the row's does). */
 async function me(): Promise<guard.Person | null> {
-  const id = ((await auth())?.user as { id?: string } | undefined)?.id;
-  return id ? guard.readPerson(String(id)) : null;
+  const user = (await auth())?.user as { id?: string; role?: string } | undefined;
+  const person = user?.id ? await guard.readPerson(String(user.id)) : null;
+  return person ? { ...person, sessionRole: user?.role ?? null } : null;
 }
 
 async function bodyOf(request: Request): Promise<Record<string, unknown>> {
@@ -41,7 +45,8 @@ async function proven(person: guard.Person, code: unknown): Promise<Response | n
   if (check.ok) return null;
   if (check.code === "MALFORMED") return said(400, "VALIDATION_ERROR", "Enter the 6-digit code from your authenticator app, or a backup code.");
   if (check.code === "NOT_SET_UP") return said(409, "NOT_SET_UP", "Your authenticator app is not set up.");
-  const failed = await guard.passwordFailed(person);
+  if (check.code === "UNREADABLE") return said(409, "UNREADABLE", UNREADABLE);
+  const failed = await guard.secondFactorFailed(person);
   if (failed.pausedUntil) return said(429, "SIGN_IN_PAUSED", "Too many wrong codes. Sign-in is paused for 15 minutes.");
   return said(400, "WRONG_CODE", "That code is not right.");
 }
@@ -81,7 +86,8 @@ export async function PUT(request: Request): Promise<Response> {
   const check = await guard.checkAuthenticator(person, (await bodyOf(request)).code, Date.now(), true);
   if (!check.ok) {
     if (check.code === "MALFORMED") return said(400, "VALIDATION_ERROR", "Enter the 6-digit code from your authenticator app.");
-    const failed = await guard.passwordFailed(person);
+    if (check.code === "UNREADABLE") return said(409, "UNREADABLE", "Start setting up your authenticator app again.");
+    const failed = await guard.secondFactorFailed(person);
     if (failed.pausedUntil) return said(429, "SIGN_IN_PAUSED", "Too many wrong codes. Sign-in is paused for 15 minutes.");
     return said(400, "WRONG_CODE", "That code is not right. Check the app shows this account and try the newest code.");
   }
