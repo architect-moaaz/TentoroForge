@@ -2889,6 +2889,23 @@ export function registerDefaultActions(): void {
     const allowedRoles = listOf(cfg.allowedRoles);
     const targetRoles = listOf(cfg.targetRoles);
     const launch = principals.length && !allowedRoles.length ? await _launchRoles(ctx) : null;
+    // ORGANISATIONS: each person is what they are IN THE ORGANISATION THEY ACT
+    // IN — their role there, not the session's from another (r19 review).
+    let tenancy: any = null;
+    try { tenancy = await import("@/lib/tenancy"); await tenancy.policy(); } catch { tenancy = null; }
+    const orgs = Boolean(tenancy?.tenancyOn?.());
+    const onPlatform = new Map<string, boolean>();
+    const orgOf = new Map<string, string | null>();
+    if (orgs) {
+      for (const p of principals) {
+        const platform = Boolean(tenancy.isPlatformRole(p.role));
+        onPlatform.set(p.id, platform);
+        if (platform) continue;
+        const r = await tenancy.resolve({ id: p.id, role: p.role, activeOrgId: p.activeOrgId });
+        orgOf.set(p.id, r?.activeOrgId ? String(r.activeOrgId) : null);
+        p.role = r?.role != null ? String(r.role) : null;
+      }
+    }
     for (const p of principals) {
       if (allowedRoles.length) {
         if (!allowedRoles.includes(p.role ?? "")) return fail(`only ${allowedRoles.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
@@ -2909,25 +2926,33 @@ export function registerDefaultActions(): void {
     if (!row) return fail(`there is no login for ${userId || email}`);
     const id = String((row as any).id);
     if (principals.some((p) => p.id === id)) return fail("a person cannot change their own access");
-    // WHOM: a role the step names, and inside the organisation they act in.
+    // WHOM: a role the step names — `targetRoles`, else `allowedRoles`, else
+    // the workflow's own launch roles — held by the person IN THE ORGANISATION
+    // the actor acts in (their membership's role there), and only a member of
+    // it; someone on the platform is changed only by someone on the platform.
     if (principals.length) {
-      const targetRole = String((row as any).role ?? (row as any).accountType ?? "").trim() || null;
-      const covers = targetRoles.length ? targetRoles : allowedRoles;
-      if (covers.length && !covers.includes(targetRole ?? "")) {
-        return fail(`this step changes only ${covers.join(", ")}; ${userId || email} is ${targetRole ?? "no role"}`);
-      }
-      let tenancy: any = null;
-      try { tenancy = await import("@/lib/tenancy"); await tenancy.policy(); } catch { tenancy = null; }
-      if (tenancy?.tenancyOn?.()) {
-        const targetPlatform = tenancy.isPlatformRole(targetRole);
-        let theirs: string[] | null = null;
-        for (const p of principals) {
-          if (tenancy.isPlatformRole(p.role)) continue;
-          if (targetPlatform) return fail(`${userId || email} holds a platform role, which only a platform role may change`);
-          const org = (await tenancy.resolve({ id: p.id, role: p.role, activeOrgId: p.activeOrgId }))?.activeOrgId ?? null;
+      const baseRole = String((row as any).role ?? (row as any).accountType ?? "").trim() || null;
+      const covers = targetRoles.length ? targetRoles : allowedRoles.length ? allowedRoles : (launch ?? []);
+      const who = userId || email;
+      let theirs: Array<{ orgId: string; role: string }> | null = null;
+      for (const p of principals) {
+        let targetRole = baseRole;
+        if (orgs && !onPlatform.get(p.id)) {
+          if (tenancy.isPlatformRole(baseRole)) return fail(`${who} holds a platform role, which only a platform role may change`);
+          const org = orgOf.get(p.id) ?? null;
           if (!org) return fail(`${p.as} acts in no organisation`);
-          theirs = theirs ?? (await tenancy.membershipsOf(id)).map((m: { orgId: string }) => String(m.orgId));
-          if (!theirs.includes(String(org))) return fail(`${userId || email} is not a member of the organisation ${p.as} acts in`);
+          // Read once, typed as never null: a target with no membership is an
+          // empty list, so `member` is undefined and the step refuses below.
+          const memberships: Array<{ orgId: string; role: string }> = theirs
+            ?? (((await tenancy.membershipsOf(id)) ?? []) as Array<{ orgId: unknown; role: unknown }>)
+              .map((m) => ({ orgId: String(m.orgId), role: String(m.role ?? "") }));
+          theirs = memberships;
+          const member = memberships.find((m) => m.orgId === org);
+          if (!member) return fail(`${who} is not a member of the organisation ${p.as} acts in`);
+          targetRole = member.role || null;
+        }
+        if (covers.length && !covers.includes(targetRole ?? "")) {
+          return fail(`this step changes only ${covers.join(", ")}; ${who} is ${targetRole ?? "no role"}`);
         }
       }
     }
@@ -3021,6 +3046,12 @@ export function registerDefaultActions(): void {
         filename: `${spec.title}.pdf`,
         contentType: "application/pdf",
         uploadedById: null,
+        // The record's entity it is for, when the step says (`entity` or
+        // `reference.entity`): a download is asked about that entity.
+        entity: (() => {
+          const e = _resolveRef(c.entity ?? c.reference?.entity ?? null, ctx);
+          return e == null || String(e).trim() === "" || String(e).includes("{{") ? null : String(e).trim();
+        })(),
       });
       return { generated: true, url: saved.url, fileId: saved.id };
     } catch (err) {

@@ -918,6 +918,12 @@ def _inject_file_storage(output_path: Path) -> list[str]:
     if schema_src.exists() and schema_dir.exists():
         shutil.copy2(schema_src, schema_dir / "_forge_files.ts")
         written.append("src/db/schema/_forge_files.ts")
+        # Which record's entity a file belongs to (the file routes ask the
+        # application about it): a table of its own beside forge_files.
+        links_src = _TEMPLATE_DIR / "db" / "forge-file-links.schema.ts"
+        if links_src.exists():
+            shutil.copy2(links_src, schema_dir / "_forge_file_links.ts")
+            written.append("src/db/schema/_forge_file_links.ts")
         barrel = schema_dir / "index.ts"
         if barrel.exists():
             txt = barrel.read_text(encoding="utf-8")
@@ -2221,8 +2227,10 @@ export async function POST(
       input[k] = v;
     }
     const session = await auth();
-    const su = session?.user as { id?: string; role?: string; email?: string | null } | undefined;
-    const user = su?.id ? { id: su.id, role: su.role, email: su.email ?? undefined } : undefined;
+    const su = session?.user as { id?: string; role?: string; email?: string | null; activeOrgId?: string | null } | undefined;
+    // The organisation they act in rides with them: a step that changes access
+    // reads their role THERE (r19 review).
+    const user = su?.id ? { id: su.id, role: su.role, email: su.email ?? undefined, activeOrgId: su.activeOrgId ?? null } : undefined;
     // A signed-out caller's event is marked (see the execute route).
     if (!user) input.__anonymousCaller = true;
 
@@ -2744,16 +2752,27 @@ def _fix_hallucinated_workflow_routes(output_path: Path) -> list[str]:
  * engine API. The real runtime is stateless and function-based.
  *
  * Body: { workflowId?: string, eventName?: string, payload?: object }
+ *
+ * THE ACTOR IS THE SESSION OR NOBODY, as at /api/workflows/[id]/execute: a
+ * `user` in the body is never believed, the engine's own `__` keys are the
+ * engine's, a launch is held to the roles its pages declare, and the
+ * application's own `mayUse` (src/lib/app-hooks/access.ts) is asked.
  */
 import { NextResponse } from "next/server";
-import { triggerWorkflow, triggerWorkflowEvent } from "@/lib/workflows";
+import { triggerWorkflow, triggerWorkflowEvent, loadWorkflows, listWorkflows } from "@/lib/workflows";
 import { initializeRuntime } from "@/lib/runtime-loader";
+import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
+import { auth } from "@/auth";
 
 export async function POST(request: Request) {
   await initializeRuntime();
   try {
     const body = await request.json();
-    const { workflowId, eventName, payload } = body ?? {};
+    const { workflowId, eventName } = body ?? {};
+    const payload: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries((body?.payload && typeof body.payload === "object") ? body.payload : {})) {
+      if (!k.startsWith("__")) payload[k] = v;
+    }
 
     if (!workflowId && !eventName) {
       return NextResponse.json(
@@ -2762,12 +2781,48 @@ export async function POST(request: Request) {
       );
     }
 
+    const su = (await auth())?.user as { id?: string; role?: string; email?: string | null } | undefined;
+    const user = su?.id ? { ...su, id: String(su.id), role: su.role, email: su.email ?? undefined } : undefined;
+    if (!user) payload.__anonymousCaller = true;
+
+    // The workflows this call starts: the one named, or every api_event one the event names.
+    const all: any[] = workflowId ? [] : await listWorkflows();
+    const starts: any[] = workflowId
+      ? [(await loadWorkflows()).get(String(workflowId))].filter(Boolean)
+      : all.filter((w) => w?.definition?.trigger?.type === "api_event"
+          && (w.definition.trigger.event === eventName || w.name === eventName));
+    for (const wf of starts) {
+      const allowed = (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.id)]
+        ?? (wf.blueprintId ? (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.blueprintId)] : null) ?? null;
+      const admitted = !allowed || allowed.includes("*")
+        || (allowed.includes("@signed-in") && Boolean(user?.id)) || allowed.includes(String(user?.role ?? ""));
+      if (!admitted) return NextResponse.json({ error: "This action is not available to your role" }, { status: user ? 403 : 401 });
+      if (user) {
+        let verdict: unknown = true;
+        try {
+          const hooks: any = await import("@/lib/app-hooks/access");
+          if (typeof hooks?.mayUse === "function") {
+            verdict = await hooks.mayUse(
+              { id: user.id, email: user.email == null ? null : String(user.email), role: user.role == null ? null : String(user.role) },
+              { kind: "workflow", workflowId: String(wf.id), flowId: wf.blueprintId ? String(wf.blueprintId) : null },
+            );
+          }
+        } catch (hookErr) {
+          console.warn(`[app-hooks] mayUse threw for workflow ${wf.id}; let through as by default:`, hookErr);
+        }
+        if (verdict && typeof verdict === "object" && "refused" in (verdict as object)) {
+          const why = String((verdict as { refused?: unknown }).refused ?? "").trim() || "Not available to you";
+          return NextResponse.json({ error: why, code: "APP_REFUSED" }, { status: 403 });
+        }
+      }
+    }
+
     if (workflowId) {
-      const result = await triggerWorkflow(workflowId, payload || {}, body?.user);
+      const result = await triggerWorkflow(workflowId, payload, user as any);
       return NextResponse.json({ success: result.status !== "failed", result });
     }
 
-    const results = await triggerWorkflowEvent(eventName, payload || {}, body?.user);
+    const results = await triggerWorkflowEvent(eventName, payload, user as any);
     return NextResponse.json({ success: true, results });
   } catch (error) {
     return NextResponse.json(

@@ -114,6 +114,10 @@ def test_the_runtime_asks_for_launch_roles_or_allowed_roles():
     # every person who pushed the run: who it runs as, who started it, whose event resumed it
     assert "const principals = _principalsOf(ctx);" in step and "for (const p of principals)" in step
     assert "this step changes only" in step and "tenancy.isPlatformRole" in step and "membershipsOf(id)" in step
+    # round 5: launch roles cover the target when nothing else names whom; roles are what people are in the org
+    assert "const covers = targetRoles.length ? targetRoles : allowedRoles.length ? allowedRoles : (launch ?? []);" in step
+    assert "p.role = r?.role != null ? String(r.role) : null;" in step, "the actor's role is the one resolved for their org"
+    assert "targetRole = member.role || null;" in step, "the target's role is their membership's in that org"
     assert "if ((ctx.variables as any)?.__anonymousCaller)" in step, "a signed-out caller's mark refuses whoever the run continues as"
     helper = engine[engine.index("async function _launchRoles"):][:900]
     principals = engine[engine.index("function _principalsOf"):][:1400]

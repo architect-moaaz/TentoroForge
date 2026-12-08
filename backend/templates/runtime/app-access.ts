@@ -60,6 +60,33 @@ export async function refusalFor(actor: Actor | null, ask: EntityAsk): Promise<s
   return null;
 }
 
+let _bySlug: Map<string, { entity: string; table: string }> | null = null;
+
+/** The entity a bus event names, as the data route knows it: a record event
+ *  carries its table's name with the separators taken out (`jobapplications`,
+ *  events/triggers.ts recordEventSlug); this is that table again — its schema
+ *  export name and its SQL name — or null for an event that is not a record's. */
+export async function entityOfEvent(slug: string | null | undefined): Promise<{ entity: string; table: string } | null> {
+  const key = String(slug ?? "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+  if (!key) return null;
+  if (!_bySlug) {
+    _bySlug = new Map();
+    try {
+      const schema: Record<string, unknown> = await import("@/db/schema");
+      const { getTableName } = await import("drizzle-orm");
+      for (const [name, value] of Object.entries(schema)) {
+        if (!value || typeof value !== "object" || name.endsWith("Relations")) continue;
+        let table = "";
+        try { table = getTableName(value as any); } catch { continue; }
+        if (!table) continue;
+        const s = table.replace(/[^a-z0-9]/gi, "").toLowerCase();
+        if (!_bySlug.has(s)) _bySlug.set(s, { entity: name, table });
+      }
+    } catch { /* no schema: nothing is a record's */ }
+  }
+  return _bySlug.get(key) ?? null;
+}
+
 export function refusedResponse(why: string): Response {
   return Response.json({ error: why, code: "APP_REFUSED" }, { status: 403 });
 }

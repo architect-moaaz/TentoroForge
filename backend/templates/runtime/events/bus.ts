@@ -367,9 +367,10 @@ async function _resumeWaiters(
     // as its stored person, but with what the sender chose, so a step that
     // changes access checks the sender's role too (`__resumedBy`, the bus's own
     // key; r19 review). A sweep with no sender records nobody.
-    const sender = (payload as { __actor?: { id?: unknown; role?: unknown; email?: unknown } | null }).__actor;
+    const sender = (payload as { __actor?: { id?: unknown; role?: unknown; email?: unknown; activeOrgId?: unknown } | null }).__actor;
     input.__resumedBy = sender && sender.id != null
-      ? { id: String(sender.id), role: sender.role == null ? null : String(sender.role), email: sender.email == null ? null : String(sender.email) }
+      ? { id: String(sender.id), role: sender.role == null ? null : String(sender.role), email: sender.email == null ? null : String(sender.email),
+          activeOrgId: sender.activeOrgId == null ? null : String(sender.activeOrgId) }
       : null;
 
     // As whoever was running it when it paused (`__user`, stored at the pause).

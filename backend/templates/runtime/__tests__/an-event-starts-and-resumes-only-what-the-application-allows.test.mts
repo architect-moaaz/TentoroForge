@@ -118,6 +118,23 @@ await bus.emitEventAndProcess("payment.received", { payload: { amount: 1, user: 
 await settle();
 eqJson(g.__INPUTS.find((r: any) => r.id === "ship-order")?.input?.__anonymousCaller, undefined,
        "is not marked, when the run has a person of its own");
+
+console.log("who a started run runs as");
+g.__INPUTS = [];
+await bus.emitEventAndProcess("payment.received", { payload: { amount: 1, user: { id: "u-forged" }, __actor: { id: "u-payer", activeOrgId: "org-1" } } });
+await settle();
+eqJson(g.__INPUTS.find((r: any) => r.id === "thank-payer")?.user, { id: "u-payer", activeOrgId: "org-1" },
+       "the event's __actor — the platform's key — is the run's person (with the organisation they act in)");
+g.__INPUTS = [];
+await bus.emitEventAndProcess("payment.received", { payload: { amount: 1, user: { id: "u-forged" } } });
+await settle();
+eqJson(g.__INPUTS.find((r: any) => r.id === "thank-payer")?.user, undefined, "a `user` in the payload is data, never the person");
+g.__TASKS.push({ id: "t5", workflow_id: "ship-order", node_id: "wait_payment", process_variables: { __waiting_event: "payment.received", __user: { id: "u-admin" } } });
+g.__INPUTS = [];
+await bus.emitEventAndProcess("payment.received", { payload: { amount: 1, __actor: { id: "u-sender", role: "Operations", activeOrgId: "org-2" } } });
+await settle();
+eqJson(g.__INPUTS.find((r: any) => r.id === "ship-order")?.input?.__resumedBy, { id: "u-sender", role: "Operations", email: null, activeOrgId: "org-2" },
+       "a resumed run records who sent the event, and the organisation they act in");
 console.warn = warn;
 
 done("an event starts and resumes only what the application allows");

@@ -22,22 +22,24 @@ const BLOCKED_NAME = /\.(html?|xhtml|svg|svgz|xml|js|mjs|cjs|jsx|tsx?|php\d?|pht
 const MAX_BYTES = 15 * 1024 * 1024;
 
 export async function POST(req: Request): Promise<Response> {
-  // THE APPLICATION'S OWN SAY, as for a download (download-route.ts): an upload
-  // makes a file.
-  {
-    // A helper that cannot load (an app not yet brought current) lets it through, as the default does.
-    const refused = await import("@/lib/app-access").then(async ({ refusedAt, sessionActor }) => {
-      const refused = await refusedAt(await sessionActor(), "files", "create", "forge_files");
-      return refused;
-    }, () => null);
-    if (refused) return refused;
-  }
   try {
     const form = await req.formData();
     const file = form.get("file");
     if (!(file instanceof File)) {
       return Response.json({ error: "Expected a 'file' field in multipart/form-data." }, { status: 400 });
     }
+    // WHAT IT BELONGS TO, when the form says: `entity` (and `field`). Recorded
+    // with the file (`forge_file_links`) so a download is asked about that
+    // entity; without it the file is the platform's `files`.
+    const entity = typeof form.get("entity") === "string" ? String(form.get("entity")).trim().slice(0, 120) : "";
+    const field = typeof form.get("field") === "string" ? String(form.get("field")).trim().slice(0, 120) : "";
+    // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`), for a signed-in
+    // person: an upload makes a file — for that entity, or the platform's
+    // `files`. A helper that cannot load lets it through, as the default does.
+    const refused = await import("@/lib/app-access").then(async ({ refusedAt, sessionActor }) =>
+      entity ? refusedAt(await sessionActor(), entity, "create") : refusedAt(await sessionActor(), "files", "create", "forge_files"),
+    () => null);
+    if (refused) return refused;
     const name = file.name || "upload";
     const type = (file.type || "application/octet-stream").toLowerCase();
     if (BLOCKED_NAME.test(name) || !ALLOWED_TYPE.test(type)) {
@@ -52,6 +54,7 @@ export async function POST(req: Request): Promise<Response> {
       filename: name,
       contentType: type,
       uploadedById: null,
+      ...(entity ? { entity, field: field || null } : {}),
     });
     return Response.json(saved);
   } catch (err) {
