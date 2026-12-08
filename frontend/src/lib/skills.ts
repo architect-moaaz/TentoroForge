@@ -180,7 +180,8 @@ export function draftProblems(d: SkillDraft): Partial<Record<"name" | "descripti
   if (desc.length < LIMITS.description.min) out.description = "Say when this skill should be used, in a sentence.";
   else if (desc.length > LIMITS.description.max) out.description = `Too long: ${LIMITS.description.max} characters at most. Put the detail in the instructions.`;
   const body = d.body.trim();
-  if (body.length < LIMITS.body.min) out.body = `Write at least ${LIMITS.body.min} characters: what to do, and what to avoid.`;
+  if (body === SKILL_TEMPLATE.trim()) out.body = "That is still the template. Replace it with your own rules.";
+  else if (body.length < LIMITS.body.min) out.body = `Write at least ${LIMITS.body.min} characters: what to do, and what to avoid.`;
   else if (body.length > LIMITS.body.max) out.body = `Too long: ${LIMITS.body.max.toLocaleString()} characters at most. Split it into two skills.`;
   if (!d.category) out.category = "Choose what kind of work this skill is about.";
   return out;

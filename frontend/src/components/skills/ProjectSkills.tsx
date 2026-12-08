@@ -96,7 +96,7 @@ export function ProjectSkillsButton({
             Guidance Smith and the builders follow here. You can also just tell Smith: “use the SEO audit skill”.
           </SheetDescription>
         </SheetHeader>
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto py-4">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
           {isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
           {isError && <p className="text-sm text-red-600">Skills could not be loaded.</p>}
           {data && (

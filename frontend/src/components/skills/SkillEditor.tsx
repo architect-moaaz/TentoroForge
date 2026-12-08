@@ -177,7 +177,7 @@ export function SkillEditor({
                 : <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading…</>}
             </div>
           ) : (
-            <form className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+            <form className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-5" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
               <div className="space-y-1.5">
                 <Label htmlFor="skill-name">Name</Label>
                 <Input id="skill-name" ref={firstField} value={draft.name} maxLength={LIMITS.name.max + 20}
@@ -199,6 +199,13 @@ export function SkillEditor({
                   One or two sentences. Smith reads this to decide whether the skill applies.
                 </FieldNote>
               </div>
+
+                            {(preview?.similar ?? []).length > 0 && (
+                <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200" data-testid="similar-note">
+                  This covers the same ground as {(preview?.similar ?? []).map((c) => `“${c.name}”`).join(", ")}. You can still save it, but one app
+                  can follow only one of two skills like this, so you would choose between them when using it.
+                </p>
+              )}
 
               <div className="space-y-1.5">
                 <div className="flex items-end justify-between gap-2">
@@ -234,13 +241,6 @@ export function SkillEditor({
                     : <>This decides which parts of the build follow the skill.</>}
                 </FieldNote>
               </div>
-
-              {(preview?.similar ?? []).length > 0 && (
-                <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200" data-testid="similar-note">
-                  This covers the same ground as {(preview?.similar ?? []).map((c) => `“${c.name}”`).join(", ")}. You can still save it, but one app
-                  can follow only one of two skills like this, so you would choose between them when using it.
-                </p>
-              )}
 
               <section className="rounded-lg border bg-slate-50 p-4 dark:bg-slate-900/60" aria-label="Who follows it" data-testid="who-follows">
                 <div className="flex items-center justify-between gap-2">

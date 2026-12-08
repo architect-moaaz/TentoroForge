@@ -73,7 +73,7 @@ export function SkillSheet({
                 )}
               </dl>
             </SheetHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto py-4 pr-1">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
               {isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
               {isError && <p className="text-sm text-red-600">This skill could not be loaded.</p>}
               {data?.body && (
@@ -82,7 +82,7 @@ export function SkillSheet({
                 </article>
               )}
             </div>
-            {actions && <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">{actions}</div>}
+            {actions && <div className="flex flex-wrap items-center justify-end gap-2 border-t p-4">{actions}</div>}
           </>
         )}
       </SheetContent>
