@@ -493,6 +493,55 @@ Each phase ships on its own and is measured with real people before the next.
 - **Found while building:** Blueprints write the same relationship both ways
   round, so a link is read from whichever side holds `id`.
 
+### Phases 2–5 as built (2026-12-09)
+
+- **Where:** new services `access`, `items`, `boards`, `export`, `links`,
+  `schedules`, `runner`, `clock`, `door`, `slices`, `sealed`, `sources`,
+  `datasets`, `feeds` in `backend/services/data_studio/`; routers
+  `data_studio.py`, `data_studio_sources.py`, `data_studio_feeds.py` and the
+  public `data_studio_links.py` (`/api/studio-links/{token}`); migration
+  `ds1209_data_studio` (nine `studio_*` tables). Pages: Reports, Boards, Feeds,
+  Sources (with their editors), the public link page `/s/[token]`.
+- **Who:** anyone in the organisation sees what is shared with them. Settings
+  (`organizations.settings.studio`) say who may create (`creators`), connect
+  sources (`connectors`) and write into apps (`writers`) — "admins" (default)
+  or "everyone" — and whether links are allowed. Items are Owner/Editor/Viewer
+  per person, member role, app role or team; folders pass sharing down.
+- **Rows per person (§4.2):** each app gets a door, `/api/forge/studio`, keyed
+  by `FORGE_STUDIO_KEY` (sealed in `.forge/app-settings.json`, handed to
+  preview, Test and Production). Studio asks it which ids the person may read,
+  signed in as that person by email; owners and admins see every row. The same
+  door carries every write, so an app's own rules run on Studio's changes.
+- **Report object:** saved reports keep the `QuerySource` shape the AI writes;
+  versions on every save; the sentence builder takes dragged fields.
+- **Links:** token kept as sha256; optional password (scrypt) and one-time email
+  code; a chosen cut of rows; expiry; revoke is immediate.
+- **Exports:** PDF and PNG through Playwright; Excel and PowerPoint with native
+  charts (openpyxl, python-pptx); PowerPoint takeaways by the AI with a
+  rule-based fallback; CSV. Schedules email them; the leader's clock
+  (`clock.watch_forever`, every 60 s) sends them, runs scheduled feeds and
+  refreshes copies older than 60 minutes.
+- **Sources:** Upload, SFTP, Postgres, Redshift, MySQL, Mongo, S3, GCS, Google
+  Sheets, Web API. Snowflake, BigQuery, Databricks, SQL Server, Oracle and
+  Azure are listed and say they need a driver on the server. IT's email pasted
+  in fills the form. Databases may be read live (DuckDB ATTACH) or copied.
+  The store can move to the organisation's own bucket.
+- **Feeds:** ten clean-up steps (keep where, rename, split, join, change type,
+  convert currency, look up, remove duplicates, fill empty, calculate — a
+  calculation may use only columns, arithmetic and a short list of functions),
+  each one also writable in words; field matching (rules first, then the AI),
+  a plan of new / changed / removed / refused with warnings, "Try" (writes
+  nothing), Test before Production, refused rows set aside, Undo that never
+  overwrites a row changed since (`feed_partly_undone` when it skipped any).
+- **Edit in place:** a cell or a new row in Explore goes through the app's door
+  as the person editing; sensitive fields are never sent.
+- **Not yet:** a real dry run on a copy of the app (Try is a plan); feeds
+  triggered by app events; drivers for the warehouse kinds above; a published
+  app gets the door only after it is republished or synced; DuckDB's
+  httpfs/postgres/mysql extensions download on first use, so a server without
+  internet needs them baked into its image. Built and checked with a stand-in
+  model and a stand-in sign-in; no real model run, no real sign-in tried.
+
 ## 14. Open questions
 
 1. **Pricing:** is Studio part of every plan, or a paid add-on (store size, AI
