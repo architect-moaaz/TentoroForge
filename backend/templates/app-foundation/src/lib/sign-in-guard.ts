@@ -113,7 +113,8 @@ function same(a: string, b: string): boolean {
 /** Why a sign-in stopped short of a session. It travels as the `error` that
  *  next-auth hands the form, so it is one JSON string. */
 export interface Refusal {
-  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL";
+  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL"
+    | "AUTHENTICATOR_UNREADABLE";
   /** TWO_STEP_*: which code is wanted — one emailed (said as absent) or one
    *  from the person's authenticator app, where a backup code is taken too. */
   method?: "authenticator";
@@ -173,13 +174,38 @@ export async function passwordFailed(p: Person, now = Date.now()): Promise<{ pau
     return { failedSignIns: failed };
   });
   // THE ROLES THE PERSON'S RULE NAMES ARE TOLD (`pauseAlertRoles`).
-  if (out.pausedUntil) await tellOfPause(p, out.pausedUntil);
+  if (out.pausedUntil) await tellOfPause(p, out.pausedUntil, now);
   return out;
 }
 
-/** A right password: the count back to nought. */
+/** A SIGN-IN THAT WENT THROUGH, every step of it: the counts back to nought.
+ *  Called only once the second step (an authenticator, an emailed code) has
+ *  passed too — a right password alone resets nothing, or a password and a
+ *  stream of guessed codes would never reach the pause. */
 export async function passwordPassed(p: Person): Promise<void> {
-  if (Number(p.failedSignIns ?? 0) || p.signInPausedUntil) await store.write(p.id, { failedSignIns: 0, signInPausedUntil: null });
+  const patch: Record<string, unknown> = {};
+  if (Number(p.failedSignIns ?? 0) || p.signInPausedUntil) Object.assign(patch, { failedSignIns: 0, signInPausedUntil: null });
+  if (Number(p.authenticatorFailures ?? 0)) patch.authenticatorFailures = 0;
+  if (Object.keys(patch).length) await store.write(p.id, patch);
+}
+
+/** A wrong authenticator or backup code: counted apart from wrong passwords
+ *  (`authenticatorFailures`), and a right password does not set it back; the
+ *  fifth in a row pauses sign-in for the address as five wrong passwords do. */
+export async function secondFactorFailed(p: Person, now = Date.now()): Promise<{ pausedUntil: number | null; left: number }> {
+  let out = { pausedUntil: null as number | null, left: PAUSE_AFTER };
+  await change(p.id, (fresh) => {
+    const failed = Number(fresh.authenticatorFailures ?? 0) + 1;
+    if (failed >= PAUSE_AFTER) {
+      const until = now + PAUSE_MS;
+      out = { pausedUntil: until, left: 0 };
+      return { authenticatorFailures: 0, signInPausedUntil: new Date(until) };
+    }
+    out = { pausedUntil: null, left: PAUSE_AFTER - failed };
+    return { authenticatorFailures: failed };
+  });
+  if (out.pausedUntil) await tellOfPause(p, out.pausedUntil, now);
+  return out;
 }
 
 // ── Codes ──────────────────────────────────────────────────────────────────
@@ -247,7 +273,7 @@ export type CodeCheck =
 
 /** The code entered, against the one in flight for `purpose`. A match spends
  *  it; a wrong one costs a try; a malformed one costs nothing. */
-export async function checkCode(p: Person, purpose: CodeFor, entered: unknown, now = Date.now()): Promise<CodeCheck> {
+export async function checkCode(p: Person, purpose: CodeFor, entered: unknown, now = Date.now(), opts: { keep?: boolean } = {}): Promise<CodeCheck> {
   const digits = String(entered ?? "").replace(/\D/g, "");
   if (digits.length !== 6) return { ok: false, code: "MALFORMED" };
   if (!p.signInCodeHash || p.signInCodeFor !== purpose) return { ok: false, code: "NO_CODE" };
@@ -259,6 +285,8 @@ export async function checkCode(p: Person, purpose: CodeFor, entered: unknown, n
     const left = CODE_ATTEMPTS - tries - 1;
     return left > 0 ? { ok: false, code: "WRONG_CODE", left } : { ok: false, code: "TOO_MANY", left: 0 };
   }
+  // `keep`: right, but not spent yet — the caller has more to check first.
+  if (opts.keep) return { ok: true };
   await store.write(p.id, { signInCodeHash: null, signInCodeFor: null, signInCodeExpiresAt: null, signInCodeAttempts: 0 });
   return { ok: true };
 }
@@ -397,7 +425,7 @@ export const SIGN_IN_COLUMNS = [
   "password", "passwordHash", "emailCodeHash", "emailCodeExpiresAt", "emailCodeSentAt", "emailCodeAttempts",
   "signInCodeHash", "signInCodeFor", "signInCodeExpiresAt", "signInCodeSentAt", "signInCodeAttempts",
   "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion",
-  "authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "knownDevices",
+  "authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "authenticatorFailures", "knownDevices",
 ] as const;
 
 // ── A role's own rules: the authenticator ──────────────────────────────────
@@ -411,18 +439,15 @@ export function authenticatorStep(p: Person): "code" | "enrol" | null {
 
 export interface Enrolment { secret: string; uri: string; backupCodes: string[] }
 
-/** SETTING ONE UP: a secret (the same one again while the first code has not
- *  come back, so a page reloaded mid-way still matches the app), and a fresh
- *  list of backup codes whose digests replace any before. Nothing is on until
- *  a code from the app confirms it (`checkAuthenticator(…, enrolling)`). */
+/** SETTING ONE UP: a NEW secret every time it is asked for, and a fresh list
+ *  of backup codes whose digests replace any before; only the newest secret
+ *  is confirmed. Reusing an unconfirmed secret let anyone who had the password
+ *  and saw the set-up once keep a working generator after the real person
+ *  confirmed it. Nothing is on until a code from the app confirms it
+ *  (`checkAuthenticator(…, enrolling)`). */
 export async function beginEnrolment(p: Person): Promise<Enrolment> {
-  let secret = p.authenticatorOn === true ? null : await authn.openSecret(p.authenticatorSecret);
-  const patch: Record<string, unknown> = { authenticatorOn: false };
-  if (!secret) {
-    secret = authn.newSecret();
-    patch.authenticatorSecret = await authn.sealSecret(secret);
-    patch.authenticatorLastStep = null;
-  }
+  const secret = authn.newSecret();
+  const patch: Record<string, unknown> = { authenticatorOn: false, authenticatorSecret: await authn.sealSecret(secret), authenticatorLastStep: null };
   const backupCodes = authn.newBackupCodes(ruleFor(p)?.backupCodes ?? 10);
   patch.authenticatorBackupCodes = authn.backupCodeDigests(p.id, backupCodes);
   await store.write(p.id, patch);
@@ -431,14 +456,17 @@ export async function beginEnrolment(p: Person): Promise<Enrolment> {
 
 export type AuthenticatorCheck =
   | { ok: true; via: "app" | "backup"; left?: number }
-  | { ok: false; code: "MALFORMED" | "WRONG_CODE" | "NOT_SET_UP" };
+  | { ok: false; code: "MALFORMED" | "WRONG_CODE" | "NOT_SET_UP" | "UNREADABLE" };
 
 /** A code from the app — or, once it is on, a backup code — for this person.
  *  A match is spent: the app's step is kept so it is not taken twice, a backup
  *  code leaves the list. `enrolling`: the first code, which turns it on. */
 export async function checkAuthenticator(p: Person, entered: unknown, now = Date.now(), enrolling = false): Promise<AuthenticatorCheck> {
+  if (!p.authenticatorSecret) return { ok: false, code: "NOT_SET_UP" };
+  // A SECRET THAT CANNOT BE OPENED (the app's key changed) is no wrong code:
+  // nobody could give a right one. It needs setting up again, by a reset.
   const secret = await authn.openSecret(p.authenticatorSecret);
-  if (!secret) return { ok: false, code: "NOT_SET_UP" };
+  if (!secret) return { ok: false, code: "UNREADABLE" };
   if (!enrolling && authn.isBackupCode(entered)) {
     let left: number | null = null;
     await change(p.id, (fresh) => {
@@ -481,9 +509,14 @@ export async function clearAuthenticator(p: Person): Promise<void> {
  *  finish the same sign-in: the person, ten minutes, the session version (a
  *  reset withdraws it), signed with the app's secret. It opens the code step
  *  only — the code is still asked. */
+/** ONE USE: a ticket names the person's last sign-in, so the sign-in it
+ *  finishes (which moves `lastSignInAt` on) spends it. */
+function ticketMac(p: Person, exp: string | number): string {
+  return mac(`pending:${p.id}:${exp}:${Number(p.sessionVersion ?? 0)}:${at(p.lastSignInAt)}`);
+}
 export function pendingTicket(p: Person, now = Date.now()): string {
   const exp = now + CODE_TTL_MS;
-  return `${p.id}.${exp}.${mac(`pending:${p.id}:${exp}:${Number(p.sessionVersion ?? 0)}`)}`;
+  return `${p.id}.${exp}.${ticketMac(p, exp)}`;
 }
 
 /** The person a ticket was made for, while it holds; else null. */
@@ -492,7 +525,7 @@ export async function pendingPerson(ticket: unknown, now = Date.now()): Promise<
   if (!id || !sig || !(Number(exp) > now) || Number(exp) - now > CODE_TTL_MS) return null;
   const p = await store.read(id);
   if (!p) return null;
-  return same(sig, mac(`pending:${p.id}:${exp}:${Number(p.sessionVersion ?? 0)}`)) ? p : null;
+  return same(sig, ticketMac(p, exp)) ? p : null;
 }
 
 // ── Known browsers and countries, and the alert from a new one ─────────────
@@ -582,9 +615,27 @@ export async function rememberSignIn(p: Person, now = Date.now()): Promise<{ ale
  *  (`pauseAlertRoles`) — the bell of everyone in it — and an email to each of
  *  them where one can be sent. It names the account and when it opens again,
  *  and links nowhere. Never stops the pause. */
-export async function tellOfPause(p: Person, until: number): Promise<{ told: number; mailed: number }> {
+export const PAUSE_MAILS_PER_ROLE_PER_HOUR = 10;
+const pauseTold = new Map<string, number>();
+const roleMailed = new Map<string, { hour: number; n: number }>();
+/** Tests only: forget who was told. */
+export function __forgetPauseAlerts(): void { pauseTold.clear(); roleMailed.clear(); }
+function mayMailRole(role: string, now: number): boolean {
+  const hour = Math.floor(now / 3_600_000);
+  const seen = roleMailed.get(role);
+  const n = seen && seen.hour === hour ? seen.n : 0;
+  if (n >= PAUSE_MAILS_PER_ROLE_PER_HOUR) return false;
+  roleMailed.set(role, { hour, n: n + 1 });
+  return true;
+}
+
+export async function tellOfPause(p: Person, until: number, now = Date.now()): Promise<{ told: number; mailed: number }> {
   const roles = ruleFor(p)?.pauseAlertRoles ?? [];
   if (!roles.length) return { told: 0, mailed: 0 };
+  // ONCE PER PAUSE: a pause already told of is not told again.
+  if ((pauseTold.get(p.id) ?? 0) > now) return { told: 0, mailed: 0 };
+  if (pauseTold.size > 5000) pauseTold.clear();
+  pauseTold.set(p.id, until);
   const title = "A sign-in was paused";
   const message = `Sign-in for ${p.email} was paused after ${PAUSE_AFTER} wrong attempts in a row. It opens again at `
     + `${new Date(until).toISOString().replace("T", " ").slice(0, 16)} UTC.`;
@@ -602,9 +653,13 @@ export async function tellOfPause(p: Person, until: number): Promise<{ told: num
     console.warn("[auth] the pause could not be notified:", err instanceof Error ? err.message : err);
   }
   try {
+    // AT MOST SO MANY EMAILS PER ROLE AN HOUR: a run of pauses (a script
+    // trying addresses) fills nobody's inbox; the notifications still say it.
     const people = store.inRoles ? await store.inRoles(roles) : [];
     for (const who of people) {
       if (!who.email || who.id === p.id || ("isActive" in who && who.isActive === false)) continue;
+      const role = roles.find((r) => [who.role, who.accountType].some((x) => String(x) === r));
+      if (!role || !mayMailRole(role, now)) continue;
       if (!(await mailTo(String(who.email), title, message, false))) mailed++;
     }
   } catch (err) {

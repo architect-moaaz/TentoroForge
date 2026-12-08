@@ -32,7 +32,8 @@ function messageOf(body: unknown, fallback: string): string {
 /** Why a sign-in stopped short of a session (`lib/sign-in-guard.ts`): the
  *  address is paused, or a two-step code is wanted (or was wrong). */
 export interface SignInStop {
-  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL";
+  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL"
+    | "AUTHENTICATOR_UNREADABLE";
   until?: number; sentTo?: string; wait?: number; notice?: string; left?: number;
   /** "authenticator": the code is the one the person's authenticator app shows
    *  (a backup code is taken too); absent, it was emailed to `sentTo`. */
@@ -58,6 +59,7 @@ export function stopMessage(stop: SignInStop | null): string | null {
     case "SIGN_IN_PAUSED": return `Sign-in is paused after 5 failed attempts. Try again after ${new Date(stop.until ?? Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}, or reset your password.`;
     case "TWO_STEP_REQUIRED": return null;
     case "AUTHENTICATOR_ENROL": return null;
+    case "AUTHENTICATOR_UNREADABLE": return "Your authenticator app cannot be checked any more. Ask an administrator to reset it; you will set it up again at your next sign-in.";
     case "TWO_STEP_WRONG":
       if (stop.method === "authenticator") {
         return stop.left == null ? "Enter the 6-digit code from your authenticator app, or a backup code."
@@ -118,7 +120,7 @@ export function useSignIn() {
         if (s) {
           if (s.pending) last.current = { pending: s.pending };
           setStop(s);
-          if (s.code === "SIGN_IN_PAUSED") setStep("password");
+          if (s.code === "SIGN_IN_PAUSED" || s.code === "AUTHENTICATOR_UNREADABLE") setStep("password");
           else if (s.code === "AUTHENTICATOR_ENROL") {
             setEnrolment({ secret: s.secret ?? "", uri: s.uri ?? "", backupCodes: s.backupCodes ?? [] });
             setStep("enrol");
@@ -450,6 +452,7 @@ const SIGN_IN_ERRORS: Record<string, string> = {
   OAuthCallback: "Signing in through the provider did not complete.",
   Callback: "Signing in through the provider did not complete.",
   CredentialsSignin: "That sign-in link has expired or has already been used.",
+  UseAuthenticator: "Your account signs in with its password and authenticator app, not through this provider.",
 };
 
 /** A finished sign-in through a provider, or a magic link opened from an

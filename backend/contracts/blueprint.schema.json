@@ -3335,6 +3335,10 @@
                       "$ref": "#/properties/roles/items/properties/id"
                     },
                     "description": "Roles told (a notification, and an email where one can be sent) when this person's sign-in pauses after wrong passwords."
+                  },
+                  "ssoSatisfiesAuthenticator": {
+                    "type": "boolean",
+                    "description": "The application's identity providers (SSO) enforce their own second factor, so signing in through one stands in for the authenticator. Default false: such a person is refused through SSO."
                   }
                 },
                 "required": [
@@ -3342,7 +3346,7 @@
                 ],
                 "additionalProperties": false
               },
-              "description": "Stricter sign-in for some roles: an authenticator app, their own password rules, a session limit, an idle sign-out, alerts. A person is held by the first entry naming their role; a role in no entry signs in as everyone else does."
+              "description": "Stricter sign-in for some roles: an authenticator app, their own password rules, a session limit, an idle sign-out, alerts. A person is held by every entry naming one of their roles, the strictest of each winning; a role in no entry signs in as everyone else does."
             },
             "sso": {
               "type": "array",

@@ -5777,6 +5777,8 @@ def role_rules(said: Any, name_of: Any = None) -> list[dict[str, Any]]:
         told = [n for n in (name_of(r) for r in e.get("pauseAlertRoles") or []) if n]
         if told:
             rule["pauseAlertRoles"] = list(dict.fromkeys(told))
+        if e.get("ssoSatisfiesAuthenticator") is True:
+            rule["ssoSatisfiesAuthenticator"] = True
         out.append(rule)
     return out
 
@@ -5813,7 +5815,8 @@ def password_rules(said: Any) -> dict[str, Any]:
 ROLE_RULE_TYPE = (
     "/** Stricter sign-in for some roles (`signIn.roleRules`), by role name. */\n"
     "export interface RoleRule { roles: string[]; authenticator: \"off\" | \"optional\" | \"required\"; backupCodes: number; "
-    "passwordRules?: PasswordRules; sessionMaxHours?: number; idleMinutes?: number; newDeviceAlert?: boolean; pauseAlertRoles?: string[] }\n"
+    "passwordRules?: PasswordRules; sessionMaxHours?: number; idleMinutes?: number; newDeviceAlert?: boolean; pauseAlertRoles?: string[]; "
+    "ssoSatisfiesAuthenticator?: boolean }\n"
 )
 
 

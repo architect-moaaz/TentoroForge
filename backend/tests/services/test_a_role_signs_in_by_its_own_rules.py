@@ -50,7 +50,7 @@ def _security_errors(sign_in: dict) -> list[str]:
 
 
 def test_the_contract_takes_role_rules_and_the_two_password_checks():
-    assert _security_errors({"password": True, "roleRules": [STAFF_RULE],
+    assert _security_errors({"password": True, "roleRules": [STAFF_RULE, {**STAFF_RULE, "ssoSatisfiesAuthenticator": True}],
                              "passwordRules": {"minLength": 8, "leakCheck": True, "notPersonal": True}}) == []
 
 
@@ -97,6 +97,12 @@ def test_rules_are_projected_by_role_name(tmp_path):
     assert '"idleMinutes": 30' in text
 
 
+def test_a_provider_stands_in_only_when_said():
+    rules = role_rules([{"roles": ["A"], "authenticator": "required", "ssoSatisfiesAuthenticator": True},
+                        {"roles": ["B"], "authenticator": "required", "ssoSatisfiesAuthenticator": False}])
+    assert rules[0]["ssoSatisfiesAuthenticator"] is True and "ssoSatisfiesAuthenticator" not in rules[1]
+
+
 def test_odd_values_are_kept_sane():
     rules = role_rules([{"roles": ["X"], "authenticator": "always", "backupCodes": 99, "idleMinutes": 0, "sessionMaxHours": True}])
     assert rules == [{"roles": ["X"], "authenticator": "off", "backupCodes": 20}]
@@ -125,10 +131,11 @@ def test_the_new_columns_are_the_platforms_and_never_data():
     user = (FOUNDATION / "src/db/schema/user.ts").read_text()
     for col in ('authenticatorSecret: text("authenticator_secret")', 'authenticatorOn: boolean("authenticator_on")',
                 'authenticatorBackupCodes: jsonb("authenticator_backup_codes")', 'lastSignInAt: timestamp("last_sign_in_at")',
-                'knownDevices: jsonb("known_devices")', 'authenticatorLastStep: integer("authenticator_last_step")'):
+                'knownDevices: jsonb("known_devices")', 'authenticatorLastStep: integer("authenticator_last_step")',
+                'authenticatorFailures: integer("authenticator_failures")'):
         assert col in user, col
     engine = (ROOT / "templates/runtime/data-engine.ts").read_text()
-    for c in ("authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "knownDevices"):
+    for c in ("authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "authenticatorFailures", "knownDevices"):
         assert f'"{c}"' in engine.split("const SIGN_IN_COLUMNS")[1].split(";")[0], c
     assert '"authenticatorOn", "lastSignInAt"' in engine, "written only by the sign-in"
 
@@ -159,7 +166,7 @@ def test_the_session_timer_is_mounted_only_where_a_rule_limits_sessions(tmp_path
 
 
 def test_the_node_suites_pass():
-    for script in ("run-role-sign-in-tests.sh", "run-sign-in-tests.sh", "run-password-rules-tests.sh"):
+    for script in ("run-role-sign-in-tests.sh", "run-sign-in-tests.sh", "run-password-rules-tests.sh"):  # authorize() included
         out = subprocess.run(["bash", str(ROOT / "templates/runtime/__tests__" / script)], capture_output=True, text=True, timeout=120)
         assert out.returncode == 0, out.stdout[-2000:] + out.stderr[-2000:]
 

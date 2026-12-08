@@ -136,6 +136,17 @@ eqJson(r.sessionOver(ops, { signedInAt: T, seenAt: T + 8 * H - 60_000 }, T + 8 *
 eqJson(r.sessionOver(ops, { signedInAt: T, seenAt: null }, T + 31 * 60_000), "idle", "no activity since sign-in counts from the sign-in");
 eqJson(r.limitsOf(ops, T), { idleMinutes: 30, endsAt: T + 8 * H }, "what the browser's timer is told");
 eqJson(r.limitsOf(r.ruleFor("Recruiter"), T), null, "a rule with no limits tells it nothing");
+// MORE THAN ONE ROLE: the row's and the organisation's, the strictest winning.
+const both = r.ruleFor({ role: "Recruiter", sessionRole: "DITANS Support" });
+eqJson([both.authenticator, both.backupCodes, both.idleMinutes, both.passwordRules.minLength], ["required", 10, 30, 12],
+       "a recruiter whose organisation makes them staff: the staff rule");
+eqJson(r.ruleFor({ accountType: "Candidate", sessionRole: "Recruiter" })?.authenticator, "optional", "the organisation's role alone counts too");
+const merged = r.strictest([{ roles: ["A"], authenticator: "optional", backupCodes: 4, idleMinutes: 60, sessionMaxHours: 4,
+  passwordRules: { minLength: 10, maxLength: 64, upper: true, lower: false, number: false, symbol: false }, ssoSatisfiesAuthenticator: true },
+  { roles: ["B"], authenticator: "off", backupCodes: 8, idleMinutes: 15, passwordRules: { minLength: 14, maxLength: 128, upper: false, lower: false, number: true, symbol: false, leakCheck: true } }]);
+eqJson([merged.authenticator, merged.backupCodes, merged.idleMinutes, merged.sessionMaxHours, merged.passwordRules, merged.ssoSatisfiesAuthenticator],
+  ["optional", 8, 15, 4, { minLength: 14, maxLength: 64, upper: true, lower: false, number: true, symbol: false, leakCheck: true }, undefined],
+  "strictest of each; SSO stands in only if every rule says so");
 
 // ── a role's password rules ──
 eqJson(pw.passwordRules("DITANS Operations").minLength, 12, "staff: twelve characters");
@@ -184,20 +195,37 @@ ok(/^[A-Z2-7]{32}$/.test(e1.secret) && e1.uri.includes(e1.secret) && e1.backupCo
 ok(String(P("s1").authenticatorSecret).startsWith("s1:") && !String(P("s1").authenticatorSecret).includes(e1.secret), "the secret is kept sealed");
 eqJson(P("s1").authenticatorOn, false, "not on until a code confirms it");
 const e2 = await g.beginEnrolment(P("s1"));
-eqJson(e2.secret, e1.secret, "asked again before confirming: the same secret (the app already holds it)");
+ok(e2.secret !== e1.secret, "asked again: a NEW secret — one seen once is not a generator for later");
 ok(e2.backupCodes[0] !== e1.backupCodes[0], "with fresh backup codes, the first list withdrawn");
 eqJson(g.authenticatorStep(P("s1")), "enrol", "still setting up");
-eqJson((await g.checkAuthenticator(P("s1"), "000000", T, true)).ok === false || a.totp(e1.secret, T) === "000000", true, "a wrong first code does not turn it on");
+eqJson(await g.checkAuthenticator(P("s1"), a.totp(e1.secret, T), T, true), { ok: false, code: "WRONG_CODE" }, "the older secret's code does not confirm it");
 eqJson(await g.checkAuthenticator(P("s1"), e2.backupCodes[0], T, true), { ok: false, code: "MALFORMED" }, "a backup code cannot confirm the set-up");
-eqJson(await g.checkAuthenticator(P("s1"), a.totp(e1.secret, T), T, true), { ok: true, via: "app" }, "the app's code confirms it");
+eqJson(await g.checkAuthenticator(P("s1"), a.totp(e2.secret, T), T, true), { ok: true, via: "app" }, "the newest secret's code confirms it");
 eqJson([P("s1").authenticatorOn, g.authenticatorStep(P("s1"))], [true, "code"], "on: every sign-in now asks for a code");
-eqJson(await g.checkAuthenticator(P("s1"), a.totp(e1.secret, T), T + 5_000), { ok: false, code: "WRONG_CODE" }, "the same code is not taken twice");
-eqJson(await g.checkAuthenticator(P("s1"), a.totp(e1.secret, T + 30_000), T + 30_000), { ok: true, via: "app" }, "the next one is");
+eqJson(await g.checkAuthenticator(P("s1"), a.totp(e2.secret, T), T + 5_000), { ok: false, code: "WRONG_CODE" }, "the same code is not taken twice");
+eqJson(await g.checkAuthenticator(P("s1"), a.totp(e2.secret, T + 30_000), T + 30_000), { ok: true, via: "app" }, "the next one is");
 eqJson(await g.checkAuthenticator(P("s1"), e2.backupCodes[2], T + 60_000), { ok: true, via: "backup", left: 9 }, "a backup code signs in once");
 eqJson(await g.checkAuthenticator(P("s1"), e2.backupCodes[2], T + 61_000), { ok: false, code: "WRONG_CODE" }, "and never again");
 eqJson(await g.checkAuthenticator(P("s1"), e1.backupCodes[0], T + 62_000), { ok: false, code: "WRONG_CODE" }, "a withdrawn list opens nothing");
 const renewed = await g.renewBackupCodes(P("s1"));
 eqJson([renewed.length, P("s1").authenticatorBackupCodes.length], [10, 10], "new backup codes replace the old");
+// ── wrong codes are counted apart, and a right password does not set them back ──
+rows.set("s1", { ...P("s1"), failedSignIns: 0, authenticatorFailures: 0 });
+for (let i = 1; i <= 4; i++) {
+  const f = await g.secondFactorFailed(P("s1"), T + 100_000);
+  ok(f.pausedUntil === null && f.left === 5 - i, `wrong code ${i}: ${5 - i} left`);
+}
+eqJson(P("s1").failedSignIns, 0, "wrong codes are not wrong passwords");
+const fifthCode = await g.secondFactorFailed(P("s1"), T + 100_000);
+eqJson([fifthCode.pausedUntil, P("s1").authenticatorFailures], [T + 100_000 + 15 * 60_000, 0], "the fifth wrong code pauses sign-in");
+rows.set("s1", { ...P("s1"), signInPausedUntil: null, authenticatorFailures: 3, failedSignIns: 2 });
+await g.passwordPassed(P("s1"));
+eqJson([P("s1").authenticatorFailures, P("s1").failedSignIns], [0, 0], "a whole sign-in (both steps) sets both counts back");
+// An unreadable secret (the app's key changed) is no wrong code.
+const keyNow = process.env.SENSITIVE_ENCRYPTION_KEY;
+process.env.SENSITIVE_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+eqJson(await g.checkAuthenticator(P("s1"), "123456", T + 200_000), { ok: false, code: "UNREADABLE" }, "another key: unreadable, said as such");
+process.env.SENSITIVE_ENCRYPTION_KEY = keyNow;
 // A second person resets it (P1's set_account_access clears the same columns).
 await g.clearAuthenticator(P("s1"));
 eqJson([P("s1").authenticatorOn, P("s1").authenticatorSecret, g.authenticatorStep(P("s1"))], [false, null, "enrol"], "reset: set up again at the next sign-in");
@@ -214,8 +242,11 @@ const ticket = g.pendingTicket(P("s1"), T);
 eqJson((await g.pendingPerson(ticket, T + 60_000))?.id, "s1", "the ticket stands for the person for ten minutes");
 eqJson(await g.pendingPerson(ticket, T + 11 * 60_000), null, "not after");
 eqJson(await g.pendingPerson(ticket.replace(/.$/, (c: string) => (c === "a" ? "b" : "a")), T + 60_000), null, "a forged one is nobody");
+rows.set("s1", { ...P("s1"), lastSignInAt: new Date(T + 30_000) });
+eqJson(await g.pendingPerson(ticket, T + 60_000), null, "the sign-in it finished spends it (one use)");
+const ticket2 = g.pendingTicket(P("s1"), T);
 rows.set("s1", { ...P("s1"), sessionVersion: 1 });
-eqJson(await g.pendingPerson(ticket, T + 60_000), null, "a reset (the session version) withdraws it");
+eqJson(await g.pendingPerson(ticket2, T + 60_000), null, "a reset (the session version) withdraws it");
 
 // ── a new browser or country ──
 const D0 = g.noticeDevice({ id: "s2", email: "x" }, "browser-a", "AE", "Chrome on macOS", T);
@@ -253,6 +284,15 @@ const n = (globalThis as any).__notified;
 ok(n.length === 1 && n[0].role === "DITANS Operations" && n[0].userId === null && !("link" in n[0]) && n[0].message.includes("agent@ditans.test"),
    "the role named is notified, with no link");
 eqJson((globalThis as any).__mailed.map((m: any) => m.to).sort(), ["lead@ditans.test", "nadia@ditans.test"], "and each of its people emailed");
+eqJson(await g.tellOfPause(P("s3"), T + 15 * 60_000, T + 60_000), { told: 0, mailed: 0 }, "the same pause is told of once");
+// A run of pauses: at most ten emails per role an hour; the bell is still told.
+g.__forgetPauseAlerts();
+(globalThis as any).__mailed.length = 0;
+for (let i = 0; i < 8; i++) {
+  rows.set(`x${i}`, { id: `x${i}`, email: `x${i}@ditans.test`, accountType: "DITANS Support", failedSignIns: 0 });
+  await g.tellOfPause(P(`x${i}`), T + 15 * 60_000, T);
+}
+eqJson((globalThis as any).__mailed.length, g.PAUSE_MAILS_PER_ROLE_PER_HOUR, "emails stop at the role's hourly cap");
 (globalThis as any).__notified.length = 0;
 rows.set("c2", { id: "c2", email: "c2@x.test", accountType: "Candidate", failedSignIns: 4 });
 await g.passwordFailed(P("c2"), T);
@@ -264,6 +304,6 @@ eqJson([g.signedInAtOf(P("s4"), "sid1"), g.seenAtOf(P("s4"), "sid1")], [T, T], "
 await g.touch("s4", "sid1", T + 120_000);
 eqJson(g.seenAtOf(P("s4"), "sid1"), T + 120_000, "activity is kept on the row");
 eqJson(g.SIGN_IN_COLUMNS.filter((c: string) => c.startsWith("authenticator") || c === "knownDevices"),
-       ["authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "knownDevices"], "the new columns never ride in a session");
+       ["authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "authenticatorFailures", "knownDevices"], "the new columns never ride in a session");
 
 done("a role signs in by its own rules");

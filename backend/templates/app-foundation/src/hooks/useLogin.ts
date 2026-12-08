@@ -59,7 +59,7 @@ export function useLogin(callbackUrl: string = "/dashboard") {
           setEnrolment({ secret: s.secret ?? "", uri: s.uri ?? "", backupCodes: s.backupCodes ?? [] });
           setStep("enrol");
         } else if (s?.enrolling) setStep("enrol");
-        else if (s && s.code !== "SIGN_IN_PAUSED") setStep("code");
+        else if (s && s.code !== "SIGN_IN_PAUSED" && s.code !== "AUTHENTICATOR_UNREADABLE") setStep("code");
         setError(s ? stopMessage(s) ?? "" : "Invalid email or password");
       } else if (result?.ok) {
         if (enrolling && (enrolment?.backupCodes.length ?? 0) > 0) { setStep("backupCodes"); return; }

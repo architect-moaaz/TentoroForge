@@ -69,13 +69,17 @@ export async function PUT(request: Request): Promise<Response> {
   const problem = roleRules().length ? null : passwordProblem(password);
   if (problem) return said(400, "VALIDATION_ERROR", problem);
   const person = email ? await personByEmail(email) : null;
-  // The rules of the person's own role, where it has some (`signIn.roleRules`);
-  // an address with no account is held to the app's, as anyone else is.
-  const refused = await passwordRefusal(password, person ?? { email });
-  if (refused) return said(400, "VALIDATION_ERROR", refused);
   if (!person || ("isActive" in person && person.isActive === false)) return said(400, "WRONG_CODE", NOT_RIGHT);
-  const check = await guard.checkCode(person, "reset", code);
+  // THE CODE FIRST, NOT YET SPENT: only the holder of the address learns
+  // anything about the account (its role's rules) or sets off the leak lookup.
+  const check = await guard.checkCode(person, "reset", code, Date.now(), { keep: true });
   if (!check.ok) return said(400, "WRONG_CODE", NOT_RIGHT);
+  // The rules of the person's own role, where it has some (`signIn.roleRules`);
+  // refused, the code still holds for another try.
+  const refused = await passwordRefusal(password, person);
+  if (refused) return said(400, "VALIDATION_ERROR", refused);
+  const spent = await guard.checkCode(person, "reset", code);
+  if (!spent.ok) return said(400, "WRONG_CODE", NOT_RIGHT);
   await db.update(users).set(guard.afterReset(person, await bcrypt.hash(password, 12)) as any).where(eq(users.id, person.id));
   return Response.json({ ok: true, email: person.email });
 }

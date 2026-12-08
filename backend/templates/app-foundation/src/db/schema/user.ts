@@ -65,6 +65,9 @@ export const users = pgTable("users", {
   authenticatorOn: boolean("authenticator_on").default(false),
   authenticatorBackupCodes: jsonb("authenticator_backup_codes").default([]),
   authenticatorLastStep: integer("authenticator_last_step"),
+  // Wrong authenticator or backup codes in a row: counted apart from wrong
+  // passwords, so a right password does not set it back (five pause sign-in).
+  authenticatorFailures: integer("authenticator_failures").default(0),
   lastSignInAt: timestamp("last_sign_in_at"),
   knownDevices: jsonb("known_devices").default([]),
   createdAt: timestamp("created_at").defaultNow(),

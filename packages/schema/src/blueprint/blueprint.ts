@@ -2897,6 +2897,16 @@ export const SignInRoleRule = z.object({
     .array(RoleId)
     .describe("Roles told (a notification, and an email where one can be sent) when this person's sign-in pauses after wrong passwords.")
     .optional(),
+  /**
+   * A COMPANY IDENTITY PROVIDER IS NOT A WAY ROUND THE AUTHENTICATOR. A person
+   * whose rule requires one (or who turned theirs on) is refused through SSO
+   * and told to use their password and app — unless the application's
+   * providers enforce a second factor of their own, which this says.
+   */
+  ssoSatisfiesAuthenticator: z
+    .boolean()
+    .describe("The application's identity providers (SSO) enforce their own second factor, so signing in through one stands in for the authenticator. Default false: such a person is refused through SSO.")
+    .optional(),
 });
 
 export const Security = z.object({
@@ -2980,15 +2990,17 @@ export const Security = z.object({
        * people it serves: DITANS's staff needed an authenticator app, longer
        * passwords, a short idle sign-out and an alert from a new device, while
        * professionals signing up kept today's sign-in (A-SI1, 2026-12-08).
-       * Each entry names the roles it holds for; a person is held by the first
-       * entry naming their role. Absent: every role signs in as before.
+       * Each entry names the roles it holds for; a person is held by every
+       * entry naming one of their roles (the row's, and the one their
+       * organisation gives them), the strictest of each winning. Absent:
+       * every role signs in as before.
        */
       roleRules: z
         .array(SignInRoleRule)
         .describe(
           "Stricter sign-in for some roles: an authenticator app, their own password rules, a " +
-          "session limit, an idle sign-out, alerts. A person is held by the first entry naming " +
-          "their role; a role in no entry signs in as everyone else does.",
+          "session limit, an idle sign-out, alerts. A person is held by every entry naming one of " +
+          "their roles, the strictest of each winning; a role in no entry signs in as everyone else does.",
         )
         .optional(),
       sso: z
