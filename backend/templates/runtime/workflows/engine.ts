@@ -115,9 +115,18 @@ export async function executeWorkflow(
   // THE ACTING USER IS A VARIABLE. A step reads `{{user.role}}` and a gate
   // reads `user.homePropertyId`; the server's user wins over anything the
   // request carried under that name, so a caller cannot pose as a stage.
+  // NOR WHEN NOBODY IS SIGNED IN: `user` in the variables is the actor, or the
+  // person a paused run stored (`__user`, the platform's own key), or absent —
+  // never a `user` field the request carried, which stays in `ctx.input`
+  // (r19 review: a signed-out caller's body `user` was read as the person).
+  const stored = input && typeof (input as any).__user === "object" && (input as any).__user?.id ? (input as any).__user : null;
+  const variables: Record<string, unknown> = { ...input };
+  if (user) variables.user = { ...user };
+  else if (stored) variables.user = { ...stored };
+  else delete variables.user;
   const ctx: WorkflowExecutionContext = {
     input,
-    variables: { ...input, ...(user ? { user: { ...user } } : {}) },
+    variables,
     log: [],
     user,
   };

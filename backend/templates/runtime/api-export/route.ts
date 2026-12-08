@@ -139,6 +139,19 @@ export async function GET(_req: Request, { params }: { params: Promise<{ entity:
     }
   }
 
+  // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): an export is a
+  // read, and a section the application closes to this person stays closed
+  // here too (r19 review). Asked for a signed-in person, on a public entity too.
+  {
+    // A helper that cannot load (an app not yet brought current) lets it through, as the default does.
+    const refused = await import("@/lib/app-access").then(async ({ actorOf, refusedAt, sessionActor }) => {
+      const actor = user ? actorOf(user) : await sessionActor();
+      const refused = await refusedAt(actor, entity, "read", name);
+      return refused;
+    }, () => null);
+    if (refused) return refused;
+  }
+
   // ── what the file may carry ────────────────────────────────────────────
   let columns: string[] = [];
   try {

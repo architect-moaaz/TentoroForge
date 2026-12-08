@@ -22,6 +22,16 @@ const BLOCKED_NAME = /\.(html?|xhtml|svg|svgz|xml|js|mjs|cjs|jsx|tsx?|php\d?|pht
 const MAX_BYTES = 15 * 1024 * 1024;
 
 export async function POST(req: Request): Promise<Response> {
+  // THE APPLICATION'S OWN SAY, as for a download (download-route.ts): an upload
+  // makes a file.
+  {
+    // A helper that cannot load (an app not yet brought current) lets it through, as the default does.
+    const refused = await import("@/lib/app-access").then(async ({ refusedAt, sessionActor }) => {
+      const refused = await refusedAt(await sessionActor(), "files", "create", "forge_files");
+      return refused;
+    }, () => null);
+    if (refused) return refused;
+  }
   try {
     const form = await req.formData();
     const file = form.get("file");

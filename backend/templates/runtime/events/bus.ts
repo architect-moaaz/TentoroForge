@@ -262,7 +262,11 @@ async function _dispatchEvent(
     // steps read and write as the application. Scoped to the restaurant manager who pressed "ready", the dispatch step found no
     // drivers (a manager reaches none) and no driver was ever offered the order (Zomato, 2026-11-16).
     const input = { ...eventRunInput(evt), __byEvent: evt.type };
-    const user = (payload as { user?: { id: string; role?: string; email?: string } }).user;
+    // THE ACTOR IS THE BUS'S OWN KEY (`__actor`), set by the platform where the
+    // event is put — the data engine, a run's record change or emit_event, the
+    // event route from the session. `user` in a payload is data (r19 review).
+    const actorRaw = (payload as { __actor?: { id?: unknown; role?: string; email?: string } | null }).__actor;
+    const user = actorRaw && actorRaw.id != null ? { ...actorRaw, id: String(actorRaw.id) } as { id: string; role?: string; email?: string } : undefined;
     // triggerWorkflow persists a pending task itself if the run pauses.
     const result = await wfmod.triggerWorkflow(wf.id, input, user);
     started += 1;
@@ -359,6 +363,14 @@ async function _resumeWaiters(
       || Boolean((pv as Record<string, unknown>).__anonymousCaller && !_actorOf(pv));
     if (anonymous) input.__anonymousCaller = true;
     else delete input.__anonymousCaller;
+    // WHO PUSHED IT ON is recorded beside who it continues as: the run goes on
+    // as its stored person, but with what the sender chose, so a step that
+    // changes access checks the sender's role too (`__resumedBy`, the bus's own
+    // key; r19 review). A sweep with no sender records nobody.
+    const sender = (payload as { __actor?: { id?: unknown; role?: unknown; email?: unknown } | null }).__actor;
+    input.__resumedBy = sender && sender.id != null
+      ? { id: String(sender.id), role: sender.role == null ? null : String(sender.role), email: sender.email == null ? null : String(sender.email) }
+      : null;
 
     // As whoever was running it when it paused (`__user`, stored at the pause).
     const result = await wfmod.triggerWorkflow(task.workflow_id, input, _actorOf(pv));

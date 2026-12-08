@@ -1109,7 +1109,9 @@ function _persistEvent(
         bus.emitEventAndProcess(`${slug}.${op}`, {
           entity: slug,
           entityId: payload?.entity?.id != null ? String(payload.entity.id) : null,
-          payload,
+          // WHO ACTED rides under the bus's own key (`__actor`), which no caller
+          // can write: `user` beside it is only the record's data (r19 review).
+          payload: { ...payload, __actor: payload?.user ?? null },
         }),
       )
       .catch((e) =>

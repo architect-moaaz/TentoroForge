@@ -34,6 +34,8 @@ def _flow(cfg: dict, *, launched_from: list[str] | None = None, trigger: str = "
     {"actionType": "set_account_access", "userId": "{{person.userId}}", "resetAuthenticator": True},
     {"actionType": "set_account_access", "userId": "{{person.userId}}", "endSessions": True},
     {"actionType": "set_account_access", "userId": "{{person.userId}}", "active": False, "allowedRoles": ["Operations"]},
+    {"actionType": "set_account_access", "userId": "{{person.userId}}", "active": False, "allowedRoles": ["Operations"],
+     "targetRoles": ["Operations"]},
 ])
 def test_a_person_and_a_change_passes(cfg):
     check_workflow_triggers(_flow(cfg, launched_from=["PAGE-001"]), DOC)
@@ -46,6 +48,7 @@ def test_a_person_and_a_change_passes(cfg):
     ({"actionType": "set_account_access", "userId": "{{p}}", "active": "no"}, "is true or false"),
     ({"actionType": "set_account_access", "userId": "{{p}}", "active": False, "allowedRoles": ["ROLE-001"]}, "declared roles' names"),
     ({"actionType": "set_account_access", "userId": "{{p}}", "active": False, "allowedRoles": []}, "declared roles' names"),
+    ({"actionType": "set_account_access", "userId": "{{p}}", "active": False, "targetRoles": ["Nobody"]}, "`targetRoles` lists declared roles"),
 ])
 def test_a_step_naming_nobody_changing_nothing_or_saying_it_in_words_is_refused(cfg, said):
     with pytest.raises(InvalidTrigger, match=said):
@@ -108,9 +111,13 @@ def test_the_runtime_asks_for_launch_roles_or_allowed_roles():
     engine = (Path(__file__).resolve().parents[2] / "templates" / "runtime" / "workflows" / "index.ts").read_text("utf-8")
     step = engine[engine.index('registerActionHandler("set_account_access"'):]
     step = step[: step.index("registerActionHandler(", 10)]
-    assert "if (actorId && !allowedRoles.length && !(await _launchedByRoles(ctx)))" in step
+    # every person who pushed the run: who it runs as, who started it, whose event resumed it
+    assert "const principals = _principalsOf(ctx);" in step and "for (const p of principals)" in step
+    assert "this step changes only" in step and "tenancy.isPlatformRole" in step and "membershipsOf(id)" in step
     assert "if ((ctx.variables as any)?.__anonymousCaller)" in step, "a signed-out caller's mark refuses whoever the run continues as"
-    helper = engine[engine.index("async function _launchedByRoles"):][:900]
+    helper = engine[engine.index("async function _launchRoles"):][:900]
+    principals = engine[engine.index("function _principalsOf"):][:1400]
+    assert '(ctx as any).user' in principals and "__user" in principals and "__resumedBy" in principals
     assert 'import("./launch-roles")' in helper and '!roles.includes("*") && !roles.includes("@signed-in")' in helper
 
 
@@ -123,5 +130,5 @@ def test_the_step_holds_its_own_line_on_who_runs_it():
     engine = (Path(__file__).resolve().parents[2] / "templates" / "runtime" / "workflows" / "index.ts").read_text("utf-8")
     step = engine[engine.index('registerActionHandler("set_account_access"'):]
     step = step[: step.index("registerActionHandler(", 10)]
-    assert "const actor = (ctx as any).user" in step
-    assert "allowedRoles.includes(String(actor?.role" in step
+    assert "const principals = _principalsOf(ctx);" in step
+    assert "allowedRoles.includes(p.role" in step

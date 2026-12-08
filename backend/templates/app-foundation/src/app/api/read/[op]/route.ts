@@ -55,6 +55,15 @@ function mayRead(access: ReadAccess | undefined, user: { role: string | null } |
   return access.signedIn || (user.role !== null && access.roles.includes(user.role));
 }
 
+/** THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`) for a signed-in person: a read of an entity the
+ *  application closes to them is a 403 { error, code: "APP_REFUSED" } here as on the data route (r19 review). */
+async function appRefused(user: unknown, entity: string): Promise<Response | null> {
+  return import("@/lib/app-access").then(
+    ({ actorOf, refusedAt }) => refusedAt(actorOf(user as any), entity, "read"),
+    () => null,
+  );
+}
+
 const refused = (user: unknown) =>
   user ? fail(403, "FORBIDDEN", "You cannot read this.") : fail(401, "UNAUTHENTICATED", "Sign in to read this.");
 
@@ -93,6 +102,10 @@ async function run(op: string, body: Body): Promise<Response> {
     if (!widget) return fail(404, "NOT_FOUND", `There is no widget ${id ?? ""}.`);
     if (!mayRead(READ_ACCESS.widgets[widget.id], await sdk.currentUser())) return refused(await sdk.currentUser());
     const source = (widget as any).source as { entity: string } | undefined;
+    if (source?.entity) {
+      const closed = await appRefused(await sdk.currentUser(), source.entity);
+      if (closed) return closed;
+    }
     const bad = source ? unknownColumn(source.entity, keysOf(body.where)) : undefined;
     if (bad) return badColumn(bad);
     return NextResponse.json(await sdk.runWidget(widget as any, {
@@ -105,6 +118,8 @@ async function run(op: string, body: Body): Promise<Response> {
   const E = entity as any;
   const user = await sdk.currentUser();
   if (!mayRead(READ_ACCESS.entities[entity], user)) return refused(user);
+  const closed = await appRefused(user, entity);
+  if (closed) return closed;
 
   switch (op) {
     case "list": {

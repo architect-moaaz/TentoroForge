@@ -49,6 +49,8 @@ installHarness({
     "../events/emit-node": "export const makeEmitEventHandler = () => async () => ({});",
     "../feel-lite": "export const evaluateExpression = () => null;",
     "./types": noop,
+    // Organisations, as the test says: off unless __tenancyOn.
+    "@/lib/tenancy": "export const policy = async () => ({}); export const tenancyOn = () => !!globalThis.__tenancyOn; export const isPlatformRole = (r) => (globalThis.__platformRoles || []).includes(r); export const resolve = async (u) => ({ activeOrgId: (globalThis.__orgOf || {})[u.id] ?? null }); export const membershipsOf = async (id) => ((globalThis.__members || {})[id] || []).map((orgId) => ({ orgId, role: 'x' }));",
     "./launch-roles": "export const LAUNCH_ROLES = { 'change-access': ['Administrator'], 'FLOW-020': ['Administrator'], 'open-to-all': ['@signed-in'], 'public-form': ['*'] };",
     fs: "export const promises = {}; export default { promises };",
     path: "export default { join: (...a) => a.join('/'), resolve: (...a) => a.join('/') }; export const join = (...a) => a.join('/');",
@@ -112,7 +114,7 @@ eqJson([scheduled.changed, scheduled.error], [true, undefined], "the application
 const desk: any = { input: {}, workflowId: "open-to-all", user: { id: "u-desk", role: "Operations" }, variables: {}, log: [] };
 const outsider = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"] }, desk);
 ok(String(outsider.error).includes("only Administrator may change") && staff.isActive === true, "a signed-in person outside `allowedRoles` is refused");
-const admin = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"] }, ctx);
+const admin = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"], targetRoles: ["Operations"] }, ctx);
 eqJson([admin.changed, staff.isActive], [true, false], "and one inside it may");
 
 console.log("a signed-in person, where nothing names who may");
@@ -128,7 +130,7 @@ for (const wf of ["open-to-all", "public-form"]) {
 }
 const byFlow = await access({ actionType: "set_account_access", userId: "u-staff", active: true }, asAdmin("renamed-slug", "FLOW-020"));
 eqJson([byFlow.changed, staff.isActive], [true, true], "launch roles are found by the Blueprint id too");
-const named = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true, allowedRoles: ["Administrator"] }, asAdmin("no-launch-roles"));
+const named = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true, allowedRoles: ["Administrator"], targetRoles: ["Operations"] }, asAdmin("no-launch-roles"));
 eqJson(named.changed, true, "and a step that names allowedRoles needs no launch roles");
 
 console.log("a run a signed-out event pushed on");
@@ -136,5 +138,46 @@ const resumed = await access({ actionType: "set_account_access", userId: "u-staf
   { input: {}, workflowId: "change-access", user: { id: "u-admin", role: "Administrator" }, variables: { __anonymousCaller: true }, log: [] });
 ok(String(resumed.error).includes("not signed in set this run going") && staff.isActive === true,
    "is refused even though it continues as the administrator who paused it");
+
+console.log("whom it may change");
+const notCovered = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"] }, ctx);
+ok(String(notCovered.error).includes("this step changes only Administrator") && staff.isActive === true,
+   "with allowedRoles and no targetRoles, only someone of those roles — staff of another role is refused");
+const wrongTarget = await access({ actionType: "set_account_access", userId: "u-staff", active: false, targetRoles: ["Finance"] }, ctx);
+ok(String(wrongTarget.error).includes("this step changes only Finance") && staff.isActive === true, "targetRoles names whom it may change");
+
+console.log("every person who pushed the run");
+const pushedBy = (role: string) => ({ input: {}, workflowId: "change-access", user: { id: "u-admin", role: "Administrator" },
+  variables: { __resumedBy: { id: "u-sender", role } }, log: [] });
+const bySender = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, pushedBy("Operations"));
+ok(String(bySender.error).includes("the person whose event resumed it is Operations"),
+   "a run resumed by someone outside the launch roles is refused, though it runs as the administrator");
+const byAdmin = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, pushedBy("Administrator"));
+eqJson(byAdmin.changed, true, "and one an administrator resumed may");
+const starter = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true, allowedRoles: ["Administrator"], targetRoles: ["Operations"] },
+  { input: {}, workflowId: "change-access", user: { id: "u-admin", role: "Administrator" }, variables: { __user: { id: "u-desk", role: "Operations" } }, log: [] });
+ok(String(starter.error).includes("the person who started it is Operations"), "the person who started a paused run is held to it too");
+const selfResume = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, 
+  { input: {}, workflowId: "change-access", user: { id: "u-admin", role: "Administrator" }, variables: { __resumedBy: { id: "u-staff", role: "Administrator" } }, log: [] });
+ok(String(selfResume.error).includes("cannot change their own access"), "nor may the target push on a run that changes them");
+const ref = await import("../workflows/index.ts");
+eqJson((ref as any)._resolveRef("$user.id", { input: {}, variables: { user: { id: "u-forged" } }, log: [] }), null,
+       "$user.id is never read from a variable named user (a caller's field)");
+
+console.log("organisations");
+g.__tenancyOn = true; g.__platformRoles = ["Platform Admin"];
+g.__orgOf = { "u-admin": "org-a" }; g.__members = { "u-staff": ["org-b"] };
+const otherOrg = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, ctx);
+ok(String(otherOrg.error).includes("not a member of the organisation"), "a person outside the actor's organisation is refused");
+g.__members = { "u-staff": ["org-a"] };
+const sameOrg = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, ctx);
+eqJson(sameOrg.changed, true, "a member of it may be changed");
+g.__platformRoles = ["Platform Admin", "Operations"];
+const platformTarget = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, ctx);
+ok(String(platformTarget.error).includes("holds a platform role"), "someone holding a platform role is refused to a non-platform actor");
+g.__platformRoles = ["Administrator", "Operations"]; g.__members = {};
+const byPlatform = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, ctx);
+eqJson(byPlatform.changed, true, "and a platform role may change anyone, in any organisation");
+g.__tenancyOn = false;
 
 done("a person's access is set by the process");

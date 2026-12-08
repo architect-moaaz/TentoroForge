@@ -815,6 +815,11 @@ def check_workflow_triggers(result: "AgentResult", doc: dict | None = None) -> N
                                                 and all(isinstance(r, str) and r in role_names for r in allowed)):
                     problems.append(f"{name}/{key}: `set_account_access` `allowedRoles` lists declared roles' names; "
                                     f"got {allowed!r}")
+                targets = cfg.get("targetRoles")
+                if targets is not None and not (isinstance(targets, list) and targets
+                                                and all(isinstance(r, str) and r in role_names for r in targets)):
+                    problems.append(f"{name}/{key}: `set_account_access` `targetRoles` lists declared roles' names "
+                                    f"(whom the step may change); got {targets!r}")
                 # WHO MAY RUN IT (r19 review): a signed-in person reaches the step only
                 # through a workflow launched from role-restricted pages, or a step
                 # naming `allowedRoles` — otherwise anyone signed in could reset

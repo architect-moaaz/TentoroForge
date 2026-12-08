@@ -734,11 +734,14 @@ export function _resolveRef(ref: unknown, ctx: WorkflowExecutionContext): unknow
   // reads as "Mon Oct 12 2026 00:00:00 GMT…" in any message it lands in. A
   // timestamp column still gets a Date from it (`_coerceValue`).
   if (ref === "$today") return _calendarDate(new Date());
-  if (ref === "$user.id") return (ctx as any)?.user?.id ?? ctx.variables?.__user?.id ?? ctx.variables?.user?.id ?? null;
+  // THE PERSON IS THE RUN'S (`ctx.user`), or the one a paused run stored
+  // (`__user`, written by the platform). Never `variables.user`: that is input
+  // a caller sent, a form field named "user" among it (r19 review).
+  if (ref === "$user.id") return (ctx as any)?.user?.id ?? ctx.variables?.__user?.id ?? null;
   // THE SIGNED-IN PERSON'S EMAIL: how a staff member's own membership row is
   // found. A login is not a membership; matched by id, DITANS's 66 staff
   // workflows found no member and refused every run (2026-10-30).
-  if (ref === "$user.email") return (ctx as any)?.user?.email ?? ctx.variables?.__user?.email ?? ctx.variables?.user?.email ?? null;
+  if (ref === "$user.email") return (ctx as any)?.user?.email ?? ctx.variables?.__user?.email ?? null;
   // A signed-out visitor's guest token (the `forge-guest` cookie the execute
   // route hands over): what finds the cart a guest already started.
   if (ref === "$guest") return guestOf(ctx);
@@ -1147,6 +1150,8 @@ async function _announce(
       entity: row,
       ...(previous && typeof previous === "object" ? { previousEntity: previous } : {}),
       user: (ctx as any).user ?? null,
+      // The actor, under the bus's own key: the run's person, never a variable.
+      __actor: (ctx as any).user ?? null,
       [EVENT_CHAIN_VAR]: eventChainAfter(ctx.variables as Record<string, unknown>, workflowId),
       // A run nobody signed in started stays that, in the processes its changes start.
       ...(!(ctx as any).user?.id && (ctx.variables as any)?.__anonymousCaller ? { __anonymousCaller: true } : {}),
@@ -2786,14 +2791,34 @@ export function registerDefaultActions(): void {
   /** Whether this run's workflow is launched only by named roles: its launch
    *  roles (`launch-roles.ts`, projected from the pages it launches from) are a
    *  list naming at least one role and neither "*" (anyone) nor "@signed-in". */
-  async function _launchedByRoles(ctx: WorkflowExecutionContext): Promise<boolean> {
+  async function _launchRoles(ctx: WorkflowExecutionContext): Promise<string[] | null> {
     let launch: Record<string, string[] | null> = {};
-    try { launch = ((await import("./launch-roles")) as any).LAUNCH_ROLES ?? {}; } catch { return false; }
+    try { launch = ((await import("./launch-roles")) as any).LAUNCH_ROLES ?? {}; } catch { return null; }
     for (const key of [(ctx as any).workflowId, (ctx as any).workflowFlowId]) {
       const roles = key ? launch[String(key)] : undefined;
-      if (Array.isArray(roles) && roles.length && !roles.includes("*") && !roles.includes("@signed-in")) return true;
+      if (Array.isArray(roles) && roles.length && !roles.includes("*") && !roles.includes("@signed-in")) return roles.map(String);
     }
-    return false;
+    return null;
+  }
+
+  type _Principal = { id: string; role: string | null; email: string | null; activeOrgId: string | null; as: string };
+  /** EVERY PERSON WHO PUSHED THIS RUN: who it runs as (`ctx.user`), who started
+   *  a run that paused (`__user`, stored by the platform) and who sent the event
+   *  that resumed it (`__resumedBy`, set by the bus). A step that changes access
+   *  holds each of them to its rules (r19 review). Only platform keys are read. */
+  function _principalsOf(ctx: WorkflowExecutionContext): _Principal[] {
+    const out: _Principal[] = [];
+    const add = (u: any, as: string) => {
+      if (!u || typeof u !== "object" || u.id == null || String(u.id).trim() === "") return;
+      const id = String(u.id).trim();
+      if (out.some((p) => p.id === id)) return;
+      out.push({ id, role: u.role == null ? null : String(u.role).trim(), email: u.email == null ? null : String(u.email),
+                 activeOrgId: u.activeOrgId == null ? null : String(u.activeOrgId), as });
+    };
+    add((ctx as any).user, "the person running it");
+    add((ctx.variables as any)?.__user, "the person who started it");
+    add((ctx.variables as any)?.__resumedBy, "the person whose event resumed it");
+    return out;
   }
 
   // set_account_access — A PERSON'S WAY IN, TURNED OFF OR ON BY THE PROCESS.
@@ -2816,9 +2841,19 @@ export function registerDefaultActions(): void {
   // itself — a scheduled run, a signed delivery — has no person and may. A run
   // a signed-out caller set going (`__anonymousCaller`: set only by the HTTP
   // routes, carried into what its changes start and into a run a signed-out
-  // event resumes) is refused, whoever it continues as.
+  // event resumes) is refused, whoever it continues as. Every person who pushed
+  // the run — who it runs as, who started it, whose event resumed it — is held
+  // to these rules, not only the first.
   //
-  //   config: { userId | email, active?: boolean | template, resetAuthenticator?, endSessions?, allowedRoles?: string[] }
+  // WHOM IT MAY CHANGE (r19 review). Nobody changes themselves; with
+  // `targetRoles` (or else `allowedRoles`) named, only a person holding one of
+  // those roles; where the application serves organisations, a person who is
+  // not on the platform changes only an active member of the organisation they
+  // act in, and never someone holding a platform role. A scheduled run and a
+  // signed delivery have no person and are held to none of this.
+  //
+  //   config: { userId | email, active?: boolean | template, resetAuthenticator?, endSessions?,
+  //             allowedRoles?: string[], targetRoles?: string[] }
   //   output: { changed, userId, active, reset } — `changed: false` when the
   //           login already was what the step asks, and then nothing is touched.
   registerActionHandler("set_account_access", async (config, ctx) => {
@@ -2844,19 +2879,24 @@ export function registerDefaultActions(): void {
     if (active === undefined && resetAsked !== true && endAsked !== true) {
       return fail("say what changes — `active`, `resetAuthenticator` or `endSessions`");
     }
-    // The actor is the run's own (`ctx.user`: the session, a stored task's
-    // person, a record change's author) — never a variable a caller could set.
-    const actor = (ctx as any).user as { id?: unknown; role?: unknown } | undefined;
-    const actorId = actor?.id != null ? String(actor.id).trim() : "";
+    // WHO PUSHED THE RUN: the platform's own keys only (`ctx.user`, `__user`,
+    // `__resumedBy`) — never a variable a caller could set.
     if ((ctx.variables as any)?.__anonymousCaller) {
       return fail("someone who is not signed in set this run going, and only a signed-in person or the application itself may change access");
     }
-    const allowedRoles = Array.isArray(cfg.allowedRoles) ? (cfg.allowedRoles as unknown[]).map((r) => String(r).trim()).filter(Boolean) : [];
-    if (actorId && allowedRoles.length && !allowedRoles.includes(String(actor?.role ?? "").trim())) {
-      return fail(`only ${allowedRoles.join(", ")} may change a person's access`);
-    }
-    if (actorId && !allowedRoles.length && !(await _launchedByRoles(ctx))) {
-      return fail("a person's access is changed only by a workflow launched from role-restricted pages, or a step that names `allowedRoles`");
+    const principals = _principalsOf(ctx);
+    const listOf = (v: unknown) => Array.isArray(v) ? (v as unknown[]).map((r) => String(r).trim()).filter(Boolean) : [];
+    const allowedRoles = listOf(cfg.allowedRoles);
+    const targetRoles = listOf(cfg.targetRoles);
+    const launch = principals.length && !allowedRoles.length ? await _launchRoles(ctx) : null;
+    for (const p of principals) {
+      if (allowedRoles.length) {
+        if (!allowedRoles.includes(p.role ?? "")) return fail(`only ${allowedRoles.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
+      } else if (!launch) {
+        return fail("a person's access is changed only by a workflow launched from role-restricted pages, or a step that names `allowedRoles`");
+      } else if (!launch.includes(p.role ?? "")) {
+        return fail(`only ${launch.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
+      }
     }
     const userId = String(_resolveRef(cfg.userId ?? cfg.user ?? "", ctx) ?? "").trim();
     const email = String(_resolveRef(cfg.email ?? "", ctx) ?? "").trim().toLowerCase();
@@ -2868,8 +2908,29 @@ export function registerDefaultActions(): void {
       .where(userId ? eq(users.id, userId) : sql`lower(${users.email}) = ${email}`).limit(1);
     if (!row) return fail(`there is no login for ${userId || email}`);
     const id = String((row as any).id);
-    const me = actorId || String(_resolveRef("$user.id", ctx) ?? "");
-    if (me && me === id) return fail("a person cannot change their own access");
+    if (principals.some((p) => p.id === id)) return fail("a person cannot change their own access");
+    // WHOM: a role the step names, and inside the organisation they act in.
+    if (principals.length) {
+      const targetRole = String((row as any).role ?? (row as any).accountType ?? "").trim() || null;
+      const covers = targetRoles.length ? targetRoles : allowedRoles;
+      if (covers.length && !covers.includes(targetRole ?? "")) {
+        return fail(`this step changes only ${covers.join(", ")}; ${userId || email} is ${targetRole ?? "no role"}`);
+      }
+      let tenancy: any = null;
+      try { tenancy = await import("@/lib/tenancy"); await tenancy.policy(); } catch { tenancy = null; }
+      if (tenancy?.tenancyOn?.()) {
+        const targetPlatform = tenancy.isPlatformRole(targetRole);
+        let theirs: string[] | null = null;
+        for (const p of principals) {
+          if (tenancy.isPlatformRole(p.role)) continue;
+          if (targetPlatform) return fail(`${userId || email} holds a platform role, which only a platform role may change`);
+          const org = (await tenancy.resolve({ id: p.id, role: p.role, activeOrgId: p.activeOrgId }))?.activeOrgId ?? null;
+          if (!org) return fail(`${p.as} acts in no organisation`);
+          theirs = theirs ?? (await tenancy.membershipsOf(id)).map((m: { orgId: string }) => String(m.orgId));
+          if (!theirs.includes(String(org))) return fail(`${userId || email} is not a member of the organisation ${p.as} acts in`);
+        }
+      }
+    }
     const wasActive = "isActive" in users ? (row as any).isActive !== false : null;
     const set: Record<string, unknown> = {};
     let endSessions = endAsked === true;
@@ -2983,6 +3044,9 @@ export function registerDefaultActions(): void {
       const workflowId = (ctx as any).workflowId || (ctx as any).workflow?.id || null;
       return emitEventAndProcess(type, { ...opts, payload: {
         ...(opts.payload ?? {}),
+        // The run's own person goes on as the actor of what this event starts —
+        // a process that emits is not a way to shed who was acting (r19 review).
+        __actor: (ctx as any).user ?? null,
         [EVENT_CHAIN_VAR]: eventChainAfter(ctx.variables as Record<string, unknown>, workflowId),
         ...(!(ctx as any).user?.id && (ctx.variables as any)?.__anonymousCaller ? { __anonymousCaller: true } : {}),
       } });
