@@ -64,6 +64,8 @@ class RecordType:
     description: str
     label_field: str
     fields: list[Field]
+    #: A source table read in place: {"kind", "cfg", "table"}. Never sent to a page.
+    live: dict[str, Any] | None = None
 
     @property
     def label(self) -> str:
@@ -88,6 +90,7 @@ class App:
     name: str
     output_dir: str
     records: list[RecordType]
+    kind: str = "app"          # "app" (a Forge app) | "source" (an outside source's datasets)
 
 
 @dataclass
@@ -102,7 +105,11 @@ class Catalogue:
         return next((r for r in self.records() if r.key == key), None)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"apps": [asdict(a) for a in self.apps], "links": [asdict(l) for l in self.links]}
+        out = {"apps": [asdict(a) for a in self.apps], "links": [asdict(l) for l in self.links]}
+        for a in out["apps"]:
+            for r in a["records"]:
+                r.pop("live", None)          # connection details never leave the server
+        return out
 
 
 def _kind(f: dict, linked: bool) -> str | None:

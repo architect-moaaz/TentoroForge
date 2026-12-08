@@ -43,7 +43,7 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
     own = s.restrict("t", record)
     if own:
         conds.append(own)
-    base = f"FROM {Q._parquet(org_id, record)} AS t " + " ".join(s.joins)
+    base = f"FROM {s.source(record)} AS t " + " ".join(s.joins)
     if conds:
         base += " WHERE " + " AND ".join(conds)
     order = ""
@@ -54,7 +54,7 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
     limit = max(1, min(int(limit or PAGE), 500))
     con = duckdb.connect()
     try:
-        Q.register(con, s.tables)
+        Q.register(con, {"tables": s.tables, "setup": s.setup})
         total = con.execute(f"SELECT count(*) {base}", s.params).fetchone()[0]
         data = con.execute(f"SELECT {', '.join(select)} {base}{order} LIMIT {limit} OFFSET {max(0, int(offset))}",
                            s.params).fetchall()

@@ -35,7 +35,24 @@ async def projects(db: AsyncSession, org_id: uuid.UUID) -> list[Any]:
 
 
 async def catalogue_for(db: AsyncSession, org_id: uuid.UUID) -> tuple[C.Catalogue, list[Any]]:
-    """The organisation's catalogue, from every app that has a Blueprint."""
+    """The organisation's catalogue: every app that has a Blueprint, and every
+    outside source's ticked tables."""
+    cat, found = await apps_catalogue(db, org_id)
+    from models.data_studio import StudioItem
+    from services.data_studio import datasets
+
+    items = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "source",
+                                                       StudioItem.deleted_at.is_(None)))).scalars().all()
+    for item in items:
+        app, links = datasets.records_of(item)
+        if app is not None:
+            cat.apps.append(app)
+            cat.links.extend(links)
+    return cat, found
+
+
+async def apps_catalogue(db: AsyncSession, org_id: uuid.UUID) -> tuple[C.Catalogue, list[Any]]:
+    """The apps' part of the catalogue, from their Blueprints."""
     found = await projects(db, org_id)
 
     def read() -> C.Catalogue:

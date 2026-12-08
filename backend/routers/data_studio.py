@@ -59,7 +59,7 @@ class Ctx:
 
     @property
     def reader(self) -> R.Reader:
-        return R.Reader(email=self.who.email, sees_all=self.who.is_admin)
+        return R.Reader(email=self.who.email, sees_all=self.who.is_admin, who=self.who)
 
 
 async def _ctx(org_id: uuid.UUID, user: PlatformUser, db: AsyncSession, min_role: OrgMemberRole = OrgMemberRole.member) -> Ctx:
@@ -135,6 +135,18 @@ async def _copy(org_id: uuid.UUID) -> None:
             cat, found = await O.catalogue_for(db, org_id)
             where = await O.where_to_copy_from(db, found)
         await asyncio.to_thread(sync.copy_all, org_id, cat, where)
+        # each outside source's copied tables come along (live ones need nothing)
+        from models.data_studio import StudioItem
+        from routers.data_studio_sources import _refresh
+        async with async_session() as db:
+            items = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "source",
+                                                               StudioItem.deleted_at.is_(None)))).scalars().all()
+            for item in items:
+                if (item.body or {}).get("kind") != "file":
+                    try:
+                        await _refresh(db, org_id, item, item.owner_id)
+                    except Exception:  # noqa: BLE001 — one source failing is said on it; the others still copy
+                        logger.exception("[studio] source %s refresh failed", item.id)
         slices.forget()
     except Exception:  # noqa: BLE001 — said in the manifest, never raised into nowhere
         logger.exception("[studio] copy for %s failed", org_id)

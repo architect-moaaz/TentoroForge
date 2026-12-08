@@ -160,6 +160,8 @@ def copy_all(org_id: uuid.UUID, cat: Catalogue, where: dict[str, tuple[str, str]
     # an app that left the organisation (or lost its Blueprint) leaves the manifest too
     apps: dict[str, Any] = {k: v for k, v in (store.manifest(org_id).get("apps") or {}).items() if k in known}
     for app in cat.apps:
+        if getattr(app, "kind", "app") != "app":
+            continue                     # an outside source is copied by its own run (`datasets.copy`)
         target = where.get(app.short_id)
         if not target or not target[0]:
             apps[app.short_id] = {"source": "none", "synced_at": time.time(), "tables": {},

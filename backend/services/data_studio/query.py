@@ -205,11 +205,10 @@ def _q(name: str) -> str:
 
 
 def _parquet(org_id: Any, record: RecordType) -> str:
-    path = store.table_path(org_id, record.app, record.table)
-    if not path.exists():
+    if not store.has_table(org_id, record.app, record.table):
         raise QueryProblem(f"{record.label} from {record.app_name} has not been copied yet — "
                            "press “Refresh data” and try again.")
-    return "read_parquet('" + str(path).replace("'", "''") + "')"
+    return "read_parquet('" + store.table_ref(org_id, record.app, record.table).replace("'", "''") + "')"
 
 
 def label_field(record: RecordType) -> Field | None:
@@ -232,6 +231,20 @@ class _Sql:
         self.allowed = allowed
         #: id tables to register on the connection before the SQL runs.
         self.tables: dict[str, list[str]] = {}
+        #: statements the connection runs first: a bucket store's secret, a live source's attach.
+        self.setup: list[str] = list(store.duck_setup(org_id))
+
+    def source(self, record: RecordType) -> str:
+        """Where a record type's rows are read: the copy, or the source itself when read live."""
+        if record.live:
+            from services.data_studio import sources
+            alias = "live_" + "".join(c for c in record.app if c.isalnum())
+            stmts, ref = sources.adapter(record.live["kind"]).duck(record.live["cfg"], record.live["table"], alias)
+            for st in stmts:
+                if st not in self.setup:
+                    self.setup.append(st)
+            return f"(SELECT * FROM {ref})"
+        return _parquet(self.org_id, record)
 
     def restrict(self, alias: str, record: RecordType) -> str | None:
         """`alias.id IN (the ids this person may read)`, or None when they may read all."""
@@ -255,7 +268,7 @@ class _Sql:
             if target and lab:
                 alias = f"j{len(self.joins) + 1}"
                 limit = self.restrict(alias, target)
-                self.joins.append(f"LEFT JOIN {_parquet(self.org_id, target)} AS {alias} "
+                self.joins.append(f"LEFT JOIN {self.source(target)} AS {alias} "
                                   f"ON CAST({alias}.\"id\" AS VARCHAR) = CAST({self.col(f)} AS VARCHAR)"
                                   + (f" AND {limit}" if limit else ""))
                 return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
@@ -336,7 +349,7 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
     own = s.restrict("t", r)
     if own:
         conds.append(own)
-    sql = f"SELECT {', '.join(select)} FROM {_parquet(org_id, r)} AS t " + " ".join(s.joins)
+    sql = f"SELECT {', '.join(select)} FROM {s.source(r)} AS t " + " ".join(s.joins)
     if conds:
         sql += " WHERE " + " AND ".join(conds)
     if group:
@@ -350,13 +363,21 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
         sql += (" ORDER BY d0 ASC" if q["dimensions"][0]["bucket"]
                 else f" ORDER BY {_q(q['measures'][0]['key'])} DESC NULLS LAST")
     sql += f" LIMIT {int(q['limit'])}"
-    return sql, s.params, cols, s.tables
+    return sql, s.params, cols, {"tables": s.tables, "setup": s.setup}
 
 
-def register(con: Any, tables: dict[str, list[str]]) -> None:
-    """Put each id table on the connection the SQL runs on."""
+def register(con: Any, prep: dict[str, Any]) -> None:
+    """Run the connection's setup, then put each id table on it."""
     import pyarrow as pa
-    for name, ids in tables.items():
+    for st in prep.get("setup") or []:
+        try:
+            con.execute(st)
+        except Exception as exc:  # noqa: BLE001 — the statement holds a secret; its error may quote it
+            import logging
+            logging.getLogger(__name__).warning("[studio] a live source or bucket could not be opened (%s)", type(exc).__name__)
+            raise QueryProblem("A live source or your data's bucket could not be opened just now. "
+                               "Try again, or bring in a copy instead.") from None
+    for name, ids in (prep.get("tables") or {}).items():
         con.register(name, pa.table({"id": pa.array(ids, type=pa.string())}))
 
 

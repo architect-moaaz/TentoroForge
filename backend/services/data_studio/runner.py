@@ -24,9 +24,10 @@ from services.data_studio.catalogue import Catalogue
 
 @dataclass
 class Reader:
-    """Whose rows: an email and whether they see every row."""
+    """Whose rows: an email, whether they see every row, and (for datasets) who they are."""
     email: str
     sees_all: bool
+    who: Any = None
 
 
 @dataclass
@@ -34,6 +35,7 @@ class Context:
     cat: Catalogue
     projects: dict[str, Any]
     manifest: dict[str, Any]
+    org_id: Any = None
 
     def sources(self) -> dict[str, str]:
         return {k: (v or {}).get("source") or "none" for k, v in (self.manifest.get("apps") or {}).items()}
@@ -41,7 +43,7 @@ class Context:
 
 async def context(db: AsyncSession, org_id: uuid.UUID) -> Context:
     cat, found = await O.catalogue_for(db, org_id)
-    return Context(cat=cat, projects={p.short_id: p for p in found}, manifest=store.manifest(org_id))
+    return Context(cat=cat, projects={p.short_id: p for p in found}, manifest=store.manifest(org_id), org_id=org_id)
 
 
 async def reader_for_user(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> Reader:
@@ -49,11 +51,14 @@ async def reader_for_user(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUI
     from models.auth import PlatformUser
     from models.org import InviteStatus, OrgMember
 
+    from services.data_studio import access as A
+
     user = await db.get(PlatformUser, user_id)
     m = (await db.execute(select(OrgMember).where(OrgMember.org_id == org_id, OrgMember.user_id == user_id,
                                                  OrgMember.invite_status == InviteStatus.accepted))).scalar_one_or_none()
     role = str(getattr(getattr(m, "role", None), "value", getattr(m, "role", "")) or "")
-    return Reader(email=str(getattr(user, "email", "") or ""), sees_all=role in ("owner", "admin"))
+    who = await A.who(db, org_id, user, m) if (user is not None and m is not None) else None
+    return Reader(email=str(getattr(user, "email", "") or ""), sees_all=role in ("owner", "admin"), who=who)
 
 
 def touched(cat: Catalogue, queries: list[dict[str, Any]]) -> list[Any]:
@@ -71,8 +76,55 @@ def touched(cat: Catalogue, queries: list[dict[str, Any]]) -> list[Any]:
 
 
 async def slice_for(db: AsyncSession, ctx: Context, reader: Reader, queries: list[dict[str, Any]]) -> slices.Slice:
-    return await slices.for_person(db, email=reader.email, sees_all=reader.sees_all,
-                                   records=touched(ctx.cat, queries), projects=ctx.projects, sources=ctx.sources())
+    records = touched(ctx.cat, queries)
+    apps = [r for r in records if not r.app.startswith("src_")]
+    out = await slices.for_person(db, email=reader.email, sees_all=reader.sees_all, records=apps,
+                                  projects=ctx.projects, sources=ctx.sources())
+    for r in records:
+        if r.app.startswith("src_"):
+            out.ids[r.key] = await dataset_rows(db, ctx, reader, r)
+    return out
+
+
+async def dataset_rows(db: AsyncSession, ctx: Context, reader: Reader, record: Any) -> frozenset[str] | None:
+    """A dataset's rows for a person: none unless its source is shared with them;
+    then all, or — when the table has row rules — the rows their rules allow."""
+    import duckdb
+
+    from models.data_studio import StudioItem
+    from services.data_studio import access as A
+    from services.data_studio import query as Q
+
+    if reader.sees_all:
+        return None
+    item = next((i for i in (await db.execute(select(StudioItem).where(StudioItem.kind == "source",
+                                                                     StudioItem.deleted_at.is_(None)))).scalars().all()
+                 if "src_" + str(i.id).replace("-", "")[:8] == record.app), None)
+    if item is None or reader.who is None or await A.level(db, item, reader.who) is None:
+        return frozenset()
+    table = next((t for t in (item.body or {}).get("tables") or [] if t.get("slug") == record.table), {})
+    rules = table.get("row_rules") or []
+    if not rules:
+        return None
+    mine = reader.who.principals()
+    wheres = [r.get("where") or [] for r in rules if (r.get("principal_kind"), str(r.get("principal_id"))) in mine]
+    if not wheres:
+        return frozenset()
+    ids: set[str] = set()
+    for where in wheres:
+        q = Q.check(ctx.cat, {"from": {"record": record.key}, "where": where})
+        sx = Q._Sql(ctx.org_id, ctx.cat, record)
+        conds = [sx.cond(c) for c in q.q["where"]]
+        sql = f"SELECT CAST(t.\"id\" AS VARCHAR) FROM {sx.source(record)} AS t" + (" WHERE " + " AND ".join(conds) if conds else "")
+        con = duckdb.connect()
+        try:
+            Q.register(con, {"tables": sx.tables, "setup": sx.setup})
+            ids |= {r[0] for r in con.execute(sql, sx.params).fetchall()}
+        finally:
+            con.close()
+    return frozenset(ids)
+
+
 
 
 def fresh_text(ctx: Context, apps: set[str]) -> str:

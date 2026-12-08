@@ -47,7 +47,8 @@ async def studio(auth_client, org_id, tmp_path, monkeypatch):
     project = SimpleNamespace(short_id="ab12", name="Claimsdesk", output_dir=None, id=uuid.uuid4())
 
     async def catalogue_for(db, o):
-        return cat, [project]
+        import copy
+        return copy.deepcopy(cat), [project]
 
     door_calls = []
 
@@ -59,7 +60,7 @@ async def studio(auth_client, org_id, tmp_path, monkeypatch):
     async def on(*a, **k):
         return None
 
-    monkeypatch.setattr(O, "catalogue_for", catalogue_for)
+    monkeypatch.setattr(O, "apps_catalogue", catalogue_for)
     monkeypatch.setattr(door, "call", fake_door)
     monkeypatch.setattr("services.features.require_enabled", on)
     monkeypatch.setattr("services.credits.gate", on)
