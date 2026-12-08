@@ -27,6 +27,7 @@ export interface StudioRecord {
 export interface StudioApp {
   short_id: string;
   name: string;
+  kind?: "app" | "source";
   records: StudioRecord[];
   source: "production" | "preview" | "none";
   synced_at: number | null;
@@ -38,6 +39,7 @@ export interface Overview {
   links: { source: string; field: string; target: string }[];
   state: "empty" | "copying" | "ready" | "error";
   updated_at: number | null;
+  me?: Me;
 }
 
 export interface Condition {
@@ -85,6 +87,7 @@ export interface Cannot {
 }
 
 export interface ExploreRows extends Freshness {
+  ids?: string[];
   record: string;
   name: string;
   app: string;
@@ -153,3 +156,136 @@ export function suggestions(o: Overview | undefined): string[] {
   }
   return out.slice(0, 4);
 }
+
+// ── phases 2–5 ────────────────────────────────────────────────────────────
+
+export type Level = "owner" | "editor" | "viewer";
+
+export interface Me { user_id: string; is_admin: boolean; can_create: boolean; can_connect: boolean; can_write: boolean; links_allowed: boolean }
+
+export interface ItemSummary {
+  id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed"; name: string; folder_id: string | null;
+  owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
+}
+export interface Item extends ItemSummary { body: Record<string, any> }
+
+export interface Tile {
+  id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
+  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
+  error?: string; note?: string;
+}
+export interface RunResult {
+  tiles: Tile[]; filters: { label: string; value: unknown }[]; period: string | null; fresh: string; notes: string[];
+  rows_mode: "own" | "same" | "link"; filter_options: { label: string; choices: string[] }[];
+}
+export interface Share { principal_kind: "user" | "member_role" | "role" | "team"; principal_id: string; level: "editor" | "viewer" }
+export interface Principal { kind: Share["principal_kind"]; id: string; name: string; email?: string }
+export interface People { people: Principal[]; levels: Principal[]; roles: Principal[]; teams: Principal[] }
+export interface LinkInfo {
+  id: string; last4: string; cut: Record<string, unknown>[]; cut_label: string; mode: "view" | "edit"; expires_at: string | null;
+  password: boolean; email_domain: string | null; allow_export: boolean; opens: number; revoked: boolean; token?: string;
+}
+export interface ScheduleInfo { id: string; every: Record<string, unknown>; words: string; format: string; enabled: boolean; next_at: string | null; last_result: string | null }
+export interface RunRow {
+  id: string; kind: string; status: string; side: string | null; dry_run: boolean; message: string | null;
+  rows_in: number; rows_new: number; rows_changed: number; rows_removed: number; rows_set_aside: number;
+  started_at: string | null; undone: boolean;
+}
+export interface SourceKind { kind: string; title: string; group: string; live: boolean; ready: boolean; fields: { key: string; label: string; secret?: boolean; default?: string; choices?: string[]; multiline?: boolean }[] }
+export interface SourceTable {
+  name: string; slug: string; rows?: number | null; size?: number | null; columns?: { name: string; type: string }[]; description?: string;
+  mode: "copy" | "live"; why?: string; live_ok?: boolean; use?: boolean; pending?: string[]; fields?: { name: string; label: string; kind: string }[];
+}
+export interface SourceView extends ItemSummary {
+  source_kind: string; settings: Record<string, string>; secrets_set: string[]; tables: SourceTable[];
+  last_run: { id: string; at: string; message: string; status: string } | null; uploaded: { name: string; at: string }[];
+}
+export const FORMATS = [
+  { id: "pdf", name: "PDF", about: "Every tile, with the filters and how fresh the data is on the cover." },
+  { id: "xlsx", name: "Excel", about: "A sheet per tile with its data and an Excel chart." },
+  { id: "csv", name: "CSV", about: "The rows behind one report." },
+  { id: "png", name: "Picture (PNG)", about: "The whole board, sharp enough for slides." },
+  { id: "pptx", name: "PowerPoint", about: "A slide per tile, charts you can still edit, a takeaway on each." },
+] as const;
+
+const b2 = (orgId: string) => `/api/orgs/${orgId}/studio`;
+
+export const studio2 = {
+  items: (orgId: string, kind?: string) => api.get<ItemSummary[]>(`${b2(orgId)}/items${kind ? `?kind=${kind}` : ""}`),
+  item: (orgId: string, id: string) => api.get<Item>(`${b2(orgId)}/items/${id}`),
+  create: (orgId: string, body: { kind: string; name: string; body: Record<string, unknown>; folder_id?: string | null }) =>
+    api.post<Item>(`${b2(orgId)}/items`, body),
+  save: (orgId: string, id: string, body: { name?: string; body?: Record<string, unknown> }) => api.put<Item>(`${b2(orgId)}/items/${id}`, body),
+  remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
+  versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
+  restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
+  run: (orgId: string, id: string, body: { filters?: { label: string; value: unknown }[] | null; period?: string | null } = {}) =>
+    api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
+  query: (orgId: string, query: Record<string, unknown>) => api.post<Answer>(`${b2(orgId)}/query`, { query }),
+  change: (orgId: string, words: string, current: Record<string, unknown>) =>
+    api.post<Answer | Clarify | Cannot>(`${b2(orgId)}/ask`, { question: words, current }),
+  draft: (orgId: string, for_whom: string) => api.post<Item & { dropped: number }>(`${b2(orgId)}/boards/draft`, { for_whom }),
+  trust: (orgId: string, id: string, trusted: boolean) => api.post<Item>(`${b2(orgId)}/items/${id}/trust`, { trusted }),
+  people: (orgId: string) => api.get<People>(`${b2(orgId)}/people`),
+  shares: (orgId: string, id: string) => api.get<{ owner_id: string; level: Level; shares: Share[]; rows: "own" | "same" }>(`${b2(orgId)}/items/${id}/shares`),
+  setShares: (orgId: string, id: string, shares: Share[], rows?: "own" | "same") => api.put(`${b2(orgId)}/items/${id}/shares`, { shares, rows }),
+  links: (orgId: string, id: string) => api.get<LinkInfo[]>(`${b2(orgId)}/items/${id}/links`),
+  makeLink: (orgId: string, id: string, body: Record<string, unknown>) => api.post<LinkInfo>(`${b2(orgId)}/items/${id}/links`, body),
+  revokeLink: (orgId: string, id: string, linkId: string) => api.delete<void>(`${b2(orgId)}/items/${id}/links/${linkId}`),
+  schedules: (orgId: string, id: string) => api.get<ScheduleInfo[]>(`${b2(orgId)}/items/${id}/schedules`),
+  addSchedule: (orgId: string, id: string, body: Record<string, unknown>) => api.post<ScheduleInfo>(`${b2(orgId)}/items/${id}/schedules`, body),
+  removeSchedule: (orgId: string, id: string, sid: string) => api.delete<void>(`${b2(orgId)}/items/${id}/schedules/${sid}`),
+  activity: (orgId: string, id: string) => api.get<{ at: string; actor: string; action: string }[]>(`${b2(orgId)}/items/${id}/activity`),
+  settings: (orgId: string) => api.get<Record<string, any>>(`${b2(orgId)}/settings`),
+  setSettings: (orgId: string, body: Record<string, unknown>) => api.put<Record<string, any>>(`${b2(orgId)}/settings`, body),
+  // sources
+  kinds: (orgId: string) => api.get<{ kinds: SourceKind[]; addresses: string[] }>(`${b2(orgId)}/sources/kinds`),
+  fill: (orgId: string, kind: string, text: string) => api.post<{ fields: Record<string, string>; missing: string[] }>(`${b2(orgId)}/sources/fill`, { kind, text }),
+  test: (orgId: string, body: Record<string, unknown>) => api.post<{ ok: boolean; message: string; addresses?: string[] }>(`${b2(orgId)}/sources/test`, body),
+  look: (orgId: string, body: Record<string, unknown>) => api.post<{ tables: SourceTable[] }>(`${b2(orgId)}/sources/look`, body),
+  makeSource: (orgId: string, body: Record<string, unknown>) => api.post<SourceView>(`${b2(orgId)}/sources`, body),
+  source: (orgId: string, id: string) => api.get<SourceView>(`${b2(orgId)}/sources/${id}`),
+  saveSource: (orgId: string, id: string, body: Record<string, unknown>) => api.put<SourceView>(`${b2(orgId)}/sources/${id}`, body),
+  refreshSource: (orgId: string, id: string) => api.post<{ status: string; message: string; set_aside: number; pending: Record<string, string[]> }>(`${b2(orgId)}/sources/${id}/refresh`),
+  acceptColumns: (orgId: string, id: string, table: string, add: string[]) => api.post<SourceView>(`${b2(orgId)}/sources/${id}/columns`, { table, add }),
+  upload: (orgId: string, id: string, file: File) => { const f = new FormData(); f.append("file", file); return api.upload<SourceView & { note?: string; run?: { message: string } }>(`${b2(orgId)}/sources/${id}/upload`, f); },
+  runs: (orgId: string, id: string) => api.get<RunRow[]>(`${b2(orgId)}/items/${id}/runs`),
+  setAside: (orgId: string, runId: string) => api.get<{ id: string; row: Record<string, unknown>; reason: string }[]>(`${b2(orgId)}/runs/${runId}/set-aside`),
+  store: (orgId: string) => api.get<{ kind: string; bucket?: string; prefix?: string; region?: string; can_change: boolean; policy: unknown }>(`${b2(orgId)}/store`),
+  moveStore: (orgId: string, body: Record<string, unknown>) => api.put<{ moved: number }>(`${b2(orgId)}/store`, body),
+  // feeds and writing
+  stepFromWords: (orgId: string, words: string, columns: string[]) => api.post<{ step?: Record<string, unknown>; ask?: string }>(`${b2(orgId)}/feeds/step-from-words`, { words, columns }),
+  previewFeed: (orgId: string, body: Record<string, unknown>, suggest = true) => api.post<any>(`${b2(orgId)}/feeds/preview`, { body, suggest }),
+  makeFeed: (orgId: string, name: string, body: Record<string, unknown>) => api.post<Item>(`${b2(orgId)}/feeds`, { name, body }),
+  saveFeed: (orgId: string, id: string, name: string, body: Record<string, unknown>) => api.put<Item>(`${b2(orgId)}/feeds/${id}`, { name, body }),
+  runFeed: (orgId: string, id: string, dry_run: boolean) => api.post<any>(`${b2(orgId)}/feeds/${id}/run`, { dry_run }),
+  promote: (orgId: string, id: string) => api.post<Item>(`${b2(orgId)}/feeds/${id}/promote`),
+  scheduleFeed: (orgId: string, id: string, every: Record<string, unknown>) => api.post<{ words: string }>(`${b2(orgId)}/feeds/${id}/schedule`, { every }),
+  undo: (orgId: string, runId: string) => api.post<{ message: string }>(`${b2(orgId)}/runs/${runId}/undo`, {}),
+  editCell: (orgId: string, record: string, id: string, changes: Record<string, unknown>) => api.post<{ ok: boolean; message: string }>(`${b2(orgId)}/explore/cell`, { record, id, changes }),
+  addRows: (orgId: string, record: string, rows: Record<string, unknown>[]) => api.post<{ added: number; results: { row: number; ok: boolean; message: string }[] }>(`${b2(orgId)}/explore/rows`, { record, rows }),
+};
+
+/** Download an export as the signed-in person (or through a link). */
+export async function download(path: string, body: Record<string, unknown>, fallbackName: string): Promise<void> {
+  const { authFetch } = await import("@/lib/api");
+  const base = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
+  const res = await authFetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let msg = `Export failed (${res.status}).`;
+    try { const j = await res.json(); msg = (j?.detail as string) || msg; } catch { /* keep the status */ }
+    throw new Error(msg);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export const WINDOWS: { id: string; label: string }[] = [
+  { id: "all", label: "All time" }, { id: "today", label: "Today" }, { id: "this_week", label: "This week" },
+  { id: "last_week", label: "Last week" }, { id: "this_month", label: "This month" }, { id: "last_month", label: "Last month" },
+  { id: "last_7_days", label: "Last 7 days" }, { id: "last_30_days", label: "Last 30 days" }, { id: "last_90_days", label: "Last 90 days" },
+  { id: "this_quarter", label: "This quarter" }, { id: "this_year", label: "This year" }, { id: "last_year", label: "Last year" },
+];

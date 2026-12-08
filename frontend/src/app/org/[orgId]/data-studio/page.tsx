@@ -3,10 +3,12 @@
 
 import { use, useState } from "react";
 import Link from "next/link";
-import { useMutation } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { freshness, studio, suggestions, type Answer, type Cannot, type Clarify } from "@/lib/data-studio";
+import { download, FORMATS, freshness, studio, studio2, suggestions, type Answer, type Cannot, type Clarify } from "@/lib/data-studio";
+import { ItemList } from "@/components/data-studio/ItemList";
 import { StudioHeader, useOverview } from "@/components/data-studio/StudioHeader";
 import { AnswerChart } from "@/components/data-studio/AnswerChart";
 
@@ -112,9 +114,65 @@ function Home({ orgId }: { orgId: string }) {
               )}
               <Link href={`/org/${orgId}/data-studio/data`} className="inline-block text-blue-700 hover:underline dark:text-blue-300">See the rows in Your data</Link>
             </aside>
+            <AnswerActions orgId={orgId} answer={reply} canCreate={!!overview?.me?.can_create} />
+          </section>
+        )}
+
+        {!reply && (
+          <section className="grid gap-8 md:grid-cols-2">
+            <div className="space-y-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Boards</h2>
+              <ItemList orgId={orgId} kind="board" hrefOf={(i) => `/org/${orgId}/data-studio/boards/${i.id}`} empty="No boards shared with you yet." />
+            </div>
+            <div className="space-y-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Reports</h2>
+              <ItemList orgId={orgId} kind="report" hrefOf={(i) => `/org/${orgId}/data-studio/reports/${i.id}`} empty="No reports yet." />
+            </div>
           </section>
         )}
       </div>
+    </div>
+  );
+}
+
+function AnswerActions({ orgId, answer, canCreate }: { orgId: string; answer: Answer; canCreate: boolean }) {
+  const router = useRouter();
+  const [panel, setPanel] = useState<"board" | "export" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { data: boards } = useQuery({ queryKey: ["studio-items", orgId, "board"], queryFn: () => studio2.items(orgId, "board"), enabled: panel === "board" });
+  const add = useMutation({
+    mutationFn: async (boardId: string) => {
+      const b = await studio2.item(orgId, boardId);
+      const tiles = [...((b.body.tiles as unknown[]) ?? []), { id: `t${Date.now().toString(36)}`, kind: "report", title: answer.question, query: answer.query, w: 2, h: 1 }];
+      return studio2.save(orgId, boardId, { body: { ...b.body, tiles } });
+    },
+    onSuccess: (b) => router.push(`/org/${orgId}/data-studio/boards/${b.id}`),
+  });
+  const btn = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800";
+  const q = typeof window !== "undefined" ? btoa(unescape(encodeURIComponent(JSON.stringify(answer.query)))) : "";
+  return (
+    <div className="flex flex-wrap items-center gap-2 lg:col-span-2">
+      {canCreate && <Link className="inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+        href={`/org/${orgId}/data-studio/reports/new?q=${encodeURIComponent(q)}&name=${encodeURIComponent(answer.question)}`}>Save as report</Link>}
+      <button type="button" className={btn} onClick={() => setPanel(panel === "board" ? null : "board")}>Add to a board</button>
+      <button type="button" className={btn} onClick={() => setPanel(panel === "export" ? null : "export")}>Export</button>
+      {panel === "board" && (
+        <div className="flex w-full flex-wrap gap-2">
+          {(boards ?? []).filter((b) => b.level !== "viewer").map((b) => (
+            <button key={b.id} type="button" onClick={() => add.mutate(b.id)} className="rounded-full border border-slate-300 px-3 py-1.5 text-sm hover:border-blue-500 dark:border-slate-700">{b.name}</button>
+          ))}
+          {boards && !boards.some((b) => b.level !== "viewer") && <span className="text-sm text-slate-500">No board you can change yet — make one under Boards.</span>}
+        </div>
+      )}
+      {panel === "export" && (
+        <div className="flex w-full flex-wrap gap-2">
+          {FORMATS.map((f) => (
+            <button key={f.id} type="button" className="rounded-full border border-slate-300 px-3 py-1.5 text-sm hover:border-blue-500 dark:border-slate-700"
+              onClick={() => download(`/api/orgs/${orgId}/studio/export`, { query: answer.query, format: f.id, title: answer.question.slice(0, 100) }, `answer.${f.id}`).catch((e) => setError((e as Error).message))}>{f.name}</button>
+          ))}
+        </div>
+      )}
+      {error && <p className="w-full text-sm text-red-700">{error}</p>}
     </div>
   );
 }

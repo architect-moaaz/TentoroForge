@@ -56,9 +56,10 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
     try:
         Q.register(con, {"tables": s.tables, "setup": s.setup})
         total = con.execute(f"SELECT count(*) {base}", s.params).fetchone()[0]
-        data = con.execute(f"SELECT {', '.join(select)} {base}{order} LIMIT {limit} OFFSET {max(0, int(offset))}",
-                           s.params).fetchall()
+        data = con.execute(f"SELECT {', '.join(select)}, CAST(t.\"id\" AS VARCHAR) AS __id {base}{order} "
+                           f"LIMIT {limit} OFFSET {max(0, int(offset))}", s.params).fetchall()
     finally:
         con.close()
     return {"record": record_key, "name": record.label, "app": record.app_name, "columns": cols,
-            "rows": [[Q._json(v) for v in r] for r in data], "total": int(total), "offset": int(offset)}
+            "rows": [[Q._json(v) for v in r[:-1]] for r in data], "ids": [r[-1] for r in data],
+            "total": int(total), "offset": int(offset)}

@@ -3,7 +3,7 @@
 // (docs/plans/2026-12-09-data-studio.md §3.3).
 
 import { use, useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Lock, X } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { freshness, show, studio, type Condition, type StudioRecord } from "@/lib/data-studio";
@@ -57,7 +57,7 @@ function YourData({ orgId }: { orgId: string }) {
                       <button key={r.key} type="button" onClick={() => setPicked(r.key)} aria-current={picked === r.key}
                         className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm ${picked === r.key ? "bg-blue-50 font-medium text-blue-900 dark:bg-blue-950 dark:text-blue-100" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
                         <span className="truncate">{r.name}</span>
-                        <span className="shrink-0 text-xs tabular-nums text-slate-500">{r.rows === null || r.rows === undefined ? "—" : r.rows.toLocaleString()}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-slate-500">{r.rows === null || r.rows === undefined || r.rows < 0 ? "" : r.rows.toLocaleString()}</span>
                       </button>
                     ))}
                   </section>
@@ -89,7 +89,8 @@ function YourData({ orgId }: { orgId: string }) {
                 )}
               </section>
             )}
-            {current && <Explore orgId={orgId} record={current} />}
+            {current && <Explore orgId={orgId} record={current}
+              canWrite={!!overview?.me?.can_write && !(overview?.apps.find((a) => a.records.some((r) => r.key === current.key))?.kind === "source")} />}
           </div>
         </div>
       </div>
@@ -97,7 +98,11 @@ function YourData({ orgId }: { orgId: string }) {
   );
 }
 
-function Explore({ orgId, record }: { orgId: string; record: StudioRecord }) {
+function Explore({ orgId, record, canWrite }: { orgId: string; record: StudioRecord; canWrite: boolean }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState<{ row: number; col: number; value: string } | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  const [adding, setAdding] = useState<Record<string, string> | null>(null);
   const [where, setWhere] = useState<Condition[]>([]);
   const [sort, setSort] = useState<{ by: string; order: "asc" | "desc" } | null>(null);
   const [offset, setOffset] = useState(0);
@@ -105,8 +110,22 @@ function Explore({ orgId, record }: { orgId: string; record: StudioRecord }) {
   const { data, isFetching, error } = useQuery({
     queryKey: ["studio-explore", orgId, record.key, where, sort, offset],
     queryFn: () => studio.explore(orgId, { record: record.key, where, sort, offset }),
-    enabled: !!record.rows || record.rows === 0,
+    enabled: record.rows !== null && record.rows !== undefined,
   });
+  const saveCell = async (rowIdx: number, colIdx: number, value: string) => {
+    const col = data!.columns[colIdx];
+    const id = data!.ids?.[rowIdx];
+    setEditing(null);
+    if (!id) { setSaid("This row cannot be changed here."); return; }
+    const r = await studio2.editCell(orgId, record.key, id, { [col.key]: value });
+    setSaid(r.message);
+    if (r.ok) qc.invalidateQueries({ queryKey: ["studio-explore", orgId, record.key] });
+  };
+  const addRow = async () => {
+    const r = await studio2.addRows(orgId, record.key, [adding ?? {}]);
+    setSaid(r.results[0]?.message ?? null);
+    if (r.added) { setAdding(null); qc.invalidateQueries({ queryKey: ["studio-explore", orgId, record.key] }); }
+  };
   const choices = record.fields.filter((f) => f.kind === "choice" && !f.sensitive && f.choices.length);
 
   return (
@@ -160,11 +179,22 @@ function Explore({ orgId, record }: { orgId: string; record: StudioRecord }) {
             <tbody>
               {data.rows.map((row, k) => (
                 <tr key={k} className="border-t border-slate-100 dark:border-slate-800">
-                  {row.map((v, i) => (
-                    <td key={i} className={`whitespace-nowrap px-3 py-2 ${data.columns[i]?.sensitive ? "text-slate-400" : "text-slate-800 dark:text-slate-200"}`}>
-                      {show(v, data.columns[i]?.kind)}
-                    </td>
-                  ))}
+                  {row.map((v, i) => {
+                    const c = data.columns[i];
+                    const editable = canWrite && !c?.sensitive && c?.kind !== "link";
+                    return (
+                      <td key={i} onDoubleClick={() => editable && setEditing({ row: k, col: i, value: v == null ? "" : String(v) })}
+                        title={editable ? "Double-click to change" : undefined}
+                        className={`whitespace-nowrap px-3 py-2 ${c?.sensitive ? "text-slate-400" : "text-slate-800 dark:text-slate-200"} ${editable ? "cursor-text" : ""}`}>
+                        {editing && editing.row === k && editing.col === i ? (
+                          <input autoFocus aria-label={`New ${c.label}`} value={editing.value}
+                            onChange={(e) => setEditing({ ...editing, value: e.target.value })}
+                            onKeyDown={(e) => { if (e.key === "Enter") saveCell(k, i, editing.value); if (e.key === "Escape") setEditing(null); }}
+                            onBlur={() => setEditing(null)} className="w-full rounded border border-blue-400 px-1 py-0.5 text-sm" />
+                        ) : show(v, c?.kind)}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -178,6 +208,24 @@ function Explore({ orgId, record }: { orgId: string; record: StudioRecord }) {
           <button type="button" disabled={offset + 100 >= data.total} onClick={() => setOffset(offset + 100)} className="rounded-md border px-3 py-1 disabled:opacity-40">Next</button>
         </div>
       )}
+      {said && <p className="rounded-md bg-slate-100 px-3 py-2 text-sm dark:bg-slate-800">{said}</p>}
+      {canWrite && data && (adding ? (
+        <div className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-slate-300 p-3 dark:border-slate-700">
+          {data.columns.filter((c) => !c.sensitive && c.kind !== "link").slice(0, 8).map((c) => (
+            <label key={c.key} className="text-xs text-slate-500">{c.label}
+              <input value={adding[c.key] ?? ""} onChange={(e) => setAdding({ ...adding, [c.key]: e.target.value })}
+                className="mt-1 block w-36 rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-950" />
+            </label>
+          ))}
+          <button type="button" onClick={addRow} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white">Add it</button>
+          <button type="button" onClick={() => setAdding(null)} className="rounded-md px-3 py-1.5 text-sm">Cancel</button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 text-xs text-slate-500">
+          <button type="button" onClick={() => setAdding({})} className="font-medium text-blue-700 hover:underline dark:text-blue-300">+ Add a row</button>
+          <span>Double-click a cell to change it. Every change goes through the app’s own rules.</span>
+        </div>
+      ))}
       {data && data.columns.some((c) => c.sensitive) && (
         <p className="text-xs text-slate-500">Columns with a lock are sensitive in the app. Their values are never copied into Data Studio.</p>
       )}
