@@ -543,7 +543,8 @@ export async function clearAuthenticator(p: Person): Promise<void> {
 export async function withAllRoles(p: Person): Promise<Person> {
   const stored = p.role || p.accountType || "user";
   const tenancy = await import("@/lib/tenancy");
-  const inOrg: any = await tenancy.resolve({ id: String(p.id), role: stored, activeOrgId: p.activeOrgId ?? null });
+  // `strict`: memberships that cannot be read throw here, never read as "none".
+  const inOrg: any = await (tenancy.resolve as any)({ id: String(p.id), role: stored, activeOrgId: p.activeOrgId ?? null }, { strict: true });
   const roles = [inOrg.role || stored, ...((inOrg.memberships ?? []) as { role?: string }[]).map((m) => String(m.role ?? ""))].filter(Boolean);
   return { ...p, sessionRole: [...new Set(roles)] };
 }

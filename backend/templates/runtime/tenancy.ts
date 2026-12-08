@@ -47,7 +47,10 @@ function _rows(res: unknown): any[] {
 
 export interface Membership { orgId: string; role: string; orgName?: string | null }
 
-export async function membershipsOf(userId: string): Promise<Membership[]> {
+/** `strict`: a read that fails THROWS instead of answering "none" — the
+ *  sign-in judges a role's rules on these, and must not take an unreadable
+ *  list for an empty one (`lib/sign-in-guard.ts` withAllRoles). */
+export async function membershipsOf(userId: string, opts: { strict?: boolean } = {}): Promise<Membership[]> {
   await policy();
   if (!tenancyOn()) return [];
   try {
@@ -63,6 +66,7 @@ export async function membershipsOf(userId: string): Promise<Membership[]> {
     }
     return out;
   } catch (err) {
+    if (opts.strict) throw err;
     console.warn("[tenancy] memberships could not be read:", err);
     return [];
   }
@@ -90,12 +94,12 @@ export function isPlatformRole(role: string | null | undefined): boolean {
  * stored one when they still belong to it, else their first), and the
  * effective role — a platform role as it is, else the membership's.
  */
-export async function resolve(user: { id: string; role?: string | null; activeOrgId?: string | null }):
+export async function resolve(user: { id: string; role?: string | null; activeOrgId?: string | null }, opts: { strict?: boolean } = {}):
   Promise<{ activeOrgId: string | null; role: string | null; orgRole: string | null; memberships: Membership[] }> {
   await policy();
   const base = user.role ? String(user.role) : null;
   if (!tenancyOn()) return { activeOrgId: null, role: base, orgRole: null, memberships: [] };
-  const memberships = await membershipsOf(String(user.id));
+  const memberships = await membershipsOf(String(user.id), opts);
   const platform = isPlatformRole(base);
   let active: string | null = user.activeOrgId ? String(user.activeOrgId) : null;
   if (!platform && active && !memberships.some((m) => m.orgId === active)) active = null;

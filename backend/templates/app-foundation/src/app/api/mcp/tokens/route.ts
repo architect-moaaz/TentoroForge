@@ -7,6 +7,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { createToken, listTokens, revokeToken } from "@/lib/mcp/tokens";
+import { readPerson } from "@/lib/sign-in-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,13 @@ export async function POST(request: Request) {
   if (!id) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
   const body = await request.json().catch(() => ({}));
   const label = String(body?.label ?? "").trim() || "AI assistant";
-  const made = await createToken(id, label);
+  // WHAT THIS SESSION IS, kept with the token: the person's session version
+  // now (a later reset or "sign out everywhere" ends the token), whether this
+  // session passed the authenticator, and when it signed in.
+  const session = (await auth()) as unknown as { mfa?: boolean; signedInAt?: number } | null;
+  const me = await readPerson(id);
+  const made = await createToken(id, label, { sessionVersion: Number(me?.sessionVersion ?? 0), mfa: session?.mfa === true,
+                                              signedInAt: Number(session?.signedInAt) || null });
   return NextResponse.json({ token: made.token, row: made.row });
 }
 

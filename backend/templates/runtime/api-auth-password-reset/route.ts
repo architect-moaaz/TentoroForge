@@ -76,7 +76,14 @@ export async function PUT(request: Request): Promise<Response> {
   if (!check.ok) return said(400, "WRONG_CODE", NOT_RIGHT);
   // The rules of the person's own role, where it has some (`signIn.roleRules`);
   // refused, the code still holds for another try.
-  const refused = await passwordRefusal(password, person);
+  // Judged, as at sign-in, on every role the person holds — their row's and
+  // each organisation's — the strictest winning; unreadable, refused for now.
+  let judged: guard.Person = person;
+  if (roleRules().length) {
+    try { judged = await guard.withAllRoles(person); }
+    catch { return said(503, "SIGN_IN_UNAVAILABLE", "Your account could not be checked just now. Try again in a moment."); }
+  }
+  const refused = await passwordRefusal(password, judged);
   if (refused) return said(400, "VALIDATION_ERROR", refused);
   const spent = await guard.checkCode(person, "reset", code);
   if (!spent.ok) return said(400, "WRONG_CODE", NOT_RIGHT);
