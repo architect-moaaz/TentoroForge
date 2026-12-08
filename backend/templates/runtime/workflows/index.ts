@@ -2847,6 +2847,12 @@ export function registerDefaultActions(): void {
       else notice = "this application keeps no authenticator, so there was none to reset";
     }
     if (endSessions && "sessionVersion" in users) set.sessionVersion = sql`coalesce(${users.sessionVersion}, 0) + 1`;
+    // A SESSION WITH A DEVICE ID IS ANSWERED BY THE DEVICE LIST, NOT THE VERSION
+    // (`stillSignedIn` in sign-in-guard): a session minted since devices were
+    // kept carries a `sid` and stays signed in while its id is listed. Bumping
+    // the version alone left every such session open after "end sessions" and
+    // after an authenticator reset (DITANS r19). The list is emptied too.
+    if (endSessions && "signedInDevices" in users) set.signedInDevices = [];
     const nowActive = "isActive" in set ? Boolean(set.isActive) : wasActive;
     if (!Object.keys(set).length) {
       return { changed: false, userId: id, active: nowActive, reset: false, ...(notice ? { notice } : {}) };

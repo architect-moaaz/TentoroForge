@@ -51,3 +51,16 @@ def test_the_step_writer_is_told_how_to_turn_someone_off():
 def test_the_step_is_in_the_catalogue_and_needs_no_service_settings():
     assert "set_account_access" in workflow_nodes().action_types
     assert NODE_CONFIG_SPECS["set_account_access"] == []
+
+
+def test_ending_sessions_also_forgets_the_signed_in_devices():
+    """A session minted with a device id is judged by the device list
+    (`stillSignedIn`), not by `sessionVersion`; ending sessions must empty the
+    list too, or a reset or "end sessions" leaves every such session open."""
+    from pathlib import Path
+    engine = (Path(__file__).resolve().parents[2] / "templates" / "runtime" / "workflows" / "index.ts").read_text("utf-8")
+    step = engine[engine.index('registerActionHandler("set_account_access"'):]
+    step = step[: step.index("registerActionHandler(", 10)]
+    assert 'if (endSessions && "signedInDevices" in users) set.signedInDevices = [];' in step
+    guard = (Path(__file__).resolve().parents[2] / "templates" / "app-foundation" / "src" / "lib" / "sign-in-guard.ts").read_text("utf-8")
+    assert "signedInDevices" in guard and "export function stillSignedIn" in guard
