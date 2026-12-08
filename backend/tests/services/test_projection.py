@@ -359,7 +359,10 @@ def test_the_platform_declaration_is_parsed_not_transcribed():
                              "emailCodeSentAt", "emailCodeAttempts",
                              "twoStep", "signInCodeFor", "signInCodeHash", "signInCodeExpiresAt",
                              "signInCodeSentAt", "signInCodeAttempts", "failedSignIns",
-                             "signInPausedUntil", "signedInDevices", "sessionVersion"}
+                             "signInPausedUntil", "signedInDevices", "sessionVersion",
+                             # A role's own sign-in rules (`signIn.roleRules`, 2026-12-08).
+                             "authenticatorSecret", "authenticatorOn", "authenticatorBackupCodes",
+                             "authenticatorLastStep", "lastSignInAt", "knownDevices"}
     assert declared["email"] == {"name": "email", "type": "text",
                                  "required": True, "unique": True}
     # The default `authorize()` depends on — a falsy isActive rejects the login.

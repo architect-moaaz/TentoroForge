@@ -390,13 +390,13 @@ export function afterReset(p: Person, passwordHash: string): Record<string, unkn
 }
 
 /** The columns of the users row that are the sign-in's alone: never in a
- *  session, never answered by the data API. */
+ *  session, never answered by the data API. A role's own rules (2026-12-08)
+ *  add the authenticator's sealed secret, the digests of its backup codes, the
+ *  last code step taken and the browsers a person is known on. */
 export const SIGN_IN_COLUMNS = [
   "password", "passwordHash", "emailCodeHash", "emailCodeExpiresAt", "emailCodeSentAt", "emailCodeAttempts",
   "signInCodeHash", "signInCodeFor", "signInCodeExpiresAt", "signInCodeSentAt", "signInCodeAttempts",
   "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion",
-  // A role's own rules (2026-12-08): the authenticator's sealed secret, the
-  // digests of its backup codes, the last code step taken, the browsers known.
   "authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "knownDevices",
 ] as const;
 

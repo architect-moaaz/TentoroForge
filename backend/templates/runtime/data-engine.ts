@@ -393,12 +393,13 @@ export async function sealSensitive(entityName: string, data: Record<string, any
  * the list of a person's sessions (`lib/sign-in-guard.ts`); none of it
  * leaves the engine, whatever the manifest says, and no write through it sets
  * them. `GET /api/data/users` answered any signed-in person with every
- * account's bcrypt hash and code digest (DITANS, 2026-11-12).
+ * account's bcrypt hash and code digest (DITANS, 2026-11-12). A role's own
+ * sign-in rules (2026-12-08) add the authenticator's sealed secret, its
+ * backup-code digests and last step, and the browsers a person is known on.
  */
 const SIGN_IN_COLUMNS = ["password", "passwordHash", "emailCodeHash", "emailCodeExpiresAt", "emailCodeSentAt", "emailCodeAttempts",
   "signInCodeHash", "signInCodeFor", "signInCodeExpiresAt", "signInCodeSentAt", "signInCodeAttempts",
   "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion",
-  // A role's own sign-in rules: the authenticator's sealed secret and backup-code digests, the browsers known.
   "authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "knownDevices"];
 /** Written only by the sign-in routes: two-step and the authenticator go on or off with a code, and
  *  a sign-in says when it was. Read freely: an administrator's list may show them. */
