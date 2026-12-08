@@ -104,6 +104,15 @@ RUNTIME_FILES: tuple[tuple[str, str], ...] = (
     # The live-refresh stream: reads where it got to as UTC, so a server
     # outside UTC does not send the last hours' events again (2026-11-18).
     ("api-events-stream/route.ts", "src/app/api/events/stream/route.ts"),
+    # THE DOORS THAT HAND A PERSON DATA ask the application's own `mayUse`
+    # through `lib/app-access.ts` (r19 review): an app kept the routes it was
+    # built with, so a closed section went on leaking through its export.
+    ("app-access.ts", "src/lib/app-access.ts"),
+    ("api-export/route.ts", "src/app/api/export/[entity]/route.ts"),
+    ("api-files/download-route.ts", "src/app/api/files/[id]/route.ts"),
+    ("api-files/preview-route.ts", "src/app/api/files/preview/route.ts"),
+    ("api-files/upload-route.ts", "src/app/api/files/upload/route.ts"),
+    ("api-documents/route.ts", "src/app/api/documents/pdf/route.ts"),
 )
 
 #: Sign-in logic every app runs, the platform's: where a signed-in person
@@ -174,6 +183,10 @@ DB_SCRIPTS: tuple[str, ...] = ("src/db/prepare-schema.ts", "src/db/verify-schema
 WORKFLOW_ROUTES: tuple[str, ...] = ("src/app/api/workflows/[id]/execute/route.ts",
                                     "src/app/api/workflows/event/[event]/route.ts")
 
+#: The data API route, the platform's: written by `_generate_data_api_route`
+#: from the template and the app's own schema files.
+DATA_ROUTE = "src/app/api/data/[...path]/route.ts"
+
 #: The engine's typed doorway for pages, the platform's too — it carries the
 #: row type the engine returns, so the two move together.
 ENGINE_FOUNDATION_FILES: tuple[str, ...] = (
@@ -184,6 +197,9 @@ ENGINE_FOUNDATION_FILES: tuple[str, ...] = (
     "src/sdk/client.tsx", "src/hooks/useEntityList.ts", "src/hooks/useEntityDetail.ts",
     # The form asks it which rules hold while the person types.
     "src/app/api/form-rules/route.ts",
+    # The phone's read API: the page's own reads over HTTP, and the
+    # application's `mayUse` asked there too (r19 review).
+    "src/app/api/read/[op]/route.ts",
     # Who is signed in and what the session says of them (the address still
     # to be proved among it), and the columns that keep it.
     "src/auth.ts", "src/db/schema/user.ts", "src/sdk/auth.tsx", "src/lib/session-cookie.ts",
@@ -204,6 +220,10 @@ AUTH_FOUNDATION_FILES: tuple[str, ...] = (
     # What a password must be, held by sign-up, set-password and the reset
     # alike (`signIn.passwordRules`, 2026-12-01).
     "src/lib/password-rules.ts",
+    # A role's own sign-in rules (`signIn.roleRules`, 2026-12-08): the rules
+    # as the runtime reads them (password-rules.ts imports them), the
+    # authenticator app, and the QR code the SDK draws its address as.
+    "src/lib/sign-in-rules.ts", "src/lib/authenticator.ts", "src/lib/qr.ts",
 )
 
 #: The app's OWN files the foundation's auth files import: the platform's
@@ -211,6 +231,10 @@ AUTH_FOUNDATION_FILES: tuple[str, ...] = (
 #: app's (account-row.ts reads what only the server writes, 2026-12-01).
 AUTH_APP_FILES: tuple[tuple[str, str], ...] = (
     ("server-written.ts", "src/lib/server-written.ts"),
+    # The authenticator's secret is sealed with the app's own key; an app built
+    # before every app carried the sealing module is given it (kept current by
+    # RUNTIME_FILES from then on).
+    ("sensitive-crypto.ts", "src/lib/sensitive-crypto.ts"),
 )
 
 #: The users table: the foundation's columns and the app's own, merged (`schema_builder.merge_user_schema`).
@@ -233,7 +257,82 @@ AUTH_ROUTES: tuple[tuple[str, str], ...] = (
     ("api-auth-devices/route.ts", "src/app/api/auth/devices/route.ts"),
     # The kind of account a person chose, carried through a provider's sign-up (2026-11-16).
     ("api-auth-methods/route.ts", "src/app/api/auth/methods/route.ts"),
+    # The person's own authenticator app: set up, turned off, new backup codes (2026-12-08).
+    ("api-auth-authenticator/route.ts", "src/app/api/auth/authenticator/route.ts"),
 )
+
+
+#: Where the app's client providers are (the session's, the query cache's).
+PROVIDERS = "src/app/providers.tsx"
+
+
+def _limits_said(root: Path, doc: dict | None) -> bool:
+    """A role's sign-in rule ends sessions idle or after so many hours."""
+    if doc is not None:
+        from services.blueprint.projection import sign_in_policy
+        return any(r.get("idleMinutes") or r.get("sessionMaxHours") for r in sign_in_policy(doc).get("roleRules") or [])
+    try:
+        text = (root / "src" / "lib" / "sign-in-policy.ts").read_text("utf-8")
+    except OSError:
+        return False
+    return '"idleMinutes"' in text or '"sessionMaxHours"' in text
+
+
+def mount_session_limits(root: str | Path, doc: dict | None = None) -> bool:
+    """The SDK's `<SessionLimits />` placed just inside the app's
+    `<SessionProvider>`, where a role's rule limits sessions and it is not
+    there yet: the server ends the session either way; this is what signs
+    the browser out and says why. An app no rule limits is left as it is.
+    Returns whether the file changed."""
+    import re as _re
+    root = Path(root)
+    path = root / PROVIDERS
+    if not path.is_file() or not _limits_said(root, doc):
+        return False
+    text = path.read_text("utf-8")
+    if "SessionLimits" in text:
+        return False
+    m = _re.search(r"<SessionProvider\b[^>]*>", text)
+    if not m:
+        return False
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    indent = _re.match(r"\s*", text[line_start:]).group(0) + "  "
+    text = text[:m.end()] + f"\n{indent}<SessionLimits />" + text[m.end():]
+    imports = list(_re.finditer(r"^import [^\n]*\n", text, flags=_re.M))
+    at = imports[-1].end() if imports else 0
+    text = text[:at] + 'import { SessionLimits } from "@/sdk/auth";\n' + text[at:]
+    path.write_text(text, "utf-8")
+    return True
+
+
+#: Ways in that only some apps have (an invited person's set-password needs the
+#: invites table): kept current where the app has them, never added.
+AUTH_ROUTES_WHERE_PRESENT: tuple[tuple[str, str], ...] = (
+    # It holds the invited person's role's own password rules (2026-12-08).
+    ("api-auth-set-password/route.ts", "src/app/api/auth/set-password/route.ts"),
+)
+
+
+def place_file_links(app_root: str | Path) -> list[str]:
+    """WHICH RECORD'S ENTITY A FILE BELONGS TO: the `forge_file_links` table the
+    file routes read it from, wherever the app keeps files (a push creates it
+    at publish). Run after the imports are completed — `_forge_files.ts` may
+    arrive with them — so a second refresh finds nothing left to write."""
+    from services.runtime_injector import _TEMPLATE_DIR
+    root = Path(app_root)
+    src = _TEMPLATE_DIR / "db" / "forge-file-links.schema.ts"
+    dst = root / "src" / "db" / "schema" / "_forge_file_links.ts"
+    if not src.is_file() or not (root / "src" / "db" / "schema" / "_forge_files.ts").is_file():
+        return []
+    try:
+        if dst.is_file() and dst.read_bytes() == src.read_bytes():
+            return []
+        import shutil
+        shutil.copyfile(src, dst)
+        return ["src/db/schema/_forge_file_links.ts"]
+    except OSError:
+        logger.warning("[engine] the file links table could not be written for %s", root, exc_info=True)
+        return []
 
 
 def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: bool = True) -> list[str]:
@@ -378,12 +477,18 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         signs_in = (root / "src" / "auth.ts").is_file()
     if signs_in:
         # The password reset imports the password rules (lib/password-rules.ts).
-        rules_src, rules_dst = foundation / "src/lib/password-rules.ts", root / "src/lib/password-rules.ts"
-        if rules_src.is_file() and not rules_dst.exists():
-            rules_dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(rules_src, rules_dst)
-            changed.append("src/lib/password-rules.ts")
-        for tmpl, rel in AUTH_ROUTES:
+        # (which reads a role's own rules, lib/sign-in-rules.ts).
+        for rel in ("src/lib/password-rules.ts", "src/lib/sign-in-rules.ts"):
+            rules_src, rules_dst = foundation / rel, root / rel
+            if rules_src.is_file() and not rules_dst.exists():
+                rules_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(rules_src, rules_dst)
+                changed.append(rel)
+        # A SESSION'S LIMITS, IN THE BROWSER: where a role's rule ends a session
+        # idle or after so many hours, the app's providers mount the SDK's timer.
+        if mount_session_limits(root, doc):
+            changed.append(PROVIDERS)
+        for tmpl, rel in AUTH_ROUTES + tuple(r for r in AUTH_ROUTES_WHERE_PRESENT if (root / r[1]).is_file()):
             src, dst = _TEMPLATE_DIR / tmpl, root / rel
             try:
                 if not src.is_file() or (dst.is_file() and dst.read_bytes() == src.read_bytes()):
@@ -469,6 +574,26 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
                 continue
             shutil.copyfile(src, dst)
             changed.append(rel)
+    # THE DATA API ROUTE IS THE PLATFORM'S TOO, and written by code: the
+    # template with the app's own schema files imported. An app kept the route
+    # it was built with, so a door the platform added (the application's own
+    # access hook, 2026-12-08) never reached it. Written where the app has the
+    # route and it moved.
+    from services.runtime_injector import data_api_route_text, place_app_hooks
+    dst = root / DATA_ROUTE
+    if dst.is_file():
+        try:
+            text = data_api_route_text(root)
+            if text is not None and dst.read_text("utf-8") != text:
+                dst.write_text(text, "utf-8")
+                changed.append(DATA_ROUTE)
+        except Exception:  # noqa: BLE001 — the rest of the refresh stands
+            logger.warning("[engine] the data API route could not be refreshed for %s", root, exc_info=True)
+    # THE APPLICATION'S SEAMS: the engine and the routes above call them, so an
+    # app without them gets the platform's default — and an app WITH them keeps
+    # its own, always.
+    if (root / "src" / "lib" / "workflows").is_dir() or dst.is_file():
+        changed += place_app_hooks(root)
     if doc is not None:
         from services.blueprint.ui_engineer import ensure_sdk
         before = _fingerprint(root)
@@ -477,6 +602,7 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         changed += sorted(k for k in after if k.startswith("src/sdk/") and before.get(k) != after[k])
     if complete:
         changed += complete_imports(root)
+        changed += place_file_links(root)
     if changed:
         logger.info("[engine] %s: %d engine file(s) brought up to the platform's: %s",
                     root, len(changed), ", ".join(changed[:8]))
@@ -671,7 +797,9 @@ def complete_imports(app_root: str | Path) -> list[str]:
 # This file too: what it refreshes is part of what writes an app out, and a
 # file added to its lists reached no app already stamped current (60v142ju).
 _PLATFORM_SOURCES = ("services/blueprint", "services/smith/reproject.py", "services/smith/sync_app.py",
-                     "templates/runtime", "templates/app-foundation/src")
+                     "templates/runtime", "templates/app-foundation/src",
+                     # what writes the data and workflow routes (`_generate_*_route`)
+                     "services/runtime_injector.py", "templates/data-api-route.ts")
 _STAMP: dict[str, str] = {}
 STAMP_FILE = "platform-stamp"
 
@@ -741,6 +869,7 @@ def sync(svc: Any, app_root: str) -> dict:
     refresh_engine(root, svc.doc, complete=False)
     refresh_frame(root, svc.doc, complete=False)
     complete_imports(root)
+    place_file_links(root)
     everything(svc, app_root)
     after = _fingerprint(root)
     changed = sorted(k for k in after if k in before and before[k] != after[k])

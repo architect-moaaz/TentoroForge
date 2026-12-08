@@ -5,12 +5,13 @@
  * gateways (Forge's own end-to-end check); unset — as in every deployed app —
  * the gateways' own addresses are used.
  */
-export function apiBase(provider: "stripe" | "razorpay" | "paypal", env?: string): string {
+export function apiBase(provider: "stripe" | "razorpay" | "paypal" | "tamara", env?: string): string {
   const emu = String(process.env.FORGE_PAY_EMULATOR ?? "").replace(/\/$/, "");
   const sandbox = String(env ?? "").toLowerCase() !== "live";
-  if (emu) return `${emu}/${provider}${provider === "paypal" && sandbox ? "/sandbox" : ""}`;
+  if (emu) return `${emu}/${provider}${(provider === "paypal" || provider === "tamara") && sandbox ? "/sandbox" : ""}`;
   if (provider === "stripe") return "https://api.stripe.com";
   if (provider === "razorpay") return "https://api.razorpay.com";
+  if (provider === "tamara") return sandbox ? "https://api-sandbox.tamara.co" : "https://api.tamara.co";
   return sandbox ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
 }
 

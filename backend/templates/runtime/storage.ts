@@ -18,7 +18,7 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { db } from "@/db";
 import { forgeFiles } from "@/db/schema/_forge_files";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { setFileLoader } from "@/lib/workflows/ai";
 import { getSecret } from "@/lib/integrations/resolver";
 
@@ -172,11 +172,42 @@ async function getBytes(backend: string, key: string, id?: string): Promise<Buff
 
 // ── public API ─────────────────────────────────────────────────────────────
 
+/**
+ * WHICH RECORD'S ENTITY A FILE BELONGS TO (`forge_file_links`), when whoever
+ * stored it said so. Raw SQL, never failing the caller: an app whose database
+ * has not been given the table yet keeps its files, and they are asked about as
+ * the platform's `files`.
+ */
+export async function linkFile(fileId: string, entity: string, field?: string | null): Promise<void> {
+  const e = String(entity ?? "").trim();
+  if (!fileId || !e) return;
+  try {
+    await (db as any).execute(sql`INSERT INTO forge_file_links (file_id, entity, field, created_at)
+      VALUES (${fileId}::uuid, ${e}, ${field ? String(field) : null}, NOW()) ON CONFLICT (file_id) DO NOTHING`);
+  } catch (err) {
+    console.warn("[storage] the file's entity could not be recorded (non-fatal):", err);
+  }
+}
+
+/** The entity a stored file belongs to, or null when nobody said. */
+export async function fileLink(fileId: string): Promise<{ entity: string; field: string | null } | null> {
+  try {
+    const res: any = await (db as any).execute(sql`SELECT entity, field FROM forge_file_links WHERE file_id::text = ${String(fileId)} LIMIT 1`);
+    const row = (Array.isArray(res) ? res : res?.rows ?? [])[0];
+    return row?.entity ? { entity: String(row.entity), field: row.field == null ? null : String(row.field) } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveFile(input: {
   buffer: Buffer;
   filename: string;
   contentType: string;
   uploadedById?: string | null;
+  /** The entity (and field) the file belongs to, when the caller knows it. */
+  entity?: string | null;
+  field?: string | null;
 }): Promise<StoredFile> {
   const id = randomUUID();
   const key = id + extFor(input.filename, input.contentType);
@@ -199,11 +230,15 @@ export async function saveFile(input: {
       uploadedById: input.uploadedById ?? null,
       ...(backend === "db" ? { data: input.buffer } : {}),
     });
+  if (input.entity) await linkFile(id, input.entity, input.field ?? null);
   return { id, filename: input.filename, contentType: input.contentType, size, backend, url: `/api/files/${id}` };
 }
 
 async function metaFor(id: string): Promise<{ filename: string; contentType: string; backend: string; storageKey: string } | null> {
-  const rows = await (db as any).select().from(forgeFiles).where(eq(forgeFiles.id, id)).limit(1);
+  // The columns it reads, named: a column added to the table later never makes
+  // a database not yet given it fail every download.
+  const rows = await (db as any).select({ filename: forgeFiles.filename, contentType: forgeFiles.contentType,
+    backend: forgeFiles.backend, storageKey: forgeFiles.storageKey }).from(forgeFiles).where(eq(forgeFiles.id, id)).limit(1);
   const row = Array.isArray(rows) ? rows[0] : rows;
   return row ? { filename: row.filename, contentType: row.contentType, backend: row.backend, storageKey: row.storageKey } : null;
 }

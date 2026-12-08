@@ -17,7 +17,10 @@ installHarness({
         clientIdKey: "SSO_GOOGLE_CLIENT_ID", clientSecretKey: "SSO_GOOGLE_CLIENT_SECRET", domains: [],
         roleFrom: null, provisioning: "invite_only" },
     ] };`,
+    // The roles a person may choose at sign-up (`lib/account.ts` is the app's own).
+    "@/lib/account": "export const SIGNUP_ROLE = null; export const SIGNUP_ROLES = [];",
   },
+  redirect: { "@/lib/session-cookie": new URL("../../app-foundation/src/lib/session-cookie.ts", import.meta.url).pathname },
 });
 
 const m: any = await import("../../app-foundation/src/lib/sign-in.ts");
@@ -47,8 +50,8 @@ eqJson(m.MAGIC_TTL_MS, 15 * 60_000, "fifteen minutes");
 
 const shown = m.methods({ SSO_ENTRA_ISSUER: "https://i", SSO_ENTRA_CLIENT_ID: "c" });
 eqJson(shown, { password: false, magicLink: true, sso: [
-  { id: "entra", name: "Microsoft 365", kind: "oidc", connected: true },
-  { id: "google", name: "Google Workspace", kind: "oidc", connected: false },
+  { id: "entra", name: "Microsoft 365", kind: "oidc", connected: true, signUp: true },
+  { id: "google", name: "Google Workspace", kind: "oidc", connected: false, signUp: false },
 ] }, "what the form is told: names and booleans, never a value");
 
 process.env.NEXTAUTH_SECRET = "app-one";

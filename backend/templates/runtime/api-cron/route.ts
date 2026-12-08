@@ -204,6 +204,18 @@ async function handler(req: Request): Promise<Response> {
     console.warn("[cron] the Mews stays could not be refreshed:", err);
   }
 
+  // PAYMENTS NOBODY CAME BACK FROM: asked about again (`payments/recheckPending`).
+  // Not on a what-if clock (`?at=`): a gateway answers about now.
+  let payments: unknown = null;
+  if (!atDate) {
+    try {
+      const pay = await import("@/lib/payments");
+      payments = await pay.recheckPending(now);
+    } catch (err) {
+      console.warn("[cron] the pending payments could not be checked again:", err);
+    }
+  }
+
   // THE TRAIL'S RETENTION, through its one door.
   let pruned = 0;
   try {
@@ -239,6 +251,7 @@ async function handler(req: Request): Promise<Response> {
     escalated,
     pruned,
     mewsStays,
+    payments,
     checked: scheduled.length,
     fired,
     cronFired,

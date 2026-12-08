@@ -2616,7 +2616,7 @@ export const PaymentPlan = z.object({
  */
 export const PaymentGatewayChoice = z.object({
   gateway: z.string().min(1),
-  provider: z.enum(["stripe", "razorpay", "paypal"]),
+  provider: z.enum(["stripe", "razorpay", "paypal", "tamara"]),
   label: z.string().default(""),
   coverage: z.enum(["domestic", "international", "both"]).default("both"),
   homeCountry: z.string().nullable().optional(),
@@ -2827,6 +2827,88 @@ export const RecordScopeRule = z.object({
   "acted. Both set the column server-side on create.",
 );
 
+/**
+ * WHAT A PASSWORD MUST BE, ON THE SERVER — the app-wide `signIn.passwordRules`
+ * and a role's own in `signIn.roleRules[].passwordRules` alike.
+ */
+export const PasswordRules = z.object({
+  minLength: z.number().int().min(6).max(128).default(8),
+  maxLength: z.number().int().min(8).max(1024).default(128),
+  upper: z.boolean().describe("At least one uppercase letter.").default(false),
+  lower: z.boolean().describe("At least one lowercase letter.").default(false),
+  number: z.boolean().describe("At least one digit.").default(false),
+  symbol: z.boolean().describe("At least one character that is neither a letter nor a digit.").default(false),
+  /**
+   * NOT A PASSWORD ALREADY LEAKED. Checked against the public breach corpus by
+   * its k-anonymity range lookup: only the first five characters of the
+   * password's SHA-1 leave the server. Unreachable, the password is let
+   * through and the miss is logged — a breach index being down never stops a
+   * person from setting one.
+   */
+  leakCheck: z
+    .boolean()
+    .describe("Refuse a password found in a known breach (k-anonymity range lookup; let through, with a log, when the lookup cannot be reached).")
+    .optional(),
+  notPersonal: z
+    .boolean()
+    .describe("Refuse a password that contains the person's own name or the part of their email before the @.")
+    .optional(),
+});
+
+/** One role group's sign-in (`signIn.roleRules[]`). */
+export const SignInRoleRule = z.object({
+  roles: z.array(RoleId).min(1).describe("The roles this entry holds for."),
+  authenticator: z
+    .enum(["off", "optional", "required"])
+    .describe(
+      "An authenticator app (TOTP) after the password or the sign-in link. " +
+      '"required": a person who has not set one up does so at their next sign-in and has no ' +
+      'session until they have. "optional": they may turn it on or off in their account. ' +
+      "Never asked after a company identity provider (SSO).",
+    )
+    .default("off"),
+  backupCodes: z
+    .number()
+    .int()
+    .min(0)
+    .max(20)
+    .describe("One-time backup codes given when the authenticator is set up (shown once; only their digests kept).")
+    .default(10),
+  passwordRules: PasswordRules
+    .describe("This role's own password rules, in place of the app-wide ones, wherever a password is set.")
+    .optional(),
+  sessionMaxHours: z
+    .number()
+    .positive()
+    .max(24 * 90)
+    .describe("A session ends this many hours after sign-in, however active.")
+    .optional(),
+  idleMinutes: z
+    .number()
+    .positive()
+    .max(24 * 60)
+    .describe("Signed out after this many minutes without activity (held by the server and the browser).")
+    .optional(),
+  newDeviceAlert: z
+    .boolean()
+    .describe("Email the person when they sign in from a browser or a country not seen before.")
+    .optional(),
+  pauseAlertRoles: z
+    .array(RoleId)
+    .describe("Roles told (a notification, and an email where one can be sent) when this person's sign-in pauses after wrong passwords.")
+    .optional(),
+  /**
+   * A COMPANY IDENTITY PROVIDER IS NOT A WAY ROUND THE AUTHENTICATOR. A person
+   * whose rule requires one (or who turned theirs on) is refused through SSO
+   * and told to use their password and app — unless the application's
+   * providers enforce a second factor of their own, which this says.
+   */
+  ssoSatisfiesAuthenticator: z
+    .boolean()
+    .describe("The application's identity providers (SSO) enforce their own second factor, so signing in through one stands in for the authenticator. Default false: such a person is refused through SSO.")
+    .optional(),
+});
+
 export const Security = z.object({
   authentication: z
     .enum(["none", "email_password", "sso", "oauth", "magic_link"])
@@ -2900,16 +2982,26 @@ export const Security = z.object({
        * an invited person's set-password and the password reset all read this.
        * Absent: at least 8 characters, at most 128.
        */
-      passwordRules: z
-        .object({
-          minLength: z.number().int().min(6).max(128).default(8),
-          maxLength: z.number().int().min(8).max(1024).default(128),
-          upper: z.boolean().describe("At least one uppercase letter.").default(false),
-          lower: z.boolean().describe("At least one lowercase letter.").default(false),
-          number: z.boolean().describe("At least one digit.").default(false),
-          symbol: z.boolean().describe("At least one character that is neither a letter nor a digit.").default(false),
-        })
+      passwordRules: PasswordRules
         .describe("What every route that sets a password requires of it.")
+        .optional(),
+      /**
+       * SIGN-IN RULES PER ROLE. A back office signs in more strictly than the
+       * people it serves: DITANS's staff needed an authenticator app, longer
+       * passwords, a short idle sign-out and an alert from a new device, while
+       * professionals signing up kept today's sign-in (A-SI1, 2026-12-08).
+       * Each entry names the roles it holds for; a person is held by every
+       * entry naming one of their roles (the row's, and the one their
+       * organisation gives them), the strictest of each winning. Absent:
+       * every role signs in as before.
+       */
+      roleRules: z
+        .array(SignInRoleRule)
+        .describe(
+          "Stricter sign-in for some roles: an authenticator app, their own password rules, a " +
+          "session limit, an idle sign-out, alerts. A person is held by every entry naming one of " +
+          "their roles, the strictest of each winning; a role in no entry signs in as everyone else does.",
+        )
         .optional(),
       sso: z
         .array(

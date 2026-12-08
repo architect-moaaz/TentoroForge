@@ -210,6 +210,10 @@ export const ACTION_CONTRACTS: Record<string, ActionContract> = {
       { name: "description", type: "string", label: "What is being paid for" },
       { name: "reference", type: "object", required: true, label: "The record this pays for {entity, id}" },
       { name: "customerEmail", type: "string", label: "Payer's email", advanced: true },
+      { name: "customerName", type: "string", label: "Payer's name (Tamara needs it)", advanced: true },
+      { name: "customerPhone", type: "string", label: "Payer's mobile number (Tamara needs it)", advanced: true },
+      { name: "provider", type: "string", label: "Gateway the payer chose (e.g. tamara); routed by currency when empty", advanced: true },
+      { name: "locale", type: "string", label: "Language of the payment page (ar, en)", advanced: true },
       { name: "successPage", type: "string", label: "Page after paying" },
       { name: "cancelPage", type: "string", label: "Page after cancelling" },
       { name: "transfer", type: "object", label: "Split {destinationAccountRef, applicationFeePercent}", advanced: true },
@@ -283,6 +287,25 @@ export const ACTION_CONTRACTS: Record<string, ActionContract> = {
       { name: "userId", type: "string", label: "Account id" },
       { name: "role", type: "string", label: "Role now" },
       { name: "previous", type: "string", label: "Role before" },
+    ],
+  },
+
+  set_account_access: {
+    label: "Turn a person's access on or off",
+    inputs: [
+      { name: "userId", type: "string", label: "Their account id" },
+      { name: "email", type: "string", label: "Or their email" },
+      { name: "active", type: "boolean", label: "Access on (true) or off (false)" },
+      { name: "resetAuthenticator", type: "boolean", label: "Reset their authenticator (they enrol again)" },
+      { name: "endSessions", type: "boolean", label: "Sign them out everywhere" },
+      { name: "allowedRoles", type: "array", label: "Only these roles may run it", help: "Role names. Keep the workflow behind launch roles too; scheduled runs are not held by this." },
+      { name: "targetRoles", type: "array", label: "Whom it may change", help: "Role names of the people this step may turn off, reset or sign out. Without it, only people holding one of the allowed roles." },
+    ],
+    outputs: [
+      { name: "changed", type: "boolean", label: "Anything changed" },
+      { name: "userId", type: "string", label: "Account id" },
+      { name: "active", type: "boolean", label: "Access on now" },
+      { name: "reset", type: "boolean", label: "Authenticator reset" },
     ],
   },
 

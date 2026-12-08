@@ -230,7 +230,7 @@ export async function subscribe(input: { user: { id: string; email?: string | nu
   const before = _rows(await db.execute(sql`
     SELECT 1 FROM forge_subscriptions WHERE user_id = ${input.user.id} AND status <> 'incomplete' LIMIT 1`));
   const offered = before.length && plan.trialDays ? { ...plan, trialDays: 0 } : plan;
-  const chosen = await gatewayFor({ currency, country: input.country });
+  const chosen = await gatewayFor({ currency, country: input.country, subscriptions: true });
   const adapter = chosen.adapter;
   if (!adapter.subscriptions) throw new Error(`${adapter.provider} cannot take a subscription`);
   const spec = specFor(offered, currency);
@@ -407,7 +407,10 @@ export async function onSubscriptionEvent(provider: string, ev: Normalized): Pro
       const { emitEventAndProcess } = await import("@/lib/events/bus");
       await emitEventAndProcess(`billing.subscription.${row.status}`, {
         entity: "subscription", entityId: row.id,
-        payload: { subscriptionId: row.id, planId: row.plan_id, status: row.status, user: { id: row.user_id }, provider },
+        // The subscriber is the run's actor, under the bus's own key (`__actor`):
+        // the subscription row is the platform's.
+        payload: { subscriptionId: row.id, planId: row.plan_id, status: row.status, user: { id: row.user_id },
+                   ...(row.user_id ? { __actor: { id: String(row.user_id) } } : {}), provider },
         dedupeKey: `billing:${row.id}:${row.status}:${row.current_period_end ?? ""}`,
       });
     } catch (err) {

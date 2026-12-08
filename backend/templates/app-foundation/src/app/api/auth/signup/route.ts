@@ -8,7 +8,7 @@ import { z } from "zod";
 import * as accountModule from "@/lib/account";
 import { SIGNUP_ROLE } from "@/lib/account";
 import { accountValues, writeAccountRow } from "@/lib/account-row";
-import { passwordProblem } from "@/lib/password-rules";
+import { passwordRefusal } from "@/lib/password-rules";
 
 // The account types signup offers. Empty by default (single-account app);
 // the Blueprint assembly step overwrites this line with the derived options
@@ -26,12 +26,10 @@ const signupSchema = z.object({
   name: z.string().min(1, "Name is required"),
   // ONE ADDRESS, ONE ACCOUNT: kept trimmed and lower-case, so "A@x.com" and "a@x.com" are the same person.
   email: z.string().trim().toLowerCase().email("Invalid email"),
-  // THE APP'S PASSWORD RULES, HELD HERE (`signIn.passwordRules`): the page's
-  // checklist was only a hint while this took any six characters (DITANS, 2026-12-01).
-  password: z.string().superRefine((pw, c) => {
-    const problem = passwordProblem(pw);
-    if (problem) c.addIssue({ code: z.ZodIssueCode.custom, message: problem });
-  }),
+  // THE APP'S PASSWORD RULES, HELD BELOW (`signIn.passwordRules`, or the
+  // signing-up role's own): the page's checklist was only a hint while this
+  // took any six characters (DITANS, 2026-12-01).
+  password: z.string(),
   // Only enforced when the app offers a choice; a lone or absent option means
   // signup never sends one and this stays undefined.
   accountType: z
@@ -49,6 +47,14 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const data = signupSchema.parse(body);
+    // THE PASSWORD, by the rules of the role signing up (else the app's): its
+    // own name or email, a known leak, where those rules ask.
+    const offeredRoles = [...ACCOUNT_TYPE_VALUES, ...SIGNUP_ROLES];
+    const signingUpAs = (data.accountType && offeredRoles.includes(data.accountType) ? data.accountType : undefined) || SIGNUP_ROLE || null;
+    const passwordSaid = await passwordRefusal(data.password, { email: data.email, name: data.name, role: signingUpAs });
+    if (passwordSaid) {
+      return NextResponse.json({ error: { code: "VALIDATION_ERROR", message: passwordSaid } }, { status: 400 });
+    }
 
     // Check if user exists
     const [existing] = await db

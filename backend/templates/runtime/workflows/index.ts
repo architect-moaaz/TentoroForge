@@ -48,6 +48,8 @@ import { embedWrittenRow } from "../embeddings";
 import { makeEmitEventHandler } from "../events/emit-node";
 import { EVENT_CHAIN_VAR, eventChainAfter, recordEventSlug, recordEventType } from "../events/triggers";
 import { evaluateExpression } from "../feel-lite";
+// The application's say over the messages its processes send (`src/lib/app-hooks/messages.ts`).
+import { askTuneMessage, messageStepOf, TURNED_OFF_NOTICE, wordsOf } from "./message-tuning";
 import type {
   WorkflowDefinition,
   WorkflowExecutionResult,
@@ -732,11 +734,14 @@ export function _resolveRef(ref: unknown, ctx: WorkflowExecutionContext): unknow
   // reads as "Mon Oct 12 2026 00:00:00 GMT…" in any message it lands in. A
   // timestamp column still gets a Date from it (`_coerceValue`).
   if (ref === "$today") return _calendarDate(new Date());
-  if (ref === "$user.id") return (ctx as any)?.user?.id ?? ctx.variables?.__user?.id ?? ctx.variables?.user?.id ?? null;
+  // THE PERSON IS THE RUN'S (`ctx.user`), or the one a paused run stored
+  // (`__user`, written by the platform). Never `variables.user`: that is input
+  // a caller sent, a form field named "user" among it (r19 review).
+  if (ref === "$user.id") return (ctx as any)?.user?.id ?? ctx.variables?.__user?.id ?? null;
   // THE SIGNED-IN PERSON'S EMAIL: how a staff member's own membership row is
   // found. A login is not a membership; matched by id, DITANS's 66 staff
   // workflows found no member and refused every run (2026-10-30).
-  if (ref === "$user.email") return (ctx as any)?.user?.email ?? ctx.variables?.__user?.email ?? ctx.variables?.user?.email ?? null;
+  if (ref === "$user.email") return (ctx as any)?.user?.email ?? ctx.variables?.__user?.email ?? null;
   // A signed-out visitor's guest token (the `forge-guest` cookie the execute
   // route hands over): what finds the cart a guest already started.
   if (ref === "$guest") return guestOf(ctx);
@@ -1145,7 +1150,11 @@ async function _announce(
       entity: row,
       ...(previous && typeof previous === "object" ? { previousEntity: previous } : {}),
       user: (ctx as any).user ?? null,
+      // The actor, under the bus's own key: the run's person, never a variable.
+      __actor: (ctx as any).user ?? null,
       [EVENT_CHAIN_VAR]: eventChainAfter(ctx.variables as Record<string, unknown>, workflowId),
+      // A run nobody signed in started stays that, in the processes its changes start.
+      ...(!(ctx as any).user?.id && (ctx.variables as any)?.__anonymousCaller ? { __anonymousCaller: true } : {}),
     };
     const id = (row as Record<string, unknown>).id;
     const { emitEventAndProcess } = await import("../events/bus");
@@ -1729,7 +1738,10 @@ export function registerDefaultActions(): void {
       const outputs: Record<string, unknown> = { index };
       for (const step of steps) {
         const key = String(step.key || "");
-        const stepCfg = { ...(step.config || {}), __nodeId: key };
+        // The inner step's own key, and the loop it runs in: the application's
+        // message hook (`message-tuning.ts`) is asked about THIS step.
+        const stepCfg = { ...(step.config || {}), __nodeId: key,
+          __workflowId: (config as any).__workflowId, __loopNodeId: (config as any).__nodeId };
         // A VARIABLE SET INSIDE THE LOOP. `set_variable` is not a registered
         // handler — the engine evaluates it inline for a top-level step — so
         // inside a loop it failed "no action set_variable" and every later
@@ -1761,6 +1773,17 @@ export function registerDefaultActions(): void {
         const out = await handler(stepCfg as any, ctx);
         if (key) ctx.variables[key] = out;
         outputs[key] = out;
+        // A REFUSED ACCESS CHANGE STOPS THE LOOP AND THE RUN (r19, DITANS
+        // FLOW-648 reported "completed" half-applied): the items after it are
+        // not run, and the loop answers the refusal for the engine to fail on.
+        if (out && typeof out === "object" && (out as any).refusedAccess === true) {
+          for (const n of names) {
+            if (n in before) ctx.variables[n] = before[n];
+            else delete ctx.variables[n];
+          }
+          return { error: `item ${index + 1}, ${key}: ${String((out as any).error)}`, refusedAccess: true,
+                   count: results.length, done: results.length - errors.length, failed: errors.length + 1, errors, results };
+        }
         const err = out && typeof out === "object" ? (out as any).error : undefined;
         if (err) { errors.push({ index, step: key, error: String(err) }); break; }
       }
@@ -2188,7 +2211,9 @@ export function registerDefaultActions(): void {
       // THE PAYER'S GATEWAY: by the currency they pay in and, when the request
       // said, where they are (`payments/routing.ts`).
       const country = (ctx.variables as any).__country ? String((ctx.variables as any).__country) : null;
-      const { adapter, secrets, live, notice } = await pay.gatewayFor({ currency, country });
+      // A GATEWAY THE PAYER CHOSE ("Pay later with Tamara"): the step names it.
+      const named = cfg.provider ? String(_resolveRef(cfg.provider, ctx) ?? "").trim().toLowerCase() : "";
+      const { adapter, secrets, live, notice } = await pay.gatewayFor({ currency, country, ...(named ? { provider: named } : {}) });
       const user = (ctx as any)?.user;
       const paymentId = await pay.ledgerInsert({ provider: adapter.provider, provider_ref: null, amount_minor: amountMinor, currency,
         entity: ref?.entity ? String(ref.entity) : null, entity_id: ref?.id != null ? String(ref.id) : null,
@@ -2197,6 +2222,9 @@ export function registerDefaultActions(): void {
         metadata: { workflow: String((ctx as any)?.workflowId ?? ""), ...(ref?.entity ? { entity: String(ref.entity) } : {}), ...(ref?.id != null ? { entityId: String(ref.id) } : {}) } });
       const out = await adapter.createCheckout({ paymentId, amountMinor, currency, description: cfg.description ? String(_resolveRef(cfg.description, ctx) ?? "") : undefined,
         lineItems: lines.length ? lines : undefined, customerEmail: cfg.customerEmail ? String(_resolveRef(cfg.customerEmail, ctx) ?? "") : (user?.email ? String(user.email) : undefined),
+        customerName: cfg.customerName ? String(_resolveRef(cfg.customerName, ctx) ?? "") : (user?.name ? String(user.name) : undefined),
+        customerPhone: cfg.customerPhone ? String(_resolveRef(cfg.customerPhone, ctx) ?? "") : (user?.phone ? String(user.phone) : undefined),
+        locale: cfg.locale ? String(_resolveRef(cfg.locale, ctx) ?? "") : undefined,
         // BACK THROUGH THE APP, WHICH ASKS THE GATEWAY: the return confirms the
         // payment (and captures PayPal's) before the person reaches the page.
         successUrl: `${origin}${base}/api/pay/return?payment=${paymentId}`, cancelUrl: `${origin}${base}/api/pay/return?payment=${paymentId}&cancelled=1`,
@@ -2292,8 +2320,8 @@ export function registerDefaultActions(): void {
   });
 
   registerActionHandler("send_notification", async (config, ctx) => {
-    const title = String(_resolveRef((config as any).title ?? (config as any).subject ?? "Notification", ctx) ?? "Notification");
-    const message = String(_resolveRef((config as any).message ?? (config as any).body ?? "", ctx) ?? "");
+    let title = String(_resolveRef((config as any).title ?? (config as any).subject ?? "Notification", ctx) ?? "Notification");
+    let message = String(_resolveRef((config as any).message ?? (config as any).body ?? "", ctx) ?? "");
     // `recipient` is what the step author writes ("{{tool.ownerId}}"); it was
     // not read, so every such notification was stored for nobody.
     const who = (config as any).to ?? (config as any).userId ?? (config as any).recipient
@@ -2305,6 +2333,21 @@ export function registerDefaultActions(): void {
     const roleRaw = (config as any).toRole ?? (config as any).assigneeRole ?? (config as any).recipientRole ?? null;
     const roleOut = roleRaw == null ? null : _resolveRef(roleRaw, ctx);
     const role = roleOut == null || String(roleOut).trim() === "" ? null : String(roleOut).trim();
+    // THE APPLICATION'S SAY (`src/lib/app-hooks/messages.ts`): a message its
+    // staff switched off is not sent — not to the bell, not by email — and the
+    // process goes on; one they reworded goes out in the new words, read
+    // against this step's values like the definition's own.
+    const step = messageStepOf(config, ctx);
+    if (step) {
+      const tuned = await askTuneMessage({ ...step, channel: "notification",
+        recipientUserId: userId != null && String(userId).trim() !== "" && !Array.isArray(userId) ? String(userId) : null,
+        recipientEmail: null });
+      if (tuned?.off) return { sent: false, skipped: true, channel: "", notificationId: null, notice: TURNED_OFF_NOTICE };
+      const newTitle = wordsOf(tuned?.title) ?? wordsOf(tuned?.subject);
+      if (newTitle) title = String(_resolveRef(newTitle, ctx) ?? title);
+      const newBody = wordsOf(tuned?.body);
+      if (newBody) message = String(_resolveRef(newBody, ctx) ?? message);
+    }
     // THE NEAREST PEOPLE: `nearest: { entity: "Driver", from: "{{ride.pickupLocation}}", limit: 5, maxKm: 15 }` alerts the
     // on-duty people of that kind closest to a place, from the live fleet (the phones that are sharing a position right now).
     // Whoever has gone quiet for `maxAgeSeconds` (two minutes by default) is not near, whatever their last position was.
@@ -2415,8 +2458,8 @@ export function registerDefaultActions(): void {
   // /settings/integrations UI without restarting the app.
   registerActionHandler("send_email", async (config, ctx) => {
     let to = String(_resolveRef((config as any).to ?? (config as any).email ?? "", ctx) ?? "");
-    const subject = String(_resolveRef((config as any).subject ?? (config as any).title ?? "", ctx) ?? "");
-    const body = String(_resolveRef((config as any).body ?? (config as any).message ?? (config as any).html ?? "", ctx) ?? "");
+    let subject = String(_resolveRef((config as any).subject ?? (config as any).title ?? "", ctx) ?? "");
+    let body = String(_resolveRef((config as any).body ?? (config as any).message ?? (config as any).html ?? "", ctx) ?? "");
     // THE FILES A MESSAGE CARRIES (CARES, 18 Nov 2026): an invoice or a receipt kept on a record goes with the
     // e-mail itself, because a link to the app's files asks the reader to sign in, which a guest cannot do.
     // `attachments` names stored files by id (a list, or ids separated by commas); a file that cannot be read
@@ -2457,6 +2500,24 @@ export function registerDefaultActions(): void {
       // `account_type` found nobody — CARES's exception mail to the CFO said
       // "no email address could be worked out" (2026-11-24).
       if (role) to = (await notificationAddresses(null, role)).join(",");
+    }
+    // THE APPLICATION'S SAY (`src/lib/app-hooks/messages.ts`), asked only for
+    // a process's own step: off is not sent and the process goes on; new
+    // words are read against this step's values. The email a notification
+    // carries was asked about as that notification, and is not asked again.
+    const step = messageStepOf(config, ctx);
+    if (step) {
+      const addresses = to.split(",").map((s) => s.trim()).filter(Boolean);
+      const whoRef = (config as any).userId ?? (config as any).recipientId ?? (config as any).recipientUserId ?? null;
+      const who = whoRef == null ? null : _resolveRef(whoRef, ctx);
+      const tuned = await askTuneMessage({ ...step, channel: "email",
+        recipientUserId: who != null && String(who).trim() !== "" && !Array.isArray(who) ? String(who) : null,
+        recipientEmail: addresses.length === 1 ? addresses[0] : null });
+      if (tuned?.off) return { sent: false, skipped: true, channel: "", notice: TURNED_OFF_NOTICE };
+      const newSubject = wordsOf(tuned?.subject) ?? wordsOf(tuned?.title);
+      if (newSubject) subject = String(_resolveRef(newSubject, ctx) ?? subject);
+      const newBody = wordsOf(tuned?.body);
+      if (newBody) body = String(_resolveRef(newBody, ctx) ?? body);
     }
     // THE TEST VERSION EMAILS ONLY THE ORGANISATION'S OWN PEOPLE. Published
     // to Test, the app carries FORGE_ENVIRONMENT=test and the members'
@@ -2738,6 +2799,210 @@ export function registerDefaultActions(): void {
     return { changed: true, userId: id, role, previous };
   });
 
+  /** Whether this run's workflow is launched only by named roles: its launch
+   *  roles (`launch-roles.ts`, projected from the pages it launches from) are a
+   *  list naming at least one role and neither "*" (anyone) nor "@signed-in". */
+  async function _launchRoles(ctx: WorkflowExecutionContext): Promise<string[] | null> {
+    let launch: Record<string, string[] | null> = {};
+    try { launch = ((await import("./launch-roles")) as any).LAUNCH_ROLES ?? {}; } catch { return null; }
+    for (const key of [(ctx as any).workflowId, (ctx as any).workflowFlowId]) {
+      const roles = key ? launch[String(key)] : undefined;
+      if (Array.isArray(roles) && roles.length && !roles.includes("*") && !roles.includes("@signed-in")) return roles.map(String);
+    }
+    return null;
+  }
+
+  type _Principal = { id: string; role: string | null; email: string | null; activeOrgId: string | null; as: string };
+  /** EVERY PERSON WHO PUSHED THIS RUN: who it runs as (`ctx.user`), who started
+   *  a run that paused (`__user`, stored by the platform) and who sent the event
+   *  that resumed it (`__resumedBy`, set by the bus). A step that changes access
+   *  holds each of them to its rules (r19 review). Only platform keys are read. */
+  function _principalsOf(ctx: WorkflowExecutionContext): _Principal[] {
+    const out: _Principal[] = [];
+    const add = (u: any, as: string) => {
+      if (!u || typeof u !== "object" || u.id == null || String(u.id).trim() === "") return;
+      const id = String(u.id).trim();
+      if (out.some((p) => p.id === id)) return;
+      out.push({ id, role: u.role == null ? null : String(u.role).trim(), email: u.email == null ? null : String(u.email),
+                 activeOrgId: u.activeOrgId == null ? null : String(u.activeOrgId), as });
+    };
+    add((ctx as any).user, "the person running it");
+    add((ctx.variables as any)?.__user, "the person who started it");
+    add((ctx.variables as any)?.__resumedBy, "the person whose event resumed it");
+    return out;
+  }
+
+  // set_account_access — A PERSON'S WAY IN, TURNED OFF OR ON BY THE PROCESS.
+  // An administrator who deactivated a member of staff changed a record the
+  // application keeps; the login — the platform's `users` row, which no
+  // workflow may write — still signed in. The step switches the login itself
+  // off (`isActive`) and ends its open sessions (`sessionVersion`), so the
+  // person is out now and cannot sign in again; on again lets them back in.
+  // `resetAuthenticator` clears the authenticator a person enrolled, so they
+  // enrol again at their next sign-in (a lost phone, reset by someone else);
+  // `endSessions` signs them out everywhere and changes nothing else. Nobody
+  // does any of it to themselves.
+  //
+  // WHO MAY RUN IT. A workflow with no launch roles admits anybody signed in,
+  // and with someone's password an authenticator reset is the whole way in
+  // (r19 review). So the step holds its own line: a signed-in person only
+  // where the workflow is launched from role-restricted pages (its launch
+  // roles name roles — not "*" nor "@signed-in") or the step names
+  // `allowedRoles` (and then their role must be in it); the application
+  // itself — a scheduled run, a signed delivery — has no person and may. A run
+  // a signed-out caller set going (`__anonymousCaller`: set only by the HTTP
+  // routes, carried into what its changes start and into a run a signed-out
+  // event resumes) is refused, whoever it continues as. Every person who pushed
+  // the run — who it runs as, who started it, whose event resumed it — is held
+  // to these rules, not only the first.
+  //
+  // WHOM IT MAY CHANGE (r19 review). Nobody changes themselves; with
+  // `targetRoles` (or else `allowedRoles`) named, only a person holding one of
+  // those roles; where the application serves organisations, a person who is
+  // not on the platform changes only an active member of the organisation they
+  // act in, and never someone holding a platform role. A scheduled run and a
+  // signed delivery have no person and are held to none of this.
+  //
+  //   config: { userId | email, active?: boolean | template, resetAuthenticator?, endSessions?,
+  //             allowedRoles?: string[], targetRoles?: string[] }
+  //   output: { changed, userId, active, reset } — `changed: false` when the
+  //           login already was what the step asks, and then nothing is touched.
+  registerActionHandler("set_account_access", async (config, ctx) => {
+    const cfg = config as Record<string, unknown>;
+    const fail = (error: string) => ({ error: `set_account_access: ${error}`, changed: false });
+    // WHO MAY NOT, OR WHOM NOT: a refusal, which fails the run (engine.ts) —
+    // never a step the run goes on past. What the step was given wrong (no such
+    // login, a value that is not true/false) stays an ordinary step error.
+    const refuse = (error: string) => ({ error: `set_account_access: ${error}`, changed: false, refusedAccess: true });
+    // true / false, written or worked out; undefined when the step leaves it alone
+    const flag = (name: string): boolean | undefined | "bad" => {
+      const raw = cfg[name];
+      if (raw === undefined || raw === null || raw === "") return undefined;
+      const v = typeof raw === "string" ? _resolveRef(raw, ctx) : raw;
+      if (typeof v === "boolean") return v;
+      const s = String(v ?? "").trim().toLowerCase();
+      if (["true", "yes", "1", "on"].includes(s)) return true;
+      if (["false", "no", "0", "off"].includes(s)) return false;
+      return "bad";
+    };
+    const active = flag("active");
+    const resetAsked = flag("resetAuthenticator");
+    const endAsked = flag("endSessions");
+    for (const [name, v] of [["active", active], ["resetAuthenticator", resetAsked], ["endSessions", endAsked]] as const) {
+      if (v === "bad") return fail(`\`${name}\` is true or false; got ${JSON.stringify(cfg[name])}`);
+    }
+    if (active === undefined && resetAsked !== true && endAsked !== true) {
+      return fail("say what changes — `active`, `resetAuthenticator` or `endSessions`");
+    }
+    // WHO PUSHED THE RUN: the platform's own keys only (`ctx.user`, `__user`,
+    // `__resumedBy`) — never a variable a caller could set.
+    if ((ctx.variables as any)?.__anonymousCaller) {
+      return refuse("someone who is not signed in set this run going, and only a signed-in person or the application itself may change access");
+    }
+    const principals = _principalsOf(ctx);
+    const listOf = (v: unknown) => Array.isArray(v) ? (v as unknown[]).map((r) => String(r).trim()).filter(Boolean) : [];
+    const allowedRoles = listOf(cfg.allowedRoles);
+    const targetRoles = listOf(cfg.targetRoles);
+    const launch = principals.length && !allowedRoles.length ? await _launchRoles(ctx) : null;
+    // ORGANISATIONS: each person is what they are IN THE ORGANISATION THEY ACT
+    // IN — their role there, not the session's from another (r19 review).
+    let tenancy: any = null;
+    try { tenancy = await import("@/lib/tenancy"); await tenancy.policy(); } catch { tenancy = null; }
+    const orgs = Boolean(tenancy?.tenancyOn?.());
+    const onPlatform = new Map<string, boolean>();
+    const orgOf = new Map<string, string | null>();
+    if (orgs) {
+      for (const p of principals) {
+        const platform = Boolean(tenancy.isPlatformRole(p.role));
+        onPlatform.set(p.id, platform);
+        if (platform) continue;
+        const r = await tenancy.resolve({ id: p.id, role: p.role, activeOrgId: p.activeOrgId });
+        orgOf.set(p.id, r?.activeOrgId ? String(r.activeOrgId) : null);
+        p.role = r?.role != null ? String(r.role) : null;
+      }
+    }
+    for (const p of principals) {
+      if (allowedRoles.length) {
+        if (!allowedRoles.includes(p.role ?? "")) return refuse(`only ${allowedRoles.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
+      } else if (!launch) {
+        return refuse("a person's access is changed only by a workflow launched from role-restricted pages, or a step that names `allowedRoles`");
+      } else if (!launch.includes(p.role ?? "")) {
+        return refuse(`only ${launch.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
+      }
+    }
+    const userId = String(_resolveRef(cfg.userId ?? cfg.user ?? "", ctx) ?? "").trim();
+    const email = String(_resolveRef(cfg.email ?? "", ctx) ?? "").trim().toLowerCase();
+    const users = (schema as any).users;
+    if (!users) return fail("this application has no accounts table");
+    if (!userId && !email) return fail("name the person's `userId` or `email`");
+    if (active !== undefined && !("isActive" in users)) return fail("the accounts table carries no `isActive`");
+    const [row] = await db.select().from(users)
+      .where(userId ? eq(users.id, userId) : sql`lower(${users.email}) = ${email}`).limit(1);
+    if (!row) return fail(`there is no login for ${userId || email}`);
+    const id = String((row as any).id);
+    if (principals.some((p) => p.id === id)) return refuse("a person cannot change their own access");
+    // WHOM: a role the step names — `targetRoles`, else `allowedRoles`, else
+    // the workflow's own launch roles — held by the person IN THE ORGANISATION
+    // the actor acts in (their membership's role there), and only a member of
+    // it; someone on the platform is changed only by someone on the platform.
+    if (principals.length) {
+      const baseRole = String((row as any).role ?? (row as any).accountType ?? "").trim() || null;
+      const covers = targetRoles.length ? targetRoles : allowedRoles.length ? allowedRoles : (launch ?? []);
+      const who = userId || email;
+      let theirs: Array<{ orgId: string; role: string }> | null = null;
+      for (const p of principals) {
+        let targetRole = baseRole;
+        if (orgs && !onPlatform.get(p.id)) {
+          if (tenancy.isPlatformRole(baseRole)) return refuse(`${who} holds a platform role, which only a platform role may change`);
+          const org = orgOf.get(p.id) ?? null;
+          if (!org) return refuse(`${p.as} acts in no organisation`);
+          // Read once, typed as never null: a target with no membership is an
+          // empty list, so `member` is undefined and the step refuses below.
+          const memberships: Array<{ orgId: string; role: string }> = theirs
+            ?? (((await tenancy.membershipsOf(id)) ?? []) as Array<{ orgId: unknown; role: unknown }>)
+              .map((m) => ({ orgId: String(m.orgId), role: String(m.role ?? "") }));
+          theirs = memberships;
+          const member = memberships.find((m) => m.orgId === org);
+          if (!member) return refuse(`${who} is not a member of the organisation ${p.as} acts in`);
+          targetRole = member.role || null;
+        }
+        if (covers.length && !covers.includes(targetRole ?? "")) {
+          return refuse(`this step changes only ${covers.join(", ")}; ${who} is ${targetRole ?? "no role"}`);
+        }
+      }
+    }
+    const wasActive = "isActive" in users ? (row as any).isActive !== false : null;
+    const set: Record<string, unknown> = {};
+    let endSessions = endAsked === true;
+    if (active === false && wasActive !== false) { set.isActive = false; endSessions = true; }
+    if (active === true && wasActive === false) set.isActive = true;
+    // The authenticator's columns, where the application keeps them.
+    let reset = false;
+    let notice: string | undefined;
+    if (resetAsked === true) {
+      if ("authenticatorSecret" in users) set.authenticatorSecret = null;
+      if ("authenticatorOn" in users) set.authenticatorOn = false;
+      if ("authenticatorBackupCodes" in users) set.authenticatorBackupCodes = [];
+      if ("authenticatorLastStep" in users) set.authenticatorLastStep = null;
+      reset = "authenticatorSecret" in users || "authenticatorOn" in users || "authenticatorBackupCodes" in users;
+      if (reset) endSessions = true;
+      else notice = "this application keeps no authenticator, so there was none to reset";
+    }
+    if (endSessions && "sessionVersion" in users) set.sessionVersion = sql`coalesce(${users.sessionVersion}, 0) + 1`;
+    // A SESSION WITH A DEVICE ID IS ANSWERED BY THE DEVICE LIST, NOT THE VERSION
+    // (`stillSignedIn` in sign-in-guard): a session minted since devices were
+    // kept carries a `sid` and stays signed in while its id is listed. Bumping
+    // the version alone left every such session open after "end sessions" and
+    // after an authenticator reset (DITANS r19). The list is emptied too.
+    if (endSessions && "signedInDevices" in users) set.signedInDevices = [];
+    const nowActive = "isActive" in set ? Boolean(set.isActive) : wasActive;
+    if (!Object.keys(set).length) {
+      return { changed: false, userId: id, active: nowActive, reset: false, ...(notice ? { notice } : {}) };
+    }
+    await db.update(users).set(set as any).where(eq(users.id, id));
+    return { changed: true, userId: id, active: nowActive, reset, ...(notice ? { notice } : {}) };
+  });
+
   // custom — a design-time compute step. Evaluates config.expression (or code)
   // through the sandboxed FEEL-lite engine (safe: expressions only, no host
   // access) against the process variables, and stores the result in config.assignTo
@@ -2796,6 +3061,12 @@ export function registerDefaultActions(): void {
         filename: `${spec.title}.pdf`,
         contentType: "application/pdf",
         uploadedById: null,
+        // The record's entity it is for, when the step says (`entity` or
+        // `reference.entity`): a download is asked about that entity.
+        entity: (() => {
+          const e = _resolveRef(c.entity ?? c.reference?.entity ?? null, ctx);
+          return e == null || String(e).trim() === "" || String(e).includes("{{") ? null : String(e).trim();
+        })(),
       });
       return { generated: true, url: saved.url, fileId: saved.id };
     } catch (err) {
@@ -2819,7 +3090,11 @@ export function registerDefaultActions(): void {
       const workflowId = (ctx as any).workflowId || (ctx as any).workflow?.id || null;
       return emitEventAndProcess(type, { ...opts, payload: {
         ...(opts.payload ?? {}),
+        // The run's own person goes on as the actor of what this event starts —
+        // a process that emits is not a way to shed who was acting (r19 review).
+        __actor: (ctx as any).user ?? null,
         [EVENT_CHAIN_VAR]: eventChainAfter(ctx.variables as Record<string, unknown>, workflowId),
+        ...(!(ctx as any).user?.id && (ctx.variables as any)?.__anonymousCaller ? { __anonymousCaller: true } : {}),
       } });
     },
     resolveRef: (ref, c) => _resolveRef(ref, c as WorkflowExecutionContext),

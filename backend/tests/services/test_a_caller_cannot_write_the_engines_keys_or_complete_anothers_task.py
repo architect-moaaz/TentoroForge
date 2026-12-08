@@ -35,7 +35,10 @@ def _execute_route() -> str:
 def test_a_client_cannot_write_the_engines_keys():
     route = _execute_route()
     strip = route.index("THE ENGINE'S OWN KEYS ARE NOT THE CALLER'S TO WRITE")
-    assert "/^__(step_|user$|guest$|origin$|eventChain$)/.test(k)" in route[strip:strip + 1100]
+    # Every engine key: `__byEvent` made a run the application's own (r19
+    # review). A field named `user` is the caller's data and stays — the engine
+    # never takes the person from input.
+    assert "if (/^__(?!decision$|form$)/.test(k)) delete (input as any)[k];" in route[strip:strip + 1600]
     # The strip comes before the route sets those keys itself.
     assert strip < route.index("input.__origin =") and strip < route.index("(input as any).__guest = _guest")
     assert strip < route.index("[`__step_${resumeTaskRow.node_id}_completed`]: true")
@@ -43,9 +46,9 @@ def test_a_client_cannot_write_the_engines_keys():
 
 def test_the_callers_decision_and_form_survive_the_strip():
     route = _execute_route()
-    pattern = re.search(r"test\(k\)\) delete", route)
+    pattern = re.search(r'test\(k\)\) delete', route)
     assert pattern
-    assert "step_|user$|guest$|origin$" in route and "decision" not in route[route.index("step_|user$"):route.index("step_|user$") + 60]
+    assert "(?!decision$|form$)" in route, "the caller's decision and form are the only engine-named keys kept"
 
 
 def test_a_task_is_completed_by_who_it_is_assigned_to():

@@ -393,13 +393,17 @@ export async function sealSensitive(entityName: string, data: Record<string, any
  * the list of a person's sessions (`lib/sign-in-guard.ts`); none of it
  * leaves the engine, whatever the manifest says, and no write through it sets
  * them. `GET /api/data/users` answered any signed-in person with every
- * account's bcrypt hash and code digest (DITANS, 2026-11-12).
+ * account's bcrypt hash and code digest (DITANS, 2026-11-12). A role's own
+ * sign-in rules (2026-12-08) add the authenticator's sealed secret, its
+ * backup-code digests and last step, and the browsers a person is known on.
  */
 const SIGN_IN_COLUMNS = ["password", "passwordHash", "emailCodeHash", "emailCodeExpiresAt", "emailCodeSentAt", "emailCodeAttempts",
   "signInCodeHash", "signInCodeFor", "signInCodeExpiresAt", "signInCodeSentAt", "signInCodeAttempts",
-  "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion"];
-/** Written only by the sign-in routes: two-step goes on or off with a code. */
-const SIGN_IN_WRITTEN_ONLY = [...SIGN_IN_COLUMNS, "twoStep"];
+  "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion",
+  "authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "authenticatorFailures", "knownDevices"];
+/** Written only by the sign-in routes: two-step and the authenticator go on or off with a code, and
+ *  a sign-in says when it was. Read freely: an administrator's list may show them. */
+const SIGN_IN_WRITTEN_ONLY = [...SIGN_IN_COLUMNS, "twoStep", "authenticatorOn", "lastSignInAt"];
 function isUsersTable(entityName: string): boolean {
   const t = getEntity(entityName)?.table;
   return (t ? getTableName(t as any) : entityName) === "users";
@@ -1055,6 +1059,14 @@ function getEntity(nameOrSlug: string) {
   return undefined;
 }
 
+/** The SQL table an entity name or slug resolves to, or null — what the
+ * application's access hook (`src/lib/app-hooks/access.ts`) is told beside the
+ * name in the address. */
+export function entityTableName(nameOrSlug: string): string | null {
+  const rec = nameOrSlug ? getEntity(nameOrSlug) : undefined;
+  return rec ? getTableName(rec.table as any) : null;
+}
+
 // Event bus — workflow engine subscribes to these
 type EventHandler = (event: string, payload: any) => void | Promise<void>;
 const _listeners: EventHandler[] = [];
@@ -1101,7 +1113,9 @@ function _persistEvent(
         bus.emitEventAndProcess(`${slug}.${op}`, {
           entity: slug,
           entityId: payload?.entity?.id != null ? String(payload.entity.id) : null,
-          payload,
+          // WHO ACTED rides under the bus's own key (`__actor`), which no caller
+          // can write: `user` beside it is only the record's data (r19 review).
+          payload: { ...payload, __actor: payload?.user ?? null },
         }),
       )
       .catch((e) =>

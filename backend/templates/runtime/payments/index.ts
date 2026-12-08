@@ -19,18 +19,21 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { connectedService } from "@/lib/integrations/connected";
+// The whole module, so an app whose map predates `INBOUND` (and a test's stand-in) still loads.
+import * as connectedMap from "@/lib/integrations/connected";
 import { getSecret } from "@/lib/integrations/resolver";
 import { PAYMENTS } from "@/lib/payments-config";
 import { stripeAdapter } from "./stripe";
 import { razorpayAdapter } from "./razorpay";
 import { paypalAdapter, money as paypalMoney } from "./paypal";
+import { tamaraAdapter } from "./tamara";
 import { standInAdapter } from "./stand-in";
 import { routeFor, type GatewayRef } from "./routing";
 import { toMajor, toMinor } from "./units";
 import type { Normalized, NormalizedEvent, PaymentAdapter, PaymentStatus, Secrets } from "./types";
 
 export const ADAPTERS: Record<string, PaymentAdapter> = {
-  stripe: stripeAdapter, razorpay: razorpayAdapter, paypal: paypalAdapter, stand_in: standInAdapter,
+  stripe: stripeAdapter, razorpay: razorpayAdapter, paypal: paypalAdapter, tamara: tamaraAdapter, stand_in: standInAdapter,
 };
 
 export { toMajor, toMinor } from "./units";
@@ -90,18 +93,32 @@ export class PaymentsNotReady extends Error {
 
 export interface Chosen { adapter: PaymentAdapter; secrets: Secrets; live: boolean; declared: string | null; gateway: GatewayRef | null; notice?: string }
 
-/** The gateway for a payer paying in `currency` (from `country`, when known), its keys, and whether it is live. */
-export async function gatewayFor(opts: { currency?: string; country?: string | null; provider?: string } = {}): Promise<Chosen> {
-  const list = gateways();
+/**
+ * The gateway for a payer paying in `currency` (from `country`, when known), its keys, and whether it is live.
+ * `provider`: the one the step named (the payer chose to pay with it). `subscriptions`: only a gateway that holds them.
+ */
+export async function gatewayFor(opts: { currency?: string; country?: string | null; provider?: string; subscriptions?: boolean } = {}): Promise<Chosen> {
+  const all = gateways();
   const currency = String(opts.currency || (await currencyOf())).toUpperCase();
+  // A SUBSCRIPTION GOES ONLY WHERE ONE CAN BE HELD (Tamara holds none).
+  const list = opts.subscriptions ? all.filter((g) => !ADAPTERS[g.provider] || ADAPTERS[g.provider].subscriptions) : all;
   if (!list.length) {
-    if (liveSide()) throw new PaymentsNotReady("no payment gateway is chosen for this app");
+    const why = all.length ? "none of the app's payment gateways holds subscriptions" : "no payment gateway is chosen for this app";
+    if (liveSide()) throw new PaymentsNotReady(why);
     return { adapter: standInAdapter, secrets: { secret: "" }, live: false, declared: null, gateway: null,
-      notice: "No payment gateway is connected; a stand-in took the payment and nobody was charged. Choose one under Payments." };
+      notice: all.length ? "None of the app's payment gateways holds subscriptions; a stand-in took it and nobody was charged."
+        : "No payment gateway is connected; a stand-in took the payment and nobody was charged. Choose one under Payments." };
   }
+  // PAYING LATER IS THE PAYER'S CHOICE: a gateway only a step that names it
+  // sends a payer to (Tamara) is not picked by currency while another takes it.
+  const offered = list.filter((g) => !ADAPTERS[g.provider]?.askedFor);
+  const pool = offered.length ? offered : list;
+  const takes = (g: GatewayRef) => !g.currencies.length || g.currencies.some((c) => String(c).toUpperCase() === currency);
+  const pick = (gs: GatewayRef[]) => gs.length === 1 ? (takes(gs[0]) ? gs[0] : null)
+    : !gs.some((g) => g.currencies.length) ? gs[0] : routeFor(gs, currency, opts.country);
   const gw = (opts.provider ? list.find((g) => g.provider === opts.provider) : null)
-    ?? (list.length === 1 || !list.some((g) => g.currencies.length) ? list[0] : routeFor(list, currency, opts.country))
-    ?? list.find((g) => g.isDefault) ?? list[0];
+    ?? pick(pool) ?? (pool !== list ? pick(list) : null) ?? (list.length === 1 ? list[0] : null)
+    ?? pool.find((g) => g.isDefault) ?? pool[0];
   const adapter = ADAPTERS[gw.provider];
   if (!adapter) {
     if (liveSide()) throw new PaymentsNotReady(`${gw.label} has no payment adapter`);
@@ -115,6 +132,40 @@ export async function gatewayFor(opts: { currency?: string; country?: string | n
       notice: `Payments go through ${gw.label}, but its keys are not set where this copy runs — a stand-in took the payment and nobody was charged.` };
   }
   return { adapter, secrets, live: true, declared: gw.provider, gateway: gw };
+}
+
+/**
+ * THE PAYER WHO NEVER CAME BACK. A payment is settled when the payer returns
+ * from the gateway or when the gateway's notification arrives; a payer who
+ * approved on the gateway's page and closed the tab, where the app hears no
+ * notifications (Tamara without its notification token, a preview the
+ * gateway cannot reach), left it pending: Tamara's approved order expired
+ * uncollected. The hourly tick asks the gateway again about each payment
+ * still pending after `olderThanMinutes` (and not older than `withinDays`),
+ * through the same `confirm` the return uses — only for gateways whose
+ * `confirm` needs nothing from the return (`confirmsAlone`).
+ */
+export async function recheckPending(now: Date = new Date(), opts: { olderThanMinutes?: number; withinDays?: number; limit?: number } = {}):
+  Promise<{ checked: number; settled: number; errors: number }> {
+  const older = new Date(now.getTime() - (opts.olderThanMinutes ?? 15) * 60_000).toISOString();
+  const newer = new Date(now.getTime() - (opts.withinDays ?? 7) * 86_400_000).toISOString();
+  const providers = Object.entries(ADAPTERS).filter(([, a]) => a.confirmsAlone).map(([p]) => p);
+  const out = { checked: 0, settled: 0, errors: 0 };
+  // An app that takes no money has no ledger to look in.
+  if (!providers.length || !gateways().length) return out;
+  const list = sql.join(providers.map((p) => sql`${p}`), sql`, `);
+  const res = await db.execute(sql`
+    SELECT id FROM forge_payments
+    WHERE status = 'pending' AND provider_ref IS NOT NULL AND provider IN (${list})
+      AND created_at < ${older}::timestamptz AND created_at > ${newer}::timestamptz
+    ORDER BY created_at LIMIT ${opts.limit ?? 25}`);
+  for (const r of _rows(res)) {
+    out.checked += 1;
+    const got = await confirmPayment(String(r.id), {});
+    if (got.error) out.errors += 1;
+    else if (got.status !== "pending") out.settled += 1;
+  }
+  return out;
 }
 
 /** Kept for the steps written before gateways were chosen per payer. */
@@ -184,7 +235,16 @@ export async function ledgerMove(id: string, to: PaymentStatus, providerRef?: st
 
 /** The integration slugs a payment outcome is told under: every payment gateway's, so a process listening on any of them hears it. */
 function slugsFor(integrationSlug: string): string[] {
-  return Array.from(new Set([integrationSlug, ...gateways().map((g) => g.integration)].filter(Boolean)));
+  // A PROCESS WRITTEN BEFORE THE GATEWAYS WERE CHOSEN listens under the name its
+  // payment integration had then (`licensing-fee-payments.payment.succeeded`);
+  // the gateways announce under their own (`stripe.…`, `tamara.…`). Choosing
+  // gateways for such an app left its "fee paid" process deaf: the money was
+  // taken and the fee stayed unpaid (DITANS, 2026-12-07). Every payment
+  // integration the app answers under is told.
+  const older = Object.entries(((connectedMap as any).INBOUND ?? {}) as Record<string, { provider?: string }>)
+    .filter(([, s]) => s && ADAPTERS[String(s.provider)] && s.provider !== "stand_in")
+    .map(([slug]) => slug);
+  return Array.from(new Set([integrationSlug, ...gateways().map((g) => g.integration), ...older].filter(Boolean)));
 }
 
 /**
@@ -254,7 +314,11 @@ export async function settle(integrationSlug: string, ev: { type: NormalizedEven
   const { emitEventAndProcess } = await import("@/lib/events/bus");
   const payload = { paymentId: row.id, entity: row.entity ?? null, entityId: row.entity_id ?? null,
     amount: toMajor(Number(row.amount_minor), row.currency), currency: row.currency, status, providerRef: ev.providerRef,
-    provider: row.provider, event: ev.type, ...(row.actor_id ? { user: { id: row.actor_id } } : {}) };
+    provider: row.provider, event: ev.type,
+    // WHO PAID is the run's actor, under the bus's own key (`__actor`): the
+    // ledger row is the platform's, written when the person started the
+    // checkout. `user` stays beside it as data for what read it before.
+    ...(row.actor_id ? { user: { id: row.actor_id }, __actor: { id: String(row.actor_id) } } : {}) };
   // One refund is one event: a second partial refund of the same payment is
   // news too (its gateway id, or its amount, tells it apart).
   const which = ev.type === "refund.succeeded" ? `:${ev.metadata?.refundId ?? ev.amountMinor ?? ""}` : "";
@@ -312,6 +376,7 @@ export async function onProviderCall(provider: string, integrationSlug: string, 
   if (!v.ok) return { ok: false, status: 401, body: { error: v.reason ?? "bad signature" } };
   let parsed: unknown = {};
   try { parsed = JSON.parse(raw); } catch { /* not JSON */ }
+  if (adapter.namesPayment) return onNamedPayment(provider, integrationSlug, adapter, parsed, v.eventId ?? null);
   const ev: Normalized | null = adapter.normalizeEvent(parsed);
   if (!ev) return { ok: true, status: 200, body: { ignored: true, eventId: v.eventId ?? null } };
   try {
@@ -328,6 +393,46 @@ export async function onProviderCall(provider: string, integrationSlug: string, 
   } catch (err) {
     // 500 so the gateway tries again: nothing was settled.
     console.error(`[payments] ${provider} event could not be settled:`, err);
+    return { ok: false, status: 500, body: { error: "the event could not be settled; the gateway will send it again" } };
+  }
+}
+
+/**
+ * A gateway whose signature vouches for the sender, not the body (Tamara):
+ * the event names a payment, and the gateway is ASKED what became of it.
+ * Waiting, it is confirmed (and, for Tamara, authorised and captured);
+ * paid, a refund made at the gateway is read from the gateway. An order this
+ * app does not hold — another app on the same account — is left alone.
+ */
+async function onNamedPayment(provider: string, integrationSlug: string, adapter: PaymentAdapter, parsed: unknown, eventId: string | null):
+  Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
+  const named = adapter.namesPayment!(parsed);
+  if (!named?.providerRef) return { ok: true, status: 200, body: { ignored: true, eventId } };
+  const row = await ledgerGet(named.providerRef);
+  if (!row || row.provider !== provider || row.provider_ref !== named.providerRef) return { ok: true, status: 200, body: { ignored: true, eventId } };
+  try {
+    if (row.status === "pending" || row.status === "failed" || row.status === "cancelled") {
+      const out = await confirmPayment(row.id, {});
+      // Not read (the gateway busy, the keys missing): sent again later.
+      if (out.error && !out.refused) return { ok: false, status: 500, body: { error: "the payment could not be read from the gateway yet" } };
+      return { ok: true, status: out.status === "succeeded" ? 202 : 200, body: { accepted: true, paymentId: row.id, status: out.status, eventId } };
+    }
+    if (named.refund && (row.status === "succeeded" || row.status === "partially_refunded")) {
+      const secrets = await secretsFor(provider);
+      if (!secrets) return { ok: false, status: 500, body: { error: "the gateway's keys are not set here" } };
+      const now = await adapter.retrieve(named.providerRef, secrets);
+      const refunded = Number(now.refundedMinor ?? 0);
+      if (!(refunded > 0)) return { ok: true, status: 200, body: { ignored: true, eventId } };
+      // THIS refund, by its id: never more than the gateway says is refunded in all.
+      const part = Math.min(Number(named.refund.amountMinor ?? refunded) || refunded, refunded);
+      const out = await settle(integrationSlug, { type: "refund.succeeded", providerRef: named.providerRef, paymentId: row.id,
+        amountMinor: part, currency: row.currency, metadata: named.refund.refundId ? { refundId: named.refund.refundId } : {} });
+      if (out.told === false) return { ok: false, status: 500, body: { error: "the refund was recorded; the application could not be told yet" } };
+      return { ok: true, status: out.moved ? 202 : 200, body: { accepted: true, ...out, eventId } };
+    }
+    return { ok: true, status: 200, body: { accepted: true, paymentId: row.id, status: row.status, eventId } };
+  } catch (err) {
+    console.error(`[payments] ${provider} event for ${row.id} could not be settled:`, err);
     return { ok: false, status: 500, body: { error: "the event could not be settled; the gateway will send it again" } };
   }
 }

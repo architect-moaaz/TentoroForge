@@ -167,7 +167,7 @@ export function PaymentsPanel({ projectId, orgId }: { projectId: string; orgId: 
             <p className="text-sm text-muted-foreground">A webhook is how a gateway tells the published app what happened later — a renewal, a refund, a payment
               finished after the window closed. Payments are confirmed when the payer returns even before a webhook arrives.</p>
             {v.webhooks.length === 0 ? (
-              <p className="text-sm">Set up when the app is published — for Stripe and PayPal, Forge registers them itself.</p>
+              <p className="text-sm">Set up when the app is published — for Stripe, PayPal and Tamara, Forge registers them itself.</p>
             ) : v.webhooks.map((w) => (
               <div key={`${w.gateway ?? w.provider}-${w.side}`} className="rounded-lg border p-4 text-sm" data-webhook={`${w.provider}:${w.side}`}>
                 <div className="flex items-center justify-between gap-2">
@@ -175,6 +175,7 @@ export function PaymentsPanel({ projectId, orgId }: { projectId: string; orgId: 
                   {w.status === "registered" ? <span className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" />Registered by Forge</span>
                     : w.status === "failed" ? <span className="text-xs text-amber-700 dark:text-amber-300">Could not register: {w.detail}</span>
                     : w.status === "stale" ? <span className="text-xs text-amber-700 dark:text-amber-300">Registered again at the next publish</span>
+                    : w.status === "off" ? <span className="text-xs text-muted-foreground" title={w.detail}>Not used · confirmed on return and hourly</span>
                     : <span className="text-xs text-amber-700 dark:text-amber-300">Paste into {w.label} once</span>}
                 </div>
                 {w.status === "manual" && w.secretHidden && (

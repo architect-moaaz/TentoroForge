@@ -1,9 +1,11 @@
 """Each application's webhook at each gateway, for each side — and the keys a
 side's environment gets.
 
-Stripe and PayPal let Forge register the app's webhook itself: at publish,
-`ensure_webhooks` creates the endpoint once (Stripe answers with its signing
-secret, PayPal with the webhook id its verification needs), keeps it in
+Stripe, PayPal and Tamara let Forge register the app's webhook itself: at
+publish, `ensure_webhooks` creates the endpoint once (Stripe answers with its
+signing secret, PayPal with the webhook id its verification needs, Tamara
+with a webhook id — its notifications are signed with the account's
+notification token, which the owner saved with the keys), keeps it in
 `payment_gateway_webhooks` (encrypted) and reuses it on every later publish,
 moving it when the app's address changed. Razorpay lets only its partners
 register webhooks by API, so Forge makes the secret, keeps it, and the app's
@@ -125,6 +127,8 @@ async def ensure_webhooks(db: AsyncSession, *, project_id: Any, output_dir: str 
                 await _stripe(hook, keys, url)
             elif row.provider == "paypal":
                 await _paypal(hook, keys, url, mode)
+            elif row.provider == "tamara":
+                await _tamara(hook, keys, url, mode)
             else:
                 if not _open(hook):
                     ct, iv = _seal(hook.id, _secrets.token_urlsafe(24))
@@ -134,7 +138,8 @@ async def ensure_webhooks(db: AsyncSession, *, project_id: Any, output_dir: str 
             logger.warning("[payments] %s webhook for %s/%s failed: %s", row.provider, project_id, side, exc)
             hook.status, hook.detail = "failed", str(exc)[:500]
         await db.flush()
-        secret = _open(hook)
+        # Tamara's secret is the notification token, already in the side's keys.
+        secret = _open(hook) if row.provider != "tamara" else ""
         if secret:
             out["secrets"][row.provider] = secret
         out["report"].append({"provider": row.provider, "status": hook.status, "url": hook.url, "detail": hook.detail})
@@ -199,6 +204,42 @@ async def _paypal(hook: PaymentGatewayWebhook, keys: dict[str, str], url: str, m
         ct, iv = _seal(hook.id, wid)
         hook.provider_ref, hook.secret_ct, hook.secret_iv = wid, ct, iv
         hook.url, hook.status, hook.detail = url, "registered", "Registered with PayPal by Forge."
+
+
+async def _tamara(hook: PaymentGatewayWebhook, keys: dict[str, str], url: str, mode: str) -> None:
+    """Tamara's webhooks are the ACCOUNT's: every order of every app on the
+    account is told to each address registered, and an app leaves alone an
+    order it does not hold. Registered once per address; an address that
+    moved is registered anew (Tamara's own portal removes the old one)."""
+    from services.payments.providers import _base
+    # WITHOUT A NOTIFICATION TOKEN NOTHING TAMARA SENDS CAN BE CHECKED, so no
+    # address is registered. The payer's return confirms a payment, and the
+    # app's hourly tick asks Tamara about one still waiting (`recheckPending`).
+    if not str(keys.get("notification_token") or "").strip():
+        hook.url, hook.status = url, "off"
+        hook.detail = ("Not used: Tamara's notification token is not set. Payments are confirmed when the payer comes back, "
+                       "and the app asks Tamara every hour about any still waiting. Add the token to get them at once.")
+        return
+    if hook.provider_ref and hook.url == url and hook.status == "registered":
+        return
+    base = _base("tamara", mode)
+    moved = bool(hook.provider_ref) and hook.url != url
+    async with _client() as http:
+        resp = await http.post(f"{base}/webhooks", headers={"Authorization": f"Bearer {keys['api_token']}",
+                                                             "Accept": "application/json"},
+                               json={"type": "order", "events": AP.WEBHOOK_EVENTS["tamara"], "url": url})
+        if resp.status_code not in (200, 201):
+            try:
+                said = str((resp.json() or {}).get("message") or "")
+            except ValueError:
+                said = resp.text[:200]
+            raise RuntimeError(f"Tamara answered {resp.status_code}: {said or 'no reason given'}")
+        wid = str((resp.json() or {}).get("webhook_id") or "")
+        if not wid:
+            raise RuntimeError("Tamara registered the address but gave no webhook id")
+    hook.provider_ref, hook.url, hook.status = wid, url, "registered"
+    hook.detail = ("Registered with Tamara by Forge. The app's old address is still registered there; "
+                   "remove it under Settings → Webhooks in Tamara's portal." if moved else "Registered with Tamara by Forge.")
 
 
 async def setup_for(db: AsyncSession, project_id: Any, *, admin: bool = True, doc: dict | None = None) -> list[dict[str, Any]]:

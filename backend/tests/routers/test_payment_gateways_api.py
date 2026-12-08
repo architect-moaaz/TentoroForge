@@ -28,6 +28,7 @@ RZP_TEST = {"key_id": "rzp_test_" "AbCdEf123456", "key_secret": "s3cretTESTvalue
 RZP_LIVE = {"key_id": "rzp_live_" "ZyXwVu987654", "key_secret": "s3cretLIVEvalue0002"}
 STRIPE_TEST = {"secret_key": "sk_test_" "51Abcdefghijklmnopqrstuv", "publishable_key": "pk_test_" "51Abcdefghij"}
 PAYPAL_SANDBOX = {"client_id": "AbcSandboxClientId123", "client_secret": "EFGsandboxsecret456"}
+TAMARA_SANDBOX = {"api_token": "eyJTamaraSandbox" "ApiToken0003", "notification_token": "TamaraNotify" "Token0004"}
 
 
 class Gateway:
@@ -102,13 +103,20 @@ async def test_the_catalog_says_what_each_gateway_needs(auth_client):
     r = await auth_client.get("/api/payment-gateways/providers")
     assert r.status_code == 200
     ids = [p["id"] for p in r.json()]
-    assert ids == ["razorpay", "stripe", "paypal"]
+    assert ids == ["razorpay", "stripe", "paypal", "tamara"]
     rzp = r.json()[0]
     assert [f["key"] for f in rzp["fields"]] == ["key_id", "key_secret"]
     assert rzp["fields"][0]["prefix"] == {"test": ["rzp_test_"], "live": ["rzp_live_"]}
     assert rzp["webhooks"] == "manual" and rzp["coverage"] == "domestic" and rzp["homeCountry"] == "IN"
     paypal = r.json()[2]
     assert "INR" not in paypal["currencies"] and "AED" not in paypal["currencies"]
+    tamara = r.json()[3]
+    assert [f["key"] for f in tamara["fields"]] == ["api_token", "notification_token"]
+    assert all(f["secret"] for f in tamara["fields"])
+    assert {f["key"]: f["required"] for f in tamara["fields"]} == {"api_token": True, "notification_token": False}, \
+        "the notification token is optional: payments are confirmed on return and re-checked hourly without it"
+    assert tamara["currencies"] == ["SAR", "AED", "KWD", "BHD", "OMR"] and tamara["testName"] == "Sandbox"
+    assert tamara["subscriptions"] is False and paypal["subscriptions"] is True and tamara["webhooks"] == "auto"
 
 
 async def test_razorpay_test_keys_are_checked_sealed_and_never_returned(people, org_id, gateway):
@@ -204,6 +212,35 @@ async def test_paypal_sandbox_keys_go_to_the_sandbox(people, org_id, gateway):
     # A currency PayPal does not take is refused, by name.
     r = await people["admin"].patch(f"{_base(org_id)}/{r.json()['id']}", json={"currencies": ["USD", "INR"]})
     assert r.status_code == 400 and "PayPal does not take payments in INR" in r.json()["detail"]
+
+
+async def test_tamara_sandbox_tokens_are_checked_at_the_sandbox_and_never_returned(people, org_id, gateway):
+    # Tamara has no "who am I": a token it accepts answers an unknown order with 404.
+    gateway.answer["/orders/"] = (404, {"message": "Order not found"})
+    r = await people["admin"].post(_base(org_id), json={"provider": "tamara", "label": "Tamara KSA", "test": TAMARA_SANDBOX})
+    assert r.status_code == 201, r.text
+    _no_secret_in(r.text, TAMARA_SANDBOX["api_token"], TAMARA_SANDBOX["notification_token"])
+    (req,) = gateway.requests
+    assert req.url.host == "api-sandbox.tamara.co" and req.method == "GET" and req.url.path.startswith("/orders/")
+    assert req.headers["authorization"] == f"Bearer {TAMARA_SANDBOX['api_token']}"
+    body = r.json()
+    assert body["status"] == "test_only" and body["modes"]["test"]["check"]["ok"] is True
+    assert body["currencies"] == ["SAR", "AED"] and body["homeCountry"] == "SA" and body["coverage"] == "domestic"
+    # A currency Tamara does not take is refused, by name.
+    r = await people["admin"].patch(f"{_base(org_id)}/{body['id']}", json={"currencies": ["SAR", "USD"]})
+    assert r.status_code == 400 and "Tamara does not take payments in USD" in r.json()["detail"]
+
+
+async def test_tamara_tokens_refused_say_where_they_may_belong(people, org_id, gateway):
+    gateway.answer["/orders/"] = (401, {"message": "Invalid credentials"})
+    r = await people["admin"].post(_base(org_id), json={"provider": "tamara", "live": TAMARA_SANDBOX})
+    assert r.status_code == 400
+    assert gateway.requests[0].url.host == "api.tamara.co"
+    assert "Tamara refused these keys" in r.json()["detail"] and "save it under Sandbox" in r.json()["detail"]
+    # The notification token is optional: an API token alone is a working Tamara gateway (confirmed on return, re-checked hourly).
+    gateway.answer["/orders/"] = (404, {"message": "Order not found"})
+    r = await people["admin"].post(_base(org_id), json={"provider": "tamara", "test": {"api_token": "only-the-api-token"}})
+    assert r.status_code in (200, 201), r.text
 
 
 async def test_paypal_live_keys_refused_say_where_they_may_belong(people, org_id, gateway):

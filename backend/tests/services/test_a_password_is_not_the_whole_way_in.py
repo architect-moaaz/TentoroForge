@@ -41,7 +41,8 @@ def test_no_session_exists_before_the_code_and_a_signed_out_session_is_refused()
     auth = (ROOT / "templates/app-foundation/src/auth.ts").read_text()
     # The refusal is thrown from authorize: next-auth then mints no token at all.
     assert 'throw new guard.SignInRefused({ code: "TWO_STEP_REQUIRED"' in auth
-    assert auth.index('user.twoStep === true && !guard.trusted(') < auth.index('return (await startSession(user, "password"')
+    # (the session starts from the person judged on every role they hold, 2026-12-08)
+    assert auth.index('user.twoStep === true && !guard.trusted(') < auth.index('return (await startSession(judged, "password"')
     assert 'throw new guard.SignInRefused({ code: "SIGN_IN_PAUSED"' in auth
     assert '(error as Error)?.name === "SignInRefused") throw error' in auth, "the catch-all must not swallow the refusal"
     # A session whose id is gone is refused on its next read.
@@ -69,7 +70,9 @@ def test_the_reset_answers_the_same_for_anyone():
     post = route.split("export async function POST", 1)[1].split("export async function PUT", 1)[0]
     assert post.count("return Response.json({ ok: true") == 1 and "notice" not in post.split("return Response.json({ ok: true", 1)[1]
     put = route.split("export async function PUT", 1)[1]
-    assert put.count('said(400, "WRONG_CODE", NOT_RIGHT)') == 2, "an unknown address and a wrong code read the same"
+    # an unknown address, a wrong code, and (the code checked before the password, 2026-12-08) its spending
+    assert put.count('said(400, "WRONG_CODE", NOT_RIGHT)') == 3, "an unknown address and a wrong code read the same"
+    assert put.index("{ keep: true }") < put.index("passwordRefusal("), "the code is checked before the password is judged"
     assert "guard.afterReset(" in put
 
 

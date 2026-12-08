@@ -55,7 +55,8 @@ export type ActionType =
   | "payment_status"
   | "connect_account"
   | "invite_account"
-  | "set_account_role";
+  | "set_account_role"
+  | "set_account_access";
 
 export type NodeType =
   | "trigger"

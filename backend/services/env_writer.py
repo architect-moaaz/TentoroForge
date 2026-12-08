@@ -94,10 +94,15 @@ def mcp_env(rows: list, skipped: list[dict[str, str]] | None = None) -> dict[str
 
 
 #: Keys an application makes for itself and keeps for its life: the sealing
-#: key of its sensitive fields and its Web Push pair. Known to the registry (an
-#: org may set its own), but never the platform's to remove.
+#: key of its sensitive fields, its Web Push pair, and the key its clock is
+#: called with (CRON_SECRET, minted at its first Test publish: the platform
+#: ticks the Test side with it every hour). Known to the registry (an org may
+#: set its own), but never the platform's to remove. Choosing an app's payment
+#: gateways rewrote this file and dropped CRON_SECRET, so the next publish
+#: minted a new one and the Test side's clock — which also re-checks pending
+#: payments — was called with a key it no longer had (DITANS, 2026-12-07).
 APP_OWNED: frozenset[str] = frozenset({
-    "SENSITIVE_ENCRYPTION_KEY", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT",
+    "SENSITIVE_ENCRYPTION_KEY", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "CRON_SECRET",
 })
 
 

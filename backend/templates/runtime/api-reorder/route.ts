@@ -21,7 +21,7 @@ export const runtime = "nodejs";
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: Promise<{ entity: string }> | { entity: string } },
+  { params }: { params: Promise<{ entity?: string; path?: string[] }> | { entity?: string; path?: string[] } },
 ): Promise<Response> {
   try {
     const session = await auth().catch(() => null);
@@ -29,7 +29,32 @@ export async function PATCH(
       return NextResponse.json({ error: "unauthorized" }, { status: 401 });
     }
 
-    const { entity } = (await Promise.resolve(params)) as { entity: string };
+    // `[entity]` where the route sits under it; `[...path]` (reorder_column_pass) otherwise.
+    const p = (await Promise.resolve(params)) as { entity?: string; path?: string[] };
+    const entity = String(p.entity ?? (Array.isArray(p.path) ? p.path[0] : "") ?? "");
+    // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): a reorder is
+    // an update, asked as the data route asks one (r19 review).
+    const u = session.user as Record<string, unknown>;
+    if (u?.id && entity) {
+      let verdict: unknown = true;
+      try {
+        const hooks: any = await import("@/lib/app-hooks/access");
+        if (typeof hooks?.mayUse === "function") {
+          const de: any = await import("@/lib/data-engine").catch(() => null);
+          const table = (typeof de?.entityTableName === "function" ? de.entityTableName(entity) : null) ?? entity;
+          verdict = await hooks.mayUse(
+            { id: String(u.id), email: u.email == null ? null : String(u.email), role: u.role == null ? null : String(u.role) },
+            { kind: "entity", entity, table, op: "update" },
+          );
+        }
+      } catch (hookErr) {
+        console.warn(`[app-hooks] mayUse threw for update ${entity}; let through as by default:`, hookErr);
+      }
+      if (verdict && typeof verdict === "object" && "refused" in (verdict as object)) {
+        const why = String((verdict as { refused?: unknown }).refused ?? "").trim() || "Not available to you";
+        return NextResponse.json({ error: why, code: "APP_REFUSED" }, { status: 403 });
+      }
+    }
     const body = (await req.json().catch(() => ({}))) as {
       ids?: unknown;
       newOrder?: unknown;
@@ -54,19 +79,29 @@ export async function PATCH(
       );
     }
 
+    // A ROW THE PERSON MAY NOT CHANGE IS SAID, NEVER SKIPPED IN SILENCE. The
+    // write is the signed-in person's (ownership rules hold), so a row outside
+    // what they may update is refused by the engine; the answer names every
+    // such row and why, and is not "ok" unless every row moved: 200 all moved,
+    // 207 some, 403 none.
     const updated: Array<{ id: string; sortOrder: number }> = [];
+    const refused: Array<{ id: string; error: string }> = [];
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i];
       const sortOrder = newOrder[i];
       try {
-        await (engine as any).update(entity, id, { sortOrder });
+        // As the signed-in person, so the entity's ownership rules hold here too.
+        await (engine as any).update(entity, id, { sortOrder }, { user: session.user as any });
         updated.push({ id, sortOrder });
       } catch (err) {
         console.error("[api/data/reorder] update failed", entity, id, err);
+        refused.push({ id, error: err instanceof Error ? err.message : String(err) });
       }
     }
 
-    return NextResponse.json({ ok: true, entity, updated });
+    const status = refused.length === 0 ? 200 : updated.length ? 207 : 403;
+    return NextResponse.json({ ok: refused.length === 0, entity, updated, refused,
+      ...(refused.length ? { error: `${refused.length} of ${ids.length} could not be moved` } : {}) }, { status });
   } catch (err) {
     console.error("[api/data/reorder] PATCH", err);
     return NextResponse.json({ error: "internal_error" }, { status: 500 });

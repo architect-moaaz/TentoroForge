@@ -37,7 +37,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   }
   const list = billing.priceList(countryOf(h));
   // By the gateway's own name: "Stripe Global" is the owner's label for an account, not what a payer knows.
-  const NAMES: Record<string, string> = { stripe: "Stripe", razorpay: "Razorpay", paypal: "PayPal" };
+  const NAMES: Record<string, string> = { stripe: "Stripe", razorpay: "Razorpay", paypal: "PayPal", tamara: "Tamara" };
   const gateways = Array.from(new Set((PAYMENTS?.gateways ?? []).map((g: any) => NAMES[String(g.provider)] ?? String(g.label || g.provider))));
   // Where they were going, back inside this app only.
   const nextRaw = one("next");

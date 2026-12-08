@@ -8,6 +8,20 @@ export const runtime = "nodejs";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> {
   const { id } = await params;
+  // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`), for a signed-in
+  // person: about the entity the file belongs to (`forge_file_links`, recorded
+  // when it was stored), else — nobody said — as the platform's `files`.
+  {
+    // A helper that cannot load (an app not yet brought current) lets it through, as the default does.
+    const refused = await import("@/lib/app-access").then(async ({ refusedAt, sessionActor }) => {
+      const { fileLink } = await import("@/lib/storage");
+      const link = await fileLink(id);
+      const refused = link ? await refusedAt(await sessionActor(), link.entity, "read")
+        : await refusedAt(await sessionActor(), "files", "read", "forge_files");
+      return refused;
+    }, () => null);
+    if (refused) return refused;
+  }
   const f = await loadFile(id);
   if (!f) return new Response("Not found", { status: 404 });
   // Content-Disposition is a ByteString (chars 0-255). Filenames that

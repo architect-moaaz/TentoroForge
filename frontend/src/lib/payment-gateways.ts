@@ -33,6 +33,8 @@ export interface ProviderInfo {
   keysUrl: Partial<Record<Mode, string>>;
   webhooks: "auto" | "manual";
   paymentMethods: string;
+  /** Holds subscriptions (Tamara takes one-time payments only). */
+  subscriptions?: boolean;
   fields: ProviderField[];
 }
 
@@ -109,6 +111,7 @@ export const BRAND: Record<string, { bg: string; fg: string; mark: string }> = {
   razorpay: { bg: "#0C2451", fg: "#3395FF", mark: "R" },
   stripe: { bg: "#635BFF", fg: "#FFFFFF", mark: "S" },
   paypal: { bg: "#003087", fg: "#FFC439", mark: "P" },
+  tamara: { bg: "#2B1A12", fg: "#FFB38A", mark: "T" },
 };
 
 export const STATUS_WORDS: Record<GatewayStatus, string> = {
@@ -195,8 +198,18 @@ type Routable = Pick<Gateway, "id" | "label" | "providerName" | "provider" | "co
  * pay in and (when known) where they are. The domestic gateway of the payer's
  * country wins; then a gateway for international payers; then any that takes
  * the currency (the default first). Mirrors the app's `routing.ts`.
+ *
+ * A gateway a payer chooses on purpose (Tamara: paying later) is never picked
+ * by currency while another gateway takes it — mirrors the app's `gatewayFor`.
  */
+export const CHOSEN_BY_PAYER = new Set(["tamara"]);
+
 export function routeFor<T extends Routable>(gateways: T[], currency: string, country?: string | null): T | null {
+  const offered = gateways.filter((g) => !CHOSEN_BY_PAYER.has(g.provider));
+  return routeAmong(offered, currency, country) ?? routeAmong(gateways, currency, country);
+}
+
+function routeAmong<T extends Routable>(gateways: T[], currency: string, country?: string | null): T | null {
   const takes = gateways.filter((g) => g.currencies.includes(currency));
   if (takes.length === 0) return null;
   const byDefault = (a: T, b: T) => Number(b.isDefault) - Number(a.isDefault);

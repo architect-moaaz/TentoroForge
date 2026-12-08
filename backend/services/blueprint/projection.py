@@ -5728,6 +5728,58 @@ def sign_in_policy(doc: dict) -> dict[str, Any]:
            "passwordRules": password_rules(sec.get("passwordRules"))}
     if verify:
         out["verifyPath"] = str(sec.get("verifyPath") or "/verify-email")
+    # STRICTER SIGN-IN FOR SOME ROLES (`signIn.roleRules`), by role NAME as the
+    # session carries it. Absent, nothing is written: every app without it
+    # projects the file it always did.
+    rules = role_rules(sec.get("roleRules"), name_of)
+    if rules:
+        out["roleRules"] = rules
+        # What an authenticator app calls the account it holds a code for.
+        product = doc.get("product") if isinstance(doc.get("product"), dict) else {}
+        app = doc.get("application") if isinstance(doc.get("application"), dict) else {}
+        out["appName"] = str(app.get("name") or product.get("name") or "").strip()
+    return out
+
+
+#: The sign-in rules of a role group as the runtime reads them (`signIn.roleRules[]`).
+_AUTHENTICATOR = ("off", "optional", "required")
+
+
+def role_rules(said: Any, name_of: Any = None) -> list[dict[str, Any]]:
+    """`signIn.roleRules` as `auth.ts` and the password routes hold them: each
+    entry's roles (and the roles told of a pause) by NAME, the authenticator
+    and backup codes with their defaults, the optional limits only when said,
+    and the entry's own password rules over the defaults. An entry naming no
+    role holds nobody and is left out."""
+    name_of = name_of or (lambda r: str(r) if r else None)
+    out: list[dict[str, Any]] = []
+    for e in said or []:
+        if not isinstance(e, dict):
+            continue
+        roles = [n for n in (name_of(r) for r in e.get("roles") or []) if n]
+        if not roles:
+            continue
+        auth = str(e.get("authenticator") or "off")
+        codes = e.get("backupCodes")
+        rule: dict[str, Any] = {
+            "roles": list(dict.fromkeys(roles)),
+            "authenticator": auth if auth in _AUTHENTICATOR else "off",
+            "backupCodes": max(0, min(int(codes), 20)) if isinstance(codes, int) and not isinstance(codes, bool) else 10,
+        }
+        if isinstance(e.get("passwordRules"), dict):
+            rule["passwordRules"] = password_rules(e["passwordRules"])
+        for key in ("sessionMaxHours", "idleMinutes"):
+            v = e.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                rule[key] = v
+        if e.get("newDeviceAlert") is True:
+            rule["newDeviceAlert"] = True
+        told = [n for n in (name_of(r) for r in e.get("pauseAlertRoles") or []) if n]
+        if told:
+            rule["pauseAlertRoles"] = list(dict.fromkeys(told))
+        if e.get("ssoSatisfiesAuthenticator") is True:
+            rule["ssoSatisfiesAuthenticator"] = True
+        out.append(rule)
     return out
 
 
@@ -5749,9 +5801,30 @@ def password_rules(said: Any) -> dict[str, Any]:
             v = said.get(key)
             if isinstance(v, int) and not isinstance(v, bool):
                 rules[key] = v
+        # A known-leak check and "not your name or email": written only when
+        # said, so an app without them projects the rules it always did.
+        for key in ("leakCheck", "notPersonal"):
+            if said.get(key) is True:
+                rules[key] = True
     rules["minLength"] = max(6, min(int(rules["minLength"]), 128))
     rules["maxLength"] = max(rules["minLength"], min(int(rules["maxLength"]), 1024))
     return rules
+
+
+#: The type of `SIGN_IN.roleRules[]`, written only when the Blueprint has some.
+ROLE_RULE_TYPE = (
+    "/** Stricter sign-in for some roles (`signIn.roleRules`), by role name. */\n"
+    "export interface RoleRule { roles: string[]; authenticator: \"off\" | \"optional\" | \"required\"; backupCodes: number; "
+    "passwordRules?: PasswordRules; sessionMaxHours?: number; idleMinutes?: number; newDeviceAlert?: boolean; pauseAlertRoles?: string[]; "
+    "ssoSatisfiesAuthenticator?: boolean }\n"
+)
+
+
+def _stricter(policy: dict[str, Any]) -> bool:
+    """The policy says more than an app before role rules could: a role rule,
+    or an app-wide leak or personal-word check."""
+    rules = policy.get("passwordRules") or {}
+    return bool(policy.get("roleRules")) or bool(rules.get("leakCheck") or rules.get("notPersonal"))
 
 
 def project_sign_in(doc: dict, app_root: str | Path) -> dict[str, Any]:
@@ -5770,8 +5843,11 @@ def project_sign_in(doc: dict, app_root: str | Path) -> dict[str, Any]:
         "  roleFrom: { claim: string; map: Record<string, string>; default: string | null } | null;\n"
         "  provisioning: \"invite_only\" | \"just_in_time\";\n}\n"
         "/** What every route that sets a password requires of it (`signIn.passwordRules`). */\n"
-        "export interface PasswordRules { minLength: number; maxLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean }\n"
-        "export interface SignInPolicy { password: boolean; magicLink: boolean; sso: SsoEntry[]; verifyEmail?: boolean; verifyPath?: string; passwordRules?: PasswordRules }\n"
+        "export interface PasswordRules { minLength: number; maxLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean"
+        + ("; leakCheck?: boolean; notPersonal?: boolean" if _stricter(policy) else "") + " }\n"
+        + (ROLE_RULE_TYPE if policy.get("roleRules") else "")
+        + "export interface SignInPolicy { password: boolean; magicLink: boolean; sso: SsoEntry[]; verifyEmail?: boolean; verifyPath?: string; passwordRules?: PasswordRules"
+        + ("; roleRules?: RoleRule[]; appName?: string" if policy.get("roleRules") else "") + " }\n"
         f"export const SIGN_IN: SignInPolicy = {json.dumps(policy, indent=2)};\n", "utf-8")
     return {"files": [SIGN_IN_POLICY_FILE], **policy}
 

@@ -1,15 +1,18 @@
 """The payment gateways Forge can build into an application, what each one
 needs, and how a set of keys is checked against it.
 
-Three providers, chosen for who our owners take money from: **Razorpay**
+Four providers, chosen for who our owners take money from: **Razorpay**
 (India: UPI, cards, netbanking, wallets, e-mandates for subscriptions),
-**Stripe** (cards and wallets in most of the world, including the Gulf), and
-**PayPal** (buyers who pay with a PayPal balance, worldwide). A fourth is one
-entry here and one adapter in the app's runtime (`templates/runtime/payments`).
+**Stripe** (cards and wallets in most of the world, including the Gulf),
+**PayPal** (buyers who pay with a PayPal balance, worldwide) and **Tamara**
+(buy now, pay later in Saudi Arabia, the UAE, Kuwait, Bahrain and Oman;
+one-time payments only). Another is one entry here and one adapter in the
+app's runtime (`templates/runtime/payments`).
 
 A KEY IS CHECKED THE MOMENT IT IS SAVED, with one read-only call that costs
 nothing and changes nothing at the gateway: Stripe's account, Razorpay's
-order list (one row), PayPal's OAuth token. The answer says who the keys
+order list (one row), PayPal's OAuth token, Tamara's order read (an order
+that does not exist: "not found" proves the token). The answer says who the keys
 belong to when the gateway tells us, whether they are test or live, and in
 words exactly what is wrong when they are not right. A key in the wrong slot
 (live keys saved as test) is refused before any call: its prefix says so.
@@ -47,6 +50,9 @@ class KeyField:
     #: What a value for each mode starts with; None: anything.
     prefix: dict[str, tuple[str, ...]] | None = None
     help: str = ""
+    #: The longest value accepted. Gateway keys are short, except a token that is
+    #: a whole signed JWT (Tamara's API token is about 600 characters).
+    max_length: int = 300
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,8 @@ class Provider:
     #: owner pastes the address once (Forge shows it, with the secret).
     webhooks: str = "auto"
     payment_methods: str = ""
+    #: Holds a recurring plan (a subscription). Tamara takes one-time payments only.
+    subscriptions: bool = True
 
 
 # Currencies each gateway can charge in, for an app's own currency. Stripe's
@@ -130,10 +138,29 @@ PROVIDERS: dict[str, Provider] = {
         webhooks="auto",
         payment_methods="PayPal balance, cards via PayPal, Pay Later",
     ),
+    "tamara": Provider(
+        id="tamara", name="Tamara",
+        tagline="Buy now, pay later in Saudi Arabia, the UAE, Kuwait, Bahrain and Oman: the payer splits the price or pays later.",
+        coverage="domestic", home_country="SA",
+        currencies=("SAR", "AED", "KWD", "BHD", "OMR"),
+        default_currencies=("SAR", "AED"),
+        fields=(
+            KeyField("api_token", "API token", secret=True, max_length=4096,
+                     help="From Tamara's Partners Portal (its sandbox portal for Sandbox keys)."),
+            KeyField("notification_token", "Notification token", secret=True, required=False, max_length=4096,
+                     help="From the same page as the API token. It proves a notification came from Tamara. Optional: "
+                          "without it Forge does not register Tamara's notifications, a payment is confirmed when the "
+                          "payer comes back, and the app asks Tamara again every hour about one still waiting."),
+        ),
+        test_name="Sandbox",
+        webhooks="auto",
+        payment_methods="Pay in instalments, pay later, pay in full through Tamara",
+        subscriptions=False,
+    ),
 }
 
 #: The order they are offered in.
-ORDER = ("razorpay", "stripe", "paypal")
+ORDER = ("razorpay", "stripe", "paypal", "tamara")
 
 
 class KeyProblem(ValueError):
@@ -144,7 +171,7 @@ class KeyProblem(ValueError):
 def provider(pid: str) -> Provider:
     p = PROVIDERS.get(str(pid or "").lower())
     if p is None:
-        raise KeyProblem(f"“{pid}” is not a gateway Forge can build in. Choose Razorpay, Stripe or PayPal.")
+        raise KeyProblem(f"“{pid}” is not a gateway Forge can build in. Choose Razorpay, Stripe, PayPal or Tamara.")
     return p
 
 
@@ -157,7 +184,7 @@ def catalog() -> list[dict[str, Any]]:
             "id": p.id, "name": p.name, "tagline": p.tagline, "coverage": p.coverage, "homeCountry": p.home_country,
             "currencies": list(p.currencies), "defaultCurrencies": list(p.default_currencies),
             "testName": p.test_name, "keysUrl": dict(p.keys_url), "webhooks": p.webhooks,
-            "paymentMethods": p.payment_methods,
+            "paymentMethods": p.payment_methods, "subscriptions": p.subscriptions,
             "fields": [{"key": f.key, "label": f.label, "secret": f.secret, "required": f.required,
                         "prefix": {m: list(v) for m, v in (f.prefix or {}).items()}, "help": f.help} for f in p.fields],
         })
@@ -181,7 +208,7 @@ def clean_keys(pid: str, mode: str, keys: dict[str, Any] | None) -> dict[str, st
             if f.required:
                 raise KeyProblem(f"{p.name} {mode_word}: add the {f.label.lower()}.")
             continue
-        if re.search(r"\s", v) or len(v) > 300:
+        if re.search(r"\s", v) or len(v) > f.max_length:
             raise KeyProblem(f"{p.name} {mode_word}: the {f.label.lower()} has spaces or is far too long — "
                              "copy it again from the dashboard.")
         if f.prefix:
@@ -213,11 +240,13 @@ def mask(value: str) -> str:
 def _base(pid: str, mode: str) -> str:
     emu = (os.environ.get("FORGE_PAYMENTS_EMULATOR") or "").rstrip("/")
     if emu:
-        return f"{emu}/{pid}" + ("/sandbox" if pid == "paypal" and mode == TEST else "")
+        return f"{emu}/{pid}" + ("/sandbox" if pid in ("paypal", "tamara") and mode == TEST else "")
     if pid == "stripe":
         return "https://api.stripe.com"
     if pid == "razorpay":
         return "https://api.razorpay.com"
+    if pid == "tamara":
+        return "https://api-sandbox.tamara.co" if mode == TEST else "https://api.tamara.co"
     return "https://api-m.sandbox.paypal.com" if mode == TEST else "https://api-m.paypal.com"
 
 
@@ -249,6 +278,8 @@ async def verify(pid: str, mode: str, keys: dict[str, str]) -> dict[str, Any]:
                 out.update(await _verify_stripe(http, mode, keys))
             elif pid == "razorpay":
                 out.update(await _verify_razorpay(http, mode, keys))
+            elif pid == "tamara":
+                out.update(await _verify_tamara(http, mode, keys))
             else:
                 out.update(await _verify_paypal(http, mode, keys))
     except (httpx.TimeoutException, httpx.TransportError) as exc:
@@ -331,6 +362,28 @@ async def _verify_paypal(http: httpx.AsyncClient, mode: str, keys: dict[str, str
         return _refused("PayPal", resp.status_code, said)
     body = resp.json()
     return {"ok": True, "account": "", "accountId": str(body.get("app_id") or "")}
+
+
+#: An order no merchant has: reading it costs nothing and changes nothing.
+_NO_ORDER = "00000000-0000-0000-0000-000000000000"
+
+
+async def _verify_tamara(http: httpx.AsyncClient, mode: str, keys: dict[str, str]) -> dict[str, Any]:
+    """Tamara has no "who am I": a token it accepts answers an unknown order
+    with "not found"; one it does not, with 401. Sandbox and live tokens are
+    each refused by the other's API, which is what says the slot is wrong.
+    The notification token is not checked here: only a notification uses it."""
+    base = _base("tamara", mode)
+    resp = await http.get(f"{base}/orders/{_NO_ORDER}", headers={"Authorization": f"Bearer {keys['api_token']}",
+                                                                  "Accept": "application/json"})
+    if resp.status_code in (401, 403):
+        said = _message(resp)
+        said = (said + (" — if this is a live token, save it under Live." if mode == TEST
+                        else " — if this is a sandbox token, save it under Sandbox.")).strip(" —")
+        return _refused("Tamara", resp.status_code, said)
+    if resp.status_code in (200, 400, 404, 422):
+        return {"ok": True, "account": "", "accountId": ""}
+    return _refused("Tamara", resp.status_code, _message(resp))
 
 
 def _mode_matches(name: str, mode: str, live: bool) -> dict[str, Any] | None:

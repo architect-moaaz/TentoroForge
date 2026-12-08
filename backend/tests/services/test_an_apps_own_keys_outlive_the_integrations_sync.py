@@ -65,6 +65,17 @@ async def test_the_apps_sealing_key_and_push_pair_survive_a_sync(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_the_clocks_key_survives_a_sync(tmp_path):
+    # Minted at the first Test publish, above the managed block; choosing payment gateways rewrote the file and dropped it.
+    tick = "CRON_SECRET=the-apps-own-tick-key"
+    (tmp_path / ".env.local").write_text(f"DATABASE_URL=postgres://x\n{tick}\n\n{_MANAGED_MARKER}\nRESEND_API_KEY=re_old\n")
+    await _sync(tmp_path, [_row("resend", "RESEND_API_KEY", "re_live")])
+    await _sync(tmp_path, [])
+    env = (tmp_path / ".env.local").read_text()
+    assert env.count("CRON_SECRET=") == 1 and tick in env, "the Test side's clock key outlives every sync"
+
+
+@pytest.mark.asyncio
 async def test_a_key_the_org_sets_replaces_the_apps(tmp_path):
     (tmp_path / ".env.local").write_text(f"{KEY}\n")
     await _sync(tmp_path, [_row("encryption", "SENSITIVE_ENCRYPTION_KEY", "b3JnLXNldC1rZXk=")])
@@ -74,7 +85,7 @@ async def test_a_key_the_org_sets_replaces_the_apps(tmp_path):
 
 
 def test_the_owned_keys_are_the_ones_an_app_makes_for_itself():
-    assert APP_OWNED == {"SENSITIVE_ENCRYPTION_KEY", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"}
+    assert APP_OWNED == {"SENSITIVE_ENCRYPTION_KEY", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "CRON_SECRET"}
 
 
 def test_an_app_without_a_sealing_key_gets_one_above_the_managed_block(tmp_path):

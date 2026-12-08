@@ -33,7 +33,7 @@ class PaymentGateway(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     org_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    #: stripe | razorpay | paypal (`services.payments.providers.PROVIDERS`).
+    #: stripe | razorpay | paypal | tamara (`services.payments.providers.PROVIDERS`).
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     label: Mapped[str] = mapped_column(String(80), nullable=False)
     #: domestic | international | both — who it takes money from.
@@ -77,7 +77,7 @@ class PaymentGatewayWebhook(Base):
     #: test | production
     side: Mapped[str] = mapped_column(String(16), nullable=False)
     url: Mapped[str] = mapped_column(Text, nullable=False)
-    #: The gateway's id for this endpoint (Stripe `we_…`, PayPal webhook id).
+    #: The gateway's id for this endpoint (Stripe `we_…`, PayPal webhook id, Tamara webhook id).
     provider_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
     secret_ct: Mapped[str | None] = mapped_column(Text, nullable=True)
     secret_iv: Mapped[str | None] = mapped_column(Text, nullable=True)
