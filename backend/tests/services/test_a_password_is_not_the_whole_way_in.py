@@ -41,7 +41,8 @@ def test_no_session_exists_before_the_code_and_a_signed_out_session_is_refused()
     auth = (ROOT / "templates/app-foundation/src/auth.ts").read_text()
     # The refusal is thrown from authorize: next-auth then mints no token at all.
     assert 'throw new guard.SignInRefused({ code: "TWO_STEP_REQUIRED"' in auth
-    assert auth.index('user.twoStep === true && !guard.trusted(') < auth.index('return (await startSession(user, "password"')
+    # (the session starts from the person judged on every role they hold, 2026-12-08)
+    assert auth.index('user.twoStep === true && !guard.trusted(') < auth.index('return (await startSession(judged, "password"')
     assert 'throw new guard.SignInRefused({ code: "SIGN_IN_PAUSED"' in auth
     assert '(error as Error)?.name === "SignInRefused") throw error' in auth, "the catch-all must not swallow the refusal"
     # A session whose id is gone is refused on its next read.

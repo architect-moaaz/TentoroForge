@@ -17,6 +17,16 @@
  *   - a secret the app can no longer open is said as such and counts nothing;
  *   - the password reset checks the code before it says anything of the
  *     account or asks the leak lookup.
+ * And the second review (round 3):
+ *   - a session carries `mfa` once the authenticator was passed; a role that
+ *     requires one, reached later (a switch of organisation in the jwt
+ *     refresh, an organisation's address in auth()), is refused to a session
+ *     without it; a sign-in is judged on every membership; unreadable
+ *     organisations fail closed;
+ *   - a burst of codes at once is held to five;
+ *   - the set-up's secret and codes come in a body, never in the error;
+ *   - a session with no sign-in time does not escape a role's limits;
+ *   - the MCP token is minted under the session version.
  */
 import { createHash } from "node:crypto";
 import { installHarness, ok, eqJson, done } from "./_harness.mts";
@@ -29,6 +39,11 @@ G.__mailed = [] as any[];
 G.__cookies = new Map<string, string>();
 G.__orgRole = new Map<string, string>();
 G.__fetched = [] as string[];
+G.__members = new Map<string, string[]>();
+G.__tenancyOn = false;
+G.__tenancyThrows = false;
+G.__session = null;
+G.__at = null;
 
 const DB = `
 const T = { users: "users", invites: "forge_invites", notes: "forge_notifications" };
@@ -48,7 +63,8 @@ export const db = {
 
 installHarness({
   stubs: {
-    "next-auth": "export const getServerSession = async () => null;",
+    "next-auth": "export const getServerSession = async () => globalThis.__session;",
+    "next-auth/jwt": "export const encode = async ({ token }) => JSON.stringify(token);",
     "next-auth/providers/credentials": "export default (o) => ({ ...o, type: 'credentials' });",
     "next-auth/providers/boxyhq-saml": "export default (o) => o;",
     "bcryptjs": "export default { compare: async (pw, h) => h === 'hash:' + pw, hash: async (pw) => 'hash:' + pw };",
@@ -61,7 +77,7 @@ installHarness({
     "@/lib/sign-in-policy": `export const SIGN_IN = { password: true, magicLink: true, sso: [], appName: "Ditans Health",
       passwordRules: { minLength: 8, maxLength: 32, upper: true, lower: false, number: true, symbol: true },
       roleRules: [
-        { roles: ["DITANS Support"], authenticator: "required", backupCodes: 10, pauseAlertRoles: ["DITANS Support"],
+        { roles: ["DITANS Support"], authenticator: "required", backupCodes: 10, pauseAlertRoles: ["DITANS Support"], sessionMaxHours: 8, idleMinutes: 30,
           passwordRules: { minLength: 12, maxLength: 128, upper: false, lower: false, number: false, symbol: false, leakCheck: true, notPersonal: true } },
         { roles: ["Recruiter"], authenticator: "optional", backupCodes: 4 },
         { roles: ["Enterprise User"], authenticator: "required", backupCodes: 10, ssoSatisfiesAuthenticator: true },
@@ -78,14 +94,19 @@ installHarness({
       export const readSignupIntent = () => ({ as: null, account: {} });
       export const signupIntentCookie = () => "intent";`,
     "@/lib/audit": "export const regulated = () => false;",
-    "@/lib/tenancy": `export const resolve = async (u) => ({ role: globalThis.__orgRole.get(u.id) ?? u.role, activeOrgId: null, orgRole: null });
-      export const policy = async () => ({}); export const tenancyOn = () => false;`,
+    "@/lib/tenancy": `export const NO_ORG = "00000000-0000-0000-0000-000000000000";
+      export const resolve = async (u) => { if (globalThis.__tenancyThrows) throw new Error("memberships unreadable");
+        return { role: globalThis.__orgRole.get(u.id) ?? u.role, activeOrgId: globalThis.__orgRole.has(u.id) ? "org-now" : null, orgRole: null,
+                 memberships: (globalThis.__members.get(u.id) ?? []).map((role, i) => ({ orgId: "org-" + i, role })) }; };
+      export const policy = async () => ({}); export const tenancyOn = () => globalThis.__tenancyOn;
+      export const slugFromHost = (h) => String(h ?? "").split(".")[0] || null;
+      export const atAddress = async () => globalThis.__at;`,
     "@/lib/account-table": "export const accountTable = null;",
     "@/lib/workflows": `export const registerDefaultActions = () => {};
       export const getActionHandler = (n) => n === "send_email" ? async (c) => { globalThis.__mailed.push(c); return { sent: true }; } : null;`,
     "next/headers": `export const cookies = async () => ({ get: (n) => globalThis.__cookies.has(n) ? { value: globalThis.__cookies.get(n) } : undefined,
         set: (n, v) => globalThis.__cookies.set(n, v), delete: () => {} });
-      export const headers = async () => ({ get: () => null });`,
+      export const headers = async () => ({ get: (n) => (n === "host" ? "orgb.example.test" : null) });`,
   },
   redirect: {
     "@/lib/session-cookie": new URL("../../app-foundation/src/lib/session-cookie.ts", import.meta.url).pathname,
@@ -128,6 +149,12 @@ async function tryMagic(creds: any) {
   try { const u = await magicP.authorize(creds); return u ? { session: u } : { none: true }; }
   catch (e: any) { return e?.name === "SignInRefused" ? JSON.parse(e.message) : { threw: String(e) }; }
 }
+const route: any = await import("../api-auth-authenticator/route.ts");
+/** The set-up an AUTHENTICATOR_ENROL stop points to, fetched as the SDK does (a body). */
+const setupOf = async (stop: any) => {
+  const res = await route.POST(new Request("http://x/api/auth/authenticator", { method: "POST", body: JSON.stringify({ setup: stop.setup }) }));
+  return { status: res.status, ...(await res.json()) };
+};
 const enrolled = async (id: string) => {
   const e = await g.beginEnrolment(P(id));
   await g.checkAuthenticator(P(id), a.totp(e.secret, Date.now() - 60_000), Date.now() - 60_000, true);
@@ -179,9 +206,14 @@ ok(r.none === true, "the same ticket again, even with a fresh code: nothing (one
 
 // ── MED 3: every set-up gives a new secret; only the newest confirms ──
 person("s3", "DITANS Support");
-const first = await tryPassword("s3@ditans.test", "right-password-1");
-const second = await tryPassword("s3@ditans.test", "right-password-1");
-ok(first.code === "AUTHENTICATOR_ENROL" && second.code === "AUTHENTICATOR_ENROL" && first.secret !== second.secret, "asked twice: two secrets");
+const stop3 = await tryPassword("s3@ditans.test", "right-password-1");
+ok(stop3.code === "AUTHENTICATOR_ENROL" && !!stop3.setup && !("secret" in stop3) && !("backupCodes" in stop3) && !("uri" in stop3),
+   "the refusal (next-auth's error address) carries a ticket only: no secret, no codes");
+const first = await setupOf(stop3);
+const second = await setupOf(stop3);
+ok(first.status === 200 && /^[A-Z2-7]{32}$/.test(first.secret) && first.backupCodes.length === 10 && first.secret !== second.secret,
+   "the set-up comes in a body, a new secret each time");
+eqJson((await setupOf({ setup: stop3.setup.replace(/.$/, (c: string) => (c === "a" ? "b" : "a")) })).status, 401, "a forged ticket fetches nothing");
 r = await tryPassword("s3@ditans.test", "right-password-1", a.totp(first.secret, Date.now()));
 ok(r.code === "TWO_STEP_WRONG" && r.enrolling === true && P("s3").authenticatorOn === false, "the first secret's code does not confirm it");
 r = await tryPassword("s3@ditans.test", "right-password-1", a.totp(second.secret, Date.now()));
@@ -194,7 +226,8 @@ ok(!!r.session, "a recruiter (optional, off): the password signs in");
 G.__orgRole.set("r1", "DITANS Support");
 r = await tryPassword("r1@ditans.test", "right-password-1");
 eqJson(r.code, "AUTHENTICATOR_ENROL", "made staff by their organisation: the staff rule's authenticator is required");
-eqJson(r.backupCodes?.length, 10, "with the staff rule's backup codes");
+eqJson((await setupOf(r)).backupCodes?.length, 10, "with the staff rule's backup codes");
+G.__orgRole.delete("r1");
 
 // ── MED 5: a company provider is no way round ──
 const sso = (id: string) => auth.authOptions.callbacks.signIn({ user: { email: `${id}@ditans.test` }, account: { provider: "entra" }, profile: {} });
@@ -237,8 +270,122 @@ eqJson(p.body.error.code, "WRONG_CODE", "an address with no account: the same an
 const issued = await g.issueCode(P("s5"), "reset");
 p = await put({ email: "s5@ditans.test", code: issued.code, password: "short" });
 ok(p.body.error.code === "VALIDATION_ERROR" && /12 characters/.test(p.body.error.message), "the right code: then the role's rules are said");
-p = await put({ email: "s5@ditans.test", code: issued.code, password: "plum orchard lantern river" });
+p = await put({ email: "s5@ditans.test", code: issued.code, password: "Plum-Orchard-Lantern-7" });
 ok(p.status === 200 && G.__fetched.length === 1, "the code still held; a good password is set (one leak lookup, by its range)");
 globalThis.fetch = realFetch;
+
+
+// ══ Round 3 ══════════════════════════════════════════════════════════════
+const jwt = auth.authOptions.callbacks.jwt;
+const sessionCb = auth.authOptions.callbacks.session;
+/** A sign-in's token, as next-auth makes it from what authorize() returned. */
+const tokenOf = async (u: any) => jwt({ token: {}, user: u });
+const refresh = async (token: any, trigger?: string) => {
+  try { return { token: await jwt({ token: { ...token }, trigger }) }; } catch (e: any) { return { ended: String(e?.message ?? e) }; }
+};
+
+// HIGH 1a — a password-only session never exists for someone who holds a required role anywhere.
+person("m1", "Recruiter");
+G.__members.set("m1", ["Recruiter", "DITANS Support"]);
+r = await tryPassword("m1@ditans.test", "right-password-1");
+eqJson(r.code, "AUTHENTICATOR_ENROL", "a recruiter who is staff in another organisation: the authenticator is asked at sign-in");
+G.__members.delete("m1");
+
+// HIGH 1b — the organisations cannot be read: no session on a guess.
+G.__tenancyThrows = true;
+r = await tryPassword("c2@ditans.test", "right-password-1");
+eqJson(r.code, "SIGN_IN_UNAVAILABLE", "the memberships unreadable: refused (fail closed), said in words");
+G.__tenancyThrows = false;
+
+// HIGH 1c — the jwt refresh: a switch into a role that requires the authenticator ends a session without it.
+person("m2", "Recruiter");
+const u2 = (await tryPassword("m2@ditans.test", "right-password-1")).session;
+ok(!!u2 && u2.mfa !== true, "a recruiter signs in with the password alone");
+let t2 = await tokenOf(u2);
+ok(t2.mfa !== true, "the token says no authenticator was passed");
+G.__tenancyOn = true;
+G.__orgRole.set("m2", "DITANS Support");
+let rf = await refresh(t2, "update");
+ok(/authenticator/.test(rf.ended ?? ""), "switching into staff: the session ENDS (signed in again, with the code)");
+G.__orgRole.delete("m2");
+rf = await refresh(t2, "update");
+ok(!!rf.token && rf.token.role === "Recruiter", "back in the recruiter's organisation: the session holds");
+// The same switch for a session that passed the authenticator: allowed.
+person("m3", "DITANS Support");
+const e3 = await enrolled("m3");
+const u3 = (await tryPassword("m3@ditans.test", "right-password-1", a.totp(e3.secret, Date.now()))).session;
+const t3 = await tokenOf(u3);
+ok(t3.mfa === true && t3.sat > 0, "a staff sign-in that passed the code: the token says so, and when");
+G.__orgRole.set("m3", "DITANS Support");
+rf = await refresh(t3, "update");
+ok(!!rf.token && rf.token.role === "DITANS Support", "a session that passed it keeps a role that requires it");
+G.__orgRole.delete("m3");
+G.__tenancyOn = false;
+
+// HIGH 1d — an organisation's address: the role it gives is refused to a session without the authenticator.
+process.env.FORGE_ORG_DOMAIN = "example.test";
+const s2 = await sessionCb({ session: { user: {} }, token: t2 });
+G.__session = s2;
+G.__at = { activeOrgId: "org-b", role: "DITANS Support", orgRole: "DITANS Support" };
+let seen: any = await auth.auth();
+ok(seen.user.role === "Recruiter" && seen.user.activeOrgId === "00000000-0000-0000-0000-000000000000" && seen.user.signInNeeded === "authenticator"
+   && seen.user.outsideOrg === "orgb", "at staff's organisation's address without the code: acts in no organisation there, told why, role unchanged");
+G.__session = await sessionCb({ session: { user: {} }, token: t3 });
+seen = await auth.auth();
+ok(seen.user.role === "DITANS Support" && seen.user.activeOrgId === "org-b" && !seen.user.signInNeeded, "with the code passed: the address's role is held");
+G.__at = { activeOrgId: "org-c", role: "Recruiter", orgRole: "Recruiter" };
+G.__session = await sessionCb({ session: { user: {} }, token: t2 });
+seen = await auth.auth();
+ok(seen.user.role === "Recruiter" && seen.user.activeOrgId === "org-c", "an address whose role asks nothing more: as before");
+delete process.env.FORGE_ORG_DOMAIN; G.__session = null; G.__at = null;
+
+// LOW d — a token with no sign-in time does not escape a role's limits.
+const old = { ...t3 }; delete old.sat;
+rf = await refresh(old);
+ok(/time limit/.test(rf.ended ?? ""), "a staff token without `sat`: over, as if expired");
+rf = await refresh({ ...t3 });
+ok(!!rf.token, "the same token with its sign-in time: held");
+rf = await refresh({ ...t3, mfa: undefined });
+ok(/authenticator/.test(rf.ended ?? ""), "a staff token that never passed the code (from before the rule): ended");
+
+// MED-HIGH 2 — a burst of wrong codes at once is held to five.
+person("b1", "DITANS Support");
+const eb = await enrolled("b1");
+const wrongCode = a.totp(eb.secret, Date.now()) === "000000" ? "111111" : "000000";
+const burst = await Promise.all(Array.from({ length: 12 }, () => tryPassword("b1@ditans.test", "right-password-1", wrongCode)));
+const counted = burst.filter((x: any) => x.code === "TWO_STEP_WRONG").length;
+ok(counted === 4 && burst.filter((x: any) => x.code === "SIGN_IN_PAUSED").length === 8, `twelve at once: four told "wrong", the fifth paused it, the rest refused as paused (${counted})`);
+eqJson((await tryPassword("b1@ditans.test", "right-password-1", a.totp(eb.secret, Date.now()))).code, "SIGN_IN_PAUSED", "the right code after the burst: paused");
+
+// MED-LOW 4 — a code checked against a secret another set-up replaced is STALE, and confirms nothing.
+person("st", "DITANS Support");
+const sA = await g.beginEnrolment(P("st"));
+const readEarly = { ...P("st") };
+await g.beginEnrolment(P("st"));
+eqJson((await g.checkAuthenticator(readEarly, a.totp(sA.secret, Date.now()), Date.now(), true)).code, "STALE", "the first set-up's code, read before the second: STALE");
+eqJson([P("st").authenticatorOn, P("st").authenticatorFailures], [false, 0], "not turned on, nothing counted");
+
+// LOW a — a password reset does not lift a pause the codes caused.
+person("pr", "DITANS Support");
+const ep = await enrolled("pr");
+for (let i = 0; i < 5; i++) await tryPassword("pr@ditans.test", "right-password-1", a.totp(ep.secret, Date.now()) === "000000" ? "111111" : "000000");
+ok(!!g.pausedUntil(P("pr")), "five wrong codes: paused");
+G.__fetched.length = 0;
+globalThis.fetch = (async () => new Response("")) as any;
+const issuedPr = await g.issueCode(P("pr"), "reset");
+const pr = await reset.PUT(new Request("http://x", { method: "PUT", body: JSON.stringify({ email: "pr@ditans.test", code: issuedPr.code, password: "Plum-Orchard-Lantern-8" }) }));
+ok(pr.status === 200 && !!g.pausedUntil(P("pr")) && P("pr").authenticatorFailures === 5, "a new password is set, and the codes' pause stands");
+globalThis.fetch = realFetch;
+
+// LOW g — the MCP token is minted like a session.
+const mcp: any = await import("../../app-foundation/src/lib/mcp/session.ts");
+G.__rows.set("m3", { ...P("m3"), sessionVersion: 3 });
+const minted = await mcp.signIn("m3");
+const tok = JSON.parse(minted.cookie.split("=").slice(1).join("="));
+ok(tok.sv === 3 && tok.sat > 0 && tok.mfa === true, "under the person's session version, signed in now, and their authenticator counted");
+ok(["authenticatorSecret", "authenticatorBackupCodes", "signedInDevices", "password", "sessionVersion"].every((k) => !(k in tok.profile)),
+   "no sign-in column rides in it");
+rf = await refresh(tok);
+ok(!!rf.token, "it is held by the jwt check (a bumped version no longer kills MCP for good)");
 
 done("a sign-in is held by authorize");
