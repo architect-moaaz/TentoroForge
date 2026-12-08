@@ -217,14 +217,16 @@ async def adopt(output_dir: str | Path, org_id: Any, db: Any) -> dict:
 
     from models.skills import OrgSkill, SkillUse
 
-    import asyncio
-
     if not Path(output_dir).is_dir():
         return {"uses": [], "custom": {}}
     uses = [r.skill_ref for r in (await db.execute(select(SkillUse).where(SkillUse.org_id == org_id))).scalars()]
     rows = list((await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id))).scalars())
-    await asyncio.to_thread(write_org_snapshot, output_dir, uses, rows)
-    return await asyncio.to_thread(read_org, output_dir)
+    # WRITTEN HERE, NOT ON THE DEFAULT THREAD POOL. This runs at the start of
+    # every Smith turn, and builds hold that pool for up to an hour: a one-line
+    # answer waited behind them (forge-v3, 2026-10-09). One small JSON file, as
+    # `mcp_catalog.refresh` writes its own.
+    write_org_snapshot(output_dir, uses, rows)
+    return read_org(output_dir)
 
 
 # --------------------------------------------------------------------------- #
