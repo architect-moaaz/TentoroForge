@@ -2842,6 +2842,7 @@ export function registerDefaultActions(): void {
       if ("authenticatorSecret" in users) set.authenticatorSecret = null;
       if ("authenticatorOn" in users) set.authenticatorOn = false;
       if ("authenticatorBackupCodes" in users) set.authenticatorBackupCodes = [];
+      if ("authenticatorLastStep" in users) set.authenticatorLastStep = null;
       reset = "authenticatorSecret" in users || "authenticatorOn" in users || "authenticatorBackupCodes" in users;
       if (reset) endSessions = true;
       else notice = "this application keeps no authenticator, so there was none to reset";
