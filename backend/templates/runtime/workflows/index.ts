@@ -1148,6 +1148,8 @@ async function _announce(
       ...(previous && typeof previous === "object" ? { previousEntity: previous } : {}),
       user: (ctx as any).user ?? null,
       [EVENT_CHAIN_VAR]: eventChainAfter(ctx.variables as Record<string, unknown>, workflowId),
+      // A run nobody signed in started stays that, in the processes its changes start.
+      ...(!(ctx as any).user?.id && (ctx.variables as any)?.__anonymousCaller ? { __anonymousCaller: true } : {}),
     };
     const id = (row as Record<string, unknown>).id;
     const { emitEventAndProcess } = await import("../events/bus");
@@ -2792,7 +2794,15 @@ export function registerDefaultActions(): void {
   // `endSessions` signs them out everywhere and changes nothing else. Nobody
   // does any of it to themselves.
   //
-  //   config: { userId | email, active?: boolean | template, resetAuthenticator?, endSessions? }
+  // WHO MAY RUN IT. The step should sit behind launch roles, but a workflow
+  // that names none admits anybody, so the step holds its own line too: a
+  // signed-in person (in `allowedRoles` when the step names them), or the
+  // application itself — a scheduled run, a signed delivery — which has no
+  // person. A run nobody signed in started (`__anonymousCaller`, set only by
+  // the HTTP routes and carried into the processes its changes start) is
+  // refused. `allowedRoles` does not hold the application's own runs.
+  //
+  //   config: { userId | email, active?: boolean | template, resetAuthenticator?, endSessions?, allowedRoles?: string[] }
   //   output: { changed, userId, active, reset } — `changed: false` when the
   //           login already was what the step asks, and then nothing is touched.
   registerActionHandler("set_account_access", async (config, ctx) => {
@@ -2818,6 +2828,17 @@ export function registerDefaultActions(): void {
     if (active === undefined && resetAsked !== true && endAsked !== true) {
       return fail("say what changes — `active`, `resetAuthenticator` or `endSessions`");
     }
+    // The actor is the run's own (`ctx.user`: the session, a stored task's
+    // person, a record change's author) — never a variable a caller could set.
+    const actor = (ctx as any).user as { id?: unknown; role?: unknown } | undefined;
+    const actorId = actor?.id != null ? String(actor.id).trim() : "";
+    if (!actorId && (ctx.variables as any)?.__anonymousCaller) {
+      return fail("nobody signed in started this run, and only a signed-in person or the application itself may change access");
+    }
+    const allowedRoles = Array.isArray(cfg.allowedRoles) ? (cfg.allowedRoles as unknown[]).map((r) => String(r).trim()).filter(Boolean) : [];
+    if (actorId && allowedRoles.length && !allowedRoles.includes(String(actor?.role ?? "").trim())) {
+      return fail(`only ${allowedRoles.join(", ")} may change a person's access`);
+    }
     const userId = String(_resolveRef(cfg.userId ?? cfg.user ?? "", ctx) ?? "").trim();
     const email = String(_resolveRef(cfg.email ?? "", ctx) ?? "").trim().toLowerCase();
     const users = (schema as any).users;
@@ -2828,7 +2849,7 @@ export function registerDefaultActions(): void {
       .where(userId ? eq(users.id, userId) : sql`lower(${users.email}) = ${email}`).limit(1);
     if (!row) return fail(`there is no login for ${userId || email}`);
     const id = String((row as any).id);
-    const me = String(_resolveRef("$user.id", ctx) ?? "");
+    const me = actorId || String(_resolveRef("$user.id", ctx) ?? "");
     if (me && me === id) return fail("a person cannot change their own access");
     const wasActive = "isActive" in users ? (row as any).isActive !== false : null;
     const set: Record<string, unknown> = {};
@@ -2944,6 +2965,7 @@ export function registerDefaultActions(): void {
       return emitEventAndProcess(type, { ...opts, payload: {
         ...(opts.payload ?? {}),
         [EVENT_CHAIN_VAR]: eventChainAfter(ctx.variables as Record<string, unknown>, workflowId),
+        ...(!(ctx as any).user?.id && (ctx.variables as any)?.__anonymousCaller ? { __anonymousCaller: true } : {}),
       } });
     },
     resolveRef: (ref, c) => _resolveRef(ref, c as WorkflowExecutionContext),

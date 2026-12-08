@@ -58,7 +58,7 @@ const mod: any = await import("../workflows/index.ts");
 mod.registerDefaultActions();
 const access = g.__handlers["set_account_access"];
 ok(typeof access === "function", "set_account_access is registered");
-const ctx: any = { input: {}, variables: { __user: { id: "u-admin" }, person: "u-staff", on: false }, log: [] };
+const ctx: any = { input: {}, user: { id: "u-admin", role: "Administrator" }, variables: { person: "u-staff", on: false }, log: [] };
 const staff = g.__users.find((u: any) => u.id === "u-staff");
 
 console.log("an administrator turns a member of staff off");
@@ -97,5 +97,20 @@ const nobody = await access({ actionType: "set_account_access", active: false },
 ok(String(nobody.error).includes("name the person's `userId` or `email`"), "a step that names nobody");
 const ghost = await access({ actionType: "set_account_access", userId: "u-ghost", active: false }, ctx);
 ok(String(ghost.error).includes("there is no login for u-ghost"), "a login that does not exist");
+
+console.log("who may run it");
+const before2 = staff.isActive;
+const anonymous = await access({ actionType: "set_account_access", userId: "u-staff", active: false },
+                               { input: {}, variables: { __anonymousCaller: true, user: { id: "u-admin" }, __user: { id: "u-admin" } }, log: [] });
+ok(String(anonymous.error).includes("nobody signed in started this run") && staff.isActive === before2,
+   "a run nobody signed in started is refused — whatever `user` its variables claim");
+const scheduled = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true, allowedRoles: ["Administrator"] },
+                               { input: {}, variables: { scheduledAt: "2026-12-08T10:00:00Z" }, log: [] });
+eqJson([scheduled.changed, scheduled.error], [true, undefined], "the application's own scheduled run may, and `allowedRoles` does not hold it");
+const desk: any = { input: {}, user: { id: "u-desk", role: "Operations" }, variables: {}, log: [] };
+const outsider = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"] }, desk);
+ok(String(outsider.error).includes("only Administrator may change") && staff.isActive === true, "a signed-in person outside `allowedRoles` is refused");
+const admin = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"] }, ctx);
+eqJson([admin.changed, staff.isActive], [true, false], "and one inside it may");
 
 done("a person's access is set by the process");

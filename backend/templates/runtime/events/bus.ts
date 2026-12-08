@@ -251,6 +251,13 @@ async function _dispatchEvent(
       stopped.push(refusal);
       continue;
     }
+    // THE APPLICATION REFUSED THIS ONE to the person who sent the event (the
+    // event route asked `mayUse`, src/lib/app-hooks/access.ts): not started.
+    const appRefused = (payload as Record<string, unknown>).__appRefused;
+    if (Array.isArray(appRefused) && appRefused.map(String).includes(String(wf.id))) {
+      stopped.push(`${wf.id} is not available to the person who sent ${evt.type}`);
+      continue;
+    }
     // A RUN AN EVENT STARTS IS THE APPLICATION REACTING, not the person who caused the event acting: it is marked, and its
     // steps read and write as the application. Scoped to the restaurant manager who pressed "ready", the dispatch step found no
     // drivers (a manager reaches none) and no driver was ever offered the order (Zomato, 2026-11-16).

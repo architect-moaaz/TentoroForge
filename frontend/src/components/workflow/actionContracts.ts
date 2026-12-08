@@ -298,6 +298,7 @@ export const ACTION_CONTRACTS: Record<string, ActionContract> = {
       { name: "active", type: "boolean", label: "Access on (true) or off (false)" },
       { name: "resetAuthenticator", type: "boolean", label: "Reset their authenticator (they enrol again)" },
       { name: "endSessions", type: "boolean", label: "Sign them out everywhere" },
+      { name: "allowedRoles", type: "array", label: "Only these roles may run it", help: "Role names. Keep the workflow behind launch roles too; scheduled runs are not held by this." },
     ],
     outputs: [
       { name: "changed", type: "boolean", label: "Anything changed" },

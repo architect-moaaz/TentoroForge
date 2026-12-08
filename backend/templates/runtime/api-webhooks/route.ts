@@ -87,7 +87,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ integra
   const put = await emitEventAndProcess(event, {
     entity: integration,
     entityId: body?.id != null ? String(body.id) : null,
-    payload: { ...(body && typeof body === "object" ? body : {}), integration, event: named },
+    // A delivery is the other system's word, never a person's: a `user` (or an
+    // engine `__` key) in its body would be taken by the bus as the actor.
+    payload: { ...Object.fromEntries(Object.entries(body && typeof body === "object" ? body : {})
+      .filter(([k]) => !k.startsWith("__") && k !== "user" && k !== "actor")), integration, event: named },
     dedupeKey: key,
   });
   if (put && "duplicate" in put) return NextResponse.json({ duplicate: true, event }, { status: 200 });
