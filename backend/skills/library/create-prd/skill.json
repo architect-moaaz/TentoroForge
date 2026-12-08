@@ -1,0 +1,28 @@
+{
+  "slug": "create-prd",
+  "name": "create-prd",
+  "description": "Create a lean, decision-ready Product Requirements Document with an 8-section template: summary, contacts, background, objective, market segments, value propositions (6-part JTBD template), solution, and release. Lean by default (about one to two pages), with a fuller spec on request. Use when writing a PRD, documenting product requirements, preparing a feature spec, or reviewing an existing PRD.",
+  "summary": "Creates a lean product requirements document with objective, segments, value propositions and release plan.",
+  "category": "product",
+  "tags": [
+    "prd",
+    "requirements",
+    "planning",
+    "jtbd"
+  ],
+  "author": "phuryn",
+  "source": {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-execution/skills/create-prd",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "url": "https://github.com/phuryn/pm-skills/tree/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/create-prd"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 28505,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 7301
+}

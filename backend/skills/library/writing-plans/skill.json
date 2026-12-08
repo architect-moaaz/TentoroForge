@@ -1,0 +1,28 @@
+{
+  "slug": "writing-plans",
+  "name": "writing-plans",
+  "description": "Use when you have a spec or requirements for a multi-step task, before touching code",
+  "summary": "Turning a spec into a detailed, ordered implementation plan before writing code.",
+  "category": "product",
+  "tags": [
+    "planning",
+    "specs",
+    "tasks",
+    "implementation"
+  ],
+  "author": "obra",
+  "source": {
+    "repo": "obra/superpowers",
+    "path": "skills/writing-plans",
+    "ref": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "url": "https://github.com/obra/superpowers/tree/22f0b463e7a5e579904dd6211a520321035526f7/skills/writing-plans"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 332212,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 10335
+}

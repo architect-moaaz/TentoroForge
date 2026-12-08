@@ -1,0 +1,29 @@
+{
+  "slug": "fastapi-templates",
+  "name": "fastapi-templates",
+  "description": "Create production-ready FastAPI projects with async patterns, dependency injection, and comprehensive error handling. Use when building new FastAPI applications or setting up backend API projects.",
+  "summary": "Production-ready FastAPI project structure with async patterns, dependency injection and error handling.",
+  "category": "engineering",
+  "tags": [
+    "fastapi",
+    "python",
+    "api",
+    "async"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/api-scaffolding/skills/fastapi-templates",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/api-scaffolding/skills/fastapi-templates"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 17516
+}

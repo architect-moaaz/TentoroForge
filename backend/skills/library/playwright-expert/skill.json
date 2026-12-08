@@ -1,0 +1,33 @@
+{
+  "slug": "playwright-expert",
+  "name": "playwright-expert",
+  "description": "Use when writing E2E tests with Playwright, setting up test infrastructure, or debugging flaky browser tests. Invoke to write test scripts, create page objects, configure test fixtures, set up reporters, add CI integration, implement API mocking, or perform visual regression testing. Trigger terms: Playwright, E2E test, end-to-end, browser testing, automation, UI testing, visual testing, Page Object Model, test flakiness.",
+  "summary": "Writes and debugs end-to-end tests with Playwright and fixes flaky browser tests.",
+  "category": "quality",
+  "tags": [
+    "playwright",
+    "e2e",
+    "testing",
+    "flaky-tests"
+  ],
+  "author": "https://github.com/Jeffallan",
+  "source": {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/playwright-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/91a7ed22e518ffa820e965029e3b9d601b92608f/plugin/skills/playwright-expert"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 12601,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/api-mocking.md",
+    "references/configuration.md",
+    "references/debugging-flaky.md",
+    "references/page-object-model.md",
+    "references/selectors-locators.md"
+  ],
+  "bytes": 21922
+}

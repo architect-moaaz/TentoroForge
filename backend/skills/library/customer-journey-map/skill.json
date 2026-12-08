@@ -1,0 +1,28 @@
+{
+  "slug": "customer-journey-map",
+  "name": "customer-journey-map",
+  "description": "Create an end-to-end customer journey map with stages, touchpoints, emotions, pain points, and opportunities. Use when mapping the customer experience, identifying friction points, improving onboarding, or visualizing the user journey.",
+  "summary": "Maps the customer journey with stages, touchpoints, emotions and opportunities.",
+  "category": "research",
+  "tags": [
+    "journey-map",
+    "ux",
+    "pain-points",
+    "onboarding"
+  ],
+  "author": "phuryn",
+  "source": {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-market-research/skills/customer-journey-map",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "url": "https://github.com/phuryn/pm-skills/tree/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-market-research/skills/customer-journey-map"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 28505,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 3268
+}

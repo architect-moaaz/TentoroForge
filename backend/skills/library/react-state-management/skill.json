@@ -1,0 +1,29 @@
+{
+  "slug": "react-state-management",
+  "name": "react-state-management",
+  "description": "Master modern React state management with Redux Toolkit, Zustand, Jotai, and React Query. Use when setting up global state, managing server state, or choosing between state management solutions.",
+  "summary": "Choosing and structuring client and server state in React apps.",
+  "category": "frontend",
+  "tags": [
+    "react",
+    "state",
+    "redux",
+    "data-fetching"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/frontend-mobile-development/skills/react-state-management",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/frontend-mobile-development/skills/react-state-management"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 11755
+}

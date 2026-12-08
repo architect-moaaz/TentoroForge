@@ -1,0 +1,28 @@
+{
+  "slug": "stripe-implementation-planner",
+  "name": "stripe-implementation-planner",
+  "description": "Plans Stripe product selection and integration architecture for an initial Stripe setup or a material expansion of an existing setup. Use when the user needs personalized recommendations based on their business model, payment models, sales channels, geography, or platform requirements, including requests to plan and build an integration. Don't use for API-version upgrades, product-availability questions, existing-integration debugging, webhook troubleshooting, narrow code changes, product explanations, PR review alone, unrelated implementation planning, or when the user explicitly asks to skip planning.",
+  "summary": "Plans which Stripe products to use and how to integrate them for a first setup or a big expansion.",
+  "category": "integrations",
+  "tags": [
+    "stripe",
+    "planning",
+    "architecture",
+    "billing"
+  ],
+  "author": "stripe",
+  "source": {
+    "repo": "stripe/ai",
+    "path": "skills/stripe-implementation-planner",
+    "ref": "8a8b80ffe79d150d1a577b6dfb358b917a3212cb",
+    "url": "https://github.com/stripe/ai/tree/8a8b80ffe79d150d1a577b6dfb358b917a3212cb/skills/stripe-implementation-planner"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 2111,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 6480
+}

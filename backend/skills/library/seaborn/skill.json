@@ -1,0 +1,35 @@
+{
+  "slug": "seaborn",
+  "name": "seaborn",
+  "description": "Creates Seaborn statistical visualizations with pandas integration for distributions, relationships, categorical comparisons, regression displays, pair plots, and heatmaps. Supports function and objects interfaces with explicit aggregation, uncertainty, and missing-data handling. Best suited to static exploratory plots; plotly covers interactive figures and scientific-visualization covers publication styling.",
+  "summary": "Statistical charts with Seaborn and pandas: distributions, relationships and comparisons.",
+  "category": "data",
+  "tags": [
+    "seaborn",
+    "statistics",
+    "python",
+    "visualization"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/seaborn",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/seaborn"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 59455,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/examples.md",
+    "references/function_reference.md",
+    "references/grids_and_levels.md",
+    "references/objects_interface.md",
+    "references/palettes_and_theming.md",
+    "references/patterns_and_troubleshooting.md",
+    "references/plotting_functions.md"
+  ],
+  "bytes": 94024
+}

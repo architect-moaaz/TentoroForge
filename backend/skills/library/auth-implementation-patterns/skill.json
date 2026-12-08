@@ -1,0 +1,29 @@
+{
+  "slug": "auth-implementation-patterns",
+  "name": "auth-implementation-patterns",
+  "description": "Master authentication and authorization patterns including JWT, OAuth2, session management, and RBAC to build secure, scalable access control systems. Use when implementing auth systems, securing APIs, or debugging security issues.",
+  "summary": "Implementing sign-in, sessions, tokens, and permission checks safely.",
+  "category": "security",
+  "tags": [
+    "authentication",
+    "authorization",
+    "sessions",
+    "jwt"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/developer-essentials/skills/auth-implementation-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/developer-essentials/skills/auth-implementation-patterns"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 16871
+}

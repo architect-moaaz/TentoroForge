@@ -13,7 +13,7 @@ export type FeatureKey =
   | "drafts_room" | "discover" | "templates" | "portal" | "brand"
   | "code_view" | "legacy_editors" | "agents" | "office" | "monitoring"
   | "publish" | "mobile_builds" | "code_export"
-  | "integrations" | "mcp_servers";
+  | "integrations" | "mcp_servers" | "skills";
 
 export type FeatureGroup = "build" | "workspace" | "ship" | "integrations";
 

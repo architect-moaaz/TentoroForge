@@ -1,0 +1,28 @@
+{
+  "slug": "web-performance-optimization",
+  "name": "web-performance-optimization",
+  "description": "Optimize website and web application performance including loading speed, Core Web Vitals, bundle size, caching strategies, and runtime performance",
+  "summary": "Speeds up websites and web apps: loading time, Core Web Vitals and bundle size.",
+  "category": "quality",
+  "tags": [
+    "performance",
+    "core-web-vitals",
+    "loading",
+    "bundles"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/web-performance-optimization",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/web-development/web-performance-optimization"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 16073
+}

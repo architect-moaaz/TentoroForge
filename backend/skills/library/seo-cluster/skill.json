@@ -1,0 +1,31 @@
+{
+  "slug": "seo-cluster",
+  "name": "seo-cluster",
+  "description": "Cluster keywords by SERP overlap and design hub-and-spoke content architecture with internal links. Use for planning; `/seo cluster execute` then writes the posts with claude-blog's blog-write skill when it is installed, or content briefs when it is not.",
+  "summary": "Groups keywords by search-result overlap and designs hub-and-spoke content with internal links.",
+  "category": "seo",
+  "tags": [
+    "keywords",
+    "clusters",
+    "topic-hubs",
+    "internal-linking"
+  ],
+  "author": "AgriciDaniel",
+  "source": {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-cluster",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "url": "https://github.com/AgriciDaniel/claude-seo/tree/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-cluster"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34474,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/execution-workflow.md",
+    "references/hub-spoke-architecture.md",
+    "references/serp-overlap-methodology.md"
+  ],
+  "bytes": 33992
+}

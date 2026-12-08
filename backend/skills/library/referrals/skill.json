@@ -1,0 +1,35 @@
+{
+  "slug": "referrals",
+  "name": "referrals",
+  "description": "When the user wants referral and affiliate programs or word of mouth, or asks what to reward, how much to pay, or which loop to start with: refer-a-friend incentives, commissions and payouts, partner programs, 'made with' badges, review campaigns. For launch virality, see launch. For creator deals, see influencer-marketing.",
+  "summary": "Designs referral and affiliate programs: what to reward, how much to pay and where to promote.",
+  "category": "marketing",
+  "tags": [
+    "referrals",
+    "affiliates",
+    "word-of-mouth",
+    "rewards"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/referrals",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/referrals"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/affiliate-operations.md",
+    "references/affiliate-programs.md",
+    "references/program-examples.md",
+    "references/review-platform-rules.md",
+    "references/review-program-operations.md",
+    "references/review-programs.md",
+    "references/viral-mechanisms.md"
+  ],
+  "bytes": 52171
+}

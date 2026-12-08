@@ -1,0 +1,31 @@
+{
+  "slug": "seo-content-brief",
+  "name": "seo-content-brief",
+  "description": "Generate competitive SEO content briefs with per-section word counts, competitor scoring, keyword placement guidance, and page-type templates. Supports both new page briefs and improve-existing-page briefs. Use when user says \"content brief\", \"write a brief\", \"content outline\", \"blog brief\", \"service page brief\", \"brief for\", \"writing brief\", \"content plan\", or \"outline for\".",
+  "summary": "Produces competitive SEO content briefs with section word counts and keyword placement.",
+  "category": "seo",
+  "tags": [
+    "content-brief",
+    "keywords",
+    "outline",
+    "competitors"
+  ],
+  "author": "puneetindersingh",
+  "source": {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-content-brief",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "url": "https://github.com/AgriciDaniel/claude-seo/tree/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-content-brief"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34474,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/excluded-domains.md",
+    "references/keyword-density.md",
+    "references/page-type-templates.md"
+  ],
+  "bytes": 24637
+}

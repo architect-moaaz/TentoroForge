@@ -1,0 +1,30 @@
+{
+  "slug": "expo-data-fetching",
+  "name": "expo-data-fetching",
+  "description": "Implement or debug data fetching in Expo apps. Use for fetch API calls, React Query, SWR, authenticated requests, caching, retries, offline support, loading and error states, or Expo Router data loaders (useLoaderData).",
+  "summary": "Data fetching in Expo apps: fetch, React Query, authenticated requests and caching.",
+  "category": "frontend",
+  "tags": [
+    "expo",
+    "data-fetching",
+    "react-query",
+    "caching"
+  ],
+  "author": "expo",
+  "source": {
+    "repo": "expo/skills",
+    "path": "plugins/expo/skills/expo-data-fetching",
+    "ref": "1223b9b2e3e2081f6728369472601990515d9c58",
+    "url": "https://github.com/expo/skills/tree/1223b9b2e3e2081f6728369472601990515d9c58/plugins/expo/skills/expo-data-fetching"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 4289,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/expo-router-loaders.md",
+    "references/offline-and-cancellation.md"
+  ],
+  "bytes": 25033
+}

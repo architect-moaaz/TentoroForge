@@ -1,0 +1,30 @@
+{
+  "slug": "architecture-decision-records",
+  "name": "architecture-decision-records",
+  "description": "Write and maintain Architecture Decision Records (ADRs) following best practices for technical decision documentation. Use when documenting significant technical decisions, reviewing past architectural choices, or establishing decision processes.",
+  "summary": "Recording architecture decisions with ADR templates, including deprecation and RFC formats.",
+  "category": "documents",
+  "tags": [
+    "adr",
+    "decisions",
+    "architecture",
+    "documentation"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/documentation-generation/skills/architecture-decision-records",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/documentation-generation/skills/architecture-decision-records"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/decision-templates.md",
+    "references/deprecation-rfc-templates.md"
+  ],
+  "bytes": 13595
+}

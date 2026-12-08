@@ -1757,6 +1757,29 @@ def _remember(loop: Any, project_id: Any, role: str, content: str,
         pass
 
 
+async def _adopt_skills(output_dir: Path, project: Any, db: AsyncSession) -> None:
+    """The organisation's skills (what it turned on for every app, and the
+    ones it added from GitHub) read into the project's `.forge/` on every
+    turn, so Smith and the build agents see them without a database.
+    Best-effort, in its own SAVEPOINT: never stops a turn."""
+    org_id = getattr(project, "org_id", None)
+    if org_id is None:
+        return
+    try:
+        from services import features as _features
+        from services import skills as owner_skills
+        async with db.begin_nested():
+            if not await _features.is_enabled(db, org_id, "skills"):
+                # Switched off for this organisation: nothing it chose reaches Smith or the builders.
+                owner_skills.write_org_snapshot(output_dir, [], [])
+                owner_skills.mark_disabled(output_dir)
+                return
+            owner_skills.clear_disabled(output_dir)
+            await owner_skills.adopt(output_dir, org_id, db)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[smith-chat] skills not read for %s: %s", output_dir.name, exc)
+
+
 async def _adopt_mcp_servers(output_dir: Path, project: Any, db: AsyncSession) -> None:
     """The organisation's MCP servers, read into the project on every turn:
     their tools for the step author and the contract
@@ -2924,6 +2947,7 @@ async def prepare_project_tree(project: Any, db: Any) -> tuple[Path, str]:
     await _adopt_brand_language(output_dir, project, db)
     app_root = str(output_dir / "app")
     await _adopt_mcp_servers(output_dir, project, db)
+    await _adopt_skills(output_dir, project, db)
     # Its failures reach Smith's inbox (services/app_reporting).
     try:
         from services.app_reporting import wire as _wire_reporting

@@ -1,0 +1,29 @@
+{
+  "slug": "typescript-advanced-types",
+  "name": "typescript-advanced-types",
+  "description": "Master TypeScript's advanced type system including generics, conditional types, mapped types, template literals, and utility types for building type-safe applications. Use when implementing complex type logic, creating reusable type utilities, or ensuring compile-time type safety in TypeScript projects.",
+  "summary": "Advanced TypeScript types: generics, conditional and mapped types, and type-safe patterns.",
+  "category": "frontend",
+  "tags": [
+    "typescript",
+    "generics",
+    "types",
+    "patterns"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/javascript-typescript/skills/typescript-advanced-types",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/javascript-typescript/skills/typescript-advanced-types"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 17062
+}

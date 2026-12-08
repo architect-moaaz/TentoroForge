@@ -1,0 +1,32 @@
+{
+  "slug": "site-architecture",
+  "name": "site-architecture",
+  "description": "When the user wants to plan or restructure a website, or asks which pages they need or where something belongs: hierarchy, navigation, URL structure, internal linking, website builders and migrations. Not XML sitemaps (see seo-audit). For structured data, see schema.",
+  "summary": "Planning page hierarchy, navigation, and URL structure for a website.",
+  "category": "seo",
+  "tags": [
+    "site-structure",
+    "navigation",
+    "urls",
+    "information-architecture"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/site-architecture",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/site-architecture"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/mermaid-templates.md",
+    "references/navigation-patterns.md",
+    "references/platforms-and-migration.md",
+    "references/site-type-templates.md"
+  ],
+  "bytes": 48748
+}

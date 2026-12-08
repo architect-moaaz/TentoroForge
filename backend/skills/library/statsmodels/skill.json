@@ -1,0 +1,37 @@
+{
+  "slug": "statsmodels",
+  "name": "statsmodels",
+  "description": "Fits and diagnoses Python statistical models including OLS, GLM, discrete and mixed models, ARIMA and SARIMAX. Supports coefficient inference, marginal effects, model comparison and time series forecasting with explicit design and uncertainty checks. Used for econometrics and statistical modeling; for guided test selection with APA reporting, see statistical-analysis.",
+  "summary": "Fits and checks statistical models in Python: regression, GLMs and mixed models.",
+  "category": "data",
+  "tags": [
+    "statistics",
+    "regression",
+    "python",
+    "modeling"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/statsmodels",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/statsmodels"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 59455,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/discrete_choice.md",
+    "references/glm.md",
+    "references/linear_models.md",
+    "references/model_selection.md",
+    "references/modeling_capabilities.md",
+    "references/quick_start_guide.md",
+    "references/review.md",
+    "references/stats_diagnostics.md",
+    "references/time_series.md"
+  ],
+  "bytes": 131444
+}

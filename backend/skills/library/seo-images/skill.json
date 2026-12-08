@@ -1,0 +1,28 @@
+{
+  "slug": "seo-images",
+  "name": "seo-images",
+  "description": "Image optimization analysis for SEO and performance. Checks alt text, file sizes, formats, responsive images, lazy loading, CLS prevention, image SERP rankings (via DataForSEO), and image file optimization (WebP/AVIF conversion, IPTC/XMP metadata injection). Use when user says \"image optimization\", \"alt text\", \"image SEO\", \"image size\", \"image audit\", \"optimize images\", \"image metadata\", \"image SERP\", \"convert to webp\", or \"image file optimize\".",
+  "summary": "Checks image alt text, size, format, responsive images and lazy loading for SEO and speed.",
+  "category": "seo",
+  "tags": [
+    "images",
+    "alt-text",
+    "performance",
+    "formats"
+  ],
+  "author": "AgriciDaniel",
+  "source": {
+    "repo": "AgriciDaniel/claude-seo",
+    "path": "skills/seo-images",
+    "ref": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+    "url": "https://github.com/AgriciDaniel/claude-seo/tree/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-images"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34474,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 18994
+}

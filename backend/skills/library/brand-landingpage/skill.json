@@ -1,0 +1,31 @@
+{
+  "slug": "brand-landingpage",
+  "name": "brand-landingpage",
+  "description": "Brand-first landing page designer — runs a brand-identity interview (colors, typography, shape language), then generates and iterates on a polished landing page via Stitch with deployment-ready HTML. Use when the user asks to create, design, or build a landing page, homepage, or marketing page and has no established visual direction. Skip when they have a design mockup, need a dashboard or app UI, are working at component level, building a multi-page app, or restyling with known design tokens — use frontend-design instead.",
+  "summary": "Designs a brand-first landing page after an interview about colours, type and tone.",
+  "category": "design",
+  "tags": [
+    "landing-page",
+    "branding",
+    "typography",
+    "color"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/brand-landingpage/skills/brand-landingpage",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/brand-landingpage/skills/brand-landingpage"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/interview-framework.md",
+    "references/state-and-pitfalls.md",
+    "references/stitch-architecture.md"
+  ],
+  "bytes": 47222
+}

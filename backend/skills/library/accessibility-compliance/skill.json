@@ -1,0 +1,32 @@
+{
+  "slug": "accessibility-compliance",
+  "name": "accessibility-compliance",
+  "description": "Implement WCAG 2.2 compliant interfaces with mobile accessibility, inclusive design patterns, and assistive technology support. Use when auditing accessibility, implementing ARIA patterns, building for screen readers, or ensuring inclusive user experiences.",
+  "summary": "Making interfaces accessible: WCAG conformance, ARIA patterns, keyboard support, and mobile accessibility.",
+  "category": "frontend",
+  "tags": [
+    "accessibility",
+    "wcag",
+    "aria",
+    "mobile"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/accessibility-compliance",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/ui-design/skills/accessibility-compliance"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/aria-patterns.md",
+    "references/details.md",
+    "references/mobile-accessibility.md",
+    "references/wcag-guidelines.md"
+  ],
+  "bytes": 52557
+}

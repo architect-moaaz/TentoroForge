@@ -1,0 +1,35 @@
+{
+  "slug": "google-analytics-data-api-basics",
+  "name": "google-analytics-data-api-basics",
+  "description": "Manages Google Analytics reporting data, enables the Analytics Data API via the Cloud CLI, and creates reports using the Google Analytics Data API (v1beta). Use when you need to interact with Google Analytics properties, run customized analytics reports, query metrics (like activeUsers, screenPageViews) and dimensions (like city, date), check metrics and dimensions compatibility, or verify API enablement. Don't use for Google Analytics Admin API operations (e.g., creating properties, managing users) or for front-end tracking installation.",
+  "summary": "Pulls Google Analytics reports with the Analytics Data API.",
+  "category": "data",
+  "tags": [
+    "google-analytics",
+    "reporting",
+    "api",
+    "metrics"
+  ],
+  "author": "google",
+  "source": {
+    "repo": "google/skills",
+    "path": "skills/analytics/google-analytics-data-api-basics",
+    "ref": "070438eb823484675d5a01b82fe2f5f7c042dd2a",
+    "url": "https://github.com/google/skills/tree/070438eb823484675d5a01b82fe2f5f7c042dd2a/skills/analytics/google-analytics-data-api-basics"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "stars": 25537,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/dotnet.md",
+    "references/go.md",
+    "references/java.md",
+    "references/nodejs.md",
+    "references/php.md",
+    "references/python.md",
+    "references/ruby.md"
+  ],
+  "bytes": 23147
+}

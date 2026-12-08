@@ -41,6 +41,8 @@ import { Button } from "@/components/ui/button";
 // routers/generate.py, which never imports services.blueprint, so the chat
 // people actually used could not reach the Blueprint engine at all.
 import { SmithPanel } from "@/components/smith/SmithPanel";
+import { ProjectSkillsButton } from "@/components/skills/ProjectSkills";
+import { SkillOffers } from "@/components/skills/SkillOffers";
 import { PreviewFrame } from "@/components/preview/PreviewFrame";
 import { CodePanel } from "@/components/code/CodePanel";
 import { HistoryPanel } from "@/components/deploy/HistoryPanel";
@@ -479,6 +481,8 @@ function ProjectWorkspace({
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "navigation"] });
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "modules-layout"] });
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "app-model"] });
+    // Smith may have switched a skill on or off during the turn.
+    queryClient.invalidateQueries({ queryKey: ["project-skills", projectId] });
     // The define run just wrote it — without this the gate would show the
     // Blueprint as it stood before the run that produced it.
     queryClient.invalidateQueries({ queryKey: ["project", projectId, "blueprint"] });
@@ -528,6 +532,9 @@ function ProjectWorkspace({
           >
             <KeyRound className={`h-4 w-4 ${syncIntegrations.isPending ? "animate-pulse" : ""}`} />
           </HeaderIcon>
+          {feat.allowed("skills") && (
+            <ProjectSkillsButton projectId={projectId} variant="icon" onAsk={() => setActiveTab("chat")} />
+          )}
           <SaveAsTemplateButton projectId={projectId} orgId={orgId} projectName={project?.name} />
           <HeaderIcon label="App settings" onClick={() => setActiveTab("app-settings")} active={activeTab === "app-settings"}>
             <Settings className="h-4 w-4" />
@@ -572,14 +579,17 @@ function ProjectWorkspace({
           project is a separate question, and needs the turns persisted
           server-side rather than a different render here.
         */}
-        <div className={activeTab === "chat" ? "h-full" : "hidden"}>
-          <SmithPanel
-            projectId={projectId}
-            blueprint={blueprintDoc ?? null}
-            onRunComplete={onGenerationComplete}
-            showHeader={false}
-            className="h-full border-l-0"
-          />
+        <div className={activeTab === "chat" ? "flex h-full flex-col" : "hidden"}>
+          {feat.allowed("skills") && <SkillOffers projectId={projectId} onAsk={() => setActiveTab("chat")} />}
+          <div className="min-h-0 flex-1">
+            <SmithPanel
+              projectId={projectId}
+              blueprint={blueprintDoc ?? null}
+              onRunComplete={onGenerationComplete}
+              showHeader={false}
+              className="h-full border-l-0"
+            />
+          </div>
         </div>
         {activeTab === "preview" && (
           <PreviewFrame projectId={projectId} project={project || null} />

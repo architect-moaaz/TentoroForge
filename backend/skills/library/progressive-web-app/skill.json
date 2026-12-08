@@ -1,0 +1,28 @@
+{
+  "slug": "progressive-web-app",
+  "name": "progressive-web-app",
+  "description": "Build Progressive Web Apps (PWAs) with offline support, installability, and caching strategies. Trigger whenever the user mentions PWA, service workers, web app manifests, Workbox, 'add to home screen', or wants their web app to work offline, feel native, or be installable.",
+  "summary": "Builds installable Progressive Web Apps with offline support and caching strategies.",
+  "category": "frontend",
+  "tags": [
+    "pwa",
+    "offline",
+    "service-worker",
+    "installable"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/web-development/progressive-web-app",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/web-development/progressive-web-app"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 12638
+}

@@ -1,0 +1,29 @@
+{
+  "slug": "billing-automation",
+  "name": "billing-automation",
+  "description": "Build automated billing systems for recurring payments, invoicing, subscription lifecycle, and dunning management. Use when implementing subscription billing, automating invoicing, or managing recurring payment systems.",
+  "summary": "Automating recurring billing, invoicing, proration, and failed-payment handling.",
+  "category": "integrations",
+  "tags": [
+    "billing",
+    "invoicing",
+    "subscriptions",
+    "dunning"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/payment-processing/skills/billing-automation",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/payment-processing/skills/billing-automation"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 17341
+}

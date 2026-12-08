@@ -1,0 +1,33 @@
+{
+  "slug": "typescript-pro",
+  "name": "typescript-pro",
+  "description": "Implements advanced TypeScript type systems, creates custom type guards, utility types, and branded types, and configures tRPC for end-to-end type safety. Use when building TypeScript applications requiring advanced generics, conditional or mapped types, discriminated unions, monorepo setup, or full-stack type safety with tRPC.",
+  "summary": "Advanced TypeScript: custom type guards, utility and branded types, and strict configuration.",
+  "category": "frontend",
+  "tags": [
+    "typescript",
+    "types",
+    "generics",
+    "config"
+  ],
+  "author": "https://github.com/Jeffallan",
+  "source": {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/typescript-pro",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/91a7ed22e518ffa820e965029e3b9d601b92608f/plugin/skills/typescript-pro"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 12601,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/advanced-types.md",
+    "references/configuration.md",
+    "references/patterns.md",
+    "references/type-guards.md",
+    "references/utility-types.md"
+  ],
+  "bytes": 48783
+}

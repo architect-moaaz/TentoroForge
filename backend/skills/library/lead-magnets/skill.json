@@ -1,0 +1,33 @@
+{
+  "slug": "lead-magnets",
+  "name": "lead-magnets",
+  "description": "When the user wants to plan or improve a lead magnet, or asks what to give away for emails or how much to ask in return (gating, form fields): checklists, templates, ebooks, gated guides, content upgrades. For interactive tools, see free-tools. For the follow-up sequence, see emails. For popups that capture emails, see popups.",
+  "summary": "Plans or improves what you give away for an email address and how much to ask for in return.",
+  "category": "marketing",
+  "tags": [
+    "lead-magnets",
+    "email-capture",
+    "content",
+    "conversion"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/lead-magnets",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/lead-magnets"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/benchmarks.md",
+    "references/content-to-skill-corpus-design.md",
+    "references/content-to-skill-release.md",
+    "references/content-to-skill.md",
+    "references/format-guide.md"
+  ],
+  "bytes": 39129
+}

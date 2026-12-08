@@ -1,0 +1,37 @@
+{
+  "slug": "mobile-design",
+  "name": "mobile-design",
+  "description": "Mobile-first design thinking and decision-making for iOS and Android apps. Touch interaction, performance patterns, platform conventions. Teaches principles, not fixed values. Use when building React Native, Flutter, or native mobile apps.",
+  "summary": "Mobile-first design thinking for iOS and Android: touch targets, navigation and platform conventions.",
+  "category": "design",
+  "tags": [
+    "mobile",
+    "ios",
+    "android",
+    "touch"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/mobile-design",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/creative-design/mobile-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "decision-trees.md",
+    "mobile-backend.md",
+    "mobile-color-system.md",
+    "mobile-debugging.md",
+    "mobile-design-thinking.md",
+    "mobile-navigation.md",
+    "mobile-performance.md",
+    "mobile-testing.md",
+    "mobile-typography.md"
+  ],
+  "bytes": 131053
+}

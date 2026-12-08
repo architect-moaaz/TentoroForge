@@ -1,0 +1,28 @@
+{
+  "slug": "email-template-builder",
+  "name": "email-template-builder",
+  "description": "Use when adding or reworking transactional email (React Email templates, Resend, Postmark, SendGrid or SES, preview, i18n, dark mode, deliverability). Builds the template system and provider integration end to end.",
+  "summary": "Builds transactional email templates that render well, with a sending provider in mind.",
+  "category": "engineering",
+  "tags": [
+    "email",
+    "templates",
+    "react-email",
+    "transactional"
+  ],
+  "author": "alirezarezvani",
+  "source": {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "engineering-team/skills/email-template-builder",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "url": "https://github.com/alirezarezvani/claude-skills/tree/40b19f35dbeb989f87fae219f700cbc7af635a61/engineering-team/skills/email-template-builder"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 30879,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 15403
+}

@@ -1,0 +1,35 @@
+{
+  "slug": "seo-audit",
+  "name": "seo-audit",
+  "description": "When the user wants to audit or diagnose SEO, or asks why traffic dropped, a page won't rank, or whether a setup like canonicals, hreflang, or redirects is right: technical SEO, indexing, Google updates, on-page and titles, Core Web Vitals, local SEO. Start here when someone just says their SEO is bad. For pages at scale, see programmatic-seo. For structured data, see schema. For AI search, see ai-seo.",
+  "summary": "Auditing a site for technical and on-page SEO problems and prioritising the fixes.",
+  "category": "seo",
+  "tags": [
+    "seo",
+    "audit",
+    "technical-seo",
+    "on-page"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/seo-audit",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/seo-audit"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/ai-writing-detection.md",
+    "references/international-seo.md",
+    "references/local-seo-pages-and-measurement.md",
+    "references/local-seo-profile-and-citations.md",
+    "references/local-seo.md",
+    "references/rankings-push.md",
+    "references/title-tags.md"
+  ],
+  "bytes": 66696
+}

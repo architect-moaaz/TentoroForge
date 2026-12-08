@@ -1,0 +1,28 @@
+{
+  "slug": "gtm-product-led-growth",
+  "name": "gtm-product-led-growth",
+  "description": "Build self-serve acquisition and expansion motions. Use when deciding PLG vs sales-led, optimizing activation, driving freemium conversion, building growth equations, or recognizing when product complexity demands human touch. Includes the parallel test where sales-led won 10x on revenue.",
+  "summary": "Builds self-serve acquisition and expansion motions and decides when product-led growth fits.",
+  "category": "marketing",
+  "tags": [
+    "plg",
+    "self-serve",
+    "growth",
+    "expansion"
+  ],
+  "author": "Smit Patel (https://linkedin.com/in/smitkpatel)",
+  "source": {
+    "repo": "github/awesome-copilot",
+    "path": "skills/gtm-product-led-growth",
+    "ref": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+    "url": "https://github.com/github/awesome-copilot/tree/248b8a4c2574212218cf6b219c9d8c6eca1eefca/skills/gtm-product-led-growth"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 41814,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 12688
+}

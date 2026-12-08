@@ -1,0 +1,32 @@
+{
+  "slug": "attribution",
+  "name": "attribution",
+  "description": "When the user wants to work out which marketing drives revenue, or asks whether a channel is really working, which numbers to trust, or how to credit podcasts and dark social: attribution models, platforms that over-claim, MMM, incrementality and holdout tests, self-reported attribution. For tracking and UTMs, see analytics. For pixels and CAPI, see conversion-tracking. For CRM revenue, see revops. For AI search blind spots, see ai-seo.",
+  "summary": "Works out which marketing channels really drive revenue and which numbers can be trusted.",
+  "category": "marketing",
+  "tags": [
+    "attribution",
+    "channels",
+    "revenue",
+    "measurement"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/attribution",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/attribution"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/attribution-models.md",
+    "references/by-business-type.md",
+    "references/first-party-tracking.md",
+    "references/measurement-paradigms.md"
+  ],
+  "bytes": 67950
+}

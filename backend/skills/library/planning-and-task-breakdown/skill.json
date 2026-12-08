@@ -1,0 +1,29 @@
+{
+  "slug": "planning-and-task-breakdown",
+  "name": "planning-and-task-breakdown",
+  "description": "Breaks work into ordered tasks. Use when you have a spec or clear requirements and need to break work into implementable tasks. Use when a task feels too large to start, when you need to estimate scope, or when parallel work is possible.",
+  "summary": "Breaks a spec into ordered, implementable tasks with clear scope and dependencies.",
+  "category": "product",
+  "tags": [
+    "planning",
+    "tasks",
+    "estimation",
+    "scope"
+  ],
+  "author": "addyosmani",
+  "source": {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/planning-and-task-breakdown",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "url": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/planning-and-task-breakdown"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 122420,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/shared/definition-of-done.md"
+  ],
+  "bytes": 14476
+}

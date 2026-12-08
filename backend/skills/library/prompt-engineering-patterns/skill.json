@@ -1,0 +1,34 @@
+{
+  "slug": "prompt-engineering-patterns",
+  "name": "prompt-engineering-patterns",
+  "description": "This skill should be used when the user asks to \"optimize a prompt\", \"improve prompt performance\", \"design a prompt template\", \"write better prompts\", \"debug prompt issues\", \"use chain-of-thought\", \"structured prompting\", \"few-shot prompting\", or wants to apply advanced prompt engineering patterns for production LLM applications.",
+  "summary": "Writing and tuning prompts for LLM features: structure, examples, evaluation and iteration.",
+  "category": "engineering",
+  "tags": [
+    "prompts",
+    "llm",
+    "evaluation",
+    "templates"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/llm-application-dev/skills/prompt-engineering-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/llm-application-dev/skills/prompt-engineering-patterns"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/chain-of-thought.md",
+    "references/details.md",
+    "references/few-shot-learning.md",
+    "references/prompt-optimization.md",
+    "references/prompt-templates.md",
+    "references/system-prompts.md"
+  ],
+  "bytes": 64645
+}

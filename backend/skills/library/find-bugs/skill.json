@@ -1,0 +1,28 @@
+{
+  "slug": "find-bugs",
+  "name": "find-bugs",
+  "description": "Find bugs, security vulnerabilities, and code quality issues in local branch changes. Use when asked to review changes, find bugs, security review, or audit code on the current branch.",
+  "summary": "Finds bugs, security problems and quality issues in the changes on a branch.",
+  "category": "quality",
+  "tags": [
+    "bugs",
+    "code-review",
+    "security",
+    "quality"
+  ],
+  "author": "getsentry",
+  "source": {
+    "repo": "getsentry/skills",
+    "path": "skills/find-bugs",
+    "ref": "a582c51ee29d0f35e6ac321340796f77d43da733",
+    "url": "https://github.com/getsentry/skills/tree/a582c51ee29d0f35e6ac321340796f77d43da733/skills/find-bugs"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "stars": 1228,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 2830
+}

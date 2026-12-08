@@ -1,0 +1,30 @@
+{
+  "slug": "market-sizing-analysis",
+  "name": "market-sizing-analysis",
+  "description": "Calculate TAM/SAM/SOM for market opportunities using top-down, bottom-up, and value theory methodologies. Use this skill when sizing markets, estimating addressable revenue, validating market opportunity for a new venture, or building investor-ready market analysis for a startup pitch or business plan.",
+  "summary": "Estimating market size with top-down and bottom-up methods and credible data sources.",
+  "category": "product",
+  "tags": [
+    "market-size",
+    "tam",
+    "sam",
+    "som"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/startup-business-analyst/skills/market-sizing-analysis",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/startup-business-analyst/skills/market-sizing-analysis"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/data-sources.md",
+    "references/details.md"
+  ],
+  "bytes": 20668
+}

@@ -1,0 +1,28 @@
+{
+  "slug": "receiving-code-review",
+  "name": "receiving-code-review",
+  "description": "Use when receiving code review feedback, before implementing suggestions, especially if feedback seems unclear or technically questionable - requires technical rigor and verification, not performative agreement or blind implementation",
+  "summary": "Handling review feedback with technical rigour instead of reflexive agreement.",
+  "category": "quality",
+  "tags": [
+    "code-review",
+    "feedback",
+    "collaboration",
+    "quality"
+  ],
+  "author": "obra",
+  "source": {
+    "repo": "obra/superpowers",
+    "path": "skills/receiving-code-review",
+    "ref": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "url": "https://github.com/obra/superpowers/tree/22f0b463e7a5e579904dd6211a520321035526f7/skills/receiving-code-review"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 332212,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 6203
+}

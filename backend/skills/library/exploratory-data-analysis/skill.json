@@ -1,0 +1,34 @@
+{
+  "slug": "exploratory-data-analysis",
+  "name": "exploratory-data-analysis",
+  "description": "Performs bounded, local exploratory analysis of explicitly supported scientific files. Supports redacted CSV/TSV/JSON profiles; optional NumPy, HDF5, FASTA/FASTQ, and basic image metadata inspection; missingness/leakage audits; outlier and transformation sensitivity; and rigorous EDA report scaffolds. Other domain formats are reference-only and unknown formats fail closed.",
+  "summary": "A methodical first look at a dataset: structure, quality, distributions, and relationships.",
+  "category": "data",
+  "tags": [
+    "eda",
+    "data-analysis",
+    "profiling",
+    "statistics"
+  ],
+  "author": "K-Dense-AI",
+  "source": {
+    "repo": "K-Dense-AI/scientific-agent-skills",
+    "path": "skills/exploratory-data-analysis",
+    "ref": "4c84072e38c381581b8217a314211d24cc20a4d3",
+    "url": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/4c84072e38c381581b8217a314211d24cc20a4d3/skills/exploratory-data-analysis"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 59455,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/bioinformatics_genomics_formats.md",
+    "references/chemistry_molecular_formats.md",
+    "references/general_scientific_formats.md",
+    "references/microscopy_imaging_formats.md",
+    "references/proteomics_metabolomics_formats.md",
+    "references/spectroscopy_analytical_formats.md"
+  ],
+  "bytes": 73388
+}

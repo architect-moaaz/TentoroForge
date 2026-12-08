@@ -1,0 +1,31 @@
+{
+  "slug": "claude-d3js-skill",
+  "name": "claude-d3js-skill",
+  "description": "Creating interactive data visualisations using d3.js. This skill should be used when creating custom charts, graphs, network diagrams, geographic visualisations, or any complex SVG-based data visualisation that requires fine-grained control over visual elements, transitions, or interactions. Use this for bespoke visualisations beyond standard charting libraries, whether in React, Vue, Svelte, vanilla JavaScript, or any other environment.",
+  "summary": "Builds interactive data visualisations with d3.js.",
+  "category": "data",
+  "tags": [
+    "d3",
+    "visualization",
+    "charts",
+    "svg"
+  ],
+  "author": "davila7",
+  "source": {
+    "repo": "davila7/claude-code-templates",
+    "path": "cli-tool/components/skills/creative-design/claude-d3js-skill",
+    "ref": "592c28d43df53b9878db5243b85b35f5dce44b82",
+    "url": "https://github.com/davila7/claude-code-templates/tree/592c28d43df53b9878db5243b85b35f5dce44b82/cli-tool/components/skills/creative-design/claude-d3js-skill"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 34763,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/colour-schemes.md",
+    "references/d3-patterns.md",
+    "references/scale-reference.md"
+  ],
+  "bytes": 68220
+}

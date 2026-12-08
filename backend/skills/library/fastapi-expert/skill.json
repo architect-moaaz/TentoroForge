@@ -1,0 +1,34 @@
+{
+  "slug": "fastapi-expert",
+  "name": "fastapi-expert",
+  "description": "Use when building high-performance async Python APIs with FastAPI and Pydantic V2. Invoke to create REST endpoints, define Pydantic models, implement authentication flows, set up async SQLAlchemy database operations, add JWT authentication, build WebSocket endpoints, or generate OpenAPI documentation. Trigger terms: FastAPI, Pydantic, async Python, Python API, REST API Python, SQLAlchemy async, JWT authentication, OpenAPI, Swagger Python.",
+  "summary": "Builds high-performance async Python APIs with FastAPI and Pydantic v2.",
+  "category": "engineering",
+  "tags": [
+    "fastapi",
+    "python",
+    "pydantic",
+    "async"
+  ],
+  "author": "https://github.com/Jeffallan",
+  "source": {
+    "repo": "Jeffallan/claude-skills",
+    "path": "plugin/skills/fastapi-expert",
+    "ref": "91a7ed22e518ffa820e965029e3b9d601b92608f",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/91a7ed22e518ffa820e965029e3b9d601b92608f/plugin/skills/fastapi-expert"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 12601,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/async-sqlalchemy.md",
+    "references/authentication.md",
+    "references/endpoints-routing.md",
+    "references/migration-from-django.md",
+    "references/pydantic-v2.md",
+    "references/testing-async.md"
+  ],
+  "bytes": 55294
+}

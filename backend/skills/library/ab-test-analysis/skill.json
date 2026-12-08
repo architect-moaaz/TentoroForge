@@ -1,0 +1,28 @@
+{
+  "slug": "ab-test-analysis",
+  "name": "ab-test-analysis",
+  "description": "Analyze A/B test results with statistical significance, sample size validation, confidence intervals, and ship/extend/stop recommendations. Use when evaluating experiment results, checking if a test reached significance, interpreting split test data, or deciding whether to ship a variant.",
+  "summary": "Reads A/B test results: significance, sample size, confidence intervals and a ship, extend or stop call.",
+  "category": "data",
+  "tags": [
+    "ab-testing",
+    "significance",
+    "experiments",
+    "statistics"
+  ],
+  "author": "phuryn",
+  "source": {
+    "repo": "phuryn/pm-skills",
+    "path": "pm-data-analytics/skills/ab-test-analysis",
+    "ref": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "url": "https://github.com/phuryn/pm-skills/tree/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-data-analytics/skills/ab-test-analysis"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 28505,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md"
+  ],
+  "bytes": 3587
+}

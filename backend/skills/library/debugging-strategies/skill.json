@@ -1,0 +1,29 @@
+{
+  "slug": "debugging-strategies",
+  "name": "debugging-strategies",
+  "description": "Master systematic debugging techniques, profiling tools, and root cause analysis to efficiently track down bugs across any codebase or technology stack. Use when investigating bugs, performance issues, or unexpected behavior.",
+  "summary": "A systematic approach to finding and fixing bugs, with tools and techniques.",
+  "category": "quality",
+  "tags": [
+    "debugging",
+    "troubleshooting",
+    "profiling",
+    "root-cause"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/developer-essentials/skills/debugging-strategies",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/developer-essentials/skills/debugging-strategies"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/tools-and-techniques.md"
+  ],
+  "bytes": 12551
+}

@@ -1,0 +1,34 @@
+{
+  "slug": "eas-app-stores",
+  "name": "eas-app-stores",
+  "description": "Build and submit iOS and Android apps with EAS to TestFlight, the App Store, or Google Play. Supports Expo and other React Native projects, plus existing native apps. Use for eas.json setup, release pipelines, signing, app versions and build numbers, store submissions, and listing metadata. For Expo websites and API routes, use eas-hosting; for adding React Native screens to a native app, use expo-brownfield.",
+  "summary": "Builds and submits iOS and Android apps with EAS to TestFlight, the App Store and Google Play.",
+  "category": "engineering",
+  "tags": [
+    "eas",
+    "app-store",
+    "google-play",
+    "testflight"
+  ],
+  "author": "expo",
+  "source": {
+    "repo": "expo/skills",
+    "path": "plugins/expo/skills/eas-app-stores",
+    "ref": "1223b9b2e3e2081f6728369472601990515d9c58",
+    "url": "https://github.com/expo/skills/tree/1223b9b2e3e2081f6728369472601990515d9c58/plugins/expo/skills/eas-app-stores"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 4289,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/app-store-metadata.md",
+    "references/ios-app-store.md",
+    "references/native-ios.md",
+    "references/play-store.md",
+    "references/testflight.md",
+    "references/workflows.md"
+  ],
+  "bytes": 72505
+}

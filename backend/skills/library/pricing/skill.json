@@ -1,0 +1,32 @@
+{
+  "slug": "pricing",
+  "name": "pricing",
+  "description": "When the user wants to set pricing and packaging, or asks what to charge, whether to raise prices, or how to move existing customers: tiers, value metrics, per-seat vs usage, freemium and trials, willingness to pay, pricing pages. For in-app upgrade screens, see paywalls. For offers on services, courses, and high-ticket B2B, see offers.",
+  "summary": "Designing pricing and packaging: models, tier structure, and how to test and present prices.",
+  "category": "marketing",
+  "tags": [
+    "pricing",
+    "packaging",
+    "tiers",
+    "monetization"
+  ],
+  "author": "coreyhaines31",
+  "source": {
+    "repo": "coreyhaines31/marketingskills",
+    "path": "skills/pricing",
+    "ref": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "url": "https://github.com/coreyhaines31/marketingskills/tree/68882ca594fc09dccb6385118df4b06ded66a26e/skills/pricing"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 64201,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/pricing-models.md",
+    "references/pricing-page-teardown.md",
+    "references/research-methods.md",
+    "references/tier-structure.md"
+  ],
+  "bytes": 38789
+}

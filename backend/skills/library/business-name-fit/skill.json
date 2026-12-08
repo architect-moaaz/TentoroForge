@@ -1,0 +1,30 @@
+{
+  "slug": "business-name-fit",
+  "name": "business-name-fit",
+  "description": "Use when naming a company, brand or product, or checking whether a name works abroad, before committing to one. Tests a culturally rooted name for pronunciation, bad meanings and trust in each target market, and suggests alternatives.",
+  "summary": "Names a company or product and checks the name works across languages and markets.",
+  "category": "marketing",
+  "tags": [
+    "naming",
+    "branding",
+    "trademark",
+    "international"
+  ],
+  "author": "alirezarezvani",
+  "source": {
+    "repo": "alirezarezvani/claude-skills",
+    "path": "marketing-skill/skills/business-name-fit",
+    "ref": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+    "url": "https://github.com/alirezarezvani/claude-skills/tree/40b19f35dbeb989f87fae219f700cbc7af635a61/marketing-skill/skills/business-name-fit"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 30879,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/naming-research.md",
+    "references/worked-examples.md"
+  ],
+  "bytes": 24476
+}

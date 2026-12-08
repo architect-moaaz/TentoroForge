@@ -1,0 +1,31 @@
+{
+  "slug": "mobile-ios-design",
+  "name": "mobile-ios-design",
+  "description": "Master iOS Human Interface Guidelines and SwiftUI patterns for building native iOS apps. Use when designing iOS interfaces, implementing SwiftUI views, or ensuring apps follow Apple's design principles.",
+  "summary": "iOS Human Interface Guidelines and SwiftUI patterns for native-feeling iPhone apps.",
+  "category": "design",
+  "tags": [
+    "ios",
+    "swiftui",
+    "hig",
+    "mobile"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/ui-design/skills/mobile-ios-design",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/ui-design/skills/mobile-ios-design"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/hig-patterns.md",
+    "references/ios-navigation.md",
+    "references/swiftui-components.md"
+  ],
+  "bytes": 49398
+}

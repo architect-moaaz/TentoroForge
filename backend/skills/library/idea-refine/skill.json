@@ -1,0 +1,31 @@
+{
+  "slug": "idea-refine",
+  "name": "idea-refine",
+  "description": "Refines raw ideas into sharp, actionable concepts through structured divergent and convergent thinking. Use when an idea is still vague, when you need to stress-test assumptions before committing to a plan, or when you want to expand options before converging on one. Triggers on \"ideate\", \"refine this idea\", or \"stress-test my plan\".",
+  "summary": "Sharpens a vague idea into an actionable concept by exploring options and stress-testing assumptions.",
+  "category": "product",
+  "tags": [
+    "ideas",
+    "validation",
+    "strategy",
+    "thinking"
+  ],
+  "author": "addyosmani",
+  "source": {
+    "repo": "addyosmani/agent-skills",
+    "path": "skills/idea-refine",
+    "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "url": "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/idea-refine"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 122420,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "examples.md",
+    "frameworks.md",
+    "refinement-criteria.md"
+  ],
+  "bytes": 40830
+}

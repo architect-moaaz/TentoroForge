@@ -1,0 +1,32 @@
+{
+  "slug": "workers-best-practices",
+  "name": "workers-best-practices",
+  "description": "Cloudflare Workers best practices for production applications. Use when writing, reviewing, or configuring Workers.",
+  "summary": "Best practices for writing and configuring production Cloudflare Workers.",
+  "category": "engineering",
+  "tags": [
+    "cloudflare",
+    "workers",
+    "serverless",
+    "production"
+  ],
+  "author": "cloudflare",
+  "source": {
+    "repo": "cloudflare/skills",
+    "path": "skills/workers-best-practices",
+    "ref": "47dfc2ce969bf62acf8bc231198ade4bb02712e0",
+    "url": "https://github.com/cloudflare/skills/tree/47dfc2ce969bf62acf8bc231198ade4bb02712e0/skills/workers-best-practices"
+  },
+  "license": "Apache-2.0",
+  "imported_at": "2026-12-04",
+  "stars": 3592,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/configuration.md",
+    "references/platform-apis.md",
+    "references/runtime-patterns.md",
+    "references/skill-feedback.md"
+  ],
+  "bytes": 33729
+}

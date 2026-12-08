@@ -69,6 +69,8 @@ class Ctx:
     evidence: list[str] = field(default_factory=list)
     #: What the project is called, for a Blueprint created on this turn.
     app_name: str = ""
+    #: One id per turn: a skill is put to the person on one turn and switched on on a later one.
+    skill_turn: str = ""
     #: What earlier steps of THIS turn changed in the application, in their
     #: own words — so a later step answers knowing it ("rebuild" after a fix).
     applied: list[str] = field(default_factory=list)

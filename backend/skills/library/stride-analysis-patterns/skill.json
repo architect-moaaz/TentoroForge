@@ -1,0 +1,29 @@
+{
+  "slug": "stride-analysis-patterns",
+  "name": "stride-analysis-patterns",
+  "description": "Apply STRIDE methodology to systematically identify threats. Use when analyzing system security, conducting threat modeling sessions, or creating security documentation.",
+  "summary": "Threat modeling an app with STRIDE: finding what can go wrong and where to add controls.",
+  "category": "security",
+  "tags": [
+    "threat-modeling",
+    "stride",
+    "risk",
+    "design"
+  ],
+  "author": "wshobson",
+  "source": {
+    "repo": "wshobson/agents",
+    "path": "plugins/security-scanning/skills/stride-analysis-patterns",
+    "ref": "e66c24f24d475dff3d34cc3042038b4003ced44e",
+    "url": "https://github.com/wshobson/agents/tree/e66c24f24d475dff3d34cc3042038b4003ced44e/plugins/security-scanning/skills/stride-analysis-patterns"
+  },
+  "license": "MIT",
+  "imported_at": "2026-12-04",
+  "stars": 43192,
+  "stars_checked": "2026-12-04",
+  "files": [
+    "SKILL.md",
+    "references/details.md"
+  ],
+  "bytes": 20951
+}
