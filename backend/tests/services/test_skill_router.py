@@ -139,3 +139,20 @@ def test_the_api_says_which_stages_read_a_skill():
     out = _out(lib.library()["animate"])
     assert out.agents == ["ui_director", "ui_engineer"] and len(out.applies_to) == 2
     assert _out(lib.library()["ads"]).agents == []
+
+
+def test_an_empty_list_of_agents_means_smith_alone_not_undecided():
+    assert router.route(slug="x", category="design", declared=[]).agents == ("smith",)
+    assert org("nobody", "Nobody", "design", agents=[]).build_agents == ()      # rules would have said design agents
+    assert org("undecided", "Undecided", "design").build_agents != ()            # None = the rules decide
+
+
+def test_the_org_row_keeps_an_empty_choice_through_the_snapshot(tmp_path):
+    class Row:
+        slug, name, description, summary, category, tags = "r", "R", "d", "s", "design", []
+        agents, body, author, license, source_url, source_ref, enabled = [], "x" * 300, "", "", "", "", True
+    (tmp_path / ".forge").mkdir()
+    sk.write_org_snapshot(tmp_path, [], [Row])
+    assert sk.read_org(tmp_path)["custom"]["r"]["agents"] == []
+    assert sk.from_row(Row).build_agents == ()
+    assert sk.catalogue(tmp_path)["org:r"].build_agents == ()

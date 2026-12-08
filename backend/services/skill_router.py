@@ -238,9 +238,10 @@ def route(*, slug: str, name: str = "", category: str = "", tags: Iterable[str] 
           declared: Any = None, who: str = "") -> Route:
     """The agents that read this skill (see the module's order of decision)."""
     who = who or slug
-    chosen = check_agents(declared, who=who)
-    if chosen:
-        return Route(_with_smith(*chosen), "named on the skill")
+    if declared is not None:
+        # `[]` is an answer too: "no build agent reads this", so only Smith applies it.
+        chosen = check_agents(declared, who=who)
+        return Route(_with_smith(*chosen), "named on the skill" if chosen else "named on the skill: no build agent")
     signal = _signal(slug, name, tags)
     for rule in RULES:
         if rule.categories and category not in rule.categories:

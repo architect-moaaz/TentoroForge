@@ -72,7 +72,7 @@ def checked(answer: Any) -> tuple[str, list[str], str] | None:
 
 
 def classify(name: str, description: str, body: str = "", *, model: str | None = None,
-             timeout: float = 60.0) -> tuple[str, list[str], str] | None:
+             timeout: float = 30.0) -> tuple[str, list[str], str] | None:
     """Ask the model where a skill belongs. None when it cannot be answered safely."""
     try:
         from services import llm_client

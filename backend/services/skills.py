@@ -180,7 +180,7 @@ def write_org_snapshot(output_dir: str | Path, uses: list[str], custom_rows: lis
         custom[row.slug] = {
             "slug": row.slug, "name": row.name, "description": row.description,
             "summary": row.summary or "", "category": row.category, "tags": list(row.tags or []),
-            "agents": list(row.agents) if row.agents else None, "body": row.body, "author": row.author or "", "license": row.license or "",
+            "agents": list(row.agents) if row.agents is not None else None, "body": row.body, "author": row.author or "", "license": row.license or "",
             "source_url": row.source_url or "", "source_ref": row.source_ref or "",
         }
     _atomic_write(Path(output_dir) / ORG_SNAPSHOT, {"uses": sorted(set(uses)), "custom": custom})
@@ -213,7 +213,7 @@ def from_row(row: Any) -> Skill:
     """An organisation's imported skill, from its database row."""
     return _custom(row.slug, {
         "name": row.name, "description": row.description, "summary": row.summary, "category": row.category,
-        "tags": row.tags or [], "agents": row.agents or None, "body": row.body, "author": row.author,
+        "tags": row.tags or [], "agents": list(row.agents) if row.agents is not None else None, "body": row.body, "author": row.author,
         "license": row.license, "source_url": row.source_url, "source_ref": row.source_ref,
     })
 
