@@ -172,12 +172,16 @@ def test_the_event_route_drops_any_actor_and_asks_the_application(tmp_path):
     assert 'if (k.startsWith("__") || k === "user" || k === "actor") continue;' in event
     assert "if (!user) input.__anonymousCaller = true;" in event
     assert "payload: { ...input, ...(user ? { user } : {}) }" in event, "the session user, and only it, rides as the actor"
-    assert 'await import("@/lib/app-hooks/access")' in event and "findWorkflowsForEvent(await listWorkflows(), event)" in event
+    assert 'await import("@/lib/app-hooks/access")' in event and "findWorkflowsForEvent(all, event)" in event
+    assert "findWorkflowsWaitingFor(all, event)" in event, "the workflows whose waiting runs it resumes are asked about too"
     assert '{ kind: "workflow", workflowId: String(wf.id), flowId:' in event
     assert "if (refused.length) input.__appRefused = refused;" in event
     assert 'code: "APP_REFUSED" }, { status: 403 }' in event, "an event whose every workflow is refused is not put"
     bus = (TEMPLATES / "runtime/events/bus.ts").read_text("utf-8")
     assert "(payload as Record<string, unknown>).__appRefused" in bus and "continue;" in bus.split("__appRefused")[1][:400]
+    resume = bus[bus.index("async function _resumeWaiters"):]
+    assert "payload0.__appRefused" in resume and "wfmod.loadWorkflows()" in resume, \
+        "a refused workflow's waiting runs stay waiting, matched by the definition's slug (run-app-hooks-tests.sh)"
 
 
 def test_a_run_nobody_signed_in_started_stays_marked_in_what_it_starts():
