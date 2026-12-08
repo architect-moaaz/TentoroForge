@@ -404,6 +404,20 @@ const tooOld = await mcp.signIn("m3", { sessionVersion: 4, mfa: true, signedInAt
 rf = await refresh(JSON.parse(tooOld.cookie.split("=").slice(1).join("=")));
 ok(/time limit/.test(rf.ended ?? ""), "made in a session nine hours old: past staff's eight-hour limit");
 
+// Round 5 — an assistant's idleness is its token's own: from its last use, not the making session's sign-in.
+const twoHoursAgo = Date.now() - 2 * 3_600_000;
+const lively = await mcp.signIn("m3", { sessionVersion: 4, mfa: true, signedInAt: twoHoursAgo, lastUsedAt: Date.now() - 5 * 60_000 });
+const lt = JSON.parse(lively.cookie.split("=").slice(1).join("="));
+ok(lt.sat === twoHoursAgo && lt.seen > 0, "the token carries its making sign-in (the time limit) and its last use (idleness)");
+rf = await refresh(lt);
+ok(!!rf.token, "made two hours ago, last used five minutes ago: held (on any server instance)");
+const sleepy = await mcp.signIn("m3", { sessionVersion: 4, mfa: true, signedInAt: twoHoursAgo, lastUsedAt: Date.now() - 40 * 60_000 });
+rf = await refresh(JSON.parse(sleepy.cookie.split("=").slice(1).join("=")));
+ok(/inactivity/.test(rf.ended ?? ""), "last used forty minutes ago: over staff's thirty idle minutes");
+const fresh9 = await mcp.signIn("m3", { sessionVersion: 4, mfa: true, signedInAt: Date.now() - 9 * 3_600_000, lastUsedAt: Date.now() - 60_000 });
+rf = await refresh(JSON.parse(fresh9.cookie.split("=").slice(1).join("=")));
+ok(/time limit/.test(rf.ended ?? ""), "used a minute ago, but made in a session nine hours old: the time limit still ends it");
+
 // Round 4 LOW 5 — memberships that cannot be read fail closed on the sign-in path (only there).
 G.__membersBroken = true;
 eqJson((await tryPassword("c2@ditans.test", "right-password-1")).code, "SIGN_IN_UNAVAILABLE", "an unreadable membership list is not read as none");

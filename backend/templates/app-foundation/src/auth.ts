@@ -511,7 +511,7 @@ async function stillHeld(token: { id: string; sid?: string | null; sv?: number }
  */
 const seenHere = new Map<string, number>();
 const seenOnRow = new Map<string, { seenAt: number | null; signedInAt: number | null; at: number }>();
-async function sessionLimit(token: { id: string; sid?: string | null; role?: string; accountType?: string | null; baseRole?: string; sat?: number; mfa?: boolean }):
+async function sessionLimit(token: { id: string; sid?: string | null; role?: string; accountType?: string | null; baseRole?: string; sat?: number; mfa?: boolean; seen?: number }):
   Promise<"expired" | "idle" | "unverified" | null> {
   const rule = ruleFor([token.role, token.accountType, token.baseRole].filter((r): r is string => typeof r === "string" && !!r));
   const missing = beyond(rule, token);
@@ -534,11 +534,15 @@ async function sessionLimit(token: { id: string; sid?: string | null; role?: str
     } catch { /* a database hiccup signs nobody out */ }
   }
   const signedInAt = Number(token.sat ?? 0) || row?.signedInAt || null;
-  const seenAt = Math.max(seenHere.get(key) ?? 0, row?.seenAt ?? 0) || signedInAt;
+  // `seen`: an assistant's token says when IT was last used (it has no session
+  // id to keep activity on); that, alone, is its activity — not this server's
+  // memory of the person's other sid-less sessions.
+  const ownSeen = Number(token.seen ?? 0);
+  const seenAt = ownSeen > 0 ? ownSeen : (Math.max(seenHere.get(key) ?? 0, row?.seenAt ?? 0) || signedInAt);
   const over = sessionOver(rule, { signedInAt, seenAt }, now);
   if (over) return over;
   if (seenHere.size > 5000) seenHere.clear();
-  seenHere.set(key, now);
+  if (!(ownSeen > 0)) seenHere.set(key, now);
   if (rule.idleMinutes && sid && row && now - Number(row.seenAt ?? 0) > 60_000) {
     try {
       const guard = await import("@/lib/sign-in-guard");
