@@ -70,10 +70,19 @@ def _reads(s: lib.Skill) -> str:
     return "read by these build stages: " + " | ".join(router.agent_label(a) for a in s.build_agents) + " (and by Smith)"
 
 
+def _who(s: lib.Skill) -> str:
+    if s.source == "org" and not s.source_url:
+        return f"custom skill written by {s.author or 'your team'}"
+    return f"{s.author or 'organisation'}, {s.license or 'licence not stated'}"
+
+
 def _line(s: lib.Skill, active: dict[str, sk.Active]) -> str:
     use = ""
     if s.ref in active:
         use = " — IN USE here"
+    if s.source == "org" and not s.source_url:
+        who = f"written by {s.author}" if s.author else "written by your team"   # a custom skill has no licence
+        return f"- {s.name} [{s.slug}] (Custom, {who}; {s.category_name}){use}: {s.summary} [{_reads(s)}]"
     who = f"{s.author}, " if s.author else ""
     return f"- {s.name} [{s.slug}] ({s.category_name}; {who}{s.license or 'licence not stated'}){use}: {s.summary} [{_reads(s)}]"
 
@@ -158,7 +167,7 @@ def use_skill(args: dict, *, output_dir: str, user: str = "", unattended: bool =
         if not sk.was_proposed(output_dir, skill, turn or "-"):
             sk.propose(output_dir, skill, turn or "-")
             return (f"NOT SWITCHED ON YET. {skill.name} [{skill.slug}]: {skill.summary} "
-                    f"({skill.category_name}; {skill.author or 'organisation'}, {skill.license or 'licence not stated'}; {_reads(skill)}). "
+                    f"({skill.category_name}; {_who(skill)}; {_reads(skill)}). "
                     "Now ask the person with `ask_user`, in one or two plain sentences that say what this skill does "
                     "and what it would change in their app, and give the chips “Yes, use it” and “No, skip it”. "
                     "Do NOT call use_skill again this turn. When they answer yes on their next message, call "

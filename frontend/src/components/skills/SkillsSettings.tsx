@@ -1,53 +1,109 @@
 "use client";
 
 /**
- * /org/[orgId]/settings/skills — the skills the platform offers: written
- * guidance (a SKILL.md) that Smith and the builders follow when they make or
- * change an app. Browse and read them here; an admin can switch one on for
- * every app, and bring more in from GitHub. In one app, a person picks them
- * from the workspace, or just tells Smith.
+ * /org/[orgId]/settings/skills — written guidance (a SKILL.md) that Smith and the builders follow when they
+ * make or change an app. Two kinds, one tab each:
+ *
+ *   Built-in   the platform's library: read any of them; an admin switches one on for every app.
+ *   Custom     the organisation's own: any member writes one, everyone in the organisation sees and uses it,
+ *              nobody outside does. Its writer and the admins can change or remove it. Admins can also bring
+ *              one in from GitHub.
  *
  *   GET    /api/orgs/{id}/skills                       → SkillCatalogue
+ *   POST   /api/orgs/{id}/skills                       { name, description, body, category, agents }
+ *   PUT    /api/orgs/{id}/skills/org/{slug}            the same
+ *   DELETE /api/orgs/{id}/skills/org/{slug}
  *   PUT    /api/orgs/{id}/skills/{source}/{slug}/use   { on }
  *   POST   /api/orgs/{id}/skills/import                { url }
- *   DELETE /api/orgs/{id}/skills/org/{slug}
+ *
+ * The tab is in the address (`?tab=custom`) so it can be linked to.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Github, Loader2, Plus, Search, Sparkles, Star, Trash2 } from "lucide-react";
+import { Github, Loader2, Pencil, Search, Sparkles, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { compactStars, errorText, filterSkills, sortSkills, type Skill, type SkillCatalogue, type SkillSort } from "@/lib/skills";
+import {
+  errorText, filterSkills, isCustom, sortSkills, type Skill, type SkillCatalogue, type SkillSort,
+} from "@/lib/skills";
 import { SkillSheet } from "@/components/skills/SkillSheet";
 import { ApplyToApps } from "@/components/skills/ApplyToApps";
+import { SkillEditor } from "@/components/skills/SkillEditor";
+import { CustomSkills } from "@/components/skills/CustomSkills";
+import { Chip, SkillCard } from "@/components/skills/SkillCards";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+type Tab = "builtin" | "custom";
+
+function tabFromAddress(): Tab {
+  try {
+    return new URLSearchParams(window.location.search).get("tab") === "custom" ? "custom" : "builtin";
+  } catch {
+    return "builtin";
+  }
+}
 
 export function SkillsSettings({ orgId }: { orgId: string }) {
   const qc = useQueryClient();
   const key = ["skills", orgId] as const;
+  const [tab, setTab] = useState<Tab>("builtin");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [sort, setSort] = useState<SkillSort>("top");
   const [open, setOpen] = useState<Skill | null>(null);
   const [importing, setImporting] = useState(false);
   const [applying, setApplying] = useState<Skill | null>(null);
+  const [editor, setEditor] = useState<{ skill: Skill | null } | null>(null);
+  const [removing, setRemoving] = useState<Skill | null>(null);
+  const [freshRef, setFreshRef] = useState("");
   const [url, setUrl] = useState("");
   const [importCategory, setImportCategory] = useState("");
   const [importError, setImportError] = useState("");
+  const tabs = useRef<Record<Tab, HTMLButtonElement | null>>({ builtin: null, custom: null });
+
+  // The tab lives in the address. Read it once the page is in the browser (so server and browser agree on
+  // the first render), and follow the back button.
+  useEffect(() => {
+    setTab(tabFromAddress());
+    const onPop = () => setTab(tabFromAddress());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const choose = (next: Tab) => {
+    setTab(next);
+    try {
+      const u = new URL(window.location.href);
+      if (next === "custom") u.searchParams.set("tab", "custom"); else u.searchParams.delete("tab");
+      window.history.replaceState(window.history.state, "", u.toString());
+    } catch { /* an address that cannot be rewritten still leaves the tab working */ }
+  };
 
   const { data, isLoading, isError } = useQuery<SkillCatalogue>({
     queryKey: key,
     queryFn: () => api.get<SkillCatalogue>(`/api/orgs/${orgId}/skills`),
   });
-  const skills = data?.skills ?? [];
+  const all = data?.skills ?? [];
+  const builtIn = useMemo(() => all.filter((s) => !isCustom(s)), [all]);
+  const custom = useMemo(() => all.filter(isCustom), [all]);
   const canManage = !!data?.can_manage;
+  const canCreate = data?.can_create !== false;
   const max = data?.max_in_use ?? 12;
-  const shown = useMemo(() => sortSkills(filterSkills(skills, query, category), sort), [skills, query, category, sort]);
-  const onCount = skills.filter((s) => s.on_for_org).length;
+  const builtInCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of builtIn) counts.set(s.category, (counts.get(s.category) ?? 0) + 1);
+    return (data?.categories ?? []).filter((c) => counts.has(c.key)).map((c) => ({ ...c, count: counts.get(c.key) ?? 0 }));
+  }, [data?.categories, builtIn]);
+  const shown = useMemo(() => sortSkills(filterSkills(builtIn, query, category), sort), [builtIn, query, category, sort]);
+  const onCount = all.filter((s) => s.on_for_org).length;
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: key });
+    qc.invalidateQueries({ queryKey: ["project-skills"] });
+    qc.removeQueries({ queryKey: ["skill-detail", orgId] });
+  };
 
   const toggle = useMutation({
     mutationFn: (v: { skill: Skill; on: boolean }) =>
@@ -64,8 +120,8 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
 
   const remove = useMutation({
     mutationFn: (s: Skill) => api.delete(`/api/orgs/${orgId}/skills/org/${s.slug}`),
-    onSuccess: () => { toast.success("Skill removed."); setOpen(null); qc.invalidateQueries({ queryKey: key }); qc.invalidateQueries({ queryKey: ["project-skills"] }); qc.removeQueries({ queryKey: ["skill-detail", orgId] }); },
-    onError: (err) => toast.error(errorText(err, "Could not remove it.")),
+    onSuccess: (_r, s) => { toast.success(`${s.name} was removed.`); setRemoving(null); setOpen(null); refresh(); },
+    onError: (err) => { toast.error(errorText(err, "Could not remove it.")); setRemoving(null); },
   });
 
   const add = useMutation({
@@ -74,105 +130,122 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
     onSuccess: (s) => {
       toast.success(`${s.name} added.`);
       setImporting(false); setUrl(""); setImportCategory(""); setImportError("");
+      setFreshRef(s.ref); choose("custom");
       qc.invalidateQueries({ queryKey: key });
       qc.removeQueries({ queryKey: ["skill-detail", orgId] });
     },
     onError: (err) => setImportError(errorText(err, "That skill could not be added.")),
   });
 
+  useEffect(() => {
+    if (!freshRef) return;
+    const t = setTimeout(() => setFreshRef(""), 4000);
+    return () => clearTimeout(t);
+  }, [freshRef]);
+
+  const saved = (s: Skill, created: boolean) => {
+    setEditor(null);
+    setFreshRef(s.ref);
+    choose("custom");
+    if (created) {
+      toast.success(`${s.name} is ready for everyone in your organisation.`, {
+        action: { label: "Use in apps…", onClick: () => setApplying(s) },
+      });
+    } else {
+      toast.success(`${s.name} was saved. Apps that use it follow the new text the next time they are opened.`);
+    }
+  };
+
+  const onKeyTabs = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const next: Tab = e.key === "ArrowLeft" || e.key === "Home" ? "builtin" : "custom";
+    choose(next);
+    tabs.current[next]?.focus();
+  };
+
   return (
     <div className="p-8">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div className="max-w-2xl">
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Sparkles className="h-6 w-6" /> Skills</h1>
-          <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
-            Written guidance Smith and the builders follow when they make or change an app — design craft, copywriting, SEO,
-            security, testing and more. Read any of them here. Switch one on for a single app from its workspace, or just ask
-            Smith: “use the SEO audit skill”.
-          </p>
-        </div>
-        {canManage && (
-          <Button onClick={() => { setImportError(""); setImporting(true); }} data-testid="add-skill-button">
-            <Plus className="mr-1 h-4 w-4" />Add from GitHub
-          </Button>
-        )}
+      <div className="mb-6 max-w-2xl">
+        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Sparkles className="h-6 w-6" /> Skills</h1>
+        <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
+          Written guidance Smith and the builders follow when they make or change an app — design craft, copywriting, SEO,
+          security, testing and more. Use the ones we built in, or write your own for how your team works.
+        </p>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="relative w-full max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" aria-label="Search skills" className="pl-9" />
-        </div>
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          Sort
-          <select value={sort} onChange={(e) => setSort(e.target.value as SkillSort)} aria-label="Sort skills"
-            className="h-9 rounded-md border bg-transparent px-2 text-sm text-foreground">
-            <option value="top">Top rated (GitHub stars)</option>
-            <option value="az">A to Z</option>
-          </select>
-        </label>
-        {skills.length > 0 && (
-          <span className="text-sm text-muted-foreground" data-testid="skills-count">
-            {shown.length} of {skills.length} skills{onCount > 0 ? ` · ${onCount} on for every app (up to ${max} at once)` : ""}
-          </span>
-        )}
+      <div role="tablist" aria-label="Skill kinds" onKeyDown={onKeyTabs} className="mb-6 inline-flex rounded-lg bg-muted p-1" data-testid="skill-tabs">
+        {([["builtin", "Built-in", builtIn.length], ["custom", "Custom", custom.length]] as const).map(([id, label, n]) => (
+          <button key={id} type="button" role="tab" id={`skills-tab-${id}`} aria-selected={tab === id} aria-controls={`skills-panel-${id}`}
+            tabIndex={tab === id ? 0 : -1} ref={(el) => { tabs.current[id] = el; }} onClick={() => choose(id)} data-testid={`tab-${id}`}
+            className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${tab === id ? "bg-white shadow-sm dark:bg-slate-900" : "text-muted-foreground hover:text-foreground"}`}>
+            {label}{data ? <span className="ml-1.5 text-xs opacity-60">{n}</span> : null}
+          </button>
+        ))}
       </div>
-
-      {data && data.categories.length > 0 && (
-        <div className="mb-6 flex flex-wrap gap-2" role="group" aria-label="Categories">
-          <Chip active={category === ""} onClick={() => setCategory("")}>All</Chip>
-          {data.categories.map((c) => (
-            <Chip key={c.key} active={category === c.key} onClick={() => setCategory(category === c.key ? "" : c.key)}>
-              {c.name} <span className="opacity-60">{c.count}</span>
-            </Chip>
-          ))}
-        </div>
-      )}
 
       {isLoading ? (
         <p className="text-muted-foreground">Loading…</p>
       ) : isError ? (
         <p className="text-sm text-red-600">Skills could not be loaded. Try refreshing the page.</p>
-      ) : shown.length === 0 ? (
-        <div className="rounded-xl border border-dashed p-10 text-center" data-testid="skills-empty">
-          <p className="text-sm font-medium">{skills.length === 0 ? "No skills yet" : "No skill matches that"}</p>
-          <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-            {skills.length === 0 ? "Add one from GitHub to get started." : "Try another word, or clear the category."}
+      ) : tab === "custom" ? (
+        <div role="tabpanel" id="skills-panel-custom" aria-labelledby="skills-tab-custom" data-testid="panel-custom">
+          <p className="mb-4 max-w-2xl text-sm text-muted-foreground">
+            Skills your team wrote. Everyone in your organisation can see and use them; no one outside can.
           </p>
+          <CustomSkills skills={custom} canManage={canManage} canCreate={canCreate} toggling={toggle.isPending} freshRef={freshRef}
+            onOpen={setOpen} onToggle={(s, on) => toggle.mutate({ skill: s, on })} onEdit={(s) => setEditor({ skill: s })}
+            onCreate={() => setEditor({ skill: null })} onImport={() => { setImportError(""); setImporting(true); }} />
         </div>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {shown.map((s) => (
-            <li key={s.ref} className="flex flex-col rounded-xl border bg-white p-4 dark:bg-slate-900" data-testid="skill-card">
-              <button type="button" onClick={() => setOpen(s)} className="flex-1 text-left" aria-label={`Read ${s.name}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-medium leading-tight">{s.name}</h3>
-                  <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">{s.category_name}</span>
-                </div>
-                <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{s.summary}</p>
-              </button>
-              <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="flex min-w-0 items-center gap-2 truncate">
-                  {(s.stars ?? 0) > 0 && (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-amber-600" title="GitHub stars of the repository this skill comes from" data-testid="stars">
-                      <Star className="h-3 w-3 fill-current" />{compactStars(s.stars ?? 0)}
-                    </span>
-                  )}
-                  <span className="truncate">{s.source === "org" ? "Added by your team" : s.author}{s.license ? ` · ${s.license}` : ""}</span>
-                </span>
-                {canManage ? (
-                  <label className="flex shrink-0 items-center gap-2">
-                    <span>All apps</span>
-                    <Switch checked={s.on_for_org} disabled={toggle.isPending}
-                      aria-label={`Use ${s.name} in all apps`}
-                      onCheckedChange={(on) => toggle.mutate({ skill: s, on })} />
-                  </label>
-                ) : s.on_for_org ? <span className="shrink-0 font-medium text-emerald-600">On for all apps</span> : null}
-              </div>
-              {s.apps_using ? <p className="mt-1 text-xs text-muted-foreground">Used in {s.apps_using} app{s.apps_using === 1 ? "" : "s"}</p> : null}
-            </li>
-          ))}
-        </ul>
+        <div role="tabpanel" id="skills-panel-builtin" aria-labelledby="skills-tab-builtin" data-testid="panel-builtin">
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="relative w-full max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" aria-label="Search skills" className="pl-9" />
+            </div>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Sort
+              <select value={sort} onChange={(e) => setSort(e.target.value as SkillSort)} aria-label="Sort skills"
+                className="h-9 rounded-md border bg-transparent px-2 text-sm text-foreground">
+                <option value="top">Top rated (GitHub stars)</option>
+                <option value="az">A to Z</option>
+              </select>
+            </label>
+            {builtIn.length > 0 && (
+              <span className="text-sm text-muted-foreground" data-testid="skills-count">
+                {shown.length} of {builtIn.length} skills{onCount > 0 ? ` · ${onCount} on for every app (up to ${max} at once)` : ""}
+              </span>
+            )}
+          </div>
+
+          {builtInCategories.length > 0 && (
+            <div className="mb-6 flex flex-wrap gap-2" role="group" aria-label="Categories">
+              <Chip active={category === ""} onClick={() => setCategory("")}>All</Chip>
+              {builtInCategories.map((c) => (
+                <Chip key={c.key} active={category === c.key} onClick={() => setCategory(category === c.key ? "" : c.key)}>
+                  {c.name} <span className="opacity-60">{c.count}</span>
+                </Chip>
+              ))}
+            </div>
+          )}
+
+          {shown.length === 0 ? (
+            <div className="rounded-xl border border-dashed p-10 text-center" data-testid="skills-empty">
+              <p className="text-sm font-medium">{builtIn.length === 0 ? "No built-in skills" : "No skill matches that"}</p>
+              <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+                {builtIn.length === 0 ? "Write your own in the Custom tab." : "Try another word, or clear the category."}
+              </p>
+            </div>
+          ) : (
+            <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {shown.map((s) => (
+                <SkillCard key={s.ref} skill={s} canManage={canManage} toggling={toggle.isPending} onOpen={setOpen}
+                  onToggle={(sk, on) => toggle.mutate({ skill: sk, on })} />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       <SkillSheet orgId={orgId} skill={open} open={!!open} onOpenChange={(o) => { if (!o) setOpen(null); }}
@@ -181,8 +254,13 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
             <Button variant={canManage ? "outline" : "default"} onClick={() => { setApplying(open); setOpen(null); }} data-testid="use-in-apps">
               <Sparkles className="mr-1 h-4 w-4" />Use in apps…
             </Button>
-            {canManage && open.source === "org" && (
-              <Button variant="outline" onClick={() => remove.mutate(open)} disabled={remove.isPending} data-testid="remove-skill">
+            {open.source === "org" && open.can_edit && open.origin === "created" && (
+              <Button variant="outline" onClick={() => { setEditor({ skill: open }); setOpen(null); }} data-testid="edit-in-sheet">
+                <Pencil className="mr-1 h-4 w-4" />Edit
+              </Button>
+            )}
+            {open.source === "org" && open.can_edit && (
+              <Button variant="outline" onClick={() => { setRemoving(open); }} disabled={remove.isPending} data-testid="remove-skill">
                 <Trash2 className="mr-1 h-4 w-4" />Remove
               </Button>
             )}
@@ -194,6 +272,29 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
         ) : undefined} />
 
       {applying && <ApplyToApps orgId={orgId} skill={applying} open onOpenChange={(o) => { if (!o) setApplying(null); }} />}
+
+      {editor && (
+        <SkillEditor orgId={orgId} skill={editor.skill} categories={data?.categories ?? []} open
+          onOpenChange={(o) => { if (!o) setEditor(null); }} onSaved={saved} />
+      )}
+
+      <Dialog open={!!removing} onOpenChange={(o) => { if (!o && !remove.isPending) setRemoving(null); }}>
+        <DialogContent data-testid="remove-dialog">
+          <DialogHeader>
+            <DialogTitle>Remove {removing?.name}?</DialogTitle>
+            <DialogDescription>
+              Apps that use it stop following it, and everyone in your organisation loses it. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRemoving(null)} disabled={remove.isPending}>Keep it</Button>
+            <Button variant="destructive" data-testid="remove-confirm" disabled={remove.isPending}
+              onClick={() => removing && remove.mutate(removing)}>
+              {remove.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Remove skill
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={importing} onOpenChange={setImporting}>
         <DialogContent>
@@ -208,8 +309,8 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
             <Label htmlFor="skill-url">GitHub address</Label>
             <Input id="skill-url" value={url} onChange={(e) => setUrl(e.target.value)} autoFocus
               placeholder="https://github.com/owner/repo/tree/main/skills/my-skill" />
-            <Label htmlFor="skill-category">Used by</Label>
-            <select id="skill-category" value={importCategory} onChange={(e) => setImportCategory(e.target.value)}
+            <Label htmlFor="skill-import-category">Used by</Label>
+            <select id="skill-import-category" value={importCategory} onChange={(e) => setImportCategory(e.target.value)}
               className="h-9 w-full rounded-md border bg-transparent px-3 text-sm">
               <option value="">Choose automatically from what the skill says</option>
               {(data?.categories ?? []).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
@@ -226,14 +327,5 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button type="button" onClick={onClick} aria-pressed={active}
-      className={`rounded-full border px-3 py-1 text-sm transition-colors ${active ? "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}>
-      {children}
-    </button>
   );
 }

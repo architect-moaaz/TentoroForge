@@ -4,14 +4,19 @@
   GET    /api/orgs/{org}/skills/{source}/{slug}       one skill, whole
   GET    /api/orgs/{org}/skills/{source}/{slug}/file  a reference file it lists
   PUT    /api/orgs/{org}/skills/{source}/{slug}/use   admin: on or off for every app
+  POST   /api/orgs/{org}/skills                       any member: write a custom skill
+  PUT    /api/orgs/{org}/skills/org/{slug}            its writer, or an admin: change it
+  POST   /api/orgs/{org}/skills/preview               any member: what a draft would be filed under
   POST   /api/orgs/{org}/skills/import                admin: bring one in from GitHub
-  DELETE /api/orgs/{org}/skills/org/{slug}            admin: remove an imported one
+  DELETE /api/orgs/{org}/skills/org/{slug}            its writer, or an admin: remove a custom skill
 
   GET    /api/projects/{id}/skills                    what this app follows, and what it could
   PUT    /api/projects/{id}/skills/{source}/{slug}    on or off for this app
 
-Reading is for any member of the organisation. Choosing for every app, and
-importing, are for its admins. Choosing for one app is for anyone who can open
+Reading, and writing a custom skill, are for any member of the organisation; a custom skill is
+visible to the members of that organisation and to no one else. Changing or removing one is for
+whoever wrote it and for the organisation's admins. Choosing for every app, and importing, are for
+its admins. Choosing for one app is for anyone who can open
 it — and it is what Smith does when asked (`services.smith.skill_tools`).
 """
 from __future__ import annotations
@@ -71,6 +76,13 @@ class SkillOut(BaseModel):
     #: Smith reads every skill in use, so it is not listed. Empty = only Smith applies it.
     agents: list[str] = []
     applies_to: list[str] = []
+    #: Where it came from: the platform's library, a GitHub import, or written by a person here.
+    origin: Literal["library", "github", "created"] = "library"
+    #: The viewer may change or remove it (a skill they wrote, or any custom skill for an admin).
+    can_edit: bool = False
+    #: The category and agents were chosen by hand (not left to the router): the editor shows them as set.
+    agents_chosen: bool = False
+    updated_at: str = ""
     #: Switched on for every app of the organisation.
     on_for_org: bool = False
     #: How many of the organisation's apps follow it.
@@ -92,6 +104,8 @@ class CatalogueOut(BaseModel):
     categories: list[CategoryOut]
     max_in_use: int
     can_manage: bool
+    #: Any member may write a custom skill.
+    can_create: bool = True
 
 
 class UseBody(BaseModel):
@@ -103,6 +117,42 @@ class ImportBody(BaseModel):
     slug: str | None = Field(default=None, max_length=62)
     #: Which builders read it; blank = chosen from what the skill says.
     category: str | None = Field(default=None, max_length=40)
+
+
+class SkillBody(BaseModel):
+    """What a person writes to create or change a custom skill."""
+    name: str = Field(..., max_length=200)
+    description: str = Field(..., max_length=2000)
+    body: str = Field(..., max_length=200_000)
+    category: str = Field(..., max_length=40)
+    #: None: the router decides which build stages read it from its category and words.
+    #: A list (even empty): the writer chose; `[]` means only Smith applies it.
+    agents: list[str] | None = Field(default=None, max_length=20)
+
+
+class PreviewBody(BaseModel):
+    name: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=2000)
+    body: str = Field(default="", max_length=200_000)
+    #: Blank: suggest one from what is written.
+    category: str | None = Field(default=None, max_length=40)
+    agents: list[str] | None = Field(default=None, max_length=20)
+
+
+class PreviewOut(BaseModel):
+    category: str | None
+    category_name: str = ""
+    #: True when the category was suggested rather than the one asked about.
+    suggested: bool = False
+    why: str = ""
+    agents: list[str] = []
+    applies_to: list[str] = []
+    routed_by: str = ""
+
+
+class StageOut(BaseModel):
+    key: str
+    label: str
 
 
 class ActiveOut(BaseModel):
@@ -179,6 +229,7 @@ def _out(s: lib.Skill, *, on_org: bool = False, apps: int | None = None) -> Skil
                     category=s.category, category_name=s.category_name, tags=list(s.tags), author=s.author,
                     license=s.license, source_url=s.source_url, source_ref=s.source_ref, size=s.size,
                     files=list(s.files), stars=s.stars, agents=list(s.build_agents),
+                    origin="library" if s.source == "library" else ("github" if s.source_url else "created"),
                     applies_to=[skill_router.agent_label(a) for a in s.build_agents], on_for_org=on_org, apps_using=apps)
 
 
@@ -189,8 +240,27 @@ def _categories(skills: list[lib.Skill]) -> list[CategoryOut]:
     return [CategoryOut(key=k, name=v, count=counts[k]) for k, v in lib.CATEGORIES.items() if k in counts]
 
 
+async def _org_rows(db: AsyncSession, org_id: uuid.UUID) -> list[OrgSkill]:
+    return list((await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id, OrgSkill.enabled.is_(True)))).scalars().all())
+
+
+def _is_admin(member: Any) -> bool:
+    from models.org import OrgMemberRole
+    return member.role in (OrgMemberRole.admin, OrgMemberRole.owner)
+
+
+def _decorate(out: SkillOut, row: OrgSkill | None, viewer_id: uuid.UUID, admin: bool) -> SkillOut:
+    """What only the organisation's own skills carry: who may change it, and whether its agents were chosen."""
+    if row is None:
+        return out
+    out.can_edit = bool(admin or (row.created_by is not None and row.created_by == viewer_id))
+    out.agents_chosen = row.agents is not None
+    out.updated_at = row.updated_at.isoformat(timespec="seconds") if getattr(row, "updated_at", None) else ""
+    return out
+
+
 async def _org_state(db: AsyncSession, org_id: uuid.UUID) -> tuple[list[lib.Skill], set[str]]:
-    rows = (await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id, OrgSkill.enabled.is_(True)))).scalars().all()
+    rows = await _org_rows(db, org_id)
     uses = {r.skill_ref for r in (await db.execute(select(SkillUse).where(SkillUse.org_id == org_id))).scalars()}
     return [sk.from_row(r) for r in rows], uses
 
@@ -243,25 +313,30 @@ async def _app_counts(db: AsyncSession, org_id: uuid.UUID, org_uses: set[str]) -
 @router.get("/api/orgs/{org_id}/skills", response_model=CatalogueOut)
 async def list_skills(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
                       db: AsyncSession = Depends(get_db)) -> CatalogueOut:
-    from models.org import OrgMemberRole
     member = await require_org_member(org_id, user, db)
+    rows = await _org_rows(db, org_id)
+    by_slug = {r.slug: r for r in rows}
     custom, uses = await _org_state(db, org_id)
     counts = await _app_counts(db, org_id, uses)
     skills = sorted(sk.catalogue(custom=custom).values(),
                     key=lambda s: (list(lib.CATEGORIES).index(s.category) if s.category in lib.CATEGORIES else 99, s.name.lower()))
+    admin = _is_admin(member)
     return CatalogueOut(
-        skills=[_out(s, on_org=s.ref in uses, apps=counts.get(s.ref, 0)) for s in skills],
-        categories=_categories(skills), max_in_use=sk.MAX_IN_USE,
-        can_manage=member.role in (OrgMemberRole.admin, OrgMemberRole.owner))
+        skills=[_decorate(_out(s, on_org=s.ref in uses, apps=counts.get(s.ref, 0)),
+                          by_slug.get(s.slug) if s.source == "org" else None, user.id, admin) for s in skills],
+        categories=_categories(skills), max_in_use=sk.MAX_IN_USE, can_manage=admin, can_create=True)
 
 
 @router.get("/api/orgs/{org_id}/skills/{source}/{slug}", response_model=SkillDetail)
 async def get_skill(org_id: uuid.UUID, source: str, slug: str, user: PlatformUser = Depends(get_current_user),
                     db: AsyncSession = Depends(get_db)) -> SkillDetail:
-    await require_org_member(org_id, user, db)
+    member = await require_org_member(org_id, user, db)
     custom, uses = await _org_state(db, org_id)
     skill = _skill_or_404(source, slug, custom)
-    base = _out(skill, on_org=skill.ref in uses)
+    row = None
+    if skill.source == "org":
+        row = next((r for r in await _org_rows(db, org_id) if r.slug == skill.slug), None)
+    base = _decorate(_out(skill, on_org=skill.ref in uses), row, user.id, _is_admin(member))
     return SkillDetail(**base.model_dump(), body=lib.body_of(skill))
 
 
@@ -313,13 +388,16 @@ async def import_skill(org_id: uuid.UUID, body: ImportBody, user: PlatformUser =
     except sk.SkillError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     existing = (await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id, OrgSkill.slug == fields["slug"]))).scalar_one_or_none()
+    if existing is not None and not existing.source_url:
+        raise HTTPException(status_code=409, detail="A custom skill written here already has that name, and an import "
+                            "would overwrite it. Give the import another name, or rename that skill.")
     if existing is not None:
         for key, value in fields.items():
             setattr(existing, key, value)
         row = existing
     else:
-        if ((await db.execute(select(func.count()).select_from(OrgSkill).where(OrgSkill.org_id == org_id))).scalar() or 0) >= 50:
-            raise HTTPException(status_code=409, detail="An organisation can bring in at most 50 skills of its own.")
+        if ((await db.execute(select(func.count()).select_from(OrgSkill).where(OrgSkill.org_id == org_id))).scalar() or 0) >= sk.MAX_ORG_SKILLS:
+            raise HTTPException(status_code=409, detail=f"An organisation can keep at most {sk.MAX_ORG_SKILLS} skills of its own.")
         row = OrgSkill(org_id=org_id, created_by=user.id, **fields)
         db.add(row)
     await db.commit()
@@ -327,15 +405,157 @@ async def import_skill(org_id: uuid.UUID, body: ImportBody, user: PlatformUser =
 
 
 @router.delete("/api/orgs/{org_id}/skills/org/{slug}", status_code=204)
-async def remove_imported(org_id: uuid.UUID, slug: str, user: PlatformUser = Depends(get_current_user),
-                          db: AsyncSession = Depends(get_db)) -> None:
-    await _require_org_admin(org_id, user, db)
-    row = (await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id, OrgSkill.slug == slug))).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Skill not found")
+async def remove_custom(org_id: uuid.UUID, slug: str, user: PlatformUser = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)) -> None:
+    member = await require_org_member(org_id, user, db)
+    row = await _own_row(db, org_id, slug)
+    _may_change(row, user, member)
     await db.execute(delete(SkillUse).where(SkillUse.org_id == org_id, SkillUse.skill_ref == f"org:{slug}"))
     await db.delete(row)
     await db.commit()
+
+
+async def _own_row(db: AsyncSession, org_id: uuid.UUID, slug: str) -> OrgSkill:
+    """The organisation's own skill `slug`; 404 when there is none (or it belongs to another organisation)."""
+    if not _SLUG.match(slug):
+        raise HTTPException(status_code=404, detail="Skill not found")
+    row = (await db.execute(select(OrgSkill).where(OrgSkill.org_id == org_id, OrgSkill.slug == slug))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return row
+
+
+def _may_change(row: OrgSkill, user: PlatformUser, member: Any) -> None:
+    if _is_admin(member) or (row.created_by is not None and row.created_by == user.id):
+        return
+    raise HTTPException(status_code=403, detail="Only the person who wrote this skill, or an admin, can change or remove it.")
+
+
+def _fields_or_422(body: SkillBody, author: str) -> dict:
+    try:
+        return sk.skill_from_fields(name=body.name, description=body.description, body=body.body,
+                                    category=body.category, agents=body.agents, author=author)
+    except sk.SkillError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+def _name_conflict(name: str, rows: list[OrgSkill], *, ignore: str = "") -> None:
+    clash = sk.name_clash_with_library(name)
+    if clash:
+        raise HTTPException(status_code=409, detail=f"A built-in skill is already called “{clash}”. "
+                            "Choose a different name so “use this skill” is never ambiguous.")
+    wanted = lib.collapse(name).lower()
+    for r in rows:
+        if r.slug != ignore and r.name.lower() == wanted:
+            raise HTTPException(status_code=409, detail=f"Your organisation already has a skill called “{r.name}”. "
+                                "Choose a different name, or change that one.")
+
+
+def _free_slug(name: str, taken: set[str]) -> str:
+    base = sk.slugify(name) or "skill"
+    if len(base) < 2:
+        base = f"skill-{base}"
+    candidate, n = base, 1
+    while candidate in taken or candidate in lib.library():
+        n += 1
+        candidate = f"{base[: 62 - len(str(n)) - 1]}-{n}"
+    return candidate
+
+
+async def _saved(db: AsyncSession, row: OrgSkill, fields: dict, viewer_id: uuid.UUID, admin: bool) -> SkillDetail:
+    """The answer after a save. It is built from what was just written, so a refresh that finds the row
+    gone (someone removed it in the same instant) cannot turn a saved skill into an error."""
+    try:
+        await db.refresh(row)
+        shown = sk.from_row(row)
+        decorated = _decorate(_out(shown), row, viewer_id, admin)
+        body = row.body
+    except Exception:  # noqa: BLE001
+        shown = sk._custom(str(getattr(row, "slug", "") or ""), {**fields, "agents": fields.get("agents")})
+        decorated = _out(shown)
+        decorated.can_edit = True
+        decorated.agents_chosen = fields.get("agents") is not None
+        body = fields["body"]
+    return SkillDetail(**decorated.model_dump(), body=body)
+
+
+@router.post("/api/orgs/{org_id}/skills", response_model=SkillDetail, status_code=201)
+async def create_skill(org_id: uuid.UUID, body: SkillBody, user: PlatformUser = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)) -> SkillDetail:
+    """Write a custom skill. Any member may; it is visible to every member of this organisation and no one else."""
+    member = await require_org_member(org_id, user, db)
+    # Read off the session objects NOW: a rollback in the retry loop below expires them.
+    uid, admin = user.id, _is_admin(member)
+    fields = _fields_or_422(body, user.name or user.email or "")
+    for attempt in range(4):
+        rows = await _org_rows(db, org_id)
+        if len(rows) >= sk.MAX_ORG_SKILLS:
+            raise HTTPException(status_code=409, detail=f"An organisation can keep at most {sk.MAX_ORG_SKILLS} skills of its "
+                                "own. Remove one you no longer use first.")
+        _name_conflict(fields["name"], rows)
+        row = OrgSkill(org_id=org_id, created_by=uid, slug=_free_slug(fields["name"], {r.slug for r in rows}), **fields)
+        db.add(row)
+        try:
+            await db.commit()
+            break
+        except IntegrityError:
+            # Two people saved at the same moment and took the same address: try the next free one.
+            await db.rollback()
+    else:
+        raise HTTPException(status_code=409, detail="That skill could not be saved because of another change at the same "
+                            "moment. Try again.")
+    return await _saved(db, row, fields, uid, admin)
+
+
+@router.put("/api/orgs/{org_id}/skills/org/{slug}", response_model=SkillDetail)
+async def update_skill(org_id: uuid.UUID, slug: str, body: SkillBody, user: PlatformUser = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)) -> SkillDetail:
+    """Change a custom skill. Its address (slug) stays; apps that use it follow the new text the next time they are opened."""
+    member = await require_org_member(org_id, user, db)
+    row = await _own_row(db, org_id, slug)
+    _may_change(row, user, member)
+    uid, admin = user.id, _is_admin(member)
+    if row.source_url:
+        raise HTTPException(status_code=409, detail="This skill was imported from GitHub, so its text is the one on GitHub. "
+                            "Import it again to update it, or write your own skill.")
+    fields = _fields_or_422(body, row.author or user.name or "")
+    _name_conflict(fields["name"], await _org_rows(db, org_id), ignore=slug)
+    for key, value in fields.items():
+        setattr(row, key, value)
+    await db.commit()
+    return await _saved(db, row, fields, uid, admin)
+
+
+@router.post("/api/orgs/{org_id}/skills/preview", response_model=PreviewOut)
+async def preview_skill(org_id: uuid.UUID, body: PreviewBody, user: PlatformUser = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)) -> PreviewOut:
+    """What a draft would be filed under and which parts of the build would follow it. Saves nothing."""
+    await require_org_member(org_id, user, db)
+    category, suggested, why = body.category or None, False, ""
+    if category and category not in lib.CATEGORIES:
+        raise HTTPException(status_code=422, detail="Choose one of the listed categories.")
+    if not category:
+        category, why = skill_router.suggest_category(body.name, body.description, body.body)
+        suggested = category is not None
+    if category is None:
+        return PreviewOut(category=None, suggested=False, why=why, agents=[], applies_to=[],
+                          routed_by="Choose what kind of work it is about to see which parts of the build follow it.")
+    try:
+        routed = skill_router.route(slug=sk.slugify(body.name) or "draft", name=body.name, category=category,
+                                    declared=body.agents, who="skill")
+    except skill_router.RouteError as exc:
+        raise HTTPException(status_code=422, detail=str(exc).replace("skill: ", "")) from None
+    return PreviewOut(category=category, category_name=lib.CATEGORIES[category], suggested=suggested, why=why,
+                      agents=list(routed.build_agents), applies_to=[skill_router.agent_label(a) for a in routed.build_agents],
+                      routed_by=routed.why)
+
+
+@router.get("/api/orgs/{org_id}/skills/stages", response_model=list[StageOut])
+async def stages(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                 db: AsyncSession = Depends(get_db)) -> list[StageOut]:
+    """The parts of the build a custom skill can be pointed at (for the editor's "choose the stages")."""
+    await require_org_member(org_id, user, db)
+    return [StageOut(key=k, label=v) for k, v in skill_router.AGENTS.items() if k != "smith"]
 
 
 # --------------------------------------------------------------------------- #

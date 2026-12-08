@@ -31,6 +31,15 @@ Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build 
 - A record is removed when the agent is handed nothing (skill turned off).
 - Fixed 2026-12-08: skills were routed by category only (Expo skills reached web UI agents, ads skills reached UI agents) and four listed agents (`backend`, `frontend`, `api`, `page_template`) run no model, so their skills were read by nobody. Fixed 2026-12-04: the workflow-steps author asked for skills under a name `READS` didn't know (got none); Smith only saw skill summaries, not their text.
 
+## Custom skills (written by the organisation) — 2026-12-08
+Settings → Skills has two tabs: **Built-in** (the platform library) and **Custom** (the organisation's own; `?tab=custom` deep-links).
+- **Any member** can create one (Custom tab → "Create skill"): name, "When should it be used?", "What should be followed?" (a template is offered), a category (suggested from the text by `skill_router.suggest_category`), and a live "Who will follow it" preview (`POST /skills/preview`). Manual stage choice is optional (`GET /skills/stages`).
+- **Visibility**: stored in `org_skills` (ref `org:<slug>`), so every member of that organisation sees and can use it; no other organisation can read, list, edit or delete it (403/404 on every door, tested with a second org and a non-member, and live on Postgres).
+- **Who can change it**: its writer or an org admin edit/remove it (`PUT`/`DELETE /skills/org/{slug}`); only admins use a skill in *all* apps or import from GitHub. A skill imported from GitHub cannot be overwritten by hand (409) and a written one cannot be overwritten by an import.
+- **Rules**: names unique per org and not equal to a built-in; name 3–80, description 10–500, body 80–40,000 chars; max 50 per org; invisible characters and pasted front matter are cleaned; injection phrases are rejected; concurrent creates retry on address collision (live check: 10 parallel same-name creates → 1 created, 9 × 409).
+- Editing/removing propagates to the per-app snapshot and prompts; removal cascades to apps' choices (`gone`).
+- Tests: `tests/routers/test_custom_skills.py`, `frontend/.../settings/skills/__tests__/page.test.tsx`.
+
 ## One open question at a time
 Smith keeps a single pending proposal per app (`propose()` overwrites). A "yes" can therefore switch on only the skill most recently put to the person, never an older one.
 

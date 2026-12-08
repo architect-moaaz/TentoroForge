@@ -262,5 +262,58 @@ def agent_label(agent: str) -> str:
     return AGENTS.get(agent, agent)
 
 
+# --------------------------------------------------------------------------- #
+# Suggesting a category for a skill a person writes
+# --------------------------------------------------------------------------- #
+
+#: Words that say what a skill is about, per category. Deterministic and cheap, so the form can
+#: suggest a category while a person types (a model is never needed, and none is asked).
+CATEGORY_HINTS: dict[str, re.Pattern[str]] = {k: re.compile(v, re.I) for k, v in {
+    "design": r"\b(design|visual|typograph\w*|colou?rs?|palette|fonts?|brand\w*|aesthetic|motion|animation|spacing|"
+              r"theme|ui|ux|layout)\b",
+    "frontend": r"\b(react|next\.?js|css|tailwind|typescript|javascript|component|components|html|dom|hooks?|frontend|"
+                r"front-end|vue|state management)\b",
+    "content": r"\b(copy|copywriting|tone|voice|headlines?|writing|wording|editing|microcopy|style guide)\b",
+    "marketing": r"\b(marketing|campaign|ads?|funnel|conversion|growth|acquisition|retention|newsletter|launch|"
+                 r"positioning|audience)\b",
+    "seo": r"\b(seo|search engines?|keywords?|backlinks?|meta tags?|sitemap|ranking|serp|schema\.org)\b",
+    "data": r"\b(analytics|metrics?|dashboard|charts?|kpi|statistics|sql|dataset|cohort|a/b test\w*)\b",
+    "product": r"\b(product|requirements?|user stories|prd|roadmap|prioriti[sz]\w*|backlog|stakeholders?|spec)\b",
+    "research": r"\b(research|interview\w*|survey\w*|personas?|competitors?|market|literature|customer discovery)\b",
+    "security": r"\b(security|auth\w*|permissions?|encrypt\w*|vulnerabilit\w*|gdpr|privacy|compliance|secrets?|"
+                r"threats?|owasp)\b",
+    "quality": r"\b(tests?|testing|bugs?|debug\w*|code review|qa|regression|flaky|coverage)\b",
+    "integrations": r"\b(api|apis|webhooks?|stripe|oauth|integration\w*|payments?|third-party|sdk|rest|graphql)\b",
+    "engineering": r"\b(database|migrations?|deploy\w*|docker|architecture|backend|performance|logging|"
+                   r"infrastructure|refactor\w*|ci/cd)\b",
+    "documents": r"\b(documentation|docs|templates?|reports?|pdf|diagrams?|mermaid|changelog|runbook|minutes)\b",
+}.items()}
+
+
+def suggest_category(name: str = "", description: str = "", body: str = "") -> tuple[str | None, str]:
+    """`(category, why)` for what a person wrote, or `(None, why)` when it is not clear.
+
+    The name counts three times, the description twice, the first part of the text once, and one
+    word counts once however often it repeats. A category is suggested only when it clearly leads:
+    a wrong suggestion is worse than none, because the person is asked to choose."""
+    chunks = ((name or "", 3.0), (description or "", 2.0), ((body or "")[:3000], 1.0))
+    scores: dict[str, float] = {}
+    for cat, pat in CATEGORY_HINTS.items():
+        total = 0.0
+        for text, weight in chunks:
+            found = {m.group(0).lower() for m in pat.finditer(text)}
+            total += weight * min(len(found), 4)
+        if total:
+            scores[cat] = total
+    if not scores:
+        return None, "Nothing in it points to one kind of work."
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+    best, top = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else 0.0
+    if top < 4.0 or top < 1.5 * second:
+        return None, "It could be about more than one kind of work."
+    return best, f"What you wrote is mostly about {best} work."
+
+
 __all__ = ["AGENTS", "CATEGORY_DEFAULT", "GENERATORS", "READS_NONE", "RULES", "Route", "RouteError", "SMITH",
-           "agent_label", "check_agents", "reads", "route"]
+           "CATEGORY_HINTS", "agent_label", "check_agents", "reads", "route", "suggest_category"]
