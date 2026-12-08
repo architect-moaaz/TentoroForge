@@ -2743,6 +2743,80 @@ export function registerDefaultActions(): void {
     return { changed: true, userId: id, role, previous };
   });
 
+  // set_account_access — A PERSON'S WAY IN, TURNED OFF OR ON BY THE PROCESS.
+  // An administrator who deactivated a member of staff changed a record the
+  // application keeps; the login — the platform's `users` row, which no
+  // workflow may write — still signed in. The step switches the login itself
+  // off (`isActive`) and ends its open sessions (`sessionVersion`), so the
+  // person is out now and cannot sign in again; on again lets them back in.
+  // `resetAuthenticator` clears the authenticator a person enrolled, so they
+  // enrol again at their next sign-in (a lost phone, reset by someone else);
+  // `endSessions` signs them out everywhere and changes nothing else. Nobody
+  // does any of it to themselves.
+  //
+  //   config: { userId | email, active?: boolean | template, resetAuthenticator?, endSessions? }
+  //   output: { changed, userId, active, reset } — `changed: false` when the
+  //           login already was what the step asks, and then nothing is touched.
+  registerActionHandler("set_account_access", async (config, ctx) => {
+    const cfg = config as Record<string, unknown>;
+    const fail = (error: string) => ({ error: `set_account_access: ${error}`, changed: false });
+    // true / false, written or worked out; undefined when the step leaves it alone
+    const flag = (name: string): boolean | undefined | "bad" => {
+      const raw = cfg[name];
+      if (raw === undefined || raw === null || raw === "") return undefined;
+      const v = typeof raw === "string" ? _resolveRef(raw, ctx) : raw;
+      if (typeof v === "boolean") return v;
+      const s = String(v ?? "").trim().toLowerCase();
+      if (["true", "yes", "1", "on"].includes(s)) return true;
+      if (["false", "no", "0", "off"].includes(s)) return false;
+      return "bad";
+    };
+    const active = flag("active");
+    const resetAsked = flag("resetAuthenticator");
+    const endAsked = flag("endSessions");
+    for (const [name, v] of [["active", active], ["resetAuthenticator", resetAsked], ["endSessions", endAsked]] as const) {
+      if (v === "bad") return fail(`\`${name}\` is true or false; got ${JSON.stringify(cfg[name])}`);
+    }
+    if (active === undefined && resetAsked !== true && endAsked !== true) {
+      return fail("say what changes — `active`, `resetAuthenticator` or `endSessions`");
+    }
+    const userId = String(_resolveRef(cfg.userId ?? cfg.user ?? "", ctx) ?? "").trim();
+    const email = String(_resolveRef(cfg.email ?? "", ctx) ?? "").trim().toLowerCase();
+    const users = (schema as any).users;
+    if (!users) return fail("this application has no accounts table");
+    if (!userId && !email) return fail("name the person's `userId` or `email`");
+    if (active !== undefined && !("isActive" in users)) return fail("the accounts table carries no `isActive`");
+    const [row] = await db.select().from(users)
+      .where(userId ? eq(users.id, userId) : sql`lower(${users.email}) = ${email}`).limit(1);
+    if (!row) return fail(`there is no login for ${userId || email}`);
+    const id = String((row as any).id);
+    const me = String(_resolveRef("$user.id", ctx) ?? "");
+    if (me && me === id) return fail("a person cannot change their own access");
+    const wasActive = "isActive" in users ? (row as any).isActive !== false : null;
+    const set: Record<string, unknown> = {};
+    let endSessions = endAsked === true;
+    if (active === false && wasActive !== false) { set.isActive = false; endSessions = true; }
+    if (active === true && wasActive === false) set.isActive = true;
+    // The authenticator's columns, where the application keeps them.
+    let reset = false;
+    let notice: string | undefined;
+    if (resetAsked === true) {
+      if ("authenticatorSecret" in users) set.authenticatorSecret = null;
+      if ("authenticatorOn" in users) set.authenticatorOn = false;
+      if ("authenticatorBackupCodes" in users) set.authenticatorBackupCodes = [];
+      reset = "authenticatorSecret" in users || "authenticatorOn" in users || "authenticatorBackupCodes" in users;
+      if (reset) endSessions = true;
+      else notice = "this application keeps no authenticator, so there was none to reset";
+    }
+    if (endSessions && "sessionVersion" in users) set.sessionVersion = sql`coalesce(${users.sessionVersion}, 0) + 1`;
+    const nowActive = "isActive" in set ? Boolean(set.isActive) : wasActive;
+    if (!Object.keys(set).length) {
+      return { changed: false, userId: id, active: nowActive, reset: false, ...(notice ? { notice } : {}) };
+    }
+    await db.update(users).set(set as any).where(eq(users.id, id));
+    return { changed: true, userId: id, active: nowActive, reset, ...(notice ? { notice } : {}) };
+  });
+
   // custom — a design-time compute step. Evaluates config.expression (or code)
   // through the sandboxed FEEL-lite engine (safe: expressions only, no host
   // access) against the process variables, and stores the result in config.assignTo

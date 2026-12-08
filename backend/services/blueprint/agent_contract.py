@@ -791,6 +791,18 @@ def check_workflow_triggers(result: "AgentResult", doc: dict | None = None) -> N
                 if not role or ("{{" not in role and role not in role_names):
                     problems.append(f"{name}/{key}: `set_account_role` gives a declared role's name as `role` "
                                     f"(or a template to one); got {cfg.get('role')!r}")
+            if str(cfg.get("actionType") or "") == "set_account_access":
+                if not (str(cfg.get("userId") or "").strip() or str(cfg.get("email") or "").strip()):
+                    problems.append(f"{name}/{key}: `set_account_access` names the person's `userId` or `email`")
+                flags = {f: cfg.get(f) for f in ("active", "resetAuthenticator", "endSessions") if cfg.get(f) not in (None, "")}
+                for f, v in flags.items():
+                    if not (isinstance(v, bool) or (isinstance(v, str) and "{{" in v)):
+                        problems.append(f"{name}/{key}: `set_account_access` `{f}` is true or false (or a template "
+                                        f"to one); got {v!r}")
+                if not ("active" in flags or flags.get("resetAuthenticator") not in (None, False)
+                        or flags.get("endSessions") not in (None, False)):
+                    problems.append(f"{name}/{key}: `set_account_access` says what changes — `active` (true or false), "
+                                    "`resetAuthenticator: true` or `endSessions: true`")
             if str(cfg.get("actionType") or "") == "create_checkout":
                 ref = cfg.get("reference")
                 if not (isinstance(ref, dict) and ref.get("entity") and ref.get("id") is not None):

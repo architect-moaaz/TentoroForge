@@ -290,6 +290,23 @@ export const ACTION_CONTRACTS: Record<string, ActionContract> = {
     ],
   },
 
+  set_account_access: {
+    label: "Turn a person's access on or off",
+    inputs: [
+      { name: "userId", type: "string", label: "Their account id" },
+      { name: "email", type: "string", label: "Or their email" },
+      { name: "active", type: "boolean", label: "Access on (true) or off (false)" },
+      { name: "resetAuthenticator", type: "boolean", label: "Reset their authenticator (they enrol again)" },
+      { name: "endSessions", type: "boolean", label: "Sign them out everywhere" },
+    ],
+    outputs: [
+      { name: "changed", type: "boolean", label: "Anything changed" },
+      { name: "userId", type: "string", label: "Account id" },
+      { name: "active", type: "boolean", label: "Access on now" },
+      { name: "reset", type: "boolean", label: "Authenticator reset" },
+    ],
+  },
+
   // --- Compute -------------------------------------------------------- //
   custom: {
     label: "Custom Function",
