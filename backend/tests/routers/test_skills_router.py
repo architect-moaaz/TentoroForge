@@ -314,3 +314,42 @@ async def test_app_answers_an_offer(auth_client, org_id, tmp_path, monkeypatch):
     got = (await auth_client.get(f"/api/projects/{project.id}/skills")).json()
     assert got["offers"] == [] and [x["skill"]["slug"] for x in got["in_use"]] == [a.slug]
     assert (await auth_client.post(f"/api/projects/{project.id}/skills/library/{a.slug}/answer", json={"accept": True})).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_imported_skill_keeps_the_agents_chosen_for_it_all_the_way_to_the_agent_prompt(
+        auth_client, org_id, tmp_path, monkeypatch):
+    """Import (model proposes) -> database -> API -> the app's snapshot -> the prompt of that agent only."""
+    from sqlalchemy import select
+
+    from database import async_session
+    from models.skills import OrgSkill
+    from services import skill_classify, skill_import
+    from services import skills as sk
+
+    monkeypatch.setattr(skill_classify, "classify",
+                        lambda *a, **k: ("frontend", ["ui_engineer", "kit_engineer"], "react work"))
+
+    async def fake_fetch(url, slug="", category="", client=None):
+        f = sk.skill_from_text(GOOD, source_url=url, source_ref="a" * 40, license_id="MIT", slug=slug)
+        return await skill_import.place(f, chosen_category=category)
+    monkeypatch.setattr("services.skill_import.fetch", fake_fetch)
+    r = await auth_client.post(f"/api/orgs/{org_id}/skills/import", json={"url": "https://github.com/a/b"})
+    assert r.status_code in (200, 201), r.text
+    body = r.json()
+    assert body["agents"] == ["ui_engineer", "kit_engineer"] and len(body["applies_to"]) == 2
+    listed = (await auth_client.get(f"/api/orgs/{org_id}/skills")).json()["skills"]
+    assert next(s for s in listed if s["slug"] == body["slug"])["agents"] == ["ui_engineer", "kit_engineer"]
+
+    async with async_session() as db:
+        row = (await db.execute(select(OrgSkill).where(OrgSkill.slug == body["slug"]))).scalar_one()
+        assert row.agents == ["ui_engineer", "kit_engineer"]
+        (tmp_path / ".forge").mkdir(exist_ok=True)
+        await sk.adopt(tmp_path, row.org_id, db)
+    ref = f"org:{body['slug']}"
+    sk.turn_on(tmp_path, sk.catalogue(tmp_path)[ref])
+    assert "## Skill:" in sk.block_for("ui_engineer", tmp_path)
+    assert "## Skill:" in sk.block_for("kit_engineer", tmp_path)
+    for other in ("ui_director", "page_design", "data_model", "security", "workflow", "native_engineer"):
+        assert sk.block_for(other, tmp_path) == "", other
+    assert "## Skill:" in sk.block_for("smith", tmp_path)

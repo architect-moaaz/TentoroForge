@@ -10,7 +10,7 @@ Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build 
 - **Settings → Skills** (right after MCP Servers): browse, search, read the full SKILL.md with source/licence/commit; an admin switches a skill on for **every app** (max 12).
 - **Workspace → Skills** (header): per-app on/off, "apply with Smith".
 - **Smith**: always sees what is in use plus a names index (`services/skills.smith_section`) and has `find_skills`, `read_skill`, `use_skill` (`services/smith/skill_tools.py`). `use_skill` is refused in unattended runs.
-- **Build agents**: `services/skills.block_for(agent)` adds the app's skills to the prompt of agents whose category matches (`READS`). No skills → prompts unchanged.
+- **Build agents**: `services/skills.block_for(agent)` adds the app's skills to the prompt of the agents each skill is routed to (`Skill.agents`, decided per skill by `services/skill_router.py`). No skills → prompts unchanged.
 
 ## Choosing skills for apps (Settings → Skills → a skill → "Use in apps…")
 - Pick some apps, or all; **Ask me in each app first** (default) or **Switch on now**.
@@ -21,10 +21,15 @@ Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build 
 `use_skill` never switches a skill on in the same turn it is first named: the first call records a proposal (`.forge/skills-pending.json`) and returns the skill's summary; Smith must `ask_user` (Yes/No chips). A call on a *later* turn (per-turn id `ctx.skill_turn`) switches it on. Proposals expire after 6 h. An offer the owner picked in Settings counts as already put to them. Unattended turns can neither propose nor apply. Removing needs no confirmation.
 
 ## Is a skill really used? (proof, not hope)
-- Which agent reads which categories is the `READS` table in `services/skills.py`. Every build agent must be in `READS` or in `READS_NONE` (a test enforces it), and every call site must name an agent `READS` knows (a test enforces that too).
-- The text of each skill that is on goes into the prompt of the agents that read its category (UI/design, copy, data, workflow, security...), and into **Smith's page** (up to `SMITH_CHARS`, "MUST follow"; a skill left out for length is read with `read_skill`).
+- **Who reads a skill is decided per skill, not per category** (`services/skill_router.py`, 2026-12-08). Order: (1) `agents` written on the skill (`skill.json`, or the org row) — validated against `AGENTS`; (2) a specific rule on its slug/name/tags (native mobile → `native_engineer` only; a stack Forge does not build → nobody on the build; motion, payments, SEO markup, ...); (3) its category's default (narrow); (4) nothing fits → Smith alone. Smith reads every skill in use. The prose of a skill is never used to widen routing.
+- `AGENTS` is the list of agents that can read a skill. Agents that run no model (`api`, `backend`, `frontend`, `page_template`, `GENERATORS`) can never be targets: a skill sent to one would be read by nobody. Tests keep `AGENTS` in step with `orchestrator.DAG`, so a new model agent cannot be forgotten.
+- `tests/fixtures/skill_routing.json` is the reviewed routing of every library skill; a change in who reads a skill shows up as a diff of it (regenerate it, review it). `tests/services/test_skills_reach_the_real_prompts.py` builds the real prompts and checks the text lands exactly where it is routed.
+- **Skills added later**: a library skill gets the router's answer, or `agents` in its `skill.json` (checked on load). An organisation's imported skill: the admin's category + the router, or, with no category chosen, `services/skill_classify.py` asks a model to propose category + agents (every answer validated against the registry; no model or a bad answer → the router's rules; a skill nobody can place is Smith's alone). `org_skills.agents` (migration `sa1208`) holds the chosen agents.
+- The API/UI show who reads a skill (`agents`, `applies_to`; "Used by" in the skill sheet), and Smith's `find_skills` / `read_skill` / `use_skill` say it before asking the person to confirm.
+- The text of each skill that is on goes into the prompt of the agents it is routed to, and into **Smith's page** (up to `SMITH_CHARS`, "MUST follow"; a skill left out for length is read with `read_skill`).
 - Each time a block is handed to an agent it is recorded in `<app>/.forge/skills-used.json` (`agents → {skills, left_out, at}`). Look there to see exactly which skills reached which agent.
-- Fixed 2026-12-04: the workflow-steps author asked for skills under a name `READS` didn't know (got none); Smith only saw skill summaries, not their text.
+- A record is removed when the agent is handed nothing (skill turned off).
+- Fixed 2026-12-08: skills were routed by category only (Expo skills reached web UI agents, ads skills reached UI agents) and four listed agents (`backend`, `frontend`, `api`, `page_template`) run no model, so their skills were read by nobody. Fixed 2026-12-04: the workflow-steps author asked for skills under a name `READS` didn't know (got none); Smith only saw skill summaries, not their text.
 
 ## One open question at a time
 Smith keeps a single pending proposal per app (`propose()` overwrites). A "yes" can therefore switch on only the skill most recently put to the person, never an older one.

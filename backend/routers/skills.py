@@ -37,6 +37,7 @@ from models.skills import OrgSkill, SkillUse
 from routers.platform_integrations import _require_org_admin
 from services import skill_import
 from services import skill_library as lib
+from services import skill_router
 from services import skills as sk
 from services.features import feature_gate
 from services.org_access import require_org_member
@@ -66,6 +67,10 @@ class SkillOut(BaseModel):
     files: list[str]
     #: GitHub stars of the source repository (0 when unknown).
     stars: int = 0
+    #: The build agents that read it (the part of the app each one writes is in `applies_to`);
+    #: Smith reads every skill in use, so it is not listed. Empty = only Smith applies it.
+    agents: list[str] = []
+    applies_to: list[str] = []
     #: Switched on for every app of the organisation.
     on_for_org: bool = False
     #: How many of the organisation's apps follow it.
@@ -173,7 +178,8 @@ def _out(s: lib.Skill, *, on_org: bool = False, apps: int | None = None) -> Skil
     return SkillOut(ref=s.ref, slug=s.slug, source=s.source, name=s.name, summary=s.summary, description=s.description,
                     category=s.category, category_name=s.category_name, tags=list(s.tags), author=s.author,
                     license=s.license, source_url=s.source_url, source_ref=s.source_ref, size=s.size,
-                    files=list(s.files), stars=s.stars, on_for_org=on_org, apps_using=apps)
+                    files=list(s.files), stars=s.stars, agents=list(s.build_agents),
+                    applies_to=[skill_router.agent_label(a) for a in s.build_agents], on_for_org=on_org, apps_using=apps)
 
 
 def _categories(skills: list[lib.Skill]) -> list[CategoryOut]:

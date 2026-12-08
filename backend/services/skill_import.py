@@ -9,6 +9,7 @@ before it is kept.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -34,6 +35,20 @@ async def _get(client: httpx.AsyncClient, url: str, *, limit: int | None = None)
     if limit is not None and len(resp.content) > limit:
         raise sk.SkillError(f"That SKILL.md is over {limit // 1000} KB — too long to follow.")
     return resp
+
+
+async def place(fields: dict[str, Any], *, chosen_category: str = "") -> dict[str, Any]:
+    """Decide which agents read an imported skill. An admin who picked a category has decided
+    where it belongs: the router's rules do the rest. Otherwise a model reads the skill and
+    proposes a category and agents (`services.skill_classify`, every answer checked); with no
+    usable answer the router's rules stand, and a skill they cannot place is Smith's alone."""
+    if chosen_category:
+        return fields
+    from services import skill_classify
+    placed = await asyncio.to_thread(skill_classify.classify, fields["name"], fields["description"], fields["body"])
+    if placed:
+        fields["category"], fields["agents"], _why = placed
+    return fields
 
 
 async def fetch(url: str, *, slug: str = "", category: str = "", client: httpx.AsyncClient | None = None) -> dict[str, Any]:
@@ -77,8 +92,9 @@ async def fetch(url: str, *, slug: str = "", category: str = "", client: httpx.A
             spdx = str((lic.json().get("license") or {}).get("spdx_id") or "")
             licence = "" if spdx in ("NOASSERTION", "null") else spdx
         source = f"https://github.com/{target.owner}/{target.repo}/tree/{sha}" + (f"/{target.path}" if target.path else "")
-        return sk.skill_from_text(text, source_url=source, source_ref=sha, license_id=licence,
-                                  author=target.owner, slug=slug, category=category)
+        fields = sk.skill_from_text(text, source_url=source, source_ref=sha, license_id=licence,
+                                    author=target.owner, slug=slug, category=category)
+        return await place(fields, chosen_category=category)
     finally:
         if own:
             await client.aclose()
