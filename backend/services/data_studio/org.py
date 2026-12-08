@@ -48,6 +48,20 @@ async def catalogue_for(db: AsyncSession, org_id: uuid.UUID) -> tuple[C.Catalogu
         if app is not None:
             cat.apps.append(app)
             cat.links.extend(links)
+    # a feed that writes a dataset puts it on the map too
+    feeds = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "feed",
+                                                       StudioItem.deleted_at.is_(None)))).scalars().all()
+    for f in feeds:
+        b = f.body or {}
+        if (b.get("to") or {}).get("kind") == "dataset" and b.get("output_fields"):
+            from services.data_studio import sources
+            sid = "feed_" + str(f.id).replace("-", "")[:8]
+            slug = sources.slug((b["to"] or {}).get("name") or "output")
+            cat.apps.append(C.App(short_id=sid, name=f.name, output_dir="", kind="source", records=[C.RecordType(
+                key=f"{sid}.{slug}", app=sid, app_name=f.name, entity_id=slug, name=(b["to"] or {}).get("name") or f.name,
+                table=slug, description=f"Made by the feed “{f.name}”.", label_field="",
+                fields=[C.Field(name=x["name"], column=x["name"], label=x.get("label") or C.words(x["name"]), kind=x.get("kind", "text"))
+                        for x in b["output_fields"]])]))
     return cat, found
 
 

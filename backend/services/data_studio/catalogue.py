@@ -51,6 +51,7 @@ class Field:
     choices: list[str] = field(default_factory=list)
     links_to: str = ""  # record type key this field points at (kind "link")
     description: str = ""
+    required: bool = False
 
 
 @dataclass
@@ -166,7 +167,7 @@ def from_blueprint(short_id: str, app_name: str, output_dir: str, doc: dict) -> 
                 label=words(str(f["name"])), kind=kind, sensitive=bool(f.get("sensitive")),
                 choices=[str(v) for v in (f.get("enumValues") or f.get("options") or []) if v is not None][:40],
                 links_to=key_of.get(target, "") if target else "",
-                description=str(f.get("description") or "")[:200]))
+                description=str(f.get("description") or "")[:200], required=bool(f.get("required"))))
             if target:
                 links.append(Link(source=key_of[eid], field=str(f["name"]), target=key_of[target]))
         records.append(RecordType(

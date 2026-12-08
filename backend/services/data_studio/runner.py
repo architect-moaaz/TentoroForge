@@ -77,11 +77,11 @@ def touched(cat: Catalogue, queries: list[dict[str, Any]]) -> list[Any]:
 
 async def slice_for(db: AsyncSession, ctx: Context, reader: Reader, queries: list[dict[str, Any]]) -> slices.Slice:
     records = touched(ctx.cat, queries)
-    apps = [r for r in records if not r.app.startswith("src_")]
+    apps = [r for r in records if not r.app.startswith(("src_", "feed_"))]
     out = await slices.for_person(db, email=reader.email, sees_all=reader.sees_all, records=apps,
                                   projects=ctx.projects, sources=ctx.sources())
     for r in records:
-        if r.app.startswith("src_"):
+        if r.app.startswith(("src_", "feed_")):
             out.ids[r.key] = await dataset_rows(db, ctx, reader, r)
     return out
 
@@ -97,9 +97,10 @@ async def dataset_rows(db: AsyncSession, ctx: Context, reader: Reader, record: A
 
     if reader.sees_all:
         return None
-    item = next((i for i in (await db.execute(select(StudioItem).where(StudioItem.kind == "source",
+    prefix, kind = ("feed_", "feed") if record.app.startswith("feed_") else ("src_", "source")
+    item = next((i for i in (await db.execute(select(StudioItem).where(StudioItem.kind == kind, StudioItem.org_id == ctx.org_id,
                                                                      StudioItem.deleted_at.is_(None)))).scalars().all()
-                 if "src_" + str(i.id).replace("-", "")[:8] == record.app), None)
+                 if prefix + str(i.id).replace("-", "")[:8] == record.app), None)
     if item is None or reader.who is None or await A.level(db, item, reader.who) is None:
         return frozenset()
     table = next((t for t in (item.body or {}).get("tables") or [] if t.get("slug") == record.table), {})

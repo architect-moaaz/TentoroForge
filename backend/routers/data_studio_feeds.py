@@ -1,0 +1,443 @@
+"""Data Studio — feeds and writing into apps (docs/plans/2026-12-09-data-studio.md §3.6, §9).
+
+Writing into an app is for the people the organisation allows ("writers"),
+and every row goes through the app's own door as a person — the feed's owner,
+or the person editing a cell — so the app's role, rules and workflows decide.
+A new feed writes to the app's Test side; it is promoted to Production by a
+person after a run that looked right. Every run can be undone.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import datetime as dt
+import logging
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field as PField
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from auth import get_current_user
+from database import get_db
+from models.auth import PlatformUser
+from routers.data_studio import _ctx
+from services.data_studio import access as A
+from services.data_studio import door
+from services.data_studio import feeds as F
+from services.data_studio import items as I
+from services.data_studio import runner as R
+from services.data_studio import schedules as S
+from services.data_studio import slices, sources, store
+from services.features import feature_gate
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/orgs/{org_id}/studio", tags=["data-studio"],
+                   dependencies=[Depends(feature_gate("data_studio"))])
+
+SIDES = ("test", "production", "preview")
+
+
+def _source_arrow(org_id: uuid.UUID, ctx: R.Context, key: str) -> Any:
+    r = ctx.cat.record(key)
+    if r is None:
+        raise F.FeedProblem("Pick where the rows come from.")
+    if r.live:
+        arrow, _ = sources.adapter(r.live["kind"]).read(r.live["cfg"], r.live["table"])
+        return arrow
+    if not store.has_table(org_id, r.app, r.table):
+        raise F.FeedProblem(f"{r.label} has not been copied yet — press “Refresh data” first.")
+    return store.read_table(org_id, r.app, r.table)
+
+
+def _clean_body(body: dict[str, Any]) -> dict[str, Any]:
+    to = dict(body.get("to") or {})
+    if to.get("kind", "app") == "app":
+        to["kind"] = "app"
+        to["side"] = to.get("side") if to.get("side") in SIDES else "test"
+        to["remove_missing"] = bool(to.get("remove_missing"))
+    else:
+        to = {"kind": "dataset", "name": str(to.get("name") or "Feed output")[:120]}
+    steps = [s for s in body.get("steps") or [] if isinstance(s, dict) and s.get("kind") in F.STEP_KINDS][:40]
+    return {"from": {"record": str((body.get("from") or {}).get("record") or "")}, "steps": steps, "to": to,
+            "mapping": {str(k): str(v) for k, v in (body.get("mapping") or {}).items()},
+            "paused": bool(body.get("paused")), "promoted": bool(body.get("promoted"))}
+
+
+class StepWordsIn(BaseModel):
+    words: str = PField(min_length=2, max_length=400)
+    columns: list[str]
+
+
+@router.post("/feeds/step-from-words")
+async def step_from_words(org_id: uuid.UUID, body: StepWordsIn, user: PlatformUser = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """"Split the full name", "convert to dollars": a step card from words."""
+    from services import credits
+    from services.build_usage import acting, usage_scope
+
+    await _ctx(org_id, user, db)
+    await credits.gate(db, org_id=org_id, user_email=user.email, estimate=0.02, turn=True)
+    with acting(user=user.email, org=str(org_id)), \
+            usage_scope(agent="data_studio_feed", project=f"studio-{org_id}", phase="change", kind="generation"):
+        return await asyncio.to_thread(F.step_from_words, body.words, body.columns[:200])
+
+
+class PreviewIn(BaseModel):
+    body: dict[str, Any]
+    suggest: bool = True
+
+
+@router.post("/feeds/preview")
+async def preview(org_id: uuid.UUID, body: PreviewIn, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Each step's rows before and after; the columns matched to the destination
+    ("11 match, 2 need you"); and what a run would do — nothing is written."""
+    from services import llm_client
+
+    await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    b = _clean_body(body.body)
+    try:
+        src = await asyncio.to_thread(_source_arrow, org_id, ctx, b["from"]["record"])
+        out, steps = await asyncio.to_thread(F.apply_steps, org_id, ctx.cat, src, b["steps"])
+    except (F.FeedProblem, sources.SourceProblem) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result: dict[str, Any] = {"steps": steps, "columns": out.column_names, "rows_in": src.num_rows, "rows_out": out.num_rows,
+                              "source_sample": F._sample(src, 5)}
+    if b["to"]["kind"] == "app":
+        dest = ctx.cat.record(b["to"].get("record") or "")
+        if dest is not None:
+            if body.suggest:
+                sugg = await asyncio.to_thread(F.suggest_mapping, out.column_names, dest, llm_client.complete, F._sample(out))
+                result["suggested"] = sugg
+                b["mapping"] = {**sugg["mapping"], **b["mapping"]}
+            result["mapping"] = b["mapping"]
+            result["fields"] = [{"name": f.name, "label": f.label, "kind": f.kind, "required": f.required, "choices": f.choices[:20]}
+                                for f in dest.fields if f.kind != "id" and not f.sensitive]
+            project = ctx.projects.get(dest.app)
+            doc = O_blueprint(project)
+            result["workflows"] = F.workflows_that_fire(doc, dest)
+            try:
+                p = await asyncio.to_thread(F.plan, org_id, ctx.cat, b, out)
+                result["plan"] = {"new": p["new"], "changed": p["changed"], "removed": p["removed"],
+                                  "refused": len(p["refused"]), "refused_rows": p["refused"][:20]}
+            except F.FeedProblem as exc:
+                result["plan_problem"] = str(exc)
+    return result
+
+
+def O_blueprint(project: Any) -> dict[str, Any] | None:
+    from services.data_studio.org import _blueprint
+    return _blueprint(project.output_dir) if project is not None and project.output_dir else None
+
+
+class FeedIn(BaseModel):
+    name: str = PField(min_length=1, max_length=255)
+    body: dict[str, Any]
+
+
+async def _may_write(c: Any, b: dict[str, Any]) -> None:
+    if b["to"]["kind"] == "app" and not A.allowed_to(c.who, c.settings, "writers"):
+        raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins write into apps.")
+
+
+@router.post("/feeds", status_code=201)
+async def create_feed(org_id: uuid.UUID, body: FeedIn, user: PlatformUser = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    c = await _ctx(org_id, user, db)
+    if not A.allowed_to(c.who, c.settings, "creators"):
+        raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio.")
+    b = _clean_body(body.body)
+    await _may_write(c, b)
+    if b["to"]["kind"] == "app":
+        b["to"]["side"] = "test" if b["to"]["side"] == "production" else b["to"]["side"]   # a new feed writes to Test first
+    item = await I.create(db, org_id, c.who, "feed", body.name, b)
+    await db.commit()
+    return I.full(item, "owner")
+
+
+@router.put("/feeds/{feed_id}")
+async def update_feed(org_id: uuid.UUID, feed_id: uuid.UUID, body: FeedIn, user: PlatformUser = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    c = await _ctx(org_id, user, db)
+    item, have = await I.get(db, org_id, feed_id, c.who, "editor", kind="feed")
+    b = _clean_body(body.body)
+    await _may_write(c, b)
+    old = item.body or {}
+    if b["to"]["kind"] == "app" and b["to"]["side"] == "production" and not old.get("promoted"):
+        b["to"]["side"] = (old.get("to") or {}).get("side") or "test"      # Production only by promoting
+    b["promoted"] = bool(old.get("promoted")) and b["to"].get("side") == "production"
+    await I.save(db, item, c.who, name=body.name, body=b)
+    await db.commit()
+    return I.full(item, have)
+
+
+async def run_feed(db: AsyncSession, org_id: uuid.UUID, item: Any, *, by_user_id: Any, dry_run: bool) -> dict[str, Any]:
+    """One run (or a try that writes nothing). Recorded as a run either way."""
+    from models.data_studio import StudioRun, StudioSetAside
+
+    ctx = await R.context(db, org_id)
+    b = copy.deepcopy(item.body or {})
+    owner = await R.reader_for_user(db, org_id, item.owner_id)
+    run = StudioRun(org_id=org_id, item_id=item.id, kind="feed", side=(b.get("to") or {}).get("side") or "store",
+                    dry_run=dry_run, started_by=by_user_id)
+    db.add(run)
+    await db.flush()
+
+    async def finish(status: str, message: str, detail: dict | None = None) -> dict[str, Any]:
+        run.status, run.message, run.detail = status, message, detail
+        run.ended_at = dt.datetime.now(dt.timezone.utc)
+        await I.event(db, org_id, item.id, "Data Studio", "feed_tried" if dry_run else "feed_ran", {"status": status})
+        await db.commit()
+        return {"run_id": str(run.id), "status": status, "message": message, "dry_run": dry_run,
+                "new": run.rows_new, "changed": run.rows_changed, "removed": run.rows_removed,
+                "set_aside": run.rows_set_aside, **(detail or {})}
+
+    if b.get("paused"):
+        return await finish("paused", "This feed is paused.")
+    if (b.get("to") or {}).get("kind") == "app":
+        settings = A.settings(await _org(db, org_id))
+        if owner.who is None or not A.allowed_to(owner.who, settings, "writers"):
+            b["paused"] = True
+            item.body = b
+            return await finish("paused", "Paused: the feed's owner can no longer write into apps. "
+                                          "An owner or admin can take it over or turn it off.")
+    try:
+        src = await asyncio.to_thread(_source_arrow, org_id, ctx, (b.get("from") or {}).get("record") or "")
+        out, _ = await asyncio.to_thread(F.apply_steps, org_id, ctx.cat, src, b.get("steps") or [])
+        run.rows_in = src.num_rows
+        p = await asyncio.to_thread(F.plan, org_id, ctx.cat, b, out)
+    except (F.FeedProblem, sources.SourceProblem) as exc:
+        return await finish("failed", str(exc))
+    for r in p["refused"][:5000]:
+        db.add(StudioSetAside(run_id=run.id, row=r["row"], reason=r["reason"]))
+    run.rows_set_aside = len(p["refused"])
+    to = b.get("to") or {}
+    if to.get("kind") == "dataset":
+        if dry_run:
+            run.rows_new = out.num_rows
+            return await finish("done", f"Would write {out.num_rows:,} rows to the dataset “{to.get('name')}”.")
+        from services.data_studio import datasets
+        sid = "feed_" + str(item.id).replace("-", "")[:8]
+        table, _ = datasets.normalise(out, datasets.fields_of(out))
+        store.write_table(org_id, sid, sources.slug(to.get("name") or "output"), table)
+        b["output_fields"] = datasets.fields_of(out)
+        item.body = b
+        m = store.manifest(org_id)
+        store.update_manifest(org_id, apps={**(m.get("apps") or {}),
+                                             sid: {"source": "feed", "synced_at": dt.datetime.now().timestamp(),
+                                                   "tables": {sources.slug(to.get("name") or "output"): {"rows": table.num_rows}}}})
+        run.rows_new = table.num_rows
+        return await finish("done", f"{table.num_rows:,} rows written to the dataset “{to.get('name')}”.")
+    dest = ctx.cat.record(to.get("record") or "")
+    workflows = F.workflows_that_fire(O_blueprint(ctx.projects.get(dest.app)) if dest else None, dest) if dest else {}
+    if dry_run:
+        run.rows_new, run.rows_changed, run.rows_removed = p["new"], p["changed"], p["removed"]
+        return await finish("done", f"If it ran: {p['new']:,} new, {p['changed']:,} changed, {p['removed']:,} removed, "
+                                    f"{len(p['refused']):,} refused. Nothing was written.",
+                            {"workflows": workflows, "refused_rows": p["refused"][:20]})
+    project = ctx.projects.get(dest.app)
+    if project is None:
+        return await finish("failed", "That app is not in this organisation any more.")
+    try:
+        done = await F.write(db, org_id, project, dest, to.get("side") or "test", owner.email, p, run)
+    except F.FeedProblem as exc:
+        return await finish("failed", str(exc))
+    run.rows_new, run.rows_changed, run.rows_removed = done["new"], done["changed"], done["removed"]
+    run.rows_set_aside += done["refused"]
+    slices.forget(dest.app)
+    side = {"test": "Test", "production": "Production", "preview": "the preview"}.get(to.get("side"), to.get("side"))
+    return await finish("done", f"{done['new']:,} new, {done['changed']:,} changed, {done['removed']:,} removed in "
+                                f"{project.name} ({side}); {run.rows_set_aside:,} set aside.", {"workflows": workflows})
+
+
+async def _org(db: AsyncSession, org_id: uuid.UUID) -> Any:
+    from models.org import Organization
+    return await db.get(Organization, org_id)
+
+
+class RunIn(BaseModel):
+    dry_run: bool = False
+
+
+@router.post("/feeds/{feed_id}/run")
+async def run(org_id: uuid.UUID, feed_id: uuid.UUID, body: RunIn, user: PlatformUser = Depends(get_current_user),
+              db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """"Try it" (nothing written) or run it now."""
+    c = await _ctx(org_id, user, db)
+    item, _ = await I.get(db, org_id, feed_id, c.who, "editor", kind="feed")
+    if not body.dry_run:
+        await _may_write(c, _clean_body(item.body or {}))
+    return await run_feed(db, org_id, item, by_user_id=c.who.user_id, dry_run=body.dry_run)
+
+
+@router.post("/feeds/{feed_id}/promote")
+async def promote(org_id: uuid.UUID, feed_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Point a feed that ran well on Test at Production."""
+    from sqlalchemy import select
+
+    from models.data_studio import StudioRun
+
+    c = await _ctx(org_id, user, db)
+    item, have = await I.get(db, org_id, feed_id, c.who, "owner", kind="feed")
+    await _may_write(c, _clean_body(item.body or {}))
+    ok = (await db.execute(select(StudioRun).where(StudioRun.item_id == item.id, StudioRun.side == "test",
+                                                   StudioRun.dry_run.is_(False), StudioRun.status == "done")
+                           .limit(1))).scalar_one_or_none()
+    if ok is None:
+        raise HTTPException(status_code=409, detail="Run it on Test first, and check the result, before Production.")
+    b = copy.deepcopy(item.body or {})
+    b["to"]["side"], b["promoted"] = "production", True
+    await I.save(db, item, c.who, body=b)
+    await I.event(db, org_id, item.id, c.who.email, "feed_promoted")
+    await db.commit()
+    return I.full(item, have)
+
+
+class FeedScheduleIn(BaseModel):
+    every: dict[str, Any]
+
+
+@router.post("/feeds/{feed_id}/schedule", status_code=201)
+async def schedule(org_id: uuid.UUID, feed_id: uuid.UUID, body: FeedScheduleIn, user: PlatformUser = Depends(get_current_user),
+                   db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """"Run every night at 2"."""
+    from models.data_studio import StudioSchedule
+
+    c = await _ctx(org_id, user, db)
+    item, _ = await I.get(db, org_id, feed_id, c.who, "editor", kind="feed")
+    every = S.clean(body.every)
+    s = StudioSchedule(org_id=org_id, item_id=item.id, what="feed", every=every, deliver={}, created_by=c.who.user_id,
+                       next_at=S.next_after(every, dt.datetime.now(dt.timezone.utc)))
+    db.add(s)
+    await db.commit()
+    return {"id": str(s.id), "words": S.words(every), "next_at": s.next_at.isoformat()}
+
+
+@router.post("/runs/{run_id}/undo")
+async def undo(org_id: uuid.UUID, run_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+               db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Put back what a run changed (within 30 days)."""
+    from models.data_studio import StudioItem, StudioRun
+
+    c = await _ctx(org_id, user, db)
+    run_ = await db.get(StudioRun, run_id)
+    if run_ is None or run_.org_id != org_id or run_.kind != "feed" or run_.dry_run:
+        raise HTTPException(status_code=404, detail="No such run to undo.")
+    item, _ = await I.get(db, org_id, run_.item_id, c.who, "editor", kind="feed")
+    if run_.undone_at is not None:
+        raise HTTPException(status_code=409, detail="This run was already undone.")
+    started = run_.started_at if run_.started_at.tzinfo else run_.started_at.replace(tzinfo=dt.timezone.utc)
+    if dt.datetime.now(dt.timezone.utc) - started > dt.timedelta(days=30):
+        raise HTTPException(status_code=409, detail="Runs can be undone for 30 days.")
+    b = item.body or {}
+    ctx = await R.context(db, org_id)
+    dest = ctx.cat.record((b.get("to") or {}).get("record") or "")
+    project = ctx.projects.get(dest.app) if dest else None
+    if project is None:
+        raise HTTPException(status_code=409, detail="This run wrote into a dataset; run the feed again instead.")
+    owner = await R.reader_for_user(db, org_id, item.owner_id)
+    try:
+        out = await F.undo(db, org_id, project, run_.side or "test", owner.email, run_)
+    except door.DoorShut as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    run_.undone_at = dt.datetime.now(dt.timezone.utc)
+    await I.event(db, org_id, item.id, c.who.email, "feed_undone", out)
+    slices.forget(dest.app)
+    await db.commit()
+    names = ", ".join(out["skipped"][:10])
+    return {**out, "message": f"Put back {out['put_back']} change(s)." + (
+        f" Not put back, because they were changed since: {names}." if out["skipped"] else "")}
+
+
+# ── editing in place, from Explore ─────────────────────────────────────────
+
+class CellIn(BaseModel):
+    record: str
+    id: str
+    changes: dict[str, Any]
+
+
+async def _writer_for(org_id: uuid.UUID, user: PlatformUser, db: AsyncSession, record_key: str):
+    c = await _ctx(org_id, user, db)
+    if not A.allowed_to(c.who, c.settings, "writers"):
+        raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins change apps' records here.")
+    ctx = await R.context(db, org_id)
+    r = ctx.cat.record(record_key)
+    if r is None or r.app.startswith(("src_", "feed_")):
+        raise HTTPException(status_code=422, detail="Only an app's own records can be changed here.")
+    project = ctx.projects.get(r.app)
+    side = ((ctx.manifest.get("apps") or {}).get(r.app) or {}).get("source") or "preview"
+    return c, ctx, r, project, side
+
+
+def _refusal(got: dict[str, Any]) -> str:
+    body = got.get("body")
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        return body["error"].get("message") or body["error"].get("code") or "refused"
+    return f"answered {got.get('status')}"
+
+
+@router.post("/explore/cell")
+async def edit_cell(org_id: uuid.UUID, body: CellIn, user: PlatformUser = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Change cells of one record, through the app, as the person: a refusal is the app's own words."""
+    c, ctx, r, project, side = await _writer_for(org_id, user, db, body.record)
+    changes = {k: v for k, v in body.changes.items() if r.field(k) and not r.field(k).sensitive and r.field(k).kind != "id"}
+    if not changes:
+        raise HTTPException(status_code=422, detail="Nothing here can be changed.")
+    try:
+        got = await door.call(db, project, side, op="update", email=c.who.email, entity=r.table, id=body.id, data=changes)
+    except door.DoorShut as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if got.get("error") in ("no_account", "cannot_sign_in"):
+        return {"ok": False, "message": got.get("message")}
+    if int(got.get("status") or 500) >= 400:
+        return {"ok": False, "message": f"{project.name}: {_refusal(got)}"}
+    await asyncio.to_thread(_patch_copy, org_id, r, body.id, changes)
+    await I.event(db, org_id, None, c.who.email, "cell_changed", {"record": r.key, "id": body.id, "fields": list(changes)})
+    await db.commit()
+    slices.forget(r.app)
+    return {"ok": True, "message": "Saved in " + project.name + "."}
+
+
+def _patch_copy(org_id: uuid.UUID, r: Any, row_id: str, changes: dict[str, Any]) -> None:
+    """Show the saved change in the copy at once, rather than at the next refresh."""
+    import pyarrow as pa
+    if not store.has_table(org_id, r.app, r.table):
+        return
+    t = store.read_table(org_id, r.app, r.table)
+    rows = t.to_pylist()
+    for row in rows:
+        if str(row.get("id")) == str(row_id):
+            row.update({k: v for k, v in changes.items() if k in row})
+    store.write_table(org_id, r.app, r.table, pa.Table.from_pylist(rows, schema=t.schema) if rows else t)
+
+
+class RowsIn(BaseModel):
+    record: str
+    rows: list[dict[str, Any]] = PField(max_length=500)
+
+
+@router.post("/explore/rows")
+async def add_rows(org_id: uuid.UUID, body: RowsIn, user: PlatformUser = Depends(get_current_user),
+                   db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Add rows (typed or pasted), each through the app as the person; each refusal said on its row."""
+    c, ctx, r, project, side = await _writer_for(org_id, user, db, body.record)
+    results = []
+    for i, row in enumerate(body.rows):
+        data = {k: v for k, v in row.items() if r.field(k) and not r.field(k).sensitive and r.field(k).kind != "id"}
+        try:
+            got = await door.call(db, project, side, op="create", email=c.who.email, entity=r.table, data=data)
+        except door.DoorShut as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        ok = got.get("error") is None and int(got.get("status") or 500) < 400
+        results.append({"row": i + 1, "ok": ok, "message": "Added." if ok else (got.get("message") or _refusal(got))})
+    await I.event(db, org_id, None, c.who.email, "rows_added", {"record": r.key, "added": sum(x["ok"] for x in results)})
+    await db.commit()
+    slices.forget(r.app)
+    return {"results": results, "added": sum(x["ok"] for x in results)}

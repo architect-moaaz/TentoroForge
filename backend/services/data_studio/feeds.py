@@ -1,0 +1,457 @@
+"""Feeds: data moving from a source, through clean-up steps, to a destination
+(spec §3.6, §9.2).
+
+A feed's body:
+
+    {"from": {"record": "<a dataset's or an app's record key>"},
+     "steps": [{"kind": "split", "column": "Reported by", "separator": " ", "into": ["First", "Last"]}, ...],
+     "to": {"kind": "app", "record": "<app record key>", "side": "test", "match_on": "consignmentNumber",
+            "remove_missing": false}            # or {"kind": "dataset", "name": "Clean sales"}
+     "mapping": {"<destination field>": "<column after the steps>"}}
+
+Every step is a plain card with its rows before and after. Into an app, nothing
+is written until the person has seen what will happen (new, changed, removed,
+refused — and which of the app's workflows will fire); then each row is written
+through the app's own door as the feed's owner, so the app's rules and
+workflows apply as on a screen. Every run is a batch with Undo.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from typing import Any, Callable
+
+from services.data_studio import catalogue as C
+from services.data_studio import store
+
+STEP_KINDS = {
+    "keep_where": "Keep only rows where…", "rename": "Rename a column", "split": "Split a column",
+    "join": "Join columns", "change_type": "Change a column's type", "convert_currency": "Convert a currency",
+    "lookup": "Look up from another dataset", "dedupe": "Remove duplicates", "fill_empty": "Fill empty values",
+    "calc": "Add a calculated column",
+}
+_FUNCS = {"round", "abs", "upper", "lower", "trim", "coalesce", "concat", "length", "least", "greatest",
+          "date_diff", "date_trunc", "strftime", "year", "month", "day", "nullif", "cast", "as", "double",
+          "varchar", "date", "integer", "and", "or", "not", "case", "when", "then", "else", "end", "is", "null",
+          "true", "false"}
+
+
+class FeedProblem(ValueError):
+    """A step or a mapping that cannot run; the message says what to change."""
+
+
+def _q(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _cols(arrow: Any) -> list[str]:
+    return list(arrow.column_names)
+
+
+def _need_col(arrow: Any, col: str) -> None:
+    if col not in arrow.column_names:
+        raise FeedProblem(f"There is no column “{col}” at this step. Columns: {', '.join(arrow.column_names[:20])}.")
+
+
+def check_expression(expr: str, columns: list[str]) -> str:
+    """A calculated column's expression, allowed only to name columns, numbers,
+    text in quotes, arithmetic and a short list of functions."""
+    text = (expr or "").strip()
+    if not text or len(text) > 500 or ";" in text or "--" in text or "/*" in text:
+        raise FeedProblem("That calculation cannot be used.")
+    stripped = re.sub(r"'(?:[^']|'')*'", "''", text)
+    stripped = re.sub(r'"(?:[^"]|"")*"', lambda m: "" if m.group(0)[1:-1].replace('""', '"') in columns else "BAD", stripped)
+    if "BAD" in stripped:
+        raise FeedProblem("The calculation names a column that is not there.")
+    for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", stripped):
+        if word.lower() not in _FUNCS and word not in columns:
+            raise FeedProblem(f"The calculation uses “{word}”, which is neither a column nor something it may use.")
+    if re.search(r"[^A-Za-z0-9_\s+\-*/().,'<>=!%]", stripped):
+        raise FeedProblem("The calculation has a character it may not use.")
+    return text
+
+
+def _step_sql(step: dict[str, Any], arrow: Any, lookup_ref: Callable[[str], str]) -> tuple[str, list[Any]]:
+    k = step.get("kind")
+    cols = _cols(arrow)
+    if k == "keep_where":
+        conds, params = [], []
+        for c in step.get("where") or []:
+            _need_col(arrow, c.get("column", ""))
+            col, op, v = _q(c["column"]), c.get("op", "is"), c.get("value")
+            if op == "empty":
+                conds.append(f"({col} IS NULL OR CAST({col} AS VARCHAR) = '')")
+            elif op == "not_empty":
+                conds.append(f"({col} IS NOT NULL AND CAST({col} AS VARCHAR) <> '')")
+            elif op in ("gt", "gte", "lt", "lte"):
+                conds.append(f"TRY_CAST({col} AS DOUBLE) {dict(gt='>', gte='>=', lt='<', lte='<=')[op]} ?")
+                params.append(float(v))
+            elif op == "contains":
+                conds.append(f"CAST({col} AS VARCHAR) ILIKE ?")
+                params.append(f"%{v}%")
+            else:
+                conds.append(f"lower(CAST({col} AS VARCHAR)) {'<>' if op == 'is_not' else '='} lower(?)")
+                params.append(str(v))
+        return "SELECT * FROM src" + (" WHERE " + " AND ".join(conds) if conds else ""), params
+    if k == "rename":
+        _need_col(arrow, step.get("from", ""))
+        to = str(step.get("to") or "").strip()
+        if not to:
+            raise FeedProblem("Say what to call the column.")
+        return "SELECT " + ", ".join(f"{_q(c)} AS {_q(to)}" if c == step["from"] else _q(c) for c in cols) + " FROM src", []
+    if k == "split":
+        _need_col(arrow, step.get("column", ""))
+        into = [str(x).strip() for x in step.get("into") or [] if str(x).strip()][:6]
+        if len(into) < 2:
+            raise FeedProblem("Name at least two columns to split into.")
+        sep = str(step.get("separator") or " ")
+        parts = [f"split_part(CAST({_q(step['column'])} AS VARCHAR), ?, {i + 1}) AS {_q(n)}" for i, n in enumerate(into)]
+        if len(into) >= 2:  # the last part takes the rest ("Karin van Dijk" → Karin, van Dijk)
+            parts[-1] = (f"array_to_string(list_slice(string_split(CAST({_q(step['column'])} AS VARCHAR), ?), {len(into)}, -1), ?) "
+                         f"AS {_q(into[-1])}")
+            return f"SELECT *, {', '.join(parts)} FROM src", [sep] * (len(into) - 1) + [sep, sep]
+        return f"SELECT *, {', '.join(parts)} FROM src", [sep] * len(into)
+    if k == "join":
+        names = step.get("columns") or []
+        for n in names:
+            _need_col(arrow, n)
+        into = str(step.get("into") or "").strip() or "joined"
+        return (f"SELECT *, concat_ws(?, {', '.join('CAST(' + _q(n) + ' AS VARCHAR)' for n in names)}) AS {_q(into)} FROM src",
+                [str(step.get("separator") if step.get("separator") is not None else " ")])
+    if k == "change_type":
+        _need_col(arrow, step.get("column", ""))
+        to = {"number": "DOUBLE", "text": "VARCHAR", "date": "DATE", "flag": "BOOLEAN"}.get(step.get("to"))
+        if not to:
+            raise FeedProblem("Change to a number, text, a date or yes/no.")
+        return f"SELECT * REPLACE (TRY_CAST({_q(step['column'])} AS {to}) AS {_q(step['column'])}) FROM src", []
+    if k == "convert_currency":
+        _need_col(arrow, step.get("column", ""))
+        rate = float(step.get("rate") or 0)
+        if rate <= 0:
+            raise FeedProblem("Give the rate to convert at (for example 1.088 from EUR to USD).")
+        return f"SELECT * REPLACE (round(TRY_CAST({_q(step['column'])} AS DOUBLE) * ?, 2) AS {_q(step['column'])}) FROM src", [rate]
+    if k == "lookup":
+        _need_col(arrow, step.get("column", ""))
+        ref = lookup_ref(str(step.get("dataset") or ""))
+        into = str(step.get("into") or step.get("take") or "").strip()
+        return (f"SELECT src.*, lk.{_q(step['take'])} AS {_q(into)} FROM src LEFT JOIN "
+                f"(SELECT DISTINCT ON ({_q(step['match'])}) * FROM {ref}) AS lk "
+                f"ON lower(CAST(lk.{_q(step['match'])} AS VARCHAR)) = lower(CAST(src.{_q(step['column'])} AS VARCHAR))"), []
+    if k == "dedupe":
+        by = step.get("by") or []
+        for n in by:
+            _need_col(arrow, n)
+        return (f"SELECT DISTINCT ON ({', '.join(_q(n) for n in by)}) * FROM src" if by else "SELECT DISTINCT * FROM src"), []
+    if k == "fill_empty":
+        _need_col(arrow, step.get("column", ""))
+        return (f"SELECT * REPLACE (COALESCE(NULLIF(CAST({_q(step['column'])} AS VARCHAR), ''), ?) AS {_q(step['column'])}) FROM src",
+                [str(step.get("value") or "")])
+    if k == "calc":
+        into = str(step.get("into") or "").strip()
+        if not into:
+            raise FeedProblem("Name the new column.")
+        expr = check_expression(str(step.get("expression") or ""), cols)
+        return f"SELECT *, ({expr}) AS {_q(into)} FROM src", []
+    raise FeedProblem(f"“{k}” is not a step Data Studio knows.")
+
+
+def _sample(arrow: Any, n: int = 3) -> list[dict[str, Any]]:
+    from services.data_studio.query import _json
+    return [{k: _json(v) for k, v in r.items()} for r in arrow.slice(0, n).to_pylist()]
+
+
+def apply_steps(org_id: Any, cat: C.Catalogue, arrow: Any, steps: list[dict[str, Any]]) -> tuple[Any, list[dict[str, Any]]]:
+    """The table after every step, and each step's rows before and after."""
+    import duckdb
+
+    def lookup_ref(key: str) -> str:
+        r = cat.record(key)
+        if r is None or not store.has_table(org_id, r.app, r.table):
+            raise FeedProblem("The dataset to look up from is not there (or has not been copied yet).")
+        return "read_parquet('" + store.table_ref(org_id, r.app, r.table).replace("'", "''") + "')"
+
+    previews = []
+    for i, step in enumerate(steps or []):
+        sql, params = _step_sql(step, arrow, lookup_ref)
+        con = duckdb.connect()
+        try:
+            for st in store.duck_setup(org_id):
+                con.execute(st)
+            con.register("src", arrow)
+            after = con.execute(sql, params).arrow()
+        except FeedProblem:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise FeedProblem(f"Step {i + 1} ({STEP_KINDS.get(step.get('kind'), step.get('kind'))}) could not run: "
+                              f"{str(exc).splitlines()[0][:160]}") from exc
+        finally:
+            con.close()
+        previews.append({"step": i + 1, "kind": step.get("kind"), "rows_before": arrow.num_rows, "rows_after": after.num_rows,
+                         "before": _sample(arrow), "after": _sample(after), "columns": after.column_names})
+        arrow = after
+    return arrow, previews
+
+
+# ── matching the source's columns to the destination's fields ──────────────
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower()).removesuffix("id") or (s or "").lower()
+
+
+def suggest_mapping(columns: list[str], dest: C.RecordType, complete: Callable[..., str] | None = None,
+                    samples: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Destination field → column. Same words first; the AI only for the rest."""
+    fields = [f for f in dest.fields if f.kind != "id" and not f.sensitive]
+    mapping: dict[str, str] = {}
+    by_norm = {_norm(c): c for c in columns}
+    for f in fields:
+        for cand in (_norm(f.name), _norm(f.label), _norm(f.column)):
+            if cand in by_norm and by_norm[cand] not in mapping.values():
+                mapping[f.name] = by_norm[cand]
+                break
+    left_fields = [f for f in fields if f.name not in mapping]
+    left_cols = [c for c in columns if c not in mapping.values()]
+    if complete and left_fields and left_cols:
+        brief = {"fields": [{"name": f.name, "label": f.label, "kind": f.kind, "choices": f.choices[:10]} for f in left_fields],
+                 "columns": left_cols, "sample": (samples or [])[:3]}
+        try:
+            reply = complete(system="Match each destination field to the source column that holds the same thing. "
+                                    "Reply with ONE JSON object {\"<field name>\": \"<column>\"}; leave out a field "
+                                    "with no clear match. Each column at most once.",
+                             messages=[{"role": "user", "content": json.dumps(brief, default=str)}], max_tokens=800)
+            got = json.loads(reply[reply.index("{"): reply.rindex("}") + 1])
+            for fname, col in got.items():
+                if fname in {f.name for f in left_fields} and col in left_cols and col not in mapping.values():
+                    mapping[fname] = col
+        except Exception:  # noqa: BLE001 — the person matches the rest by hand
+            pass
+    need = [f.name for f in fields if f.name not in mapping and f.required]
+    return {"mapping": mapping, "matched": len(mapping), "need_you": need,
+            "unused_columns": [c for c in columns if c not in mapping.values()]}
+
+
+# ── what will happen ───────────────────────────────────────────────────────
+
+def _valid(f: C.Field, v: Any) -> str | None:
+    """Why a value cannot go into a field, or None."""
+    if v is None or v == "":
+        return f"{f.label} is required." if f.required else None
+    if f.kind in ("money", "number"):
+        try:
+            float(str(v).replace(",", ""))
+        except ValueError:
+            return f"{f.label} must be a number (got “{v}”)."
+    if f.kind == "choice" and f.choices and str(v) not in f.choices:
+        match = next((c for c in f.choices if c.lower() == str(v).lower()), None)
+        if match is None:
+            return f"{f.label} must be one of {', '.join(f.choices[:8])} (got “{v}”)."
+    if f.kind in ("date", "time"):
+        try:
+            dt.date.fromisoformat(str(v)[:10])
+        except ValueError:
+            return f"{f.label} must be a date (got “{v}”)."
+    return None
+
+
+def _shape(f: C.Field, v: Any) -> Any:
+    if v is None or v == "":
+        return None
+    if f.kind in ("money", "number"):
+        return float(str(v).replace(",", ""))
+    if f.kind == "choice" and f.choices:
+        return next((c for c in f.choices if c.lower() == str(v).lower()), v)
+    if f.kind in ("date",):
+        return str(v)[:10]
+    return v
+
+
+def workflows_that_fire(doc: dict[str, Any] | None, dest: C.RecordType) -> dict[str, list[str]]:
+    """The app's workflows a create or a change of this record type sets off (its db_change triggers)."""
+    out: dict[str, list[str]] = {"created": [], "updated": [], "deleted": []}
+    for w in (doc or {}).get("workflows") or []:
+        t = w.get("trigger") or {}
+        if t.get("kind") == "db_change" and str(t.get("entity")) == dest.entity_id:
+            on = str(t.get("on") or "updated")
+            out.setdefault(on, []).append(str(w.get("name") or w.get("id")))
+    return out
+
+
+def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dict[str, Any]:
+    """What a run would do, row by row, against the destination's latest copy."""
+    to = body.get("to") or {}
+    if to.get("kind") == "dataset":
+        return {"new": arrow.num_rows, "changed": 0, "removed": 0, "refused": [], "rows": [], "to": "dataset"}
+    dest = cat.record(str(to.get("record") or ""))
+    if dest is None:
+        raise FeedProblem("Pick where the rows go.")
+    mapping = body.get("mapping") or {}
+    for fname, col in mapping.items():
+        if dest.field(fname) is None:
+            raise FeedProblem(f"{dest.label} has no field “{fname}”.")
+        _need_col(arrow, col)
+    match_on = to.get("match_on")
+    if not match_on or match_on not in mapping:
+        raise FeedProblem("Say what makes a row the same record (for example the same consignment number), and match that field.")
+    existing: dict[str, dict[str, Any]] = {}
+    if store.has_table(org_id, dest.app, dest.table):
+        for r in store.read_table(org_id, dest.app, dest.table).to_pylist():
+            if r.get(match_on) not in (None, ""):
+                existing[str(r[match_on]).lower()] = r
+    from services.data_studio.query import _json as js
+
+    rows, refused, seen = [], [], set()
+    new = changed = 0
+    for i, src in enumerate(arrow.to_pylist()):
+        src = {k: js(v) for k, v in src.items()}
+        out, why = {}, []
+        for fname, col in mapping.items():
+            f = dest.field(fname)
+            problem = _valid(f, src.get(col))
+            if problem:
+                why.append(problem)
+            else:
+                out[fname] = _shape(f, src.get(col))
+        for f in dest.fields:
+            if f.required and f.kind != "id" and f.name not in mapping and not f.sensitive:
+                why.append(f"{f.label} is required and nothing is matched to it.")
+        key = str(out.get(match_on) or "").lower()
+        if not key:
+            why.append(f"{dest.field(match_on).label} is empty.")
+        if why:
+            refused.append({"row": {k: src.get(k) for k in list(src)[:12]}, "reason": " ".join(dict.fromkeys(why))})
+            continue
+        if key in seen:
+            refused.append({"row": {k: src.get(k) for k in list(src)[:12]}, "reason": "The same record appears twice in this run."})
+            continue
+        seen.add(key)
+        before = existing.get(key)
+        if before is None:
+            rows.append({"action": "create", "data": out})
+            new += 1
+        else:
+            diff = {k: v for k, v in out.items() if str(before.get(k)) != str(v) and not (before.get(k) in (None, "") and v in (None, ""))}
+            if diff:
+                rows.append({"action": "update", "id": str(before.get("id")), "data": diff,
+                             "before": {k: js(before.get(k)) for k in diff}})
+                changed += 1
+    removed = []
+    if to.get("remove_missing"):
+        for key, r in existing.items():
+            if key not in seen:
+                removed.append({"action": "delete", "id": str(r.get("id")), "before": {k: js(r.get(k)) for k in mapping}})
+    return {"new": new, "changed": changed, "removed": len(removed), "refused": refused, "rows": rows + removed,
+            "to": dest.key}
+
+
+async def write(db: Any, org_id: Any, project: Any, dest: C.RecordType, side: str, email: str, plan_: dict[str, Any],
+                run: Any) -> dict[str, Any]:
+    """Each planned row through the app's door, as `email`; batches kept for Undo."""
+    from models.data_studio import StudioBatch, StudioSetAside
+    from services.data_studio import door
+
+    done = {"new": 0, "changed": 0, "removed": 0, "refused": 0}
+    for row in plan_["rows"]:
+        op = {"create": "create", "update": "update", "delete": "delete"}[row["action"]]
+        try:
+            got = await door.call(db, project, side, op=op, email=email, entity=dest.table, id=row.get("id"), data=row.get("data"))
+        except door.DoorShut as exc:
+            raise FeedProblem(str(exc)) from exc
+        if got.get("error") in ("no_account", "cannot_sign_in"):
+            raise FeedProblem(f"The feed's owner ({email}) has no account in {project.name} that can sign in, so nothing was written.")
+        status, body = int(got.get("status") or 500), got.get("body")
+        if status >= 400:
+            msg = (body.get("error") or {}).get("message") if isinstance(body, dict) and isinstance(body.get("error"), dict) else None
+            db.add(StudioSetAside(run_id=run.id, row=row.get("data") or row.get("before") or {},
+                                  reason=f"{project.name} refused it: {msg or ('answered ' + str(status))}"))
+            done["refused"] += 1
+            continue
+        rid = str((body or {}).get("id") or row.get("id") or "") if isinstance(body, dict) else str(row.get("id") or "")
+        db.add(StudioBatch(run_id=run.id, app=dest.app, record=dest.table, row_id=rid,
+                           action={"create": "created", "update": "changed", "delete": "removed"}[row["action"]],
+                           before=row.get("before"), after=row.get("data")))
+        done[{"create": "new", "update": "changed", "delete": "removed"}[row["action"]]] += 1
+    return done
+
+
+async def undo(db: Any, org_id: Any, project: Any, side: str, email: str, run: Any) -> dict[str, Any]:
+    """Put back what one run changed: remove what it added, restore what it
+    changed, add back what it removed — but never over a row someone changed
+    since; those are named instead."""
+    from sqlalchemy import select
+
+    from models.data_studio import StudioBatch
+    from services.data_studio import door
+
+    rows = (await db.execute(select(StudioBatch).where(StudioBatch.run_id == run.id))).scalars().all()
+    put_back, skipped = 0, []
+    for b in reversed(rows):
+        if b.action in ("created", "changed"):
+            now = await door.call(db, project, side, op="get", email=email, entity=b.record, id=b.row_id)
+            current = now.get("body") if isinstance(now, dict) else None
+            if int(now.get("status") or 0) == 200 and isinstance(current, dict) and b.after:
+                if any(str(current.get(k)) != str(v) for k, v in (b.after or {}).items()):
+                    skipped.append(b.row_id)
+                    continue
+        if b.action == "created":
+            got = await door.call(db, project, side, op="delete", email=email, entity=b.record, id=b.row_id)
+        elif b.action == "changed":
+            got = await door.call(db, project, side, op="update", email=email, entity=b.record, id=b.row_id, data=b.before or {})
+        else:
+            got = await door.call(db, project, side, op="create", email=email, entity=b.record, data=b.before or {})
+        if int(got.get("status") or 500) < 400:
+            put_back += 1
+        else:
+            skipped.append(b.row_id)
+    return {"put_back": put_back, "skipped": skipped}
+
+
+async def run_scheduled(db: Any, sched: Any) -> str:
+    """A feed's scheduled run (the clock calls this)."""
+    from models.data_studio import StudioItem
+    from routers.data_studio_feeds import run_feed
+
+    item = await db.get(StudioItem, sched.item_id)
+    if item is None or item.deleted_at is not None:
+        sched.enabled = False
+        return "Stopped: the feed was deleted."
+    out = await run_feed(db, item.org_id, item, by_user_id=item.owner_id, dry_run=False)
+    return out.get("message") or "Ran."
+
+
+# ── the AI: a step from words ──────────────────────────────────────────────
+
+STEP_SYSTEM = """You turn what a person wants done to a table into ONE clean-up step.
+Reply with ONE JSON object, one of:
+{"kind":"keep_where","where":[{"column":"<col>","op":"is|is_not|contains|gt|gte|lt|lte|empty|not_empty","value":...}]}
+{"kind":"rename","from":"<col>","to":"<new name>"}
+{"kind":"split","column":"<col>","separator":" ","into":["<a>","<b>"]}
+{"kind":"join","columns":["<col>","<col>"],"separator":" ","into":"<new>"}
+{"kind":"change_type","column":"<col>","to":"number|text|date|flag"}
+{"kind":"convert_currency","column":"<col>","rate":<number>,"note":"EUR to USD"}
+{"kind":"dedupe","by":["<col>"]}
+{"kind":"fill_empty","column":"<col>","value":"..."}
+{"kind":"calc","into":"<new>","expression":"<arithmetic on \\"quoted column names\\">"}
+Use only column names given, exactly. For a currency rate you do not know, ask by replying {"ask":"<question>"}."""
+
+
+def step_from_words(words: str, columns: list[str], complete: Callable[..., str] | None = None) -> dict[str, Any]:
+    if complete is None:
+        from services import llm_client
+        complete = llm_client.complete
+    reply = complete(system=STEP_SYSTEM, messages=[{"role": "user", "content":
+                     f"Columns: {json.dumps(columns)}\nWhat to do: {(words or '')[:400]}"}], max_tokens=600)
+    try:
+        got = json.loads(reply[reply.index("{"): reply.rindex("}") + 1])
+    except ValueError:
+        return {"ask": "I could not turn that into a step — say it another way?"}
+    if got.get("ask"):
+        return {"ask": str(got["ask"])[:300]}
+    if got.get("kind") not in STEP_KINDS:
+        return {"ask": "I could not turn that into a step — say it another way?"}
+    if got["kind"] == "calc":
+        try:
+            check_expression(str(got.get("expression") or ""), columns)
+        except FeedProblem as exc:
+            return {"ask": str(exc)}
+    return {"step": got}
