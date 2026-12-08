@@ -1,0 +1,199 @@
+"""Reports, boards, folders and terms: saved, versioned, shared (spec §3.4–3.5, §4, §12).
+
+One row kind for all of them (`studio_items`): a kind, a name, a folder, an
+owner and a JSON body. Every save keeps the version before it, so any item can
+be put back. Changing a Trusted item drops the mark until a data owner gives it
+again. Every view, save, share and export is an event in the organisation's
+Studio trail.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from models.data_studio import StudioEvent, StudioItem, StudioItemVersion, StudioShare
+from services.data_studio import access as A
+
+TILE_KINDS = ("report", "text")
+ROW_MODES = ("own", "same")
+
+
+def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
+    tiles = []
+    for i, t in enumerate(body.get("tiles") or []):
+        if not isinstance(t, dict) or t.get("kind", "report") not in TILE_KINDS:
+            continue
+        tiles.append({
+            "id": str(t.get("id") or f"t{i + 1}")[:40],
+            "kind": t.get("kind", "report"),
+            "report_id": str(t["report_id"]) if t.get("report_id") else None,
+            "query": t.get("query") if isinstance(t.get("query"), dict) else None,
+            "title": str(t.get("title") or "")[:160],
+            "text": str(t.get("text") or "")[:4000],
+            "w": max(1, min(int(t.get("w") or 2), 4)),
+            "h": max(1, min(int(t.get("h") or 1), 3)),
+        })
+    filters = []
+    for f in body.get("filters") or []:
+        if isinstance(f, dict) and f.get("label"):
+            filters.append({"label": str(f["label"])[:80], "value": f.get("value")})
+    period = body.get("period") if body.get("period") in (None, "all", "today", "this_week", "last_week", "this_month",
+                                                          "last_month", "last_7_days", "last_30_days", "last_90_days",
+                                                          "this_quarter", "this_year", "last_year") else None
+    return {"tiles": tiles[:40], "filters": filters[:8], "period": period,
+            "rows": body.get("rows") if body.get("rows") in ROW_MODES else "own",
+            "description": str(body.get("description") or "")[:500]}
+
+
+def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, Any]:
+    """The body as stored, or HTTP 422 saying what is wrong with it."""
+    from services.data_studio import query as Q
+
+    body = body if isinstance(body, dict) else {}
+    if kind == "report":
+        if cat is None:
+            return {"query": body.get("query") or {}, "note": str(body.get("note") or "")[:500]}
+        try:
+            return {"query": Q.check(cat, body.get("query") or {}).q, "note": str(body.get("note") or "")[:500]}
+        except Q.QueryProblem as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if kind == "board":
+        return _clean_board(body)
+    if kind == "term":
+        out = {"definition": str(body.get("definition") or "")[:1000], "record": str(body.get("record") or ""),
+               "where": body.get("where") if isinstance(body.get("where"), list) else [],
+               "measure": body.get("measure") if isinstance(body.get("measure"), dict) else None}
+        if cat is not None and out["record"]:
+            try:
+                Q.check(cat, {"from": {"record": out["record"]}, "where": out["where"],
+                              "measures": [out["measure"]] if out["measure"] else None})
+            except Q.QueryProblem as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return out
+    if kind == "folder":
+        return {}
+    return body
+
+
+async def event(db: AsyncSession, org_id: uuid.UUID, item_id: uuid.UUID | None, actor: str, action: str,
+                detail: dict[str, Any] | None = None) -> None:
+    db.add(StudioEvent(org_id=org_id, item_id=item_id, actor=actor, action=action, detail=detail or {}))
+
+
+async def get(db: AsyncSession, org_id: uuid.UUID, item_id: uuid.UUID, who: A.Who, need: str = "viewer",
+              kind: str | None = None) -> tuple[StudioItem, str]:
+    item = await db.get(StudioItem, item_id)
+    if item is None or item.org_id != org_id or item.deleted_at is not None or (kind and item.kind != kind):
+        raise HTTPException(status_code=404, detail="That is not here, or it was deleted.")
+    have = await A.level(db, item, who)
+    if have is None:
+        raise HTTPException(status_code=403, detail="You don’t have access to this. Ask its owner to share it.")
+    if not A.at_least(have, need):
+        raise HTTPException(status_code=403, detail=f"You can {'view' if have == 'viewer' else 'edit'} this, "
+                                                     f"but not {'change' if need == 'editor' else 'manage'} it.")
+    return item, have
+
+
+async def listing(db: AsyncSession, org_id: uuid.UUID, who: A.Who, kind: str | None = None) -> list[dict[str, Any]]:
+    q = select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.deleted_at.is_(None))
+    if kind:
+        q = q.where(StudioItem.kind == kind)
+    out = []
+    for item in (await db.execute(q.order_by(StudioItem.updated_at.desc()))).scalars().all():
+        have = await A.level(db, item, who)
+        if have:
+            out.append(summary(item, have))
+    return out
+
+
+def summary(item: StudioItem, have: str) -> dict[str, Any]:
+    return {"id": str(item.id), "kind": item.kind, "name": item.name, "folder_id": str(item.folder_id) if item.folder_id else None,
+            "owner_id": str(item.owner_id), "trusted": item.trusted, "version": item.version, "level": have,
+            "updated_at": item.updated_at.isoformat() if item.updated_at else None}
+
+
+def full(item: StudioItem, have: str) -> dict[str, Any]:
+    return {**summary(item, have), "body": item.body or {}}
+
+
+async def create(db: AsyncSession, org_id: uuid.UUID, who: A.Who, kind: str, name: str, body: dict[str, Any],
+                 folder_id: uuid.UUID | None = None) -> StudioItem:
+    if folder_id:
+        await get(db, org_id, folder_id, who, "editor", kind="folder")
+    item = StudioItem(id=uuid.uuid4(), org_id=org_id, kind=kind, name=(name or "Untitled")[:255],
+                      folder_id=folder_id, owner_id=who.user_id, body=body, version=1)
+    db.add(item)
+    await db.flush()
+    db.add(StudioItemVersion(item_id=item.id, version=1, name=item.name, body=body, saved_by=who.user_id))
+    await event(db, org_id, item.id, who.email, "created", {"kind": kind})
+    return item
+
+
+async def save(db: AsyncSession, item: StudioItem, who: A.Who, *, name: str | None = None,
+               body: dict[str, Any] | None = None, folder_id: Any = ...) -> StudioItem:
+    changed = False
+    if name is not None and name.strip() and name.strip() != item.name:
+        item.name, changed = name.strip()[:255], True
+    if body is not None and body != (item.body or {}):
+        item.body, changed = body, True
+        if item.trusted:
+            item.trusted = False          # a changed Trusted item waits to be trusted again (spec §4.1)
+    if folder_id is not ...:
+        item.folder_id, changed = folder_id, True
+    if changed:
+        item.version = (item.version or 1) + 1
+        item.updated_at = dt.datetime.now(dt.timezone.utc)
+        db.add(StudioItemVersion(item_id=item.id, version=item.version, name=item.name, body=item.body or {},
+                                 saved_by=who.user_id))
+        await event(db, item.org_id, item.id, who.email, "saved", {"version": item.version})
+    return item
+
+
+async def versions(db: AsyncSession, item: StudioItem) -> list[dict[str, Any]]:
+    rows = (await db.execute(select(StudioItemVersion).where(StudioItemVersion.item_id == item.id)
+                             .order_by(StudioItemVersion.version.desc()).limit(50))).scalars().all()
+    return [{"version": v.version, "name": v.name, "saved_at": v.saved_at.isoformat() if v.saved_at else None,
+             "saved_by": str(v.saved_by) if v.saved_by else None} for v in rows]
+
+
+async def restore(db: AsyncSession, item: StudioItem, who: A.Who, version: int) -> StudioItem:
+    v = (await db.execute(select(StudioItemVersion).where(StudioItemVersion.item_id == item.id,
+                                                         StudioItemVersion.version == version))).scalar_one_or_none()
+    if v is None:
+        raise HTTPException(status_code=404, detail="There is no such version.")
+    return await save(db, item, who, name=v.name, body=v.body)
+
+
+async def remove(db: AsyncSession, item: StudioItem, who: A.Who) -> None:
+    item.deleted_at = dt.datetime.now(dt.timezone.utc)
+    await event(db, item.org_id, item.id, who.email, "deleted", {})
+
+
+# ── sharing ────────────────────────────────────────────────────────────────
+
+async def shares(db: AsyncSession, item: StudioItem) -> list[dict[str, Any]]:
+    rows = (await db.execute(select(StudioShare).where(StudioShare.item_id == item.id))).scalars().all()
+    return [{"principal_kind": s.principal_kind, "principal_id": s.principal_id, "level": s.level} for s in rows]
+
+
+async def set_shares(db: AsyncSession, item: StudioItem, who: A.Who, have: str, wanted: list[dict[str, Any]]) -> None:
+    """Replace the share list. An editor shares at their own level or below; only the owner gives editor."""
+    from sqlalchemy import delete
+
+    clean_list = []
+    for s in wanted or []:
+        kind, pid, lvl = str(s.get("principal_kind")), str(s.get("principal_id") or ""), str(s.get("level") or "viewer")
+        if kind not in A.PRINCIPALS or not pid or lvl not in ("editor", "viewer"):
+            raise HTTPException(status_code=422, detail="Each share names a person, a role, a team or a level, and viewer or editor.")
+        if A.LEVELS[lvl] > A.LEVELS[have] or (lvl == "editor" and have != "owner"):
+            raise HTTPException(status_code=403, detail="You can share only at your own level or below.")
+        clean_list.append((kind, pid[:64], lvl))
+    await db.execute(delete(StudioShare).where(StudioShare.item_id == item.id))
+    for kind, pid, lvl in dict.fromkeys(clean_list):
+        db.add(StudioShare(item_id=item.id, principal_kind=kind, principal_id=pid, level=lvl))
+    await event(db, item.org_id, item.id, who.email, "shared", {"count": len(clean_list)})

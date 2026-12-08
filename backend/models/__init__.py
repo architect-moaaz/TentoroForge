@@ -12,6 +12,10 @@ from models.org import (
     OrgGroupMember,
 )
 from models.auth import PlatformUser
+from models.data_studio import (
+    StudioBatch, StudioEvent, StudioItem, StudioItemVersion, StudioLink, StudioRun, StudioSchedule,
+    StudioSetAside, StudioShare,
+)
 from models.project import (
     Project,
     Module,
@@ -113,4 +117,6 @@ __all__ = [
     "VerifyRun",
     "FaultRecord",
     "AgentInsightKey",
+    "StudioItem", "StudioItemVersion", "StudioShare", "StudioLink", "StudioRun", "StudioBatch",
+    "StudioSetAside", "StudioSchedule", "StudioEvent",
 ]

@@ -30,17 +30,25 @@ def client(tmp_path, monkeypatch):
     sync.copy_all(ORG, cat, {"ab12": ("postgres://stand-in", "preview")}, reader=_reader)
     admins: list[uuid.UUID] = []
 
-    async def admin(org_id, user, db):
+    async def admin(org_id, user, db, min_role=None):
         admins.append(org_id)
+        from services.data_studio.access import DEFAULT_SETTINGS, Who
+        return R.Ctx(org=SimpleNamespace(settings={}), settings=dict(DEFAULT_SETTINGS),
+                     who=Who(user_id=user.id, email=user.email, member_role="owner"))
 
     async def catalogue_for(db, org_id):
         return cat, []
 
+    async def no_terms(db, org_id):
+        return []
+
     async def no_gate(*a, **k):
         return None
 
+    monkeypatch.setattr(R, "_ctx", admin)
     monkeypatch.setattr(R, "_admin", admin)
     monkeypatch.setattr(R.O, "catalogue_for", catalogue_for)
+    monkeypatch.setattr(R, "_terms", no_terms)
     monkeypatch.setattr("services.credits.gate", no_gate)
     gate = R.router.dependencies[0].dependency
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=uuid.uuid4(), email="owner@example.com")
@@ -63,6 +71,7 @@ def test_every_route_is_behind_the_switch():
 def test_the_overview_is_the_map_with_what_was_copied(client):
     r = client.get(f"/api/orgs/{ORG}/studio")
     assert r.status_code == 200 and client.admins == [ORG]
+    assert r.json()["me"]["is_admin"] is True
     body = r.json()
     app = body["apps"][0]
     assert app["name"] == "Claimsdesk" and app["source"] == "preview" and body["state"] == "ready"

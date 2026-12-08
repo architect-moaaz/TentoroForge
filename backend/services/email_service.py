@@ -231,3 +231,58 @@ class SafeDict(dict):
 
     def __missing__(self, key):
         return f"{{{key}}}"
+
+
+async def send_with_files(to: str, subject: str, html: str,
+                          files: list[tuple[str, bytes, str]] | None = None) -> bool:
+    """A message with attachments `(filename, bytes, mime type)` — Data Studio's
+    scheduled exports and one-time link codes. Like `send_email`, nothing
+    leaves a development platform: the message is written to the log instead."""
+    files = files or []
+    if APP_ENV == "development":
+        logger.info("DEV EMAIL → to=%s subject=%s files=%s", to, subject, [f[0] for f in files])
+        return True
+    if SENDGRID_API_KEY:
+        import base64
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=60) as client:
+                resp = await client.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={"Authorization": f"Bearer {SENDGRID_API_KEY}", "Content-Type": "application/json"},
+                    json={"personalizations": [{"to": [{"email": to}]}], "from": {"email": EMAIL_FROM},
+                          "subject": subject, "content": [{"type": "text/html", "value": html}],
+                          **({"attachments": [{"content": base64.b64encode(b).decode(), "filename": n, "type": t,
+                                               "disposition": "attachment"} for n, b, t in files]} if files else {})})
+            if resp.status_code in (200, 202):
+                return True
+            logger.error("SendGrid error: %s %s", resp.status_code, resp.text[:300])
+            return False
+        except Exception as e:  # noqa: BLE001
+            logger.exception("SendGrid send failed: %s", e)
+            return False
+    if SMTP_HOST:
+        import asyncio
+
+        def _smtp() -> bool:
+            from email.mime.application import MIMEApplication
+            try:
+                msg = MIMEMultipart("mixed")
+                msg["Subject"], msg["From"], msg["To"] = subject, EMAIL_FROM, to
+                msg.attach(MIMEText(html, "html"))
+                for name, data, mime in files:
+                    part = MIMEApplication(data, _subtype=mime.split("/")[-1].split(";")[0])
+                    part.add_header("Content-Disposition", "attachment", filename=name)
+                    msg.attach(part)
+                with smtplib.SMTP(SMTP_HOST, SMTP_PORT) as server:
+                    server.starttls()
+                    if SMTP_USER:
+                        server.login(SMTP_USER, SMTP_PASSWORD)
+                    server.send_message(msg)
+                return True
+            except Exception as e:  # noqa: BLE001
+                logger.exception("SMTP send failed: %s", e)
+                return False
+        return await asyncio.to_thread(_smtp)
+    logger.warning("No email provider configured — email not sent to %s", to)
+    return False

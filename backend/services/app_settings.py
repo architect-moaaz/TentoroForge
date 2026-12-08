@@ -39,10 +39,44 @@ def mcp_enabled(output_dir: str | Path | None) -> bool:
     return bool((read(output_dir).get("mcpServer") or {}).get("enabled"))
 
 
+STUDIO_ENV = "FORGE_STUDIO_KEY"
+
+
+def studio_key(output_dir: str | Path | None, *, make: bool = True) -> str:
+    """The key Data Studio carries to this app's `/api/forge/studio` door
+    (docs/plans/2026-12-09-data-studio.md §4.2, §9). Kept sealed in the app's
+    settings and handed to the app with its other switches, so the preview has
+    it at once and Test and Production at their next publish. "" when the
+    platform cannot seal (no master secret) — then the door stays shut."""
+    if not output_dir:
+        return ""
+    from services.data_studio import sealed
+
+    data = read(output_dir)
+    held = sealed.unseal((data.get("studioKey") or {}).get("sealed"))
+    if isinstance(held, str) and held:
+        return held
+    if not make:
+        return ""
+    key = sealed.mint()
+    try:
+        data["studioKey"] = {"sealed": sealed.seal(key)}
+    except sealed.NoMasterSecret:
+        return ""
+    path = Path(output_dir) / PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), "utf-8")
+    return key
+
+
 def env_for(output_dir: str | Path | None) -> dict[str, str]:
     """The variables the app reads its switches from — always given, so a
     publish that turns one off overwrites the value an earlier one set."""
-    return {MCP_ENV: "on" if mcp_enabled(output_dir) else "off"}
+    env = {MCP_ENV: "on" if mcp_enabled(output_dir) else "off"}
+    key = studio_key(output_dir)
+    if key:
+        env[STUDIO_ENV] = key
+    return env
 
 
 def set_mcp(output_dir: str | Path, enabled: bool, *, by: str = "") -> dict[str, Any]:
@@ -84,11 +118,12 @@ def write_preview_env(output_dir: str | Path) -> bool:
     tmp = env_path.with_suffix(".local.tmp")
     tmp.write_text(new, "utf-8")
     tmp.replace(env_path)
-    logger.info("[app-settings] %s: %s", env_path, ", ".join(f"{k}={v}" for k, v in env_for(output_dir).items()))
+    # never the Studio key's value in a log
+    logger.info("[app-settings] %s: %s", env_path, ", ".join(f"{k}={'(set)' if k == STUDIO_ENV else v}" for k, v in env_for(output_dir).items()))
     return True
 
 
-__all__ = ["MCP_ENV", "env_for", "mcp_enabled", "read", "set_mcp", "write_preview_env"]
+__all__ = ["MCP_ENV", "STUDIO_ENV", "studio_key", "env_for", "mcp_enabled", "read", "set_mcp", "write_preview_env"]
 
 
 def deploy_region(output_dir: str | Path | None) -> str | None:

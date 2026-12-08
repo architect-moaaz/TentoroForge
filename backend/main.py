@@ -109,6 +109,7 @@ from routers.brand_discovery import router as brand_discovery_router
 from routers.usage import router as usage_router
 from routers.drafts_room import router as drafts_room_router
 from routers.data_studio import router as data_studio_router
+from routers.data_studio_links import router as data_studio_links_router
 from routers.admin import router as admin_router
 from routers.admin_agents import router as admin_agents_router
 from routers.admin_credits import router as admin_credits_router
@@ -302,6 +303,7 @@ app.include_router(usage_router)
 # agree a draft before any app exists; agreeing creates and builds the app.
 app.include_router(drafts_room_router)
 app.include_router(data_studio_router)
+app.include_router(data_studio_links_router)
 app.include_router(admin_router)
 app.include_router(admin_agents_router)
 app.include_router(admin_credits_router)
@@ -465,6 +467,12 @@ async def _start_domain_watch():
     app.state.domain_watch = asyncio.create_task(domain_watch.watch_forever())
 
 
+async def _start_studio_clock():
+    """Data Studio's scheduled exports and feeds, and old copies refreshed — see `services.data_studio.clock`."""
+    from services.data_studio import clock
+    app.state.studio_clock = asyncio.create_task(clock.watch_forever())
+
+
 async def _start_test_clock():
     """Calls each live test side's tick — Vercel runs crons on production
     only; see `services.deploy.test_clock`."""
@@ -515,7 +523,7 @@ async def _run_the_loops_once():
     app.state.leading = asyncio.create_task(leader.run_when_leading([
         _start_timer_scheduler, _follow_open_mobile_builds, _start_lost_run_watch,
         _start_dev_server_reaper, _start_domain_watch, _start_test_clock, _start_job_recovery,
-        _start_insights_worker,
+        _start_insights_worker, _start_studio_clock,
     ]))
 
 

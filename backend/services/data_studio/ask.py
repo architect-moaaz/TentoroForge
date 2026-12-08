@@ -60,12 +60,31 @@ def _parse(text: str) -> dict[str, Any]:
     return json.loads(m.group(0))
 
 
+def terms_text(terms: list[dict[str, Any]] | None) -> str:
+    """The organisation's agreed terms, as the model reads them (spec §5)."""
+    lines = []
+    for t in terms or []:
+        body = t.get("body") or {}
+        bits = [f"record {body.get('record')}"] if body.get("record") else []
+        if body.get("where"):
+            bits.append("conditions " + json.dumps(body["where"]))
+        if body.get("measure"):
+            bits.append("measure " + json.dumps(body["measure"]))
+        lines.append(f"- {t.get('name')}: {body.get('definition') or ''}" + (f" ({'; '.join(bits)})" if bits else ""))
+    return "\n".join(lines)
+
+
 def ask(cat: Catalogue, question: str, *, complete: Callable[..., str] | None = None,
-        history: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        history: list[dict[str, str]] | None = None, current: dict[str, Any] | None = None,
+        terms: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """`{"query": checked object}` | `{"clarify": {...}}` | `{"cannot": "..."}`.
 
     `history` carries an earlier clarifying question and its answer, as
-    `[{"question": ..., "answer": ...}]`, so the person's choice is heard."""
+    `[{"question": ..., "answer": ...}]`, so the person's choice is heard.
+    `current` is a report already on screen: the words then say how to change
+    it ("make it weekly", "only ocean carriers"), and the reply is the whole
+    changed object. `terms` are the organisation's agreed definitions; when the
+    question uses one, its conditions are the ones to use."""
     if complete is None:
         from services import llm_client
         complete = llm_client.complete
@@ -75,7 +94,12 @@ def ask(cat: Catalogue, question: str, *, complete: Callable[..., str] | None = 
     if not cat.records():
         return {"cannot": "There is no data yet — build an app, then refresh Data Studio."}
     said = "\n".join(f"Earlier I asked: {h.get('question')}\nThey answered: {h.get('answer')}" for h in history or [])
-    user = f"# The catalogue\n{for_the_model(cat)}\n\n# The question\n{question}" + (f"\n\n{said}" if said else "")
+    agreed = terms_text(terms)
+    user = (f"# The catalogue\n{for_the_model(cat)}\n\n"
+            + (f"# Terms this organisation agreed (use these definitions when the words appear)\n{agreed}\n\n" if agreed else "")
+            + (f"# The report on screen now — change it as asked and reply with the whole changed report\n"
+               f"{json.dumps(current)}\n\n# What to change\n{question}" if current else f"# The question\n{question}")
+            + (f"\n\n{said}" if said else ""))
     messages = [{"role": "user", "content": user}]
     last_problem = ""
     for attempt in range(2):
@@ -103,3 +127,48 @@ def ask(cat: Catalogue, question: str, *, complete: Callable[..., str] | None = 
         messages = messages + [{"role": "assistant", "content": text},
                                {"role": "user", "content": f"That cannot run: {last_problem} Reply again with one JSON object."}]
     return {"cannot": f"I could not turn that into a report: {last_problem}"}
+
+
+DRAFT_SYSTEM = """You draft a board — a page of reports — for one kind of person in an organisation.
+
+You are given the catalogue (record types and fields, names exact) and who the board is for. Pick 4 to 8 reports that person would look at every week, using only names in the catalogue. Reply with ONE JSON object and nothing else:
+
+{"name": "<board name>", "description": "<one sentence>",
+ "tiles": [{"title": "<what the tile shows, in plain words>", "w": 1-4, "query": REPORT}, ...]}
+
+REPORT has the shape described below. Start with one or two single numbers (no dimensions, w 1), then trends over time (a date dimension with a bucket, w 2), then breakdowns (w 2), and at most one table (w 4).
+
+REPORT: {"from": {"record": "<record key>"}, "measures": [{"key": "<k>", "aggregation": "count|sum|avg|min|max|distinct", "field": "<field>"}], "dimensions": [{"field": "<field>", "bucket": "day|week|month|quarter|year"}], "where": [{"field": "<field>", "op": "is|in|gt|lt|empty|not_empty", "value": ...}], "period": {"field": "<date field>", "window": "last_30_days|this_month|this_year|..."}, "limit": <n>}
+sum and avg only on money or number fields; never a field marked sensitive."""
+
+
+def draft_board(cat: Catalogue, for_whom: str, *, complete: Callable[..., str] | None = None,
+                terms: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """A board body for a role or a person's description, every tile checked.
+    Tiles the catalogue refuses are left out rather than shown broken."""
+    if complete is None:
+        from services import llm_client
+        complete = llm_client.complete
+    agreed = terms_text(terms)
+    user = (f"# The catalogue\n{for_the_model(cat)}\n\n" + (f"# Terms\n{agreed}\n\n" if agreed else "")
+            + f"# The board is for\n{(for_whom or '').strip()[:300]}")
+    text = complete(system=DRAFT_SYSTEM, messages=[{"role": "user", "content": user}], model=_model(), max_tokens=4000)
+    try:
+        reply = _parse(text)
+    except (ValueError, json.JSONDecodeError):
+        return {"cannot": "I could not draft a board just now — try again."}
+    tiles, dropped = [], 0
+    for i, t in enumerate(reply.get("tiles") or []):
+        try:
+            q = Q.check(cat, (t or {}).get("query") or {}).q
+        except Q.QueryProblem:
+            dropped += 1
+            continue
+        tiles.append({"id": f"t{i + 1}", "kind": "report", "title": str(t.get("title") or "")[:160],
+                      "query": q, "w": max(1, min(int(t.get("w") or 2), 4)), "h": 1})
+    if not tiles:
+        return {"cannot": "None of the drafted reports fitted your data — try describing the person differently."}
+    return {"name": str(reply.get("name") or f"Board for {for_whom}")[:200],
+            "body": {"tiles": tiles, "filters": [], "period": None, "rows": "own",
+                     "description": str(reply.get("description") or "")[:500]},
+            "dropped": dropped}

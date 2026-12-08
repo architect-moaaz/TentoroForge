@@ -224,10 +224,25 @@ def label_field(record: RecordType) -> Field | None:
 
 
 class _Sql:
-    def __init__(self, org_id: Any, cat: Catalogue, record: RecordType):
+    def __init__(self, org_id: Any, cat: Catalogue, record: RecordType, allowed: Any = None):
         self.org_id, self.cat, self.record = org_id, cat, record
         self.joins: list[str] = []
         self.params: list[Any] = []
+        #: `slices.Slice` (record key → ids it may read, or None for all); None reads every row.
+        self.allowed = allowed
+        #: id tables to register on the connection before the SQL runs.
+        self.tables: dict[str, list[str]] = {}
+
+    def restrict(self, alias: str, record: RecordType) -> str | None:
+        """`alias.id IN (the ids this person may read)`, or None when they may read all."""
+        if self.allowed is None:
+            return None
+        ids = self.allowed.for_record(record.key)
+        if ids is None:
+            return None
+        name = f"allow_{len(self.tables) + 1}"
+        self.tables[name] = sorted(ids)
+        return f"CAST({alias}.\"id\" AS VARCHAR) IN (SELECT id FROM {name})"
 
     def col(self, f: Field) -> str:
         return "t." + _q(f.name)
@@ -239,8 +254,10 @@ class _Sql:
             lab = label_field(target) if target else None
             if target and lab:
                 alias = f"j{len(self.joins) + 1}"
+                limit = self.restrict(alias, target)
                 self.joins.append(f"LEFT JOIN {_parquet(self.org_id, target)} AS {alias} "
-                                  f"ON CAST({alias}.\"id\" AS VARCHAR) = CAST({self.col(f)} AS VARCHAR)")
+                                  f"ON CAST({alias}.\"id\" AS VARCHAR) = CAST({self.col(f)} AS VARCHAR)"
+                                  + (f" AND {limit}" if limit else ""))
                 return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
         return self.col(f)
 
@@ -292,10 +309,10 @@ class _Sql:
         return out
 
 
-def compile_sql(org_id: Any, cat: Catalogue, checked: Checked) -> tuple[str, list[Any], list[dict[str, Any]]]:
-    """SQL, its parameters, and the columns it returns."""
+def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = None) -> tuple[str, list[Any], list[dict[str, Any]], dict[str, list[str]]]:
+    """SQL, its parameters, the columns it returns, and the id tables it reads."""
     r, q = checked.record, checked.q
-    s = _Sql(org_id, cat, r)
+    s = _Sql(org_id, cat, r, allowed)
     select, cols, group = [], [], []
     for i, d in enumerate(q["dimensions"]):
         f = r.field(d["field"])
@@ -316,6 +333,9 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked) -> tuple[str, lis
     conds = [s.cond(c) for c in q["where"]]
     if q["period"]:
         conds += s.period(q["period"])
+    own = s.restrict("t", r)
+    if own:
+        conds.append(own)
     sql = f"SELECT {', '.join(select)} FROM {_parquet(org_id, r)} AS t " + " ".join(s.joins)
     if conds:
         sql += " WHERE " + " AND ".join(conds)
@@ -330,17 +350,26 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked) -> tuple[str, lis
         sql += (" ORDER BY d0 ASC" if q["dimensions"][0]["bucket"]
                 else f" ORDER BY {_q(q['measures'][0]['key'])} DESC NULLS LAST")
     sql += f" LIMIT {int(q['limit'])}"
-    return sql, s.params, cols
+    return sql, s.params, cols, s.tables
 
 
-def run(org_id: Any, cat: Catalogue, q: dict[str, Any]) -> dict[str, Any]:
-    """Answer a report object: columns, rows, the chart to draw, and how."""
+def register(con: Any, tables: dict[str, list[str]]) -> None:
+    """Put each id table on the connection the SQL runs on."""
+    import pyarrow as pa
+    for name, ids in tables.items():
+        con.register(name, pa.table({"id": pa.array(ids, type=pa.string())}))
+
+
+def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) -> dict[str, Any]:
+    """Answer a report object: columns, rows, the chart to draw, and how.
+    `allowed` (a `slices.Slice`) limits every record read to the ids it names."""
     import duckdb
 
     checked = check(cat, q)
-    sql, params, cols = compile_sql(org_id, cat, checked)
+    sql, params, cols, tables = compile_sql(org_id, cat, checked, allowed)
     con = duckdb.connect()
     try:
+        register(con, tables)
         raw = con.execute(sql, params).fetchall()
     except duckdb.Error as exc:
         if "not found" in str(exc).lower() or "binder" in str(exc).lower():

@@ -24,6 +24,7 @@ const PUBLIC_ROUTES: RegExp[] = [
   new RegExp("^/api/webhooks(?:/.*)?$"),    // another system's signed call
   new RegExp("^/api/pay(?:/.*)?$"),         // the stand-in checkout's answers
   new RegExp("^/api/mcp(?:/.*)?$"),         // an assistant's calls, which carry their own token
+  new RegExp("^/api/forge/studio(?:/.*)?$"), // Forge's Data Studio, which carries this app's FORGE_STUDIO_KEY
   // (dev-only) the editor has no login concept and runs only in dev; the
   // (dev-only) route group is tree-shaken from production builds.
   new RegExp("^/editor(?:/.*)?$"),

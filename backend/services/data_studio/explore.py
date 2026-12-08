@@ -18,14 +18,14 @@ PAGE = 100
 
 def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, Any]] | None = None,
          sort: dict[str, Any] | None = None, limit: int = PAGE, offset: int = 0,
-         copied: list[str] | None = None) -> dict[str, Any]:
+         copied: list[str] | None = None, allowed: Any = None) -> dict[str, Any]:
     import duckdb
 
     record = cat.record(record_key)
     if record is None:
         raise Q.QueryProblem(f"There is no “{record_key}” in your data.")
     checked = Q.check(cat, {"from": {"record": record_key}, "where": where or []})
-    s = Q._Sql(org_id, cat, record)
+    s = Q._Sql(org_id, cat, record, allowed)
     have = set(copied) if copied is not None else None
     shown = [f for f in record.fields if f.kind != "id" and (f.sensitive or have is None or f.name in have)]
     select, cols = [], []
@@ -40,6 +40,9 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
         select = ["t.\"id\" AS c0"]
         cols = [{"key": "id", "label": "Id", "kind": "id", "sensitive": False, "why": ""}]
     conds = [s.cond(c) for c in checked.q["where"]]
+    own = s.restrict("t", record)
+    if own:
+        conds.append(own)
     base = f"FROM {Q._parquet(org_id, record)} AS t " + " ".join(s.joins)
     if conds:
         base += " WHERE " + " AND ".join(conds)
@@ -51,6 +54,7 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
     limit = max(1, min(int(limit or PAGE), 500))
     con = duckdb.connect()
     try:
+        Q.register(con, s.tables)
         total = con.execute(f"SELECT count(*) {base}", s.params).fetchone()[0]
         data = con.execute(f"SELECT {', '.join(select)} {base}{order} LIMIT {limit} OFFSET {max(0, int(offset))}",
                            s.params).fetchall()

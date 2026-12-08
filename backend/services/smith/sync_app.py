@@ -134,6 +134,8 @@ MCP_FILES: tuple[str, ...] = (
     "src/db/schema/_forge_mcp_tokens.ts",
     "src/app/api/mcp/route.ts", "src/app/api/mcp/tokens/route.ts",
     "src/app/(dashboard)/connect-ai/page.tsx",
+    # Data Studio's door (2026-12-09): signs in through `lib/mcp/session` like the MCP route.
+    "src/app/api/forge/studio/route.ts",
 )
 
 #: Mews properties (templates/runtime → the app), the platform's files. The
