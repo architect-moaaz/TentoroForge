@@ -1,0 +1,135 @@
+"""THE APPLICATION HAS ITS OWN SAY THROUGH TWO SEAMS (2026-12-08).
+
+Staff switched an automated message off and it went on being sent; a section a
+staff role could only view was editable through /api/data. The engine, the
+data route and the workflow route are the platform's — rewritten on every
+refresh and publish — so the application's decisions live in two files of its
+own, `src/lib/app-hooks/messages.ts` (`tuneMessage`) and
+`src/lib/app-hooks/access.ts` (`mayUse`), which the platform calls and never
+writes over. Its defaults (send as written; let through) go only where an app
+has none. The engine's behaviour is run in `run-app-hooks-tests.sh`.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from services.runtime_injector import (APP_HOOK_FILES, _generate_data_api_route, _generate_workflow_api_route,
+                                       data_api_route_text, place_app_hooks)
+
+TEMPLATES = Path(__file__).resolve().parents[2] / "templates"
+FOUNDATION = TEMPLATES / "app-foundation"
+OWN_MESSAGES = "export async function tuneMessage() { return { off: true }; }\n"
+OWN_ACCESS = "export async function mayUse() { return { refused: 'no' }; }\n"
+
+
+def _app(root: Path) -> Path:
+    (root / "src" / "db" / "schema").mkdir(parents=True)
+    (root / "src" / "db" / "schema" / "candidate.ts").write_text("export const candidates = {};\n")
+    (root / "src" / "lib" / "workflows").mkdir(parents=True)
+    return root
+
+
+def test_the_defaults_say_send_as_written_and_let_through():
+    messages = (FOUNDATION / "src/lib/app-hooks/messages.ts").read_text("utf-8")
+    access = (FOUNDATION / "src/lib/app-hooks/access.ts").read_text("utf-8")
+    assert "export async function tuneMessage(ask: MessageAsk): Promise<MessageTuning>" in messages
+    assert "return null;" in messages
+    assert "export type MessageTuning = { off?: boolean; title?: string; body?: string; subject?: string } | null;" in messages
+    assert "export async function mayUse(actor: Actor, ask: AccessAsk): Promise<true | { refused: string }>" in access
+    assert "return true;" in access
+    assert 'op: "read" | "create" | "update" | "delete"' in access and 'kind: "workflow"; workflowId: string' in access
+
+
+def test_an_app_without_hooks_gets_the_defaults_and_its_own_are_never_replaced(tmp_path):
+    app = _app(tmp_path)
+    assert sorted(place_app_hooks(app)) == sorted(APP_HOOK_FILES)
+    (app / APP_HOOK_FILES[0]).write_text(OWN_MESSAGES)
+    (app / APP_HOOK_FILES[1]).write_text(OWN_ACCESS)
+    assert place_app_hooks(app) == []
+    assert (app / APP_HOOK_FILES[0]).read_text() == OWN_MESSAGES
+    assert (app / APP_HOOK_FILES[1]).read_text() == OWN_ACCESS
+
+
+def test_a_refresh_supplies_the_hooks_and_keeps_the_apps_own(tmp_path):
+    from services.smith.sync_app import refresh_engine
+    app = _app(tmp_path / "app")
+    changed = refresh_engine(app, None, complete=False)
+    for rel in APP_HOOK_FILES:
+        assert (app / rel).is_file() and rel in changed, rel
+    assert (app / "src/lib/workflows/message-tuning.ts").is_file(), "the engine's side of the seam travels with it"
+    (app / APP_HOOK_FILES[0]).write_text(OWN_MESSAGES)
+    (app / APP_HOOK_FILES[1]).write_text(OWN_ACCESS)
+    again = refresh_engine(app, None, complete=False)
+    assert not [r for r in again if "app-hooks" in r]
+    assert (app / APP_HOOK_FILES[0]).read_text() == OWN_MESSAGES
+    assert (app / APP_HOOK_FILES[1]).read_text() == OWN_ACCESS
+
+
+def test_an_import_of_a_missing_hook_is_completed_from_the_default(tmp_path):
+    from services.smith.sync_app import complete_imports
+    app = tmp_path
+    (app / "src" / "lib").mkdir(parents=True)
+    (app / "src" / "lib" / "x.ts").write_text('const h = await import("@/lib/app-hooks/messages");\n')
+    assert complete_imports(app) == ["src/lib/app-hooks/messages.ts"]
+
+
+def test_a_rebuild_never_copies_the_scaffold_over_the_apps_hooks(tmp_path):
+    from services.blueprint.assembly import SCAFFOLD_DEFAULTS, copy_scaffold
+    assert set(APP_HOOK_FILES) <= set(SCAFFOLD_DEFAULTS)
+    (tmp_path / APP_HOOK_FILES[1]).parent.mkdir(parents=True)
+    (tmp_path / APP_HOOK_FILES[1]).write_text(OWN_ACCESS)
+    copy_scaffold(tmp_path, project_short_id="abc12345")
+    assert (tmp_path / APP_HOOK_FILES[1]).read_text() == OWN_ACCESS
+    assert (tmp_path / APP_HOOK_FILES[0]).is_file(), "a missing one is filled"
+
+
+def test_every_method_of_the_data_route_asks_the_application(tmp_path):
+    app = _app(tmp_path)
+    _generate_data_api_route(app)
+    route = (app / "src/app/api/data/[...path]/route.ts").read_text()
+    assert 'await import("@/lib/app-hooks/access")' in route
+    assert '{ error: why, code: "APP_REFUSED" }, { status: 403 }' in route
+    for method, op in (("GET", "read"), ("POST", "create"), ("PUT", "update"), ("DELETE", "delete")):
+        body = route.split(f"export async function {method}(")[1].split("export async function")[0]
+        assert f'appRefused(session as any, entity, "{op}")' in body, method
+        # after the platform's own role check, before any data is touched
+        assert body.index("deniedFor(") < body.index("appRefused(") < body.index("measured(")
+    assert "if (!u?.id || !entity) return null;" in route, "a signed-out visitor is never asked about"
+    for rel in APP_HOOK_FILES:
+        assert (app / rel).is_file(), rel
+
+
+def test_the_workflow_route_asks_the_application_by_slug_and_blueprint_id(tmp_path):
+    _generate_workflow_api_route(tmp_path)
+    route = (tmp_path / "src/app/api/workflows/[id]/execute/route.ts").read_text()
+    assert 'await import("@/lib/app-hooks/access")' in route
+    assert '{ kind: "workflow", workflowId: String(def?.id ?? id), flowId:' in route
+    assert route.index("if (!admitted)") < route.index("hooks.mayUse(") < route.index("let taskId = body.taskId;")
+    assert '{ error: why, code: "APP_REFUSED" }, { status: 403 }' in route
+    assert "if (user?.id) {" in route.split("hooks.mayUse(")[0][-1500:], "only for a signed-in person"
+
+
+def test_a_refresh_brings_an_apps_data_route_current_and_leaves_a_current_one_alone(tmp_path):
+    from services.smith.sync_app import DATA_ROUTE, refresh_engine
+    app = _app(tmp_path / "app")
+    (app / DATA_ROUTE).parent.mkdir(parents=True)
+    (app / DATA_ROUTE).write_text("// the route this app was built with\n")
+    assert DATA_ROUTE in refresh_engine(app, None, complete=False)
+    assert (app / DATA_ROUTE).read_text() == data_api_route_text(app)
+    assert DATA_ROUTE not in refresh_engine(app, None, complete=False)
+
+
+def test_an_app_without_a_data_route_is_not_given_one(tmp_path):
+    from services.smith.sync_app import DATA_ROUTE, refresh_engine
+    app = _app(tmp_path / "app")
+    refresh_engine(app, None, complete=False)
+    assert not (app / DATA_ROUTE).exists()
+
+
+def test_the_engine_asks_before_a_message_step_sends():
+    engine = (TEMPLATES / "runtime/workflows/index.ts").read_text("utf-8")
+    for handler in ('registerActionHandler("send_notification"', 'registerActionHandler("send_email"'):
+        body = engine.split(handler)[1].split("registerActionHandler(")[0]
+        assert 'askTuneMessage({ ...step, channel: "' in body, handler
+        assert "TURNED_OFF_NOTICE" in body, handler
+    assert "__loopNodeId: (config as any).__nodeId" in engine, "an inner step is asked about with the loop it runs in"

@@ -48,6 +48,8 @@ import { embedWrittenRow } from "../embeddings";
 import { makeEmitEventHandler } from "../events/emit-node";
 import { EVENT_CHAIN_VAR, eventChainAfter, recordEventSlug, recordEventType } from "../events/triggers";
 import { evaluateExpression } from "../feel-lite";
+// The application's say over the messages its processes send (`src/lib/app-hooks/messages.ts`).
+import { askTuneMessage, messageStepOf, TURNED_OFF_NOTICE, wordsOf } from "./message-tuning";
 import type {
   WorkflowDefinition,
   WorkflowExecutionResult,
@@ -1729,7 +1731,10 @@ export function registerDefaultActions(): void {
       const outputs: Record<string, unknown> = { index };
       for (const step of steps) {
         const key = String(step.key || "");
-        const stepCfg = { ...(step.config || {}), __nodeId: key };
+        // The inner step's own key, and the loop it runs in: the application's
+        // message hook (`message-tuning.ts`) is asked about THIS step.
+        const stepCfg = { ...(step.config || {}), __nodeId: key,
+          __workflowId: (config as any).__workflowId, __loopNodeId: (config as any).__nodeId };
         // A VARIABLE SET INSIDE THE LOOP. `set_variable` is not a registered
         // handler — the engine evaluates it inline for a top-level step — so
         // inside a loop it failed "no action set_variable" and every later
@@ -2297,8 +2302,8 @@ export function registerDefaultActions(): void {
   });
 
   registerActionHandler("send_notification", async (config, ctx) => {
-    const title = String(_resolveRef((config as any).title ?? (config as any).subject ?? "Notification", ctx) ?? "Notification");
-    const message = String(_resolveRef((config as any).message ?? (config as any).body ?? "", ctx) ?? "");
+    let title = String(_resolveRef((config as any).title ?? (config as any).subject ?? "Notification", ctx) ?? "Notification");
+    let message = String(_resolveRef((config as any).message ?? (config as any).body ?? "", ctx) ?? "");
     // `recipient` is what the step author writes ("{{tool.ownerId}}"); it was
     // not read, so every such notification was stored for nobody.
     const who = (config as any).to ?? (config as any).userId ?? (config as any).recipient
@@ -2310,6 +2315,21 @@ export function registerDefaultActions(): void {
     const roleRaw = (config as any).toRole ?? (config as any).assigneeRole ?? (config as any).recipientRole ?? null;
     const roleOut = roleRaw == null ? null : _resolveRef(roleRaw, ctx);
     const role = roleOut == null || String(roleOut).trim() === "" ? null : String(roleOut).trim();
+    // THE APPLICATION'S SAY (`src/lib/app-hooks/messages.ts`): a message its
+    // staff switched off is not sent — not to the bell, not by email — and the
+    // process goes on; one they reworded goes out in the new words, read
+    // against this step's values like the definition's own.
+    const step = messageStepOf(config, ctx);
+    if (step) {
+      const tuned = await askTuneMessage({ ...step, channel: "notification",
+        recipientUserId: userId != null && String(userId).trim() !== "" && !Array.isArray(userId) ? String(userId) : null,
+        recipientEmail: null });
+      if (tuned?.off) return { sent: false, skipped: true, channel: "", notificationId: null, notice: TURNED_OFF_NOTICE };
+      const newTitle = wordsOf(tuned?.title) ?? wordsOf(tuned?.subject);
+      if (newTitle) title = String(_resolveRef(newTitle, ctx) ?? title);
+      const newBody = wordsOf(tuned?.body);
+      if (newBody) message = String(_resolveRef(newBody, ctx) ?? message);
+    }
     // THE NEAREST PEOPLE: `nearest: { entity: "Driver", from: "{{ride.pickupLocation}}", limit: 5, maxKm: 15 }` alerts the
     // on-duty people of that kind closest to a place, from the live fleet (the phones that are sharing a position right now).
     // Whoever has gone quiet for `maxAgeSeconds` (two minutes by default) is not near, whatever their last position was.
@@ -2420,8 +2440,8 @@ export function registerDefaultActions(): void {
   // /settings/integrations UI without restarting the app.
   registerActionHandler("send_email", async (config, ctx) => {
     let to = String(_resolveRef((config as any).to ?? (config as any).email ?? "", ctx) ?? "");
-    const subject = String(_resolveRef((config as any).subject ?? (config as any).title ?? "", ctx) ?? "");
-    const body = String(_resolveRef((config as any).body ?? (config as any).message ?? (config as any).html ?? "", ctx) ?? "");
+    let subject = String(_resolveRef((config as any).subject ?? (config as any).title ?? "", ctx) ?? "");
+    let body = String(_resolveRef((config as any).body ?? (config as any).message ?? (config as any).html ?? "", ctx) ?? "");
     // THE FILES A MESSAGE CARRIES (CARES, 18 Nov 2026): an invoice or a receipt kept on a record goes with the
     // e-mail itself, because a link to the app's files asks the reader to sign in, which a guest cannot do.
     // `attachments` names stored files by id (a list, or ids separated by commas); a file that cannot be read
@@ -2462,6 +2482,24 @@ export function registerDefaultActions(): void {
       // `account_type` found nobody — CARES's exception mail to the CFO said
       // "no email address could be worked out" (2026-11-24).
       if (role) to = (await notificationAddresses(null, role)).join(",");
+    }
+    // THE APPLICATION'S SAY (`src/lib/app-hooks/messages.ts`), asked only for
+    // a process's own step: off is not sent and the process goes on; new
+    // words are read against this step's values. The email a notification
+    // carries was asked about as that notification, and is not asked again.
+    const step = messageStepOf(config, ctx);
+    if (step) {
+      const addresses = to.split(",").map((s) => s.trim()).filter(Boolean);
+      const whoRef = (config as any).userId ?? (config as any).recipientId ?? (config as any).recipientUserId ?? null;
+      const who = whoRef == null ? null : _resolveRef(whoRef, ctx);
+      const tuned = await askTuneMessage({ ...step, channel: "email",
+        recipientUserId: who != null && String(who).trim() !== "" && !Array.isArray(who) ? String(who) : null,
+        recipientEmail: addresses.length === 1 ? addresses[0] : null });
+      if (tuned?.off) return { sent: false, skipped: true, channel: "", notice: TURNED_OFF_NOTICE };
+      const newSubject = wordsOf(tuned?.subject) ?? wordsOf(tuned?.title);
+      if (newSubject) subject = String(_resolveRef(newSubject, ctx) ?? subject);
+      const newBody = wordsOf(tuned?.body);
+      if (newBody) body = String(_resolveRef(newBody, ctx) ?? body);
     }
     // THE TEST VERSION EMAILS ONLY THE ORGANISATION'S OWN PEOPLE. Published
     // to Test, the app carries FORGE_ENVIRONMENT=test and the members'

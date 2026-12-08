@@ -133,6 +133,10 @@ SCAFFOLD_OWNED: tuple[str, ...] = ()
 #: The floor is a plain-looking application, not an unbuildable one.
 SCAFFOLD_DEFAULTS: tuple[str, ...] = (
     "src/app/tokens.css",
+    # THE APPLICATION'S SEAMS (`runtime_injector.APP_HOOK_FILES`): the engine and
+    # the routes call them, the application writes them. The template's
+    # default fills a hole and is never copied over the app's own.
+    "src/lib/app-hooks/messages.ts", "src/lib/app-hooks/access.ts",
     # The account files, when the projection did not run; and the sign-in
     # pages, which an `auth` page's code replaces — the template only fills
     # the hole, never overwrites the designed page (`app_sdk._AUTH_FLOORS`).

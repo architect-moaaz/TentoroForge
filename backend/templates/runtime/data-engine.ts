@@ -1055,6 +1055,14 @@ function getEntity(nameOrSlug: string) {
   return undefined;
 }
 
+/** The SQL table an entity name or slug resolves to, or null — what the
+ * application's access hook (`src/lib/app-hooks/access.ts`) is told beside the
+ * name in the address. */
+export function entityTableName(nameOrSlug: string): string | null {
+  const rec = nameOrSlug ? getEntity(nameOrSlug) : undefined;
+  return rec ? getTableName(rec.table as any) : null;
+}
+
 // Event bus — workflow engine subscribes to these
 type EventHandler = (event: string, payload: any) => void | Promise<void>;
 const _listeners: EventHandler[] = [];

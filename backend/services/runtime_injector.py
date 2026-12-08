@@ -570,6 +570,13 @@ def inject_runtime(output_dir: str, app_name: str | None = None, domain: str | N
     except Exception as e:
         errors.append(f"Failed to generate workflow API routes: {e}")
 
+    # The application's seams the engine and both routes call: the platform's
+    # default only where the app has none of its own.
+    try:
+        copied += place_app_hooks(output_path)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"Failed to place the app hooks: {e}")
+
     # Generate the WorkflowTriggerButton component
     try:
         _generate_workflow_trigger_button(output_path)
@@ -1438,21 +1445,20 @@ def _ensure_package_deps(output_path: Path, deps: dict[str, str]) -> None:
         logger.warning("Could not ensure package.json deps: %s", e)
 
 
+DATA_API_ROUTE = "src/app/api/data/[...path]/route.ts"
+
+
 def _generate_data_api_route(output_path: Path) -> None:
     """Create src/app/api/data/[...path]/route.ts — catch-all for all entity CRUD.
 
     Discovers schema files from src/db/schema/ and generates direct imports
     to avoid barrel circular dependency issues.
     """
+    content = data_api_route_text(output_path)
+    if content is None:
+        return
     api_dir = output_path / "src" / "app" / "api" / "data" / "[...path]"
     api_dir.mkdir(parents=True, exist_ok=True)
-
-    template_src = Path(__file__).parent.parent / "templates" / "data-api-route.ts"
-    if not template_src.exists():
-        logger.warning("data-api-route.ts template not found at %s", template_src)
-        return
-
-    content = template_src.read_text()
 
     # The route drops what only the server writes (`@/lib/server-written`): the
     # list is the app's own, so the platform's empty one goes only where the
@@ -1462,6 +1468,25 @@ def _generate_data_api_route(output_path: Path) -> None:
     if sw_src.exists() and not sw_dst.exists():
         sw_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sw_src, sw_dst)
+    # And asks the application's own access hook, whose default goes only
+    # where the app has none.
+    place_app_hooks(output_path)
+
+    (api_dir / "route.ts").write_text(content)
+
+
+def data_api_route_text(output_path: Path) -> str | None:
+    """The data API route as this app is written with it: the platform's
+    template with the app's schema files imported directly (and its entity
+    aliases where it has them). None when the template is missing. Writes
+    nothing — `sync_app.refresh_engine` compares it with the app's copy."""
+    output_path = Path(output_path)
+    template_src = Path(__file__).parent.parent / "templates" / "data-api-route.ts"
+    if not template_src.exists():
+        logger.warning("data-api-route.ts template not found at %s", template_src)
+        return None
+
+    content = template_src.read_text()
 
     # Discover schema files and replace barrel import with direct imports
     schema_dir = output_path / "src" / "db" / "schema"
@@ -1522,7 +1547,30 @@ def _generate_data_api_route(output_path: Path) -> None:
             "registerEntity(name, value as any, { slug: name, aliases: aliasesFor(name) });",
         )
 
-    (api_dir / "route.ts").write_text(content)
+    return content
+
+
+#: The application's seams (`templates/app-foundation/src/lib/app-hooks`): the
+#: platform's engine and routes call them, the APPLICATION writes them. The
+#: platform's default (send as written; let through) is written only where the
+#: app has none, and never over the app's own — by a build, a refresh or a
+#: publish (`sync_app.APP_HOOK_FILES`, `assembly.SCAFFOLD_DEFAULTS`).
+APP_HOOK_FILES: tuple[str, ...] = ("src/lib/app-hooks/messages.ts", "src/lib/app-hooks/access.ts")
+
+
+def place_app_hooks(output_path: Path) -> list[str]:
+    """Write the platform's default app hooks the app does not have. Returns
+    the paths written; an app's own hook is never touched."""
+    foundation = _TEMPLATE_DIR.parent / "app-foundation"
+    written: list[str] = []
+    for rel in APP_HOOK_FILES:
+        src, dst = foundation / rel, Path(output_path) / rel
+        if not src.is_file() or dst.exists():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        written.append(rel)
+    return written
 
 
 def _canon_key(s: str) -> str:
@@ -1774,7 +1822,7 @@ def _generate_workflow_api_route(output_path: Path) -> None:
 export const maxDuration = 300;
 
 import { NextResponse } from "next/server";
-import { triggerWorkflow } from "@/lib/workflows";
+import { triggerWorkflow, loadWorkflows } from "@/lib/workflows";
 // THE TWO SENTENCES AN OWNER TYPES. "it crashed" and "it's really slow" reach
 // nothing unless the run says so: a dispatch that throws is reported with the
 // workflow and the KEYS of what the control sent (never the values), and one
@@ -1884,6 +1932,30 @@ export async function POST(
       || allowed.includes(String(user?.role ?? ""));
     if (!admitted) {
       return NextResponse.json({ error: "This action is not available to your role" }, { status: 403 });
+    }
+    // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): after the
+    // roles its pages declare, the application's `mayUse` is asked about a
+    // signed-in person's run — or the task they complete — by the definition's
+    // slug and its Blueprint id. A refusal is 403 { error, code: "APP_REFUSED" };
+    // a hook that throws lets it through, as the default does.
+    if (user?.id) {
+      let verdict: unknown = true;
+      try {
+        const hooks: any = await import("@/lib/app-hooks/access");
+        if (typeof hooks?.mayUse === "function") {
+          const def: any = (await loadWorkflows()).get(id);
+          verdict = await hooks.mayUse(
+            { id: String(user.id), email: user.email == null ? null : String(user.email), role: user.role == null ? null : String(user.role) },
+            { kind: "workflow", workflowId: String(def?.id ?? id), flowId: def?.blueprintId ? String(def.blueprintId) : null },
+          );
+        }
+      } catch (hookErr) {
+        console.warn(`[app-hooks] mayUse threw for workflow ${id}; let through as by default:`, hookErr);
+      }
+      if (verdict && typeof verdict === "object" && "refused" in (verdict as object)) {
+        const why = String((verdict as { refused?: unknown }).refused ?? "").trim() || "Not available to you";
+        return NextResponse.json({ error: why, code: "APP_REFUSED" }, { status: 403 });
+      }
     }
     let taskId = body.taskId;
 

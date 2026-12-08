@@ -127,6 +127,9 @@ export async function executeWorkflow(
   // and every log row shipped with workflowId="". See workflow-audit
   // reliability honorable mentions.
   (ctx as any).workflowId = workflow.id;
+  // And what the Blueprint calls it (`FLOW-012`), beside the slug: the
+  // application's message hook is told both (`message-tuning.ts`).
+  (ctx as any).workflowFlowId = (workflow as any).blueprintId ?? null;
   // Fork/join barrier state. Every parallel branch spread-copies ctx, so the
   // Map MUST live on the shared root ctx — creating it lazily inside the join
   // handler gave each branch its own Map, arrivals never reached the expected

@@ -174,6 +174,10 @@ DB_SCRIPTS: tuple[str, ...] = ("src/db/prepare-schema.ts", "src/db/verify-schema
 WORKFLOW_ROUTES: tuple[str, ...] = ("src/app/api/workflows/[id]/execute/route.ts",
                                     "src/app/api/workflows/event/[event]/route.ts")
 
+#: The data API route, the platform's: written by `_generate_data_api_route`
+#: from the template and the app's own schema files.
+DATA_ROUTE = "src/app/api/data/[...path]/route.ts"
+
 #: The engine's typed doorway for pages, the platform's too — it carries the
 #: row type the engine returns, so the two move together.
 ENGINE_FOUNDATION_FILES: tuple[str, ...] = (
@@ -469,6 +473,26 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
                 continue
             shutil.copyfile(src, dst)
             changed.append(rel)
+    # THE DATA API ROUTE IS THE PLATFORM'S TOO, and written by code: the
+    # template with the app's own schema files imported. An app kept the route
+    # it was built with, so a door the platform added (the application's own
+    # access hook, 2026-12-08) never reached it. Written where the app has the
+    # route and it moved.
+    from services.runtime_injector import data_api_route_text, place_app_hooks
+    dst = root / DATA_ROUTE
+    if dst.is_file():
+        try:
+            text = data_api_route_text(root)
+            if text is not None and dst.read_text("utf-8") != text:
+                dst.write_text(text, "utf-8")
+                changed.append(DATA_ROUTE)
+        except Exception:  # noqa: BLE001 — the rest of the refresh stands
+            logger.warning("[engine] the data API route could not be refreshed for %s", root, exc_info=True)
+    # THE APPLICATION'S SEAMS: the engine and the routes above call them, so an
+    # app without them gets the platform's default — and an app WITH them keeps
+    # its own, always.
+    if (root / "src" / "lib" / "workflows").is_dir() or dst.is_file():
+        changed += place_app_hooks(root)
     if doc is not None:
         from services.blueprint.ui_engineer import ensure_sdk
         before = _fingerprint(root)
@@ -671,7 +695,9 @@ def complete_imports(app_root: str | Path) -> list[str]:
 # This file too: what it refreshes is part of what writes an app out, and a
 # file added to its lists reached no app already stamped current (60v142ju).
 _PLATFORM_SOURCES = ("services/blueprint", "services/smith/reproject.py", "services/smith/sync_app.py",
-                     "templates/runtime", "templates/app-foundation/src")
+                     "templates/runtime", "templates/app-foundation/src",
+                     # what writes the data and workflow routes (`_generate_*_route`)
+                     "services/runtime_injector.py", "templates/data-api-route.ts")
 _STAMP: dict[str, str] = {}
 STAMP_FILE = "platform-stamp"
 

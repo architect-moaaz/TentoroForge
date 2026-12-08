@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The application's message seam: the SHIPPED
+# workflows/index.ts asking src/lib/app-hooks/messages.ts before a message
+# step sends (set_account_access runs in run-invite-tests.sh).
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+node --experimental-strip-types --no-warnings "$DIR/an-automated-message-is-the-applications-to-tune.test.mts"
