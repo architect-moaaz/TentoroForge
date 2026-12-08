@@ -42,7 +42,13 @@ async function ensure(): Promise<void> {
 
 /** What the session that made a token was: its session version, whether it
  *  passed the authenticator, when it signed in. */
-export type Minted = { sessionVersion: number | null; mfa: boolean; signedInAt: number | null };
+export type Minted = {
+  sessionVersion: number | null; mfa: boolean; signedInAt: number | null;
+  /** The token's own last use BEFORE this one (else when it was made): what a
+   *  role's idle limit is measured from for an assistant, which has no session
+   *  id to keep activity on. */
+  lastUsedAt?: number | null;
+};
 
 const rowsOf = (res: any): any[] => (res?.rows ?? res ?? []) as any[];
 export const digest = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -79,12 +85,17 @@ export async function revokeToken(userId: string, id: string): Promise<boolean> 
 export async function personOf(token: string): Promise<({ userId: string } & Minted) | null> {
   if (!token.startsWith(PREFIX)) return null;
   await ensure();
-  const res = await db.execute(sql`UPDATE _forge_mcp_tokens SET last_used_at = now()
-    WHERE token_hash = ${digest(token)} AND revoked_at IS NULL RETURNING user_id, session_version, mfa, signed_in_at`);
+  // The use before this one is read as the row is locked, then this use is kept.
+  const res = await db.execute(sql`WITH prev AS (
+      SELECT id, COALESCE(last_used_at, created_at) AS previous_use FROM _forge_mcp_tokens
+      WHERE token_hash = ${digest(token)} AND revoked_at IS NULL FOR UPDATE)
+    UPDATE _forge_mcp_tokens t SET last_used_at = now() FROM prev WHERE t.id = prev.id
+    RETURNING t.user_id, t.session_version, t.mfa, t.signed_in_at, prev.previous_use`);
   const r = rowsOf(res)[0];
   if (!r?.user_id) return null;
+  const ms = (v: unknown) => (v ? new Date(v as string).getTime() : null);
   return { userId: String(r.user_id), sessionVersion: r.session_version == null ? null : Number(r.session_version),
-           mfa: r.mfa === true, signedInAt: r.signed_in_at ? new Date(r.signed_in_at as string).getTime() : null };
+           mfa: r.mfa === true, signedInAt: ms(r.signed_in_at), lastUsedAt: ms(r.previous_use) };
 }
 
 function shape(r: any): TokenRow {

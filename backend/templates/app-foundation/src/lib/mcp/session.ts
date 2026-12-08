@@ -70,6 +70,9 @@ export async function signIn(userId: string, minted: Minted = { sessionVersion: 
     // (checked above), with that session's second factor and sign-in time.
     sv: current,
     ...(minted.signedInAt ? { sat: minted.signedInAt } : {}),
+    // IDLE IS THE TOKEN'S OWN: measured from its last use before this call
+    // (kept on its row), while the time limit counts from the session that made it.
+    ...(minted.lastUsedAt ? { seen: minted.lastUsedAt } : {}),
     ...(minted.mfa ? { mfa: true } : {}),
   };
   const jwt = await encode({ token: token as any, secret: process.env.NEXTAUTH_SECRET || "dev-secret", maxAge: MINUTES * 60 });
