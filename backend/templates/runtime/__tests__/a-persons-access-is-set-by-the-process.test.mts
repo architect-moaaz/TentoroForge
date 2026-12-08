@@ -196,6 +196,26 @@ ok(String(resumerOrg.error).includes("not a member of the organisation the perso
    "a resumer is held in the organisation THEY act in (carried with them), not their first membership");
 g.__tenancyOn = false;
 
+console.log("a refusal fails the run; a mistake in the step's input does not change that rule");
+const denied = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true, allowedRoles: ["Finance"] }, ctx);
+eqJson([denied.refusedAccess, denied.changed], [true, false], "a refused change is marked a refusal — the engine fails the run on it");
+const noLogin = await access({ actionType: "set_account_access", userId: "u-ghost", endSessions: true, targetRoles: ["Operations"] }, ctx);
+eqJson([Boolean(noLogin.error), noLogin.refusedAccess], [true, undefined], "no such login is an ordinary step error, not a refusal");
+const loop = g.__handlers["for_each"];
+g.__users.push({ id: "u-ops2", email: "ops2@app.test", accountType: "Operations", isActive: true, sessionVersion: 0 },
+               { id: "u-fin", email: "fin@app.test", accountType: "Finance", isActive: true, sessionVersion: 0 },
+               { id: "u-ops3", email: "ops3@app.test", accountType: "Operations", isActive: true, sessionVersion: 0 });
+const looped = await loop({ actionType: "for_each", __nodeId: "each", items: ["u-ops2", "u-fin", "u-ops3"], as: "who",
+  steps: [{ key: "off", config: { actionType: "set_account_access", userId: "{{who}}", active: false, targetRoles: ["Operations"] } }] }, ctx);
+ok(looped.refusedAccess === true && String(looped.error).includes("item 2, off") && String(looped.error).includes("u-fin is Finance"),
+   "inside a for_each, a refused item stops the loop and the loop answers the refusal (FLOW-648 reported completed)");
+eqJson(g.__users.filter((u: any) => ["u-ops2", "u-fin", "u-ops3"].includes(u.id)).map((u: any) => u.isActive), [false, true, true],
+       "the items after the refusal are not run");
+const missing = await loop({ actionType: "for_each", __nodeId: "each", items: ["u-ghost2", "u-ops3"], as: "who",
+  steps: [{ key: "off", config: { actionType: "set_account_access", userId: "{{who}}", active: false, targetRoles: ["Operations"] } }] }, ctx);
+eqJson([missing.error, missing.failed, g.__users.find((u: any) => u.id === "u-ops3").isActive], [undefined, 1, false],
+       "an item with no login is counted as failed and the loop goes on, as before");
+
 console.log("behind launch roles only");
 const launchOnly = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true }, asAdmin("change-access"));
 ok(String(launchOnly.error).includes("this step changes only Administrator"),

@@ -136,3 +136,23 @@ def test_the_step_holds_its_own_line_on_who_runs_it():
     step = step[: step.index("registerActionHandler(", 10)]
     assert "const principals = _principalsOf(ctx);" in step
     assert "allowedRoles.includes(p.role" in step
+
+
+def test_a_refused_access_change_fails_the_run_even_inside_a_loop():
+    """DITANS FLOW-648 (a for_each with a set_account_access step) reported
+    "completed" with its access changes refused: the loop collected the error
+    and went on. A refusal (`refusedAccess`) now fails the run, as a business
+    rule's refusal does; "changed nothing" is still an ordinary outcome
+    (behaviour: run-invite-tests.sh)."""
+    from pathlib import Path
+    runtime = Path(__file__).resolve().parents[2] / "templates" / "runtime" / "workflows"
+    engine = (runtime / "engine.ts").read_text("utf-8")
+    assert "(actionOutput as { refusedAccess?: unknown }).refusedAccess === true" in engine
+    assert "{ refused: true });" in engine.split("refusedAccess === true")[1][:400]
+    index = (runtime / "index.ts").read_text("utf-8")
+    loop = index[index.index('registerActionHandler("for_each"'):]
+    loop = loop[: loop.index("registerActionHandler(", 10)]
+    assert "(out as any).refusedAccess === true" in loop and "refusedAccess: true" in loop
+    step = index[index.index('registerActionHandler("set_account_access"'):]
+    step = step[: step.index("registerActionHandler(", 10)]
+    assert "refusedAccess: true" in step and 'return fail(`there is no login for' in step

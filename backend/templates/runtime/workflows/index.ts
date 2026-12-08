@@ -1773,6 +1773,17 @@ export function registerDefaultActions(): void {
         const out = await handler(stepCfg as any, ctx);
         if (key) ctx.variables[key] = out;
         outputs[key] = out;
+        // A REFUSED ACCESS CHANGE STOPS THE LOOP AND THE RUN (r19, DITANS
+        // FLOW-648 reported "completed" half-applied): the items after it are
+        // not run, and the loop answers the refusal for the engine to fail on.
+        if (out && typeof out === "object" && (out as any).refusedAccess === true) {
+          for (const n of names) {
+            if (n in before) ctx.variables[n] = before[n];
+            else delete ctx.variables[n];
+          }
+          return { error: `item ${index + 1}, ${key}: ${String((out as any).error)}`, refusedAccess: true,
+                   count: results.length, done: results.length - errors.length, failed: errors.length + 1, errors, results };
+        }
         const err = out && typeof out === "object" ? (out as any).error : undefined;
         if (err) { errors.push({ index, step: key, error: String(err) }); break; }
       }
@@ -2859,6 +2870,10 @@ export function registerDefaultActions(): void {
   registerActionHandler("set_account_access", async (config, ctx) => {
     const cfg = config as Record<string, unknown>;
     const fail = (error: string) => ({ error: `set_account_access: ${error}`, changed: false });
+    // WHO MAY NOT, OR WHOM NOT: a refusal, which fails the run (engine.ts) —
+    // never a step the run goes on past. What the step was given wrong (no such
+    // login, a value that is not true/false) stays an ordinary step error.
+    const refuse = (error: string) => ({ error: `set_account_access: ${error}`, changed: false, refusedAccess: true });
     // true / false, written or worked out; undefined when the step leaves it alone
     const flag = (name: string): boolean | undefined | "bad" => {
       const raw = cfg[name];
@@ -2882,7 +2897,7 @@ export function registerDefaultActions(): void {
     // WHO PUSHED THE RUN: the platform's own keys only (`ctx.user`, `__user`,
     // `__resumedBy`) — never a variable a caller could set.
     if ((ctx.variables as any)?.__anonymousCaller) {
-      return fail("someone who is not signed in set this run going, and only a signed-in person or the application itself may change access");
+      return refuse("someone who is not signed in set this run going, and only a signed-in person or the application itself may change access");
     }
     const principals = _principalsOf(ctx);
     const listOf = (v: unknown) => Array.isArray(v) ? (v as unknown[]).map((r) => String(r).trim()).filter(Boolean) : [];
@@ -2908,11 +2923,11 @@ export function registerDefaultActions(): void {
     }
     for (const p of principals) {
       if (allowedRoles.length) {
-        if (!allowedRoles.includes(p.role ?? "")) return fail(`only ${allowedRoles.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
+        if (!allowedRoles.includes(p.role ?? "")) return refuse(`only ${allowedRoles.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
       } else if (!launch) {
-        return fail("a person's access is changed only by a workflow launched from role-restricted pages, or a step that names `allowedRoles`");
+        return refuse("a person's access is changed only by a workflow launched from role-restricted pages, or a step that names `allowedRoles`");
       } else if (!launch.includes(p.role ?? "")) {
-        return fail(`only ${launch.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
+        return refuse(`only ${launch.join(", ")} may change a person's access (${p.as} is ${p.role ?? "no role"})`);
       }
     }
     const userId = String(_resolveRef(cfg.userId ?? cfg.user ?? "", ctx) ?? "").trim();
@@ -2925,7 +2940,7 @@ export function registerDefaultActions(): void {
       .where(userId ? eq(users.id, userId) : sql`lower(${users.email}) = ${email}`).limit(1);
     if (!row) return fail(`there is no login for ${userId || email}`);
     const id = String((row as any).id);
-    if (principals.some((p) => p.id === id)) return fail("a person cannot change their own access");
+    if (principals.some((p) => p.id === id)) return refuse("a person cannot change their own access");
     // WHOM: a role the step names — `targetRoles`, else `allowedRoles`, else
     // the workflow's own launch roles — held by the person IN THE ORGANISATION
     // the actor acts in (their membership's role there), and only a member of
@@ -2938,9 +2953,9 @@ export function registerDefaultActions(): void {
       for (const p of principals) {
         let targetRole = baseRole;
         if (orgs && !onPlatform.get(p.id)) {
-          if (tenancy.isPlatformRole(baseRole)) return fail(`${who} holds a platform role, which only a platform role may change`);
+          if (tenancy.isPlatformRole(baseRole)) return refuse(`${who} holds a platform role, which only a platform role may change`);
           const org = orgOf.get(p.id) ?? null;
-          if (!org) return fail(`${p.as} acts in no organisation`);
+          if (!org) return refuse(`${p.as} acts in no organisation`);
           // Read once, typed as never null: a target with no membership is an
           // empty list, so `member` is undefined and the step refuses below.
           const memberships: Array<{ orgId: string; role: string }> = theirs
@@ -2948,11 +2963,11 @@ export function registerDefaultActions(): void {
               .map((m) => ({ orgId: String(m.orgId), role: String(m.role ?? "") }));
           theirs = memberships;
           const member = memberships.find((m) => m.orgId === org);
-          if (!member) return fail(`${who} is not a member of the organisation ${p.as} acts in`);
+          if (!member) return refuse(`${who} is not a member of the organisation ${p.as} acts in`);
           targetRole = member.role || null;
         }
         if (covers.length && !covers.includes(targetRole ?? "")) {
-          return fail(`this step changes only ${covers.join(", ")}; ${who} is ${targetRole ?? "no role"}`);
+          return refuse(`this step changes only ${covers.join(", ")}; ${who} is ${targetRole ?? "no role"}`);
         }
       }
     }
