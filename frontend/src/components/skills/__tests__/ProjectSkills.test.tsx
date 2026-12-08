@@ -118,4 +118,33 @@ describe("Skills in one app", () => {
     await renderIt();
     expect((document.querySelector('button[aria-label="Use Copywriting"]') as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("an overlapping skill says so, asks before replacing, and sends the replaced skills", async () => {
+    const st = state();
+    st.catalogue = st.catalogue.map((x: any) => x.slug === "copywriting"
+      ? { ...x, clashes: [{ ref: "library:seo-audit", name: "SEO Audit", why: "SEO Audit covers the same ground (seo)" }] } : x);
+    apiGet.mockResolvedValue(st);
+    await renderIt();
+    expect(q('[data-testid="overlap-hint"]')[0].textContent).toContain("Overlaps SEO Audit");
+    await act(async () => { (document.querySelector('button[aria-label="Use Copywriting"]') as HTMLButtonElement).click(); });
+    expect(apiPut).not.toHaveBeenCalled();                       // nothing changes until the person agrees
+    expect(document.querySelector('[data-testid="replace-dialog"]')?.textContent).toContain("SEO Audit");
+    await act(async () => { (document.querySelector('[data-testid="replace-cancel"]') as HTMLButtonElement).click(); });
+    expect(apiPut).not.toHaveBeenCalled();
+    await act(async () => { (document.querySelector('button[aria-label="Use Copywriting"]') as HTMLButtonElement).click(); });
+    await act(async () => { (document.querySelector('[data-testid="replace-confirm"]') as HTMLButtonElement).click(); });
+    expect(apiPut).toHaveBeenCalledWith("/api/projects/p1/skills/library/copywriting", { on: true, replace: ["library:seo-audit"] });
+  });
+
+  it("a skill held back for overlapping another is flagged with both ways out", async () => {
+    const st: any = state();
+    st.held = [{ skill: mk("copywriting", "Copywriting"), because: { ref: "library:seo-audit", name: "SEO Audit", why: "" } }];
+    apiGet.mockResolvedValue(st);
+    await renderIt();
+    expect(document.querySelector('[data-testid="held"]')?.textContent).toContain("Copywriting overlaps SEO Audit");
+    await act(async () => { (document.querySelector('[data-testid="held-swap"]') as HTMLButtonElement).click(); });
+    expect(apiPut).toHaveBeenCalledWith("/api/projects/p1/skills/library/copywriting", { on: true, replace: ["library:seo-audit"] });
+    await act(async () => { (document.querySelector('[data-testid="held-keep-winner"]') as HTMLButtonElement).click(); });
+    expect(apiPut).toHaveBeenCalledWith("/api/projects/p1/skills/library/copywriting", { on: false });
+  });
 });

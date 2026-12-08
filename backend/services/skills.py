@@ -36,9 +36,10 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from services import skill_library as lib
+from services import skill_overlap as _overlap
 from services import skill_router as router
 from services.skill_library import Skill
 
@@ -290,14 +291,19 @@ class Active:
     at: str = ""
 
 
-def effective(output_dir: str | Path) -> tuple[list[Active], list[str]]:
-    """`(in force, refs that no longer resolve)` for the app at `output_dir`.
-    The app's own come first, then the organisation's, each in the order added."""
+def _resolve(output_dir: str | Path) -> tuple[list[Active], list[str], list[tuple[Active, Skill]]]:
+    """`(in force, refs that no longer resolve, [(held back, the skill it overlaps)])`.
+
+    Two skills on one subject can disagree, so they are never both handed to the agents: walking the
+    list in priority order (the app's own choices first, then the organisation's, each in the order added),
+    a skill that overlaps one already kept is held back. Adding a skill refuses an overlap (`turn_on`), so
+    this only bites when one arrives afterwards, e.g. the organisation switched on, for every app, a skill
+    that overlaps one this app chose itself."""
     if disabled(output_dir):
-        return [], []
+        return [], [], []
     app, org = read_app(output_dir), read_org(output_dir)
     cat = catalogue(output_dir)
-    active: list[Active] = []
+    ordered: list[Active] = []
     gone: list[str] = []
     seen: set[str] = set()
     for u in app["uses"]:
@@ -306,7 +312,7 @@ def effective(output_dir: str | Path) -> tuple[list[Active], list[str]]:
             continue
         seen.add(ref)
         if ref in cat:
-            active.append(Active(cat[ref], "smith" if u.get("via") == "smith" else "app", str(u.get("by") or ""), str(u.get("at") or "")))
+            ordered.append(Active(cat[ref], "smith" if u.get("via") == "smith" else "app", str(u.get("by") or ""), str(u.get("at") or "")))
         else:
             gone.append(ref)
     for ref in org["uses"]:
@@ -314,12 +320,38 @@ def effective(output_dir: str | Path) -> tuple[list[Active], list[str]]:
             continue
         seen.add(ref)
         if ref in cat:
-            active.append(Active(cat[ref], "organisation"))
+            ordered.append(Active(cat[ref], "organisation"))
         else:
             gone.append(ref)
+    kept: list[Active] = []
+    held: list[tuple[Active, Skill]] = []
+    for a in ordered:
+        blocker = next((k.skill for k in kept if _overlap.compare(a.skill, k.skill) is not None), None)
+        if blocker is None:
+            kept.append(a)
+        else:
+            held.append((a, blocker))
     # An app follows MAX_IN_USE at most, even if the organisation later switched
     # more on for every app: the app's own choices come first and keep their place.
-    return active[:MAX_IN_USE], gone
+    return kept[:MAX_IN_USE], gone, held
+
+
+def effective(output_dir: str | Path) -> tuple[list[Active], list[str]]:
+    """`(in force, refs that no longer resolve)` for the app at `output_dir`."""
+    active, gone, _held = _resolve(output_dir)
+    return active, gone
+
+
+def held_back(output_dir: str | Path) -> list[tuple[Active, Skill]]:
+    """Skills this app has chosen but does not follow because they overlap one that has priority:
+    `[(held skill, the skill it overlaps)]`. The person is asked to remove one of the two."""
+    return _resolve(output_dir)[2]
+
+
+def clashes_for(output_dir: str | Path, skill: Skill, ignore: Iterable[str] = ()) -> list[_overlap.Clash]:
+    """The skills in force in this app that overlap `skill` (those named in `ignore` not counted)."""
+    skip = set(ignore)
+    return _overlap.clashes_with(skill, [a.skill for a in effective(output_dir)[0] if a.skill.ref not in skip])
 
 
 PENDING = ".forge/skills-pending.json"
@@ -413,25 +445,53 @@ class SkillError(ValueError):
     """A change to an app's skills that cannot be made, in words for the person."""
 
 
-def turn_on(output_dir: str | Path, skill: Skill, *, by: str = "", via: str = "app") -> tuple[bool, str]:
-    """Switch `skill` on for this app. `(changed, what happened)`."""
+class SkillClash(SkillError):
+    """The skill overlaps ones already in use. The person removes them (one or more) and then it can be added;
+    `clashes` says which."""
+
+    def __init__(self, skill: Skill, clashes: list["_overlap.Clash"]) -> None:
+        super().__init__(_overlap.message(skill.name, clashes))
+        self.skill, self.clashes = skill, clashes
+
+
+def turn_on(output_dir: str | Path, skill: Skill, *, by: str = "", via: str = "app",
+            replace: Iterable[str] = ()) -> tuple[bool, str]:
+    """Switch `skill` on for this app. `(changed, what happened)`.
+
+    A skill that overlaps one in use is refused (`SkillClash`) unless the person says which skills to
+    replace: `replace` lists refs, and every skill that overlaps must be among them. They are removed
+    in the same locked step, so there is never a moment with both."""
     from datetime import datetime, timezone
 
+    replace = set(replace)
     with _locked(output_dir):
         app, org = read_app(output_dir), read_org(output_dir)
         active_refs = {a.skill.ref for a in effective(output_dir)[0]}
         if skill.ref in active_refs:
             return False, f"{skill.name} is already in use in this app."
-        if len(active_refs) >= MAX_IN_USE:
+        clashes = clashes_for(output_dir, skill)
+        left = [c for c in clashes if c.ref not in replace]
+        if left:
+            raise SkillClash(skill, left)
+        gone_refs = {c.ref for c in clashes}
+        if len(active_refs - gone_refs) >= MAX_IN_USE:
             raise SkillError(f"This app already uses {MAX_IN_USE} skills — the most one app follows at once. "
                              "Turn one off first.")
+        for ref in gone_refs:  # same as turn_off for each
+            app["uses"] = [u for u in app["uses"] if u["ref"] != ref]
+            if ref in org["uses"] and ref not in app["off"]:
+                app["off"].append(ref)
         if skill.ref in app["off"]:
             app["off"] = [r for r in app["off"] if r != skill.ref]
             note = f"{skill.name} is back on for this app."
+        elif any(u["ref"] == skill.ref for u in app["uses"]):
+            note = f"{skill.name} is now followed in this app."      # chosen earlier, held back until what it overlapped went
         else:
             app["uses"].append({"ref": skill.ref, "by": by, "via": via,
                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
             note = f"{skill.name} is now on for this app."
+        if clashes:
+            note += " Removed from this app: " + ", ".join(c.name for c in clashes) + "."
         _atomic_write(Path(output_dir) / APP_STATE, app)
     clear_offer(output_dir, skill.ref)
     return True, note

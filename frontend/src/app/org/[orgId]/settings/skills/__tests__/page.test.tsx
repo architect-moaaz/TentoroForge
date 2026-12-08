@@ -201,4 +201,18 @@ describe("Settings → Skills", () => {
     expect((call![1] as any).category).toBe("content");
     expect(container.textContent).toContain("Our Tone");
   });
+
+  it("switching one on for every app asks first when it overlaps one already on for every app", async () => {
+    const base = catalogue(true);
+    base.skills[0] = { ...base.skills[0], clashes: [{ ref: "library:copywriting", name: "Copywriting", why: "Copywriting covers the same ground" }] } as any;
+    apiGet.mockResolvedValue(base);
+    await renderPage();
+    const sw = container.querySelector('button[role="switch"][aria-label="Use SEO Audit in all apps"]') as HTMLButtonElement;
+    await act(async () => { sw.click(); });
+    expect(apiPut).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="replace-dialog"]')?.textContent).toContain("Copywriting");
+    expect(document.querySelector('[data-testid="replace-dialog"]')?.textContent).toContain("every app");
+    await act(async () => { (document.querySelector('[data-testid="replace-confirm"]') as HTMLButtonElement).click(); });
+    expect(apiPut).toHaveBeenCalledWith("/api/orgs/org_x/skills/library/seo-audit/use", { on: true, replace: ["library:copywriting"] });
+  });
 });

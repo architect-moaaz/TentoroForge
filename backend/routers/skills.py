@@ -41,6 +41,7 @@ from models.project import Project
 from models.skills import OrgSkill, SkillUse
 from routers.platform_integrations import _require_org_admin
 from services import skill_import
+from services import skill_overlap
 from services import skill_library as lib
 from services import skill_router
 from services import skills as sk
@@ -52,6 +53,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["skills"], dependencies=[Depends(feature_gate("skills"))])
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+
+
+class ClashOut(BaseModel):
+    ref: str
+    name: str
+    why: str
+
+
+def _clash_out(c: skill_overlap.Clash) -> ClashOut:
+    return ClashOut(ref=c.ref, name=c.name, why=c.why)
 
 
 class SkillOut(BaseModel):
@@ -87,6 +98,9 @@ class SkillOut(BaseModel):
     on_for_org: bool = False
     #: How many of the organisation's apps follow it.
     apps_using: int | None = None
+    #: Skills already in use (in this app, or for every app in the organisation's list) that cover the same ground:
+    #: this one cannot be added alongside them.
+    clashes: list[ClashOut] = Field(default_factory=list)
 
 
 class SkillDetail(SkillOut):
@@ -110,6 +124,8 @@ class CatalogueOut(BaseModel):
 
 class UseBody(BaseModel):
     on: bool
+    #: Skills to remove in the same step, because the one being added overlaps them (all of them must be listed).
+    replace: list[str] = Field(default_factory=list, max_length=sk.MAX_IN_USE)
 
 
 class ImportBody(BaseModel):
@@ -148,11 +164,18 @@ class PreviewOut(BaseModel):
     agents: list[str] = []
     applies_to: list[str] = []
     routed_by: str = ""
+    #: Existing skills the draft covers the same ground as (one app can follow only one of each such pair).
+    similar: list[ClashOut] = Field(default_factory=list)
 
 
 class StageOut(BaseModel):
     key: str
     label: str
+
+
+class HeldOut(BaseModel):
+    skill: SkillOut
+    because: ClashOut
 
 
 class ActiveOut(BaseModel):
@@ -194,7 +217,7 @@ class AppsOut(BaseModel):
 class ApplyResult(BaseModel):
     id: uuid.UUID
     name: str
-    result: Literal["offered", "on", "already", "full", "error"]
+    result: Literal["offered", "on", "already", "full", "clash", "error"]
     note: str = ""
 
 
@@ -207,6 +230,7 @@ class ApplyOut(BaseModel):
 
 class AnswerBody(BaseModel):
     accept: bool
+    replace: list[str] = Field(default_factory=list, max_length=sk.MAX_IN_USE)
 
 
 class ProjectSkillsOut(BaseModel):
@@ -215,6 +239,8 @@ class ProjectSkillsOut(BaseModel):
     catalogue: list[SkillOut]
     categories: list[CategoryOut]
     gone: list[str]
+    #: Chosen by this app but not followed: each overlaps a skill that has priority.
+    held: list["HeldOut"] = Field(default_factory=list)
     max_in_use: int
 
 
@@ -321,9 +347,16 @@ async def list_skills(org_id: uuid.UUID, user: PlatformUser = Depends(get_curren
     skills = sorted(sk.catalogue(custom=custom).values(),
                     key=lambda s: (list(lib.CATEGORIES).index(s.category) if s.category in lib.CATEGORIES else 99, s.name.lower()))
     admin = _is_admin(member)
+    on_wide = [s for s in skills if s.ref in uses]
+
+    def shown(s: lib.Skill) -> SkillOut:
+        out = _decorate(_out(s, on_org=s.ref in uses, apps=counts.get(s.ref, 0)),
+                        by_slug.get(s.slug) if s.source == "org" else None, user.id, admin)
+        if s.ref not in uses and on_wide:
+            out.clashes = [_clash_out(c) for c in skill_overlap.clashes_with(s, on_wide)]
+        return out
     return CatalogueOut(
-        skills=[_decorate(_out(s, on_org=s.ref in uses, apps=counts.get(s.ref, 0)),
-                          by_slug.get(s.slug) if s.source == "org" else None, user.id, admin) for s in skills],
+        skills=[shown(s) for s in skills],
         categories=_categories(skills), max_in_use=sk.MAX_IN_USE, can_manage=admin, can_create=True)
 
 
@@ -352,16 +385,36 @@ async def get_skill_file(org_id: uuid.UUID, source: str, slug: str, path: str = 
     return {"path": path, "text": text}
 
 
+async def _serialise_org_skills(db: AsyncSession, org_id: uuid.UUID) -> None:
+    """One change to the organisation's "every app" list at a time (Postgres: a lock held until the commit), so
+    two overlapping skills switched on together cannot both pass the overlap check."""
+    try:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            await db.execute(select(func.pg_advisory_xact_lock(int(org_id.int % (2 ** 62)))))
+    except Exception:  # a lock that cannot be taken must not stop the change; the check still runs
+        logger.warning("[skills] could not lock the organisation's skill list", exc_info=True)
+
+
 @router.put("/api/orgs/{org_id}/skills/{source}/{slug}/use", response_model=SkillOut)
 async def use_for_every_app(org_id: uuid.UUID, source: str, slug: str, body: UseBody,
                             user: PlatformUser = Depends(get_current_user),
                             db: AsyncSession = Depends(get_db)) -> SkillOut:
     await _require_org_admin(org_id, user, db)
+    await _serialise_org_skills(db, org_id)
     custom, uses = await _org_state(db, org_id)
     skill = _skill_or_404(source, slug, custom)
     if body.on and skill.ref not in uses:
-        if len(uses) >= sk.MAX_IN_USE:
+        catalogue = sk.catalogue(custom=custom)
+        clashes = skill_overlap.clashes_with(skill, [catalogue[r] for r in uses if r in catalogue])
+        left = [c for c in clashes if c.ref not in set(body.replace)]
+        if left:
+            raise HTTPException(status_code=409, detail=skill_overlap.message(skill.name, left).replace("already in use", "already on for every app"))
+        drop = [c.ref for c in clashes]
+        if len(uses) - len(drop) >= sk.MAX_IN_USE:
             raise HTTPException(status_code=409, detail=f"At most {sk.MAX_IN_USE} skills can be on for every app. Turn one off first.")
+        if drop:
+            await db.execute(delete(SkillUse).where(SkillUse.org_id == org_id, SkillUse.skill_ref.in_(drop)))
+            uses -= set(drop)
         db.add(SkillUse(org_id=org_id, skill_ref=skill.ref, added_by=user.id))
         uses.add(skill.ref)
         try:
@@ -531,6 +584,12 @@ async def preview_skill(org_id: uuid.UUID, body: PreviewBody, user: PlatformUser
                         db: AsyncSession = Depends(get_db)) -> PreviewOut:
     """What a draft would be filed under and which parts of the build would follow it. Saves nothing."""
     await require_org_member(org_id, user, db)
+    custom, _uses = await _org_state(db, org_id)
+    draft_slug = sk.slugify(body.name) or "draft"
+    draft = lib.Skill(ref=f"org:{draft_slug}", slug=draft_slug, source="org", name=body.name.strip(),
+                      description=body.description, summary=body.description[:200], category=body.category or "")
+    similar = [_clash_out(c) for c in skill_overlap.clashes_with(
+        draft, [x for x in sk.catalogue(custom=custom).values() if x.ref != draft.ref])][:4]
     category, suggested, why = body.category or None, False, ""
     if category and category not in lib.CATEGORIES:
         raise HTTPException(status_code=422, detail="Choose one of the listed categories.")
@@ -539,7 +598,7 @@ async def preview_skill(org_id: uuid.UUID, body: PreviewBody, user: PlatformUser
         suggested = category is not None
     if category is None:
         return PreviewOut(category=None, suggested=False, why=why, agents=[], applies_to=[],
-                          routed_by="Choose what kind of work it is about to see which parts of the build follow it.")
+                          routed_by="Choose what kind of work it is about to see which parts of the build follow it.", similar=similar)
     try:
         routed = skill_router.route(slug=sk.slugify(body.name) or "draft", name=body.name, category=category,
                                     declared=body.agents, who="skill")
@@ -547,7 +606,7 @@ async def preview_skill(org_id: uuid.UUID, body: PreviewBody, user: PlatformUser
         raise HTTPException(status_code=422, detail=str(exc).replace("skill: ", "")) from None
     return PreviewOut(category=category, category_name=lib.CATEGORIES[category], suggested=suggested, why=why,
                       agents=list(routed.build_agents), applies_to=[skill_router.agent_label(a) for a in routed.build_agents],
-                      routed_by=routed.why)
+                      routed_by=routed.why, similar=similar)
 
 
 @router.get("/api/orgs/{org_id}/skills/stages", response_model=list[StageOut])
@@ -581,8 +640,18 @@ async def project_skills(project_id: uuid.UUID, user: PlatformUser = Depends(get
     pending = [OfferOut(skill=_out(catalogue_by_ref[o["ref"]], on_org=o["ref"] in uses), by=str(o.get("by") or ""),
                         note=str(o.get("note") or ""), at=str(o.get("at") or ""))
                for o in await asyncio.to_thread(sk.offers, out_dir) if o["ref"] in catalogue_by_ref]
-    return ProjectSkillsOut(offers=pending, in_use=in_use, catalogue=[_out(s, on_org=s.ref in uses) for s in cat],
-                            categories=_categories(cat), gone=gone, max_in_use=sk.MAX_IN_USE)
+    running = [a.skill for a in await asyncio.to_thread(lambda: sk.effective(out_dir)[0])]
+    held = await asyncio.to_thread(sk.held_back, out_dir)
+
+    def shown(s: lib.Skill) -> SkillOut:
+        out = _out(s, on_org=s.ref in uses)
+        if s.ref not in {r.ref for r in running}:
+            out.clashes = [_clash_out(c) for c in skill_overlap.clashes_with(s, running)]
+        return out
+    held_out = [HeldOut(skill=_out(a.skill, on_org=a.skill.ref in uses),
+                        because=ClashOut(ref=b.ref, name=b.name, why=f"{b.name} is followed instead")) for a, b in held]
+    return ProjectSkillsOut(offers=pending, in_use=in_use, catalogue=[shown(s) for s in cat],
+                            categories=_categories(cat), gone=gone, held=held_out, max_in_use=sk.MAX_IN_USE)
 
 
 @router.put("/api/projects/{project_id}/skills/{source}/{slug}", response_model=ChangeOut)
@@ -604,7 +673,8 @@ async def set_project_skill(project_id: uuid.UUID, source: str, slug: str, body:
         raise HTTPException(status_code=404, detail="Skill not found")
     try:
         if body.on:
-            changed, note = await asyncio.to_thread(sk.turn_on, out_dir, skill, by=str(user.email or ""), via="app")
+            changed, note = await asyncio.to_thread(lambda: sk.turn_on(out_dir, skill, by=str(user.email or ""), via="app",
+                                                                       replace=body.replace))
         else:
             changed, note = await asyncio.to_thread(sk.turn_off, out_dir, skill)
     except sk.SkillError as exc:
@@ -687,6 +757,8 @@ async def apply_to_apps(org_id: uuid.UUID, source: str, slug: str, body: ApplyBo
                     out.append(ApplyResult(id=p.id, name=name, result="offered"))
                 else:
                     out.append(ApplyResult(id=p.id, name=name, result="already", note="Already in use or already offered."))
+            except sk.SkillClash as exc:
+                out.append(ApplyResult(id=p.id, name=name, result="clash", note=str(exc)))
             except sk.SkillError as exc:
                 out.append(ApplyResult(id=p.id, name=name, result="full", note=str(exc)))
             except OSError:
@@ -696,7 +768,7 @@ async def apply_to_apps(org_id: uuid.UUID, source: str, slug: str, body: ApplyBo
     results = await asyncio.to_thread(run)
     return ApplyOut(results=results, offered=sum(r.result == "offered" for r in results),
                     switched_on=sum(r.result == "on" for r in results),
-                    skipped=sum(r.result in ("already", "full", "error") for r in results))
+                    skipped=sum(r.result in ("already", "full", "clash", "error") for r in results))
 
 
 @router.post("/api/projects/{project_id}/skills/{source}/{slug}/answer", response_model=ChangeOut)
@@ -712,7 +784,8 @@ async def answer_offer(project_id: uuid.UUID, source: str, slug: str, body: Answ
         raise HTTPException(status_code=404, detail="That skill is not waiting for an answer in this app.")
     try:
         if body.accept:
-            changed, note = await asyncio.to_thread(sk.turn_on, out_dir, skill, by=str(user.email or ""), via="app")
+            changed, note = await asyncio.to_thread(lambda: sk.turn_on(out_dir, skill, by=str(user.email or ""), via="app",
+                                                                       replace=body.replace))
         else:
             await asyncio.to_thread(sk.clear_offer, out_dir, skill.ref)
             changed, note = True, f"{skill.name} was not added to this app."

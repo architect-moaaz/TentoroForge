@@ -72,8 +72,14 @@ def test_turn_on_off_roundtrip(app):
     assert sk.turn_off(app, s)[0] is False
 
 
+def distinct():
+    """Library skills in a stable order, none overlapping another (an app cannot hold two that overlap)."""
+    from services import skill_overlap as ov
+    return ov.keep_first(sorted(lib.library().values(), key=lambda s: s.ref))[0]
+
+
 def test_limit_of_twelve(app):
-    skills = sorted(lib.library().values(), key=lambda s: s.ref)
+    skills = distinct()
     for s in skills[: sk.MAX_IN_USE]:
         sk.turn_on(app, s)
     with pytest.raises(sk.SkillError):
@@ -106,7 +112,7 @@ def test_corrupt_state_file_is_an_app_with_no_skills(app):
 
 
 def test_concurrent_turn_on_loses_nothing(app):
-    skills = sorted(lib.library().values(), key=lambda s: s.ref)[:8]
+    skills = distinct()[:8]
     with cf.ThreadPoolExecutor(8) as pool:
         list(pool.map(lambda s: sk.turn_on(app, s), skills))
     assert {a.skill.ref for a in sk.effective(app)[0]} == {s.ref for s in skills}
@@ -131,7 +137,7 @@ def test_block_routes_by_skill_and_frames_as_material(app):
 
 
 def test_block_respects_budget(app):
-    for s in sorted(lib.library().values(), key=lambda s: s.ref)[:12]:
+    for s in distinct()[:12]:
         sk.turn_on(app, s)
     for agent in sk.AGENTS:
         assert len(sk.block_for(agent, app)) <= sk.TOTAL_CHARS + 2000
@@ -223,7 +229,7 @@ def test_scan_leaves_ordinary_guidance_alone():
 
 
 def test_org_switching_more_on_cannot_push_an_app_past_the_limit(app):
-    skills = sorted(lib.library().values(), key=lambda s: s.ref)
+    skills = distinct()
     for s in skills[: sk.MAX_IN_USE]:
         sk.turn_on(app, s)
     sk.write_org_snapshot(app, [s.ref for s in skills[20:26]], [])

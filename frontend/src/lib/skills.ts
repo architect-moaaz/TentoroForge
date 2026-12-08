@@ -162,6 +162,8 @@ export interface SkillPreview {
   agents: string[];
   applies_to: string[];
   routed_by: string;
+  /** Existing skills this draft covers the same ground as. */
+  similar?: ClashRef[];
 }
 
 export interface SkillStage { key: string; label: string }

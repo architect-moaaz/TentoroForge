@@ -31,6 +31,7 @@ import { ApplyToApps } from "@/components/skills/ApplyToApps";
 import { SkillEditor } from "@/components/skills/SkillEditor";
 import { CustomSkills } from "@/components/skills/CustomSkills";
 import { Chip, SkillCard } from "@/components/skills/SkillCards";
+import { ReplaceDialog } from "@/components/skills/ReplaceDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,6 +59,7 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
   const [applying, setApplying] = useState<Skill | null>(null);
   const [editor, setEditor] = useState<{ skill: Skill | null } | null>(null);
   const [removing, setRemoving] = useState<Skill | null>(null);
+  const [overlap, setOverlap] = useState<Skill | null>(null);
   const [freshRef, setFreshRef] = useState("");
   const [url, setUrl] = useState("");
   const [importCategory, setImportCategory] = useState("");
@@ -106,9 +108,10 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
   };
 
   const toggle = useMutation({
-    mutationFn: (v: { skill: Skill; on: boolean }) =>
-      api.put(`/api/orgs/${orgId}/skills/${v.skill.source}/${v.skill.slug}/use`, { on: v.on }),
+    mutationFn: (v: { skill: Skill; on: boolean; replace?: string[] }) =>
+      api.put(`/api/orgs/${orgId}/skills/${v.skill.source}/${v.skill.slug}/use`, { on: v.on, ...(v.replace?.length ? { replace: v.replace } : {}) }),
     onSuccess: (_r, v) => {
+      setOverlap(null);
       toast.success(v.on ? `${v.skill.name} is on for every app.` : `${v.skill.name} is off for all apps.`);
       // The open sheet follows the server, not the click.
       setOpen((o) => (o && o.ref === v.skill.ref ? { ...o, on_for_org: v.on } : o));
@@ -142,6 +145,12 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
     const t = setTimeout(() => setFreshRef(""), 4000);
     return () => clearTimeout(t);
   }, [freshRef]);
+
+  // Switching one on for every app: if it overlaps one already on for every app, the admin chooses first.
+  const flip = (skill: Skill, on: boolean) => {
+    if (on && (skill.clashes ?? []).length > 0) setOverlap(skill);
+    else toggle.mutate({ skill, on });
+  };
 
   const saved = (s: Skill, created: boolean) => {
     setEditor(null);
@@ -194,7 +203,7 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
             Skills your team wrote. Everyone in your organisation can see and use them; no one outside can.
           </p>
           <CustomSkills skills={custom} canManage={canManage} canCreate={canCreate} toggling={toggle.isPending} freshRef={freshRef}
-            onOpen={setOpen} onToggle={(s, on) => toggle.mutate({ skill: s, on })} onEdit={(s) => setEditor({ skill: s })}
+            onOpen={setOpen} onToggle={flip} onEdit={(s) => setEditor({ skill: s })}
             onCreate={() => setEditor({ skill: null })} onImport={() => { setImportError(""); setImporting(true); }} />
         </div>
       ) : (
@@ -241,7 +250,7 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
             <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {shown.map((s) => (
                 <SkillCard key={s.ref} skill={s} canManage={canManage} toggling={toggle.isPending} onOpen={setOpen}
-                  onToggle={(sk, on) => toggle.mutate({ skill: sk, on })} />
+                  onToggle={flip} />
               ))}
             </ul>
           )}
@@ -265,7 +274,7 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
               </Button>
             )}
             {canManage && <Button variant={open.on_for_org ? "outline" : "default"} disabled={toggle.isPending}
-              onClick={() => toggle.mutate({ skill: open, on: !open.on_for_org })}>
+              onClick={() => flip(open, !open.on_for_org)}>
               {open.on_for_org ? "Turn off for all apps" : "Use in all apps"}
             </Button>}
           </>
@@ -276,6 +285,12 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
       {editor && (
         <SkillEditor orgId={orgId} skill={editor.skill} categories={data?.categories ?? []} open
           onOpenChange={(o) => { if (!o) setEditor(null); }} onSaved={saved} />
+      )}
+
+      {overlap && (
+        <ReplaceDialog skillName={overlap.name} clashes={overlap.clashes ?? []} where="every app" busy={toggle.isPending}
+          onCancel={() => setOverlap(null)}
+          onConfirm={() => toggle.mutate({ skill: overlap, on: true, replace: (overlap.clashes ?? []).map((c) => c.ref) })} />
       )}
 
       <Dialog open={!!removing} onOpenChange={(o) => { if (!o && !remove.isPending) setRemoving(null); }}>

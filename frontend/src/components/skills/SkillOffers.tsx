@@ -10,6 +10,7 @@
  *   GET  /api/projects/{id}/skills                          → offers[]
  *   POST /api/projects/{id}/skills/{source}/{slug}/answer   { accept }
  */
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Sparkles } from "lucide-react";
@@ -17,6 +18,7 @@ import { api } from "@/lib/api";
 import { errorText, type ProjectSkills, type SkillOffer } from "@/lib/skills";
 import { useSmithDraftStore } from "@/stores/smithDraft";
 import { Button } from "@/components/ui/button";
+import { ReplaceDialog } from "@/components/skills/ReplaceDialog";
 
 export function reviewRequest(name: string): string {
   return `Check what is already built against the “${name}” skill, tell me in plain words what it would change, and fix what it says is wrong.`;
@@ -32,10 +34,17 @@ export function SkillOffers({ projectId, onAsk }: { projectId: string; onAsk?: (
     staleTime: 10_000,
   });
   const offers = data?.offers ?? [];
+  const [pending, setPending] = useState<{ offer: SkillOffer; review: boolean } | null>(null);
+  // What the offered skill overlaps in this app: it can only come in if those go.
+  const clashesOf = (o: SkillOffer) => (data?.catalogue ?? []).find((s) => s.ref === o.skill.ref)?.clashes ?? [];
+  const say = (offer: SkillOffer, review: boolean) => {
+    if (clashesOf(offer).length > 0) setPending({ offer, review });
+    else answer.mutate({ offer, accept: true, review });
+  };
 
   const answer = useMutation({
-    mutationFn: (v: { offer: SkillOffer; accept: boolean; review?: boolean }) =>
-      api.post(`/api/projects/${projectId}/skills/${v.offer.skill.source}/${v.offer.skill.slug}/answer`, { accept: v.accept }),
+    mutationFn: (v: { offer: SkillOffer; accept: boolean; review?: boolean; replace?: string[] }) =>
+      api.post(`/api/projects/${projectId}/skills/${v.offer.skill.source}/${v.offer.skill.slug}/answer`, { accept: v.accept, ...(v.replace?.length ? { replace: v.replace } : {}) }),
     onSuccess: (_r, v) => {
       toast.success(v.accept ? `${v.offer.skill.name} is on for this app.` : "Skipped.");
       qc.invalidateQueries({ queryKey: ["project-skills", projectId] });
@@ -54,12 +63,26 @@ export function SkillOffers({ projectId, onAsk }: { projectId: string; onAsk?: (
           {o.note && <p className="mt-1 text-xs italic text-muted-foreground">“{o.note}”</p>}
           <p className="mt-2 text-sm">Use it from now on?</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button size="sm" disabled={answer.isPending} onClick={() => answer.mutate({ offer: o, accept: true })}>Yes, use it</Button>
-            <Button size="sm" variant="outline" disabled={answer.isPending} onClick={() => answer.mutate({ offer: o, accept: true, review: true })}>Use it and review my app</Button>
+            <Button size="sm" disabled={answer.isPending} onClick={() => say(o, false)}>Yes, use it</Button>
+            <Button size="sm" variant="outline" disabled={answer.isPending} onClick={() => say(o, true)}>Use it and review my app</Button>
             <Button size="sm" variant="ghost" disabled={answer.isPending} onClick={() => answer.mutate({ offer: o, accept: false })}>Not now</Button>
           </div>
+          {clashesOf(o).length > 0 && (
+            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" data-testid="offer-overlap">
+              Overlaps {clashesOf(o).map((c) => c.name).join(", ")}, already in use here: you would choose which to keep.
+            </p>
+          )}
         </div>
       ))}
+      {pending && (
+        <ReplaceDialog skillName={pending.offer.skill.name} clashes={clashesOf(pending.offer)} where="this app" busy={answer.isPending}
+          onCancel={() => setPending(null)}
+          onConfirm={() => {
+            const p = pending;
+            answer.mutate({ offer: p.offer, accept: true, review: p.review, replace: clashesOf(p.offer).map((c) => c.ref) },
+              { onSuccess: () => setPending(null) });
+          }} />
+      )}
     </div>
   );
 }

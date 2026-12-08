@@ -235,6 +235,13 @@ export function SkillEditor({
                 </FieldNote>
               </div>
 
+              {(preview?.similar ?? []).length > 0 && (
+                <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200" data-testid="similar-note">
+                  This covers the same ground as {(preview?.similar ?? []).map((c) => `“${c.name}”`).join(", ")}. You can still save it, but one app
+                  can follow only one of two skills like this, so you would choose between them when using it.
+                </p>
+              )}
+
               <section className="rounded-lg border bg-slate-50 p-4 dark:bg-slate-900/60" aria-label="Who follows it" data-testid="who-follows">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="flex items-center gap-1.5 text-sm font-medium">

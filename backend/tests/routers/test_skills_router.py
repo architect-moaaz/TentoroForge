@@ -60,7 +60,8 @@ async def test_org_wide_use_and_counts(auth_client, org_id):
 
 @pytest.mark.asyncio
 async def test_org_wide_limit_is_twelve(auth_client, org_id):
-    slugs = sorted(s.slug for s in lib.library().values())
+    from services import skill_overlap as ov
+    slugs = [s.slug for s in ov.keep_first(sorted(lib.library().values(), key=lambda s: s.slug))[0]]
     for s in slugs[:12]:
         assert (await auth_client.put(f"/api/orgs/{org_id}/skills/library/{s}/use", json={"on": True})).status_code == 200
     r = await auth_client.put(f"/api/orgs/{org_id}/skills/library/{slugs[12]}/use", json={"on": True})
@@ -274,7 +275,9 @@ async def test_apply_needs_a_choice_and_skips_full_and_unbuilt(auth_client, org_
     assert (await auth_client.post(f"/api/orgs/{org_id}/skills/library/{slug}/apply",
                                    json={"project_ids": [str(uuid.uuid4())]})).status_code == 404
     from services import skills as sk
-    full = [s for s in sorted(lib.library().values(), key=lambda s: s.slug) if s.slug != slug][: sk.MAX_IN_USE]
+    from services import skill_overlap as ov
+    others = [s for s in sorted(lib.library().values(), key=lambda s: s.slug) if s.slug != slug]
+    full = [s for s in ov.keep_first(others)[0] if ov.compare(s, lib.library()[slug]) is None][: sk.MAX_IN_USE]
     for s in full:
         sk.turn_on(three_apps[1].dir, s)
     import shutil

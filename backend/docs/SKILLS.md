@@ -40,6 +40,15 @@ Settings → Skills has two tabs: **Built-in** (the platform library) and **Cust
 - Editing/removing propagates to the per-app snapshot and prompts; removal cascades to apps' choices (`gone`).
 - Tests: `tests/routers/test_custom_skills.py`, `frontend/.../settings/skills/__tests__/page.test.tsx`.
 
+## Overlapping skills (never both) — 2026-12-08
+Two skills on one subject can disagree, so an app never follows both. `services/skill_overlap.py` decides, with no model: each skill's distinctive words (name x3, tags x2, summary/description x1, library-wide common words dropped, rare words weighted) are compared by cosine; two overlap at >= 0.5 sharing >= 2 distinctive words, or when their names are the same. About 28 library pairs overlap; the reviewed list is `tests/fixtures/skill_overlaps.json` (a change shows as a diff).
+- **Adding** (app panel, Smith, answering an offer, bulk "switch on now") a skill that overlaps one in use is refused in words (`SkillClash`, 409) naming them. The person chooses to remove them and use the new one (`replace` refs; every overlapping skill must be named; swapped in one locked step), or keeps what they have. The app panel marks such skills "Overlaps X" with a **Replace…** button and a confirmation dialog.
+- **For every app** (admin switch) the same check runs against what is already on for every app (409 unless `replace`; serialised per organisation with a Postgres advisory lock, so two overlapping switches at once leave exactly one). The catalogue marks each skill's `clashes`.
+- **A clash that arrives afterwards** (the organisation later switches on, for every app, a skill that overlaps one this app chose): the app's own choice has priority, the other is **held back** — never reaches an agent or Smith's page — and the app panel lists it ("Not followed: it overlaps …") with "Remove X" / "Use X instead".
+- **Writing a skill**: the editor warns when the draft covers the same ground as an existing skill (`similar` in the preview); it can still be saved.
+- Smith: `use_skill` tells the person which skills overlap and asks; it replaces only after a yes (`replace`).
+- Tests: `tests/services/test_skill_overlap.py`, `test_skill_collisions.py`, `tests/routers/test_skill_collisions_api.py`; live-checked on Postgres (10 rounds of 3 overlapping skills switched on concurrently: exactly one on each time).
+
 ## One open question at a time
 Smith keeps a single pending proposal per app (`propose()` overwrites). A "yes" can therefore switch on only the skill most recently put to the person, never an older one.
 
