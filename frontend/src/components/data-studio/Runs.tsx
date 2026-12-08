@@ -27,7 +27,7 @@ export function Runs({ orgId, itemId, canUndo }: { orgId: string; itemId: string
             <div className="flex flex-wrap items-center gap-3">
               <span className="w-36 shrink-0 text-xs text-slate-500">{r.started_at ? new Date(r.started_at).toLocaleString() : ""}</span>
               <span className="min-w-[200px] flex-1">
-                {r.dry_run ? <b className="mr-1">Tried:</b> : r.side ? <b className="mr-1 capitalize">{r.side}:</b> : null}
+                {r.dry_run ? <b className="mr-1">Tried:</b> : r.kind === "feed" && r.side && r.side !== "store" ? <b className="mr-1 capitalize">{r.side}:</b> : null}
                 {r.message}{r.undone ? " — undone" : ""}
               </span>
               {r.rows_set_aside > 0 && <button type="button" onClick={() => setOpenRun(openRun === r.id ? null : r.id)} className="text-xs font-medium text-amber-800 underline">{r.rows_set_aside} need a look</button>}

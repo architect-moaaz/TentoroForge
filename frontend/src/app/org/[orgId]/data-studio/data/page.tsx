@@ -6,7 +6,7 @@ import { use, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Lock, X } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { freshness, show, studio, type Condition, type StudioRecord } from "@/lib/data-studio";
+import { freshness, show, studio, studio2, type Condition, type StudioRecord } from "@/lib/data-studio";
 import { StudioHeader, useOverview } from "@/components/data-studio/StudioHeader";
 
 function YourData({ orgId }: { orgId: string }) {

@@ -134,7 +134,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             wanted = value if isinstance(value, list) else [value]
             fixed = []
             for v in wanted:
-                match = next((ch for ch in f.choices if ch.lower() == str(v).lower()), None)
+                norm = lambda x: re.sub(r"[\s_\-]+", "", str(x or "")).lower()  # noqa: E731
+                match = next((ch for ch in f.choices if norm(ch) == norm(v)), None)
                 if match is None:
                     raise QueryProblem(f"“{v}” is not a {f.label.lower()}; it can be {', '.join(f.choices[:10])}.")
                 fixed.append(match)

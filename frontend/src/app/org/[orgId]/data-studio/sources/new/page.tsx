@@ -91,7 +91,7 @@ function Connect({ orgId }: { orgId: string }) {
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700">
                 {fill.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Fill in from this
               </button>
-              {fill.data && fill.data.missing.length > 0 && <p className="text-xs text-slate-500">Still needed: {fill.data.missing.join(", ").replaceAll("_", " ")}.</p>}
+              {fill.data && fill.data.missing.length > 0 && <p className="text-xs text-slate-500">Still needed: {fill.data.missing.join(", ")}.</p>}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {kind.fields.map((f) => (

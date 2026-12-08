@@ -100,6 +100,26 @@ async def test_a_feed_is_tried_then_run_through_the_app_and_undone(studio, app_d
 
 
 @pytest.mark.asyncio
+async def test_a_run_with_rows_changed_since_is_not_marked_undone(studio, app_door, monkeypatch):
+    from services.data_studio import door
+    o, b = studio.owner, studio.base
+    _, body = await _feed(studio)
+    fid = (await o.post(f"{b}/feeds", json={"name": "F", "body": body})).json()["id"]
+    ran = (await o.post(f"{b}/feeds/{fid}/run", json={})).json()
+    real = door.call
+
+    async def changed_since(db, project, side, *, op, **k):
+        if op == "get":
+            return {"status": 200, "body": {"id": k.get("id"), "status": "Somebody changed it"}}
+        return await real(db, project, side, op=op, **k)
+    monkeypatch.setattr(door, "call", changed_since)
+    out = (await o.post(f"{b}/runs/{ran['run_id']}/undo", json={})).json()
+    assert out["put_back"] == 0 and len(out["skipped"]) == 2 and "changed since" in out["message"]
+    runs = (await o.get(f"{b}/items/{fid}/runs")).json()
+    assert runs[0]["undone"] is False                              # still undoable once the rows are put right
+
+
+@pytest.mark.asyncio
 async def test_production_only_after_a_good_test_run(studio, app_door):
     o, b = studio.owner, studio.base
     _, body = await _feed(studio)

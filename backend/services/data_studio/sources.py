@@ -185,6 +185,10 @@ def _need(cfg: dict[str, Any], *keys: str) -> None:
 
 def _network_words(exc: Exception, what: str) -> SourceProblem:
     text = str(exc).lower()
+    if any(w in text for w in ("translate host name", "nodename nor servname", "name or service not known",
+                               "getaddrinfo", "no address associated", "name resolution")):
+        host = what.rsplit(" at ", 1)[-1] if " at " in what else "that address"
+        return SourceProblem(f"There is no server at {host}. Check the address with IT — it may be spelled differently.")
     ips = egress_addresses()
     allow = (" Ask IT to allow these addresses: " + ", ".join(ips) + ".") if ips else " Ask IT to allow connections from Forge."
     if any(w in text for w in ("timeout", "timed out", "could not connect", "connection refused", "no route", "unreachable", "name or service")):
@@ -693,7 +697,10 @@ def fill_from_text(kind: str, text: str, complete: Any = None) -> dict[str, Any]
         return {"fields": {}, "missing": [f["key"] for f in a.fields]}
     keys = {f["key"] for f in a.fields}
     fields = {k: str(v) for k, v in (got.get("fields") or {}).items() if k in keys and v not in (None, "")}
-    return {"fields": fields, "missing": [k for k in keys if k not in fields]}
+    # what is still needed, in the form's own words — never a field that has a default or is optional
+    missing = [f["label"] for f in a.fields if f["key"] not in fields and not f.get("default")
+               and "optional" not in f["label"].lower() and "instead of" not in f["label"].lower()]
+    return {"fields": fields, "missing": missing}
 
 
 DESCRIBE_SYSTEM = """You describe tables to a person who is not technical, so they can choose which to use.

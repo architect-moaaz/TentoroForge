@@ -123,7 +123,8 @@ async def preview(org_id: uuid.UUID, body: PreviewIn, user: PlatformUser = Depen
             try:
                 p = await asyncio.to_thread(F.plan, org_id, ctx.cat, b, out)
                 result["plan"] = {"new": p["new"], "changed": p["changed"], "removed": p["removed"],
-                                  "refused": len(p["refused"]), "refused_rows": p["refused"][:20]}
+                                  "refused": len(p["refused"]), "refused_rows": p["refused"][:20],
+                                  "warnings": p.get("warnings") or []}
             except F.FeedProblem as exc:
                 result["plan_problem"] = str(exc)
     return result
@@ -345,8 +346,11 @@ async def undo(org_id: uuid.UUID, run_id: uuid.UUID, user: PlatformUser = Depend
         out = await F.undo(db, org_id, project, run_.side or "test", owner.email, run_)
     except door.DoorShut as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    run_.undone_at = dt.datetime.now(dt.timezone.utc)
-    await I.event(db, org_id, item.id, c.who.email, "feed_undone", out)
+    # Undone only when everything was put back: a run with rows left (changed
+    # since by someone else) stays undoable, and says which.
+    if not out["skipped"]:
+        run_.undone_at = dt.datetime.now(dt.timezone.utc)
+    await I.event(db, org_id, item.id, c.who.email, "feed_undone" if not out["skipped"] else "feed_partly_undone", out)
     slices.forget(dest.app)
     await db.commit()
     names = ", ".join(out["skipped"][:10])

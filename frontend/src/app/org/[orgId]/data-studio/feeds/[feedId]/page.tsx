@@ -201,6 +201,7 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
                 ))}
               </div>
             )}
+            {(pv.plan?.warnings ?? []).map((w: string) => <p key={w} className="text-xs text-slate-600 dark:text-slate-400">{w}</p>)}
             {pv.plan?.refused_rows?.length > 0 && <ul className="space-y-1 text-xs text-amber-900">{pv.plan.refused_rows.slice(0, 5).map((r: any, i: number) => <li key={i}><b>{r.reason}</b> {JSON.stringify(r.row).slice(0, 140)}</li>)}</ul>}
             {pv.workflows && (pv.workflows.created?.length || pv.workflows.updated?.length) ? (
               <p className="text-xs text-slate-600 dark:text-slate-400">The app’s workflows that will run: {[...(pv.workflows.created ?? []).map((w: string) => `${w} (on each new record)`), ...(pv.workflows.updated ?? []).map((w: string) => `${w} (on each change)`)].join("; ")}.</p>

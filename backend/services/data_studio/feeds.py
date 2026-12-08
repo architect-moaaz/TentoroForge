@@ -233,6 +233,12 @@ def suggest_mapping(columns: list[str], dest: C.RecordType, complete: Callable[.
 
 # ── what will happen ───────────────────────────────────────────────────────
 
+def same_choice(a: Any, b: Any) -> bool:
+    """IN_PROGRESS, "In progress" and in-progress are one choice: Data Studio shows the first as the second."""
+    norm = lambda x: re.sub(r"[\s_\-]+", "", str(x or "")).lower()  # noqa: E731
+    return norm(a) == norm(b)
+
+
 def _valid(f: C.Field, v: Any) -> str | None:
     """Why a value cannot go into a field, or None."""
     if v is None or v == "":
@@ -243,7 +249,7 @@ def _valid(f: C.Field, v: Any) -> str | None:
         except ValueError:
             return f"{f.label} must be a number (got “{v}”)."
     if f.kind == "choice" and f.choices and str(v) not in f.choices:
-        match = next((c for c in f.choices if c.lower() == str(v).lower()), None)
+        match = next((c for c in f.choices if same_choice(c, v)), None)
         if match is None:
             return f"{f.label} must be one of {', '.join(f.choices[:8])} (got “{v}”)."
     if f.kind in ("date", "time"):
@@ -260,7 +266,7 @@ def _shape(f: C.Field, v: Any) -> Any:
     if f.kind in ("money", "number"):
         return float(str(v).replace(",", ""))
     if f.kind == "choice" and f.choices:
-        return next((c for c in f.choices if c.lower() == str(v).lower()), v)
+        return next((c for c in f.choices if same_choice(c, v)), v)
     if f.kind in ("date",):
         return str(v)[:10]
     return v
@@ -312,9 +318,6 @@ def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dic
                 why.append(problem)
             else:
                 out[fname] = _shape(f, src.get(col))
-        for f in dest.fields:
-            if f.required and f.kind != "id" and f.name not in mapping and not f.sensitive:
-                why.append(f"{f.label} is required and nothing is matched to it.")
         key = str(out.get(match_on) or "").lower()
         if not key:
             why.append(f"{dest.field(match_on).label} is empty.")
@@ -340,8 +343,14 @@ def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dic
         for key, r in existing.items():
             if key not in seen:
                 removed.append({"action": "delete", "id": str(r.get("id")), "before": {k: js(r.get(k)) for k in mapping}})
+    # A required field nothing is matched to is the app's to decide: it may fill
+    # it itself (a created-at time, a default). Said, never guessed: if the app
+    # does not, it refuses those rows when they are written, in its own words.
+    unmatched = [f.label for f in dest.fields if f.required and f.kind != "id" and not f.sensitive and f.name not in mapping]
+    warnings = [f"Nothing is matched to {', '.join(unmatched)}. {dest.app_name} may fill "
+                f"{'it' if len(unmatched) == 1 else 'them'} itself; if not, it will refuse the rows when they are written."] if unmatched else []
     return {"new": new, "changed": changed, "removed": len(removed), "refused": refused, "rows": rows + removed,
-            "to": dest.key}
+            "to": dest.key, "warnings": warnings}
 
 
 async def write(db: Any, org_id: Any, project: Any, dest: C.RecordType, side: str, email: str, plan_: dict[str, Any],
