@@ -313,6 +313,28 @@ AUTH_ROUTES_WHERE_PRESENT: tuple[tuple[str, str], ...] = (
 )
 
 
+def place_file_links(app_root: str | Path) -> list[str]:
+    """WHICH RECORD'S ENTITY A FILE BELONGS TO: the `forge_file_links` table the
+    file routes read it from, wherever the app keeps files (a push creates it
+    at publish). Run after the imports are completed — `_forge_files.ts` may
+    arrive with them — so a second refresh finds nothing left to write."""
+    from services.runtime_injector import _TEMPLATE_DIR
+    root = Path(app_root)
+    src = _TEMPLATE_DIR / "db" / "forge-file-links.schema.ts"
+    dst = root / "src" / "db" / "schema" / "_forge_file_links.ts"
+    if not src.is_file() or not (root / "src" / "db" / "schema" / "_forge_files.ts").is_file():
+        return []
+    try:
+        if dst.is_file() and dst.read_bytes() == src.read_bytes():
+            return []
+        import shutil
+        shutil.copyfile(src, dst)
+        return ["src/db/schema/_forge_file_links.ts"]
+    except OSError:
+        logger.warning("[engine] the file links table could not be written for %s", root, exc_info=True)
+        return []
+
+
 def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: bool = True) -> list[str]:
     """The app's copy of the platform's engine brought up to the platform's.
 
@@ -580,6 +602,7 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         changed += sorted(k for k in after if k.startswith("src/sdk/") and before.get(k) != after[k])
     if complete:
         changed += complete_imports(root)
+        changed += place_file_links(root)
     if changed:
         logger.info("[engine] %s: %d engine file(s) brought up to the platform's: %s",
                     root, len(changed), ", ".join(changed[:8]))
@@ -846,6 +869,7 @@ def sync(svc: Any, app_root: str) -> dict:
     refresh_engine(root, svc.doc, complete=False)
     refresh_frame(root, svc.doc, complete=False)
     complete_imports(root)
+    place_file_links(root)
     everything(svc, app_root)
     after = _fingerprint(root)
     changed = sorted(k for k in after if k in before and before[k] != after[k])

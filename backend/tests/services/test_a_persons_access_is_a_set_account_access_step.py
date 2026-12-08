@@ -114,6 +114,10 @@ def test_the_runtime_asks_for_launch_roles_or_allowed_roles():
     # every person who pushed the run: who it runs as, who started it, whose event resumed it
     assert "const principals = _principalsOf(ctx);" in step and "for (const p of principals)" in step
     assert "this step changes only" in step and "tenancy.isPlatformRole" in step and "membershipsOf(id)" in step
+    # round 5: launch roles cover the target when nothing else names whom; roles are what people are in the org
+    assert "const covers = targetRoles.length ? targetRoles : allowedRoles.length ? allowedRoles : (launch ?? []);" in step
+    assert "p.role = r?.role != null ? String(r.role) : null;" in step, "the actor's role is the one resolved for their org"
+    assert "targetRole = member.role || null;" in step, "the target's role is their membership's in that org"
     assert "if ((ctx.variables as any)?.__anonymousCaller)" in step, "a signed-out caller's mark refuses whoever the run continues as"
     helper = engine[engine.index("async function _launchRoles"):][:900]
     principals = engine[engine.index("function _principalsOf"):][:1400]
@@ -132,3 +136,23 @@ def test_the_step_holds_its_own_line_on_who_runs_it():
     step = step[: step.index("registerActionHandler(", 10)]
     assert "const principals = _principalsOf(ctx);" in step
     assert "allowedRoles.includes(p.role" in step
+
+
+def test_a_refused_access_change_fails_the_run_even_inside_a_loop():
+    """DITANS FLOW-648 (a for_each with a set_account_access step) reported
+    "completed" with its access changes refused: the loop collected the error
+    and went on. A refusal (`refusedAccess`) now fails the run, as a business
+    rule's refusal does; "changed nothing" is still an ordinary outcome
+    (behaviour: run-invite-tests.sh)."""
+    from pathlib import Path
+    runtime = Path(__file__).resolve().parents[2] / "templates" / "runtime" / "workflows"
+    engine = (runtime / "engine.ts").read_text("utf-8")
+    assert "(actionOutput as { refusedAccess?: unknown }).refusedAccess === true" in engine
+    assert "{ refused: true });" in engine.split("refusedAccess === true")[1][:400]
+    index = (runtime / "index.ts").read_text("utf-8")
+    loop = index[index.index('registerActionHandler("for_each"'):]
+    loop = loop[: loop.index("registerActionHandler(", 10)]
+    assert "(out as any).refusedAccess === true" in loop and "refusedAccess: true" in loop
+    step = index[index.index('registerActionHandler("set_account_access"'):]
+    step = step[: step.index("registerActionHandler(", 10)]
+    assert "refusedAccess: true" in step and 'return fail(`there is no login for' in step

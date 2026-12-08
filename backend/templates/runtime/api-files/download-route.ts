@@ -9,12 +9,15 @@ export const runtime = "nodejs";
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> {
   const { id } = await params;
   // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`), for a signed-in
-  // person: a stored file belongs to no entity the platform knows, so it is
-  // asked about as the platform's `files` (table forge_files).
+  // person: about the entity the file belongs to (`forge_file_links`, recorded
+  // when it was stored), else — nobody said — as the platform's `files`.
   {
     // A helper that cannot load (an app not yet brought current) lets it through, as the default does.
     const refused = await import("@/lib/app-access").then(async ({ refusedAt, sessionActor }) => {
-      const refused = await refusedAt(await sessionActor(), "files", "read", "forge_files");
+      const { fileLink } = await import("@/lib/storage");
+      const link = await fileLink(id);
+      const refused = link ? await refusedAt(await sessionActor(), link.entity, "read")
+        : await refusedAt(await sessionActor(), "files", "read", "forge_files");
       return refused;
     }, () => null);
     if (refused) return refused;

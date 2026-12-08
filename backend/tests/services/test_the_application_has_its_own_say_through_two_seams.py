@@ -279,3 +279,69 @@ def test_the_agent_reads_only_through_the_doors_that_ask():
     assert "const base = `/api/data/${encodeURIComponent(entity)}`;" in tools
     assert "/api/workflows/${encodeURIComponent(spec.workflowId)}/execute" in tools
     assert "@/db" not in tools and "@/lib/data-engine" not in tools
+
+
+# --------------------------------------------------------------------------- #
+# r19 final review (round 5)
+# --------------------------------------------------------------------------- #
+
+def test_every_platform_built_event_with_a_person_names_them_as_actor():
+    """HIGH 1: the bus reads only `__actor`; a payment and a subscription event
+    named the person as `user` alone and their workflows ran as nobody
+    (behaviour: a-payment-and-a-subscription-name-who-acted.test.mts)."""
+    import re
+    pay = (TEMPLATES / "runtime/payments/index.ts").read_text("utf-8")
+    assert "user: { id: row.actor_id }, __actor: { id: String(row.actor_id) }" in pay
+    billing = (TEMPLATES / "runtime/payments/billing.ts").read_text("utf-8")
+    assert "__actor: { id: String(row.user_id) }" in billing
+    # no other platform-built event names a person as `user` without `__actor`
+    for f in (TEMPLATES / "runtime").rglob("*.ts"):
+        if "__tests__" in f.parts:
+            continue
+        text = f.read_text("utf-8")
+        for m in re.finditer(r"emitEvent(?:AndProcess)?\(", text):
+            call = text[m.start():m.start() + 600]
+            if re.search(r"\buser: \{ id:", call):
+                assert "__actor" in call, f"{f.relative_to(TEMPLATES)}: an event names a person as `user` only"
+
+
+def test_the_canonical_trigger_route_takes_the_actor_from_the_session(tmp_path):
+    from services.runtime_injector import _fix_hallucinated_workflow_routes
+    route = tmp_path / "src/app/api/workflows/trigger/route.ts"
+    route.parent.mkdir(parents=True)
+    route.write_text('import { getWorkflowEngine } from "@/lib/workflows/engine";')
+    assert _fix_hallucinated_workflow_routes(tmp_path) == ["src/app/api/workflows/trigger/route.ts"]
+    text = route.read_text()
+    assert "body?.user" not in text and "(await auth())?.user" in text
+    assert 'if (!k.startsWith("__")) payload[k] = v;' in text and "payload.__anonymousCaller = true" in text
+    assert "LAUNCH_ROLES" in text and 'code: "APP_REFUSED"' in text
+
+
+def test_the_event_routes_actor_carries_the_organisation_they_act_in(tmp_path):
+    _, event = _routes(tmp_path)
+    assert "activeOrgId: su.activeOrgId ?? null" in event
+    bus = (TEMPLATES / "runtime/events/bus.ts").read_text("utf-8")
+    assert "activeOrgId: sender.activeOrgId == null ? null : String(sender.activeOrgId)" in bus
+
+
+def test_the_stream_asks_about_the_entity_the_data_route_knows_and_asks_again():
+    stream = (TEMPLATES / "runtime/api-events-stream/route.ts").read_text("utf-8")
+    assert "await access.entityOfEvent(slug)" in stream
+    assert "const ASK_AGAIN_MS = 2 * 60_000;" in stream and "Date.now() - seen.at < ASK_AGAIN_MS" in stream
+    helper = (TEMPLATES / "runtime/app-access.ts").read_text("utf-8")
+    assert "export async function entityOfEvent(" in helper
+
+
+def test_a_file_is_linked_to_its_entity_where_the_app_keeps_files(tmp_path):
+    from services.smith.sync_app import refresh_engine
+    app = _app(tmp_path / "app")
+    (app / "src/db/schema/_forge_files.ts").write_text("export const forgeFiles = {};\n")
+    changed = refresh_engine(app, None)
+    assert "src/db/schema/_forge_file_links.ts" in changed
+    assert "src/db/schema/_forge_file_links.ts" not in refresh_engine(app, None), "written once"
+    assert 'pgTable("forge_file_links"' in (app / "src/db/schema/_forge_file_links.ts").read_text()
+    storage = (TEMPLATES / "runtime/storage.ts").read_text("utf-8")
+    assert "export async function linkFile(" in storage and "export async function fileLink(" in storage
+    assert "select({ filename: forgeFiles.filename" in storage, "a download never selects a column the database may lack"
+    stub = (FOUNDATION / "src/lib/app-hooks/access.ts").read_text("utf-8")
+    assert 'entity "files"' in stub and 'entity "documents"' in stub

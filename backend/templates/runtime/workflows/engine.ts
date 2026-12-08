@@ -705,6 +705,12 @@ async function executeNode(
           if ((actionOutput as { refusedByRule?: unknown }).refusedByRule === true) {
             throw Object.assign(new Error(String((actionOutput as { error?: unknown }).error)), { refused: true });
           }
+          // A CHANGE TO WHO MAY SIGN IN THAT WAS REFUSED (`set_account_access`,
+          // directly or inside a for_each) is a refusal too: the run stops there
+          // and says why — never "completed" with its access step not done.
+          if ((actionOutput as { refusedAccess?: unknown }).refusedAccess === true) {
+            throw Object.assign(new Error(`${node.data.label || node.type}: ${String((actionOutput as { error?: unknown }).error)}`), { refused: true });
+          }
           // Named by its step, as it always was, and in words a person can
           // read: a driver's text ("relation ... does not exist") stays in the log.
           throw new Error(

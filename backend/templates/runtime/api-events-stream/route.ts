@@ -54,19 +54,25 @@ export async function GET(req: Request): Promise<Response> {
   let since: string | null = WATERMARK.test(asked) ? asked : null;
   // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): a signed-in
   // person hears only of changes to entities the application lets them read —
-  // a closed section's changes are not announced to them (r19 review). Asked
-  // once per entity for the life of the stream.
+  // a closed section's changes are not announced to them (r19 review). The
+  // event names its table without separators; the hook is asked about the
+  // entity as the data route knows it (schema name and SQL table). An answer
+  // is kept for ASK_AGAIN_MS, not for the life of the stream: access changed
+  // by an administrator reaches an open tab within minutes.
+  const ASK_AGAIN_MS = 2 * 60_000;
   let access: typeof import("@/lib/app-access") | null = null;
   try { access = await import("@/lib/app-access"); } catch { access = null; }
   const actor = access ? await access.sessionActor() : null;
-  const heard = new Map<string, boolean>();
-  const mayHear = async (entity: string | null): Promise<boolean> => {
-    if (!access || !actor || !entity) return true;
-    if (!heard.has(entity)) {
-      const why = await access.refusalFor(actor, { kind: "entity", entity, table: await access.tableOf(entity), op: "read" });
-      heard.set(entity, why === null);
-    }
-    return heard.get(entity) as boolean;
+  const heard = new Map<string, { ok: boolean; at: number }>();
+  const mayHear = async (slug: string | null): Promise<boolean> => {
+    if (!access || !actor || !slug) return true;
+    const seen = heard.get(slug);
+    if (seen && Date.now() - seen.at < ASK_AGAIN_MS) return seen.ok;
+    const known = await access.entityOfEvent(slug);
+    const ask = known ?? { entity: slug, table: slug };
+    const why = await access.refusalFor(actor, { kind: "entity", entity: ask.entity, table: ask.table, op: "read" });
+    heard.set(slug, { ok: why === null, at: Date.now() });
+    return why === null;
   };
   let closed = false;
   let timer: ReturnType<typeof setInterval> | null = null;

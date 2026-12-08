@@ -314,7 +314,11 @@ export async function settle(integrationSlug: string, ev: { type: NormalizedEven
   const { emitEventAndProcess } = await import("@/lib/events/bus");
   const payload = { paymentId: row.id, entity: row.entity ?? null, entityId: row.entity_id ?? null,
     amount: toMajor(Number(row.amount_minor), row.currency), currency: row.currency, status, providerRef: ev.providerRef,
-    provider: row.provider, event: ev.type, ...(row.actor_id ? { user: { id: row.actor_id } } : {}) };
+    provider: row.provider, event: ev.type,
+    // WHO PAID is the run's actor, under the bus's own key (`__actor`): the
+    // ledger row is the platform's, written when the person started the
+    // checkout. `user` stays beside it as data for what read it before.
+    ...(row.actor_id ? { user: { id: row.actor_id }, __actor: { id: String(row.actor_id) } } : {}) };
   // One refund is one event: a second partial refund of the same payment is
   // news too (its gateway id, or its amount, tells it apart).
   const which = ev.type === "refund.succeeded" ? `:${ev.metadata?.refundId ?? ev.amountMinor ?? ""}` : "";
