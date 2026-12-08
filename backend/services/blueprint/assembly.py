@@ -139,6 +139,9 @@ SCAFFOLD_DEFAULTS: tuple[str, ...] = (
     "src/lib/account.ts", "src/lib/account-table.ts",
     # Where a person lands once signed in; the SDK's sign-in imports it.
     "src/lib/landing.ts",
+    # A role's sign-in rules (the password rules read them) and the QR code
+    # the SDK draws an authenticator's address as (2026-12-08).
+    "src/lib/sign-in-rules.ts", "src/lib/qr.ts",
     # The interface's languages (`languages.project_languages`).
     "src/lib/languages.ts",
     "src/app/login/page.tsx", "src/app/signup/page.tsx",

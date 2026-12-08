@@ -204,6 +204,10 @@ AUTH_FOUNDATION_FILES: tuple[str, ...] = (
     # What a password must be, held by sign-up, set-password and the reset
     # alike (`signIn.passwordRules`, 2026-12-01).
     "src/lib/password-rules.ts",
+    # A role's own sign-in rules (`signIn.roleRules`, 2026-12-08): the rules
+    # as the runtime reads them (password-rules.ts imports them), the
+    # authenticator app, and the QR code the SDK draws its address as.
+    "src/lib/sign-in-rules.ts", "src/lib/authenticator.ts", "src/lib/qr.ts",
 )
 
 #: The app's OWN files the foundation's auth files import: the platform's
@@ -211,6 +215,10 @@ AUTH_FOUNDATION_FILES: tuple[str, ...] = (
 #: app's (account-row.ts reads what only the server writes, 2026-12-01).
 AUTH_APP_FILES: tuple[tuple[str, str], ...] = (
     ("server-written.ts", "src/lib/server-written.ts"),
+    # The authenticator's secret is sealed with the app's own key; an app built
+    # before every app carried the sealing module is given it (kept current by
+    # RUNTIME_FILES from then on).
+    ("sensitive-crypto.ts", "src/lib/sensitive-crypto.ts"),
 )
 
 #: The users table: the foundation's columns and the app's own, merged (`schema_builder.merge_user_schema`).
@@ -233,6 +241,59 @@ AUTH_ROUTES: tuple[tuple[str, str], ...] = (
     ("api-auth-devices/route.ts", "src/app/api/auth/devices/route.ts"),
     # The kind of account a person chose, carried through a provider's sign-up (2026-11-16).
     ("api-auth-methods/route.ts", "src/app/api/auth/methods/route.ts"),
+    # The person's own authenticator app: set up, turned off, new backup codes (2026-12-08).
+    ("api-auth-authenticator/route.ts", "src/app/api/auth/authenticator/route.ts"),
+)
+
+
+#: Where the app's client providers are (the session's, the query cache's).
+PROVIDERS = "src/app/providers.tsx"
+
+
+def _limits_said(root: Path, doc: dict | None) -> bool:
+    """A role's sign-in rule ends sessions idle or after so many hours."""
+    if doc is not None:
+        from services.blueprint.projection import sign_in_policy
+        return any(r.get("idleMinutes") or r.get("sessionMaxHours") for r in sign_in_policy(doc).get("roleRules") or [])
+    try:
+        text = (root / "src" / "lib" / "sign-in-policy.ts").read_text("utf-8")
+    except OSError:
+        return False
+    return '"idleMinutes"' in text or '"sessionMaxHours"' in text
+
+
+def mount_session_limits(root: str | Path, doc: dict | None = None) -> bool:
+    """The SDK's `<SessionLimits />` placed just inside the app's
+    `<SessionProvider>`, where a role's rule limits sessions and it is not
+    there yet: the server ends the session either way; this is what signs
+    the browser out and says why. An app no rule limits is left as it is.
+    Returns whether the file changed."""
+    import re as _re
+    root = Path(root)
+    path = root / PROVIDERS
+    if not path.is_file() or not _limits_said(root, doc):
+        return False
+    text = path.read_text("utf-8")
+    if "SessionLimits" in text:
+        return False
+    m = _re.search(r"<SessionProvider\b[^>]*>", text)
+    if not m:
+        return False
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    indent = _re.match(r"\s*", text[line_start:]).group(0) + "  "
+    text = text[:m.end()] + f"\n{indent}<SessionLimits />" + text[m.end():]
+    imports = list(_re.finditer(r"^import [^\n]*\n", text, flags=_re.M))
+    at = imports[-1].end() if imports else 0
+    text = text[:at] + 'import { SessionLimits } from "@/sdk/auth";\n' + text[at:]
+    path.write_text(text, "utf-8")
+    return True
+
+
+#: Ways in that only some apps have (an invited person's set-password needs the
+#: invites table): kept current where the app has them, never added.
+AUTH_ROUTES_WHERE_PRESENT: tuple[tuple[str, str], ...] = (
+    # It holds the invited person's role's own password rules (2026-12-08).
+    ("api-auth-set-password/route.ts", "src/app/api/auth/set-password/route.ts"),
 )
 
 
@@ -378,12 +439,18 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         signs_in = (root / "src" / "auth.ts").is_file()
     if signs_in:
         # The password reset imports the password rules (lib/password-rules.ts).
-        rules_src, rules_dst = foundation / "src/lib/password-rules.ts", root / "src/lib/password-rules.ts"
-        if rules_src.is_file() and not rules_dst.exists():
-            rules_dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(rules_src, rules_dst)
-            changed.append("src/lib/password-rules.ts")
-        for tmpl, rel in AUTH_ROUTES:
+        # (which reads a role's own rules, lib/sign-in-rules.ts).
+        for rel in ("src/lib/password-rules.ts", "src/lib/sign-in-rules.ts"):
+            rules_src, rules_dst = foundation / rel, root / rel
+            if rules_src.is_file() and not rules_dst.exists():
+                rules_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(rules_src, rules_dst)
+                changed.append(rel)
+        # A SESSION'S LIMITS, IN THE BROWSER: where a role's rule ends a session
+        # idle or after so many hours, the app's providers mount the SDK's timer.
+        if mount_session_limits(root, doc):
+            changed.append(PROVIDERS)
+        for tmpl, rel in AUTH_ROUTES + tuple(r for r in AUTH_ROUTES_WHERE_PRESENT if (root / r[1]).is_file()):
             src, dst = _TEMPLATE_DIR / tmpl, root / rel
             try:
                 if not src.is_file() or (dst.is_file() and dst.read_bytes() == src.read_bytes()):

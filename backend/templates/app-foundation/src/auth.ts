@@ -10,6 +10,7 @@ import { users } from "@/db/schema/user";
 import { eq, sql } from "drizzle-orm";
 import { connected, digest, domainAllowed, issuerOf, readSignupIntent, roleFromClaims, signupIntentCookie, ssoEntries, policy as signInPolicy, type SsoEntry } from "@/lib/sign-in";
 import { SIGN_IN_COLUMNS } from "@/lib/sign-in-guard";
+import { limitsOf, ruleFor, sessionOver } from "@/lib/sign-in-rules";
 
 /** Every scalar column of a users row except the credential and what the
  *  session already names — the profile the session carries so a workspace
@@ -109,7 +110,83 @@ async function startSession(user: Record<string, any>, via: string, agent?: unkn
     console.warn("[auth] the session could not be listed on the person's row:", err);
   }
   out.sv = Number(user.sessionVersion ?? 0);
+  // A ROLE'S OWN RULES: when it signed in (what `sessionMaxHours` counts
+  // from), and the browser remembered (an email from a new one).
+  if (ruleFor(user)) out.sat = Date.now();
+  try {
+    const guard = await import("@/lib/sign-in-guard");
+    await guard.rememberSignIn(user as any);
+  } catch (err) {
+    console.warn("[auth] the sign-in could not be remembered:", err);
+  }
   return out;
+}
+
+/**
+ * PAST THE PASSWORD OR THE LINK: the authenticator app a role's rule asks for
+ * (`signIn.roleRules[].authenticator`) or the person turned on — or, for a
+ * password, the emailed two-step code as before. Returns when the sign-in may
+ * go on; otherwise throws the refusal the form reads, and no session exists.
+ *
+ *   - on: a code from the app, or a backup code. A wrong one counts as a wrong
+ *     password does (five in a row pause the address).
+ *   - required and not set up: SET IT UP NOW — the secret, its QR address and
+ *     the backup codes come back in the refusal; the same form returns with
+ *     the first code from the app, which turns it on and signs in.
+ *
+ * `pending`: after a sign-in link, which is spent, what the next try carries
+ * in its place.
+ */
+async function secondStep(user: Record<string, any>, c: Record<string, unknown>, how: { via: string; cookie?: string; pending?: () => string }): Promise<void> {
+  const guard = await import("@/lib/sign-in-guard");
+  const step = guard.authenticatorStep(user as any);
+  const extra = how.pending ? { pending: how.pending() } : {};
+  const code = String(c.code ?? "").trim();
+  const wrong = async (enrolling: boolean, malformed: boolean) => {
+    await _signIn(user, String(user.email), false, "authenticator");
+    let left: number | undefined;
+    if (!malformed) {
+      const failed = await guard.passwordFailed(user as any);
+      if (failed.pausedUntil) throw new guard.SignInRefused({ code: "SIGN_IN_PAUSED", until: failed.pausedUntil });
+      left = failed.left;
+    }
+    throw new guard.SignInRefused({ code: "TWO_STEP_WRONG", method: "authenticator", ...(left != null ? { left } : {}),
+                                    ...(enrolling ? { enrolling: true } : {}), ...extra });
+  };
+  if (step === "code") {
+    if (!code) throw new guard.SignInRefused({ code: "TWO_STEP_REQUIRED", method: "authenticator", ...extra });
+    const check = await guard.checkAuthenticator(user as any, code);
+    if (!check.ok) await wrong(false, check.code === "MALFORMED");
+    return;
+  }
+  if (step === "enrol") {
+    if (code && user.authenticatorSecret && user.authenticatorOn !== true) {
+      const check = await guard.checkAuthenticator(user as any, code, Date.now(), true);
+      if (check.ok) return;
+      await wrong(true, check.code === "MALFORMED");
+    }
+    const e = await guard.beginEnrolment(user as any);
+    throw new guard.SignInRefused({ code: "AUTHENTICATOR_ENROL", method: "authenticator", ...e, ...extra });
+  }
+  if (how.via !== "password") return;
+  // TWO-STEP BY EMAIL, the person's own choice.
+  if (user.twoStep === true && !guard.trusted(user as any, how.cookie ?? "")) {
+    if (!code) {
+      const sent = await guard.sendCode(user as any, "sign_in");
+      throw new guard.SignInRefused({ code: "TWO_STEP_REQUIRED", sentTo: sent.sentTo,
+                                      ...(sent.wait ? { wait: sent.wait } : {}), ...(sent.notice ? { notice: sent.notice } : {}) });
+    }
+    const check = await guard.checkCode(user as any, "sign_in", code);
+    if (!check.ok) {
+      await _signIn(user, String(user.email), false, "two-step");
+      throw new guard.SignInRefused({
+        code: check.code === "EXPIRED" || check.code === "NO_CODE" ? "TWO_STEP_EXPIRED"
+          : check.code === "TOO_MANY" ? "TWO_STEP_TOO_MANY" : "TWO_STEP_WRONG",
+        sentTo: user.email, ...(check.left != null ? { left: check.left } : {}),
+      });
+    }
+    if (String(c.remember ?? "") === "true") await guard.trustThisBrowser(user as any);
+  }
 }
 
 /** A header of the request next-auth hands `authorize`, by name. */
@@ -156,24 +233,8 @@ const passwordProvider = CredentialsProvider({
         return null;
       }
       await guard.passwordPassed(user as any);
-      if (user.twoStep === true && !guard.trusted(user as any, headerOf(req, "cookie"))) {
-        const code = String(credentials.code ?? "").trim();
-        if (!code) {
-          const sent = await guard.sendCode(user as any, "sign_in");
-          throw new guard.SignInRefused({ code: "TWO_STEP_REQUIRED", sentTo: sent.sentTo,
-                                          ...(sent.wait ? { wait: sent.wait } : {}), ...(sent.notice ? { notice: sent.notice } : {}) });
-        }
-        const check = await guard.checkCode(user as any, "sign_in", code);
-        if (!check.ok) {
-          await _signIn(user, email, false, "two-step");
-          throw new guard.SignInRefused({
-            code: check.code === "EXPIRED" || check.code === "NO_CODE" ? "TWO_STEP_EXPIRED"
-              : check.code === "TOO_MANY" ? "TWO_STEP_TOO_MANY" : "TWO_STEP_WRONG",
-            sentTo: user.email, ...(check.left != null ? { left: check.left } : {}),
-          });
-        }
-        if (String(credentials.remember ?? "") === "true") await guard.trustThisBrowser(user as any);
-      }
+      // The authenticator a role's rule asks for, else two-step by email (`secondStep`).
+      await secondStep(user, credentials as Record<string, unknown>, { via: "password", cookie: headerOf(req, "cookie") });
       await _signIn(user, email, true);
       return (await startSession(user, "password", headerOf(req, "user-agent"))) as any;
     } catch (error) {
@@ -193,11 +254,22 @@ const passwordProvider = CredentialsProvider({
 const magicProvider = CredentialsProvider({
   id: "magic",
   name: "magic link",
-  credentials: { token: { label: "Token", type: "text" } },
+  credentials: { token: { label: "Token", type: "text" }, pending: { label: "Pending", type: "text" }, code: { label: "Code", type: "text" } },
   async authorize(credentials) {
     const token = String(credentials?.token ?? "");
-    if (!token) return null;
+    const pending = String(credentials?.pending ?? "");
+    if (!token && !pending) return null;
     try {
+      const guard = await import("@/lib/sign-in-guard");
+      // THE SECOND TRY OF A LINK ALREADY SPENT: its ticket stands in for it,
+      // and the code the person's rule asks for is still asked.
+      if (!token) {
+        const user = await guard.pendingPerson(pending);
+        if (!user || ("isActive" in user && !user.isActive)) return null;
+        await secondStep(user, credentials as Record<string, unknown>, { via: "magic-link", pending: () => pending });
+        await _signIn(user, String(user.email), true, "magic-link");
+        return (await startSession(user, "magic-link")) as any;
+      }
       const { forgeInvites } = await import("@/db/schema/_forge_invites");
       const [row] = await db.select().from(forgeInvites).where(eq(forgeInvites.tokenHash, digest(token))).limit(1);
       if (!row || String(row.purpose) !== "magic_link" || row.usedAt) return null;
@@ -207,9 +279,11 @@ const magicProvider = CredentialsProvider({
       if ("isActive" in user && !user.isActive) { await _signIn(user, String(row.email), false, "magic-link"); return null; }
       // ONE-TIME: spent the moment it signs someone in.
       await db.update(forgeInvites).set({ usedAt: new Date() }).where(eq(forgeInvites.id, row.id));
+      await secondStep(user, credentials as Record<string, unknown>, { via: "magic-link", pending: () => guard.pendingTicket(user as any) });
       await _signIn(user, String(row.email), true, "magic-link");
       return (await startSession(user, "magic-link")) as any;
     } catch (error) {
+      if ((error as Error)?.name === "SignInRefused") throw error;
       console.error("Magic link error:", error);
       return null;
     }
@@ -360,6 +434,48 @@ async function stillHeld(token: { id: string; sid?: string | null; sv?: number }
   return ok;
 }
 
+/**
+ * HOW LONG A SESSION LASTS, where the person's rule says (`sessionMaxHours`,
+ * `idleMinutes`): over from sign-in after so many hours, and after so long
+ * with no request. Activity is any request that reads the session; it is
+ * kept per session on the person's row (at most once a minute), so every
+ * server instance measures the same idleness. Null while the session holds;
+ * "expired" or "idle" when it is over. A person no rule limits: null, unread.
+ */
+const seenHere = new Map<string, number>();
+const seenOnRow = new Map<string, { seenAt: number | null; signedInAt: number | null; at: number }>();
+async function sessionLimit(token: { id: string; sid?: string | null; role?: string; accountType?: string | null; sat?: number }): Promise<"expired" | "idle" | null> {
+  const rule = ruleFor([token.role, token.accountType].filter((r): r is string => typeof r === "string" && !!r));
+  if (!rule || (!rule.idleMinutes && !rule.sessionMaxHours)) return null;
+  const now = Date.now();
+  const sid = typeof token.sid === "string" ? token.sid : null;
+  const key = `${token.id}:${sid ?? "-"}`;
+  let row = seenOnRow.get(key);
+  if (sid && (!row || now - row.at > HELD_FOR_MS)) {
+    try {
+      const guard = await import("@/lib/sign-in-guard");
+      const person = await guard.readPerson(String(token.id));
+      row = { seenAt: guard.seenAtOf(person, sid), signedInAt: guard.signedInAtOf(person, sid), at: now };
+      if (seenOnRow.size > 5000) seenOnRow.clear();
+      seenOnRow.set(key, row);
+    } catch { /* a database hiccup signs nobody out */ }
+  }
+  const signedInAt = Number(token.sat ?? 0) || row?.signedInAt || null;
+  const seenAt = Math.max(seenHere.get(key) ?? 0, row?.seenAt ?? 0) || signedInAt;
+  const over = sessionOver(rule, { signedInAt, seenAt }, now);
+  if (over) return over;
+  if (seenHere.size > 5000) seenHere.clear();
+  seenHere.set(key, now);
+  if (rule.idleMinutes && sid && row && now - Number(row.seenAt ?? 0) > 60_000) {
+    try {
+      const guard = await import("@/lib/sign-in-guard");
+      await guard.touch(String(token.id), sid, now);
+      row.seenAt = now;
+    } catch { /* measured here until the next write */ }
+  }
+  return null;
+}
+
 export const authOptions: NextAuthOptions = {
   providers: providers(),
   session: { strategy: "jwt" },
@@ -411,11 +527,16 @@ export const authOptions: NextAuthOptions = {
         (token as any).refreshedAt = Date.now();
         (token as any).sid = (user as any).sid ?? null;
         (token as any).sv = Number((user as any).sv ?? 0);
+        if ((user as any).sat) (token as any).sat = Number((user as any).sat);
       } else if (token.id && !(await stillHeld(token as any))) {
         // SIGNED OUT ELSEWHERE: "sign out other devices", a password reset,
         // an account switched off. next-auth answers a throw here with no
         // session and clears the cookie.
         throw new Error("This session was signed out.");
+      } else if (token.id) {
+        // OVER BY THE PERSON'S RULE: too long since sign-in, or idle too long.
+        const over = await sessionLimit(token as any);
+        if (over) throw new Error(over === "idle" ? "This session was signed out after inactivity." : "This session reached its time limit.");
       }
       // A CHANGED MEMBERSHIP REACHES THE SESSION: on `update()` (a switch, a
       // re-role) and every fifteen minutes, the organisation and the role
@@ -472,6 +593,9 @@ export const authOptions: NextAuthOptions = {
         (session.user as any).orgRole = (token as any).orgRole ?? null;
         // Which of the person's sessions this is, so the device list can say "this device".
         (session.user as any).sid = (token as any).sid ?? null;
+        // Its limits, for the browser's own timer (`SessionLimits` in the SDK).
+        const limits = limitsOf(ruleFor([token.role, (token as any).accountType].filter(Boolean) as string[]), (token as any).sat);
+        if (limits) (session as any).limits = limits;
       }
       return session;
     },

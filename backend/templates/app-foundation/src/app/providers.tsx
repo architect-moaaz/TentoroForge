@@ -12,6 +12,9 @@ import "@/lib/error_reporter";
 // Preview's base path (a no-op wherever there is none).
 import "@/lib/base_path_fetch";
 import { PwaRegister } from "@/components/PwaRegister";
+// A session's limits where a role's sign-in rule sets them (`signIn.roleRules`):
+// the browser signs out when idle or out of time, and says why. Nothing otherwise.
+import { SessionLimits } from "@/sdk/auth";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -25,6 +28,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <SessionProvider basePath={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/auth`}>
+      <SessionLimits />
       <QueryClientProvider client={queryClient}>
         <PwaRegister />
         {children}

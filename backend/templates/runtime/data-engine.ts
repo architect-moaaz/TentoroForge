@@ -397,9 +397,12 @@ export async function sealSensitive(entityName: string, data: Record<string, any
  */
 const SIGN_IN_COLUMNS = ["password", "passwordHash", "emailCodeHash", "emailCodeExpiresAt", "emailCodeSentAt", "emailCodeAttempts",
   "signInCodeHash", "signInCodeFor", "signInCodeExpiresAt", "signInCodeSentAt", "signInCodeAttempts",
-  "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion"];
-/** Written only by the sign-in routes: two-step goes on or off with a code. */
-const SIGN_IN_WRITTEN_ONLY = [...SIGN_IN_COLUMNS, "twoStep"];
+  "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion",
+  // A role's own sign-in rules: the authenticator's sealed secret and backup-code digests, the browsers known.
+  "authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "knownDevices"];
+/** Written only by the sign-in routes: two-step and the authenticator go on or off with a code, and
+ *  a sign-in says when it was. Read freely: an administrator's list may show them. */
+const SIGN_IN_WRITTEN_ONLY = [...SIGN_IN_COLUMNS, "twoStep", "authenticatorOn", "lastSignInAt"];
 function isUsersTable(entityName: string): boolean {
   const t = getEntity(entityName)?.table;
   return (t ? getTableName(t as any) : entityName) === "users";

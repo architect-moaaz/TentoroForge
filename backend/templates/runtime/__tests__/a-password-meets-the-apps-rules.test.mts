@@ -16,6 +16,7 @@ installHarness({
       ? "export const SIGN_IN = { password: true, magicLink: false, sso: [], passwordRules: { minLength: 8, maxLength: 128, upper: true, lower: false, number: true, symbol: true } };"
       : "export const SIGN_IN = { password: true, magicLink: false, sso: [] };",
   },
+  redirect: { "@/lib/sign-in-rules": new URL("../../app-foundation/src/lib/sign-in-rules.ts", import.meta.url).pathname },
 });
 const r: any = await import("../../app-foundation/src/lib/password-rules.ts");
 
@@ -45,7 +46,7 @@ for (const [name, path] of [
   ["password reset", "../api-auth-password-reset/route.ts"],
 ]) {
   const text = route(path);
-  ok(text.includes('from "@/lib/password-rules"') && text.includes("passwordProblem(") , `${name} checks the app's rules`);
+  ok(text.includes('from "@/lib/password-rules"') && (text.includes("passwordProblem(") || text.includes("passwordRefusal(")), `${name} checks the app's rules`);
   ok(!/\.min\(6|length < 6|MIN_LENGTH = 6/.test(text), `${name} keeps no six-character minimum of its own`);
 }
 done("a password meets the app's rules");
