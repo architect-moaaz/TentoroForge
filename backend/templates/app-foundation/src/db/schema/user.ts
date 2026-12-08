@@ -55,5 +55,20 @@ export const users = pgTable("users", {
   // out elsewhere; a session or a trusted browser from before it is refused.
   signedInDevices: jsonb("signed_in_devices").default([]),
   sessionVersion: integer("session_version").default(0),
+  // A ROLE'S OWN SIGN-IN RULES (`signIn.roleRules`): an authenticator app —
+  // its secret sealed with the app's key, on once a first code confirmed it,
+  // the digests of its one-time backup codes, the last code step taken (a code
+  // is not taken twice) — when the person last signed in, and the browsers and
+  // countries they sign in from (by a keyed digest of a cookie of the browser's
+  // own), so a new one can be told to them. Empty for every existing account.
+  authenticatorSecret: text("authenticator_secret"),
+  authenticatorOn: boolean("authenticator_on").default(false),
+  authenticatorBackupCodes: jsonb("authenticator_backup_codes").default([]),
+  authenticatorLastStep: integer("authenticator_last_step"),
+  // Wrong authenticator or backup codes in a row: counted apart from wrong
+  // passwords, so a right password does not set it back (five pause sign-in).
+  authenticatorFailures: integer("authenticator_failures").default(0),
+  lastSignInAt: timestamp("last_sign_in_at"),
+  knownDevices: jsonb("known_devices").default([]),
   createdAt: timestamp("created_at").defaultNow(),
 });

@@ -3239,10 +3239,114 @@
                   "type": "boolean",
                   "description": "At least one character that is neither a letter nor a digit.",
                   "default": false
+                },
+                "leakCheck": {
+                  "type": "boolean",
+                  "description": "Refuse a password found in a known breach (k-anonymity range lookup; let through, with a log, when the lookup cannot be reached)."
+                },
+                "notPersonal": {
+                  "type": "boolean",
+                  "description": "Refuse a password that contains the person's own name or the part of their email before the @."
                 }
               },
               "additionalProperties": false,
               "description": "What every route that sets a password requires of it."
+            },
+            "roleRules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/properties/roles/items/properties/id"
+                    },
+                    "minItems": 1,
+                    "description": "The roles this entry holds for."
+                  },
+                  "authenticator": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "optional",
+                      "required"
+                    ],
+                    "description": "An authenticator app (TOTP) after the password or the sign-in link. \"required\": a person who has not set one up does so at their next sign-in and has no session until they have. \"optional\": they may turn it on or off in their account. Never asked after a company identity provider (SSO).",
+                    "default": "off"
+                  },
+                  "backupCodes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20,
+                    "description": "One-time backup codes given when the authenticator is set up (shown once; only their digests kept).",
+                    "default": 10
+                  },
+                  "passwordRules": {
+                    "type": "object",
+                    "properties": {
+                      "minLength": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/minLength"
+                      },
+                      "maxLength": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/maxLength"
+                      },
+                      "upper": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/upper"
+                      },
+                      "lower": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/lower"
+                      },
+                      "number": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/number"
+                      },
+                      "symbol": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/symbol"
+                      },
+                      "leakCheck": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/leakCheck"
+                      },
+                      "notPersonal": {
+                        "$ref": "#/properties/security/properties/signIn/properties/passwordRules/properties/notPersonal"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "description": "This role's own password rules, in place of the app-wide ones, wherever a password is set."
+                  },
+                  "sessionMaxHours": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 2160,
+                    "description": "A session ends this many hours after sign-in, however active."
+                  },
+                  "idleMinutes": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 1440,
+                    "description": "Signed out after this many minutes without activity (held by the server and the browser)."
+                  },
+                  "newDeviceAlert": {
+                    "type": "boolean",
+                    "description": "Email the person when they sign in from a browser or a country not seen before."
+                  },
+                  "pauseAlertRoles": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/properties/roles/items/properties/id"
+                    },
+                    "description": "Roles told (a notification, and an email where one can be sent) when this person's sign-in pauses after wrong passwords."
+                  },
+                  "ssoSatisfiesAuthenticator": {
+                    "type": "boolean",
+                    "description": "The application's identity providers (SSO) enforce their own second factor, so signing in through one stands in for the authenticator. Default false: such a person is refused through SSO."
+                  }
+                },
+                "required": [
+                  "roles"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Stricter sign-in for some roles: an authenticator app, their own password rules, a session limit, an idle sign-out, alerts. A person is held by every entry naming one of their roles, the strictest of each winning; a role in no entry signs in as everyone else does."
             },
             "sso": {
               "type": "array",

@@ -92,7 +92,8 @@ def test_every_part_of_the_form_takes_the_apps_look():
     for part in ("look.input ?? inputClass", "look.button ?? buttonClass", "look.label ?? labelClass",
                  'look.field ?? "grid gap-2"'):
         assert part in AUTH, part
-    assert AUTH.count("<LookContext.Provider value={look}>") == 2      # sign-in and sign-up
+    # sign-in, sign-up, and the authenticator's set-up and settings (2026-12-08)
+    assert AUTH.count("<LookContext.Provider value={look}>") == 4
 
 
 def test_the_only_way_in_is_drawn_as_the_action():
@@ -102,7 +103,10 @@ def test_the_only_way_in_is_drawn_as_the_action():
 def test_a_look_cannot_take_away_what_a_button_is():
     """Stay's kit wrote `button` without `inline-flex items-center`, and the
     arrow fell below the words (2026-11-06)."""
-    assert AUTH.count("className={BUTTON_BONES + (look.button ?? buttonClass)}") == 3   # sign-in, its code step, sign-up
+    # sign-in, its code step, sign-up — and the authenticator's (2026-12-08): its code
+    # step, its set-up, the backup codes' "saved", turning it on, and the settings' confirm
+    assert AUTH.count("className={BUTTON_BONES + (look.button ?? buttonClass)}") == 8
+    assert "className={BUTTON_BONES + look.button" not in AUTH and "className={look.button" not in AUTH
     # …and the two-step code's action, which is the same form's second step (2026-12-03)
     assert "className={BUTTON_BONES + (look.button ?? buttonClass)}>{pending && <Spinner />}{submitLabel}</button>" in AUTH
     assert 'const BUTTON_BONES = "inline-flex w-full items-center justify-center gap-2 ";' in AUTH

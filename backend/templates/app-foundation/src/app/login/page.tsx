@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useLogin } from "@/hooks/useLogin";
 import { BrandMark, BRAND_LOGO } from "@/components/BrandMark";
-import { SignInMethods } from "@/sdk/auth";
+import { AuthenticatorEnrol, BackupCodes, SignInMethods, signedOutMessage } from "@/sdk/auth";
 import { AUTH_IDENTITY } from "@/contracts/auth-identity";
 
 /**
@@ -41,13 +41,52 @@ const FORM_SUB = said(AUTH_IDENTITY.sub, `Sign in to ${APP_NAME}`);
 function LoginForm() {
   // Honour ?callbackUrl=… and fall back to "/" — a REAL route. (The hook's own
   // default points at a route GROUP, which has no URL, so always pass one.)
-  const callbackUrl = useSearchParams().get("callbackUrl") || "";
+  const search = useSearchParams();
+  const callbackUrl = search.get("callbackUrl") || "";
+  // Signed out by the session's limits (`SessionLimits`): said, not silent.
+  const signedOut = signedOutMessage(search.get("signedOut"));
   // NOTE: the hook's contract is `isLoading` / `handleSubmit` — destructuring
   // `loading` / `onSubmit` yields undefined, the form loses its handler and
   // does a NATIVE GET submit (URL becomes "/login?" and nothing happens).
-  const { email, setEmail, password, setPassword, code, setCode, remember, setRemember, step, stop, error, isLoading,
-          handleSubmit, resend, back } = useLogin(callbackUrl);
-  // TWO-STEP: the password was right and a code was emailed; no session yet.
+  const { email, setEmail, password, setPassword, code, setCode, remember, setRemember, step, stop, enrolment, error, isLoading,
+          handleSubmit, resend, back, finish, submitCode } = useLogin(callbackUrl);
+  // AN AUTHENTICATOR APP TO SET UP (the role's rule requires one): no session
+  // until the first code from it; then the backup codes, shown once.
+  if (step === "enrol" && enrolment) {
+    return (
+      <div className="w-full max-w-sm">
+        <AuthenticatorEnrol enrolment={enrolment} pending={isLoading} error={error || null} submitLabel="Turn on and sign in"
+          onSubmit={submitCode} onBack={back} />
+      </div>
+    );
+  }
+  if (step === "backupCodes" && enrolment) {
+    return <div className="w-full max-w-sm"><BackupCodes codes={enrolment.backupCodes} onDone={finish} /></div>;
+  }
+  // TWO-STEP: the password was right and a code was emailed (or is the
+  // authenticator app's to give); no session yet.
+  if (step === "code" && stop?.method === "authenticator") {
+    return (
+      <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-5">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Enter your code</h1>
+          <p className="text-sm text-muted-foreground">The 6-digit code your authenticator app shows for this account, or one of your backup codes.</p>
+        </div>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        <div className="space-y-1.5">
+          <label htmlFor="code" className="text-sm font-medium text-foreground">Code</label>
+          <input id="code" autoComplete="one-time-code" maxLength={12} required value={code}
+            onChange={(e) => setCode(e.target.value.trim())}
+            className="w-full rounded-[var(--radius)] border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
+        </div>
+        <button type="submit" disabled={isLoading || code.length < 6}
+          className="w-full rounded-[var(--radius)] bg-primary px-3 py-2.5 text-sm font-medium text-primary-foreground shadow-sm transition hover:opacity-90 disabled:opacity-50">
+          {isLoading ? "Checking…" : "Sign in"}
+        </button>
+        <button type="button" onClick={back} className="text-sm text-muted-foreground hover:underline">Back</button>
+      </form>
+    );
+  }
   if (step === "code") {
     return (
       <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-5">
@@ -88,6 +127,7 @@ function LoginForm() {
           {FORM_SUB}
         </p>
       </div>
+      {signedOut && !error && <p className="text-sm text-muted-foreground">{signedOut}</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="space-y-1.5">
         <label htmlFor="email" className="text-sm font-medium text-foreground">Email</label>

@@ -16,7 +16,8 @@
  */
 import { createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
-import { passwordProblem } from "@/lib/password-rules";
+import { passwordProblem, passwordRefusal } from "@/lib/password-rules";
+import { roleRules } from "@/lib/sign-in-rules";
 import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { forgeInvites } from "@/db/schema/_forge_invites";
@@ -76,7 +77,8 @@ export async function POST(request: Request): Promise<Response> {
     const token = String(body?.token || "");
     const password = String(body?.password || "");
     // The same rules the signup route enforces (`signIn.passwordRules`), so the ways in agree.
-    const problem = passwordProblem(password);
+    // Where roles have rules of their own the person's are held below, once it is known whose password this is.
+    const problem = roleRules().length ? null : passwordProblem(password);
     if (problem) {
       return Response.json({ error: { code: "VALIDATION_ERROR", message: problem } }, { status: 400 });
     }
@@ -86,6 +88,23 @@ export async function POST(request: Request): Promise<Response> {
         { error: { code: "INVALID_TOKEN", message: "This link has expired or has already been used." } },
         { status: 404 },
       );
+    }
+    // THE RULES OF THE ROLE THE PERSON WAS INVITED AS, where it has its own
+    // (`signIn.roleRules`): not their name or email, not a known leak.
+    const [invited] = await db.select().from(users).where(eq(users.email, invite.email)).limit(1);
+    // Judged, as at sign-in, on every role the person holds — their row's and
+    // each organisation's — the strictest winning; unreadable, refused for now.
+    let who: Record<string, unknown> = invited ? { ...(invited as any), email: invite.email } : { email: invite.email };
+    if (invited && roleRules().length) {
+      try { who = await (await import("@/lib/sign-in-guard")).withAllRoles(who as any); }
+      catch {
+        return Response.json({ error: { code: "SIGN_IN_UNAVAILABLE", message: "Your account could not be checked just now. Try again in a moment." } },
+          { status: 503 });
+      }
+    }
+    const refused = await passwordRefusal(password, who as any);
+    if (refused) {
+      return Response.json({ error: { code: "VALIDATION_ERROR", message: refused } }, { status: 400 });
     }
 
     const hashed = await bcrypt.hash(password, 12);

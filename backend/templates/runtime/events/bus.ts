@@ -251,11 +251,22 @@ async function _dispatchEvent(
       stopped.push(refusal);
       continue;
     }
+    // THE APPLICATION REFUSED THIS ONE to the person who sent the event (the
+    // event route asked `mayUse`, src/lib/app-hooks/access.ts): not started.
+    const appRefused = (payload as Record<string, unknown>).__appRefused;
+    if (Array.isArray(appRefused) && appRefused.map(String).includes(String(wf.id))) {
+      stopped.push(`${wf.id} is not available to the person who sent ${evt.type}`);
+      continue;
+    }
     // A RUN AN EVENT STARTS IS THE APPLICATION REACTING, not the person who caused the event acting: it is marked, and its
     // steps read and write as the application. Scoped to the restaurant manager who pressed "ready", the dispatch step found no
     // drivers (a manager reaches none) and no driver was ever offered the order (Zomato, 2026-11-16).
     const input = { ...eventRunInput(evt), __byEvent: evt.type };
-    const user = (payload as { user?: { id: string; role?: string; email?: string } }).user;
+    // THE ACTOR IS THE BUS'S OWN KEY (`__actor`), set by the platform where the
+    // event is put — the data engine, a run's record change or emit_event, the
+    // event route from the session. `user` in a payload is data (r19 review).
+    const actorRaw = (payload as { __actor?: { id?: unknown; role?: string; email?: string } | null }).__actor;
+    const user = actorRaw && actorRaw.id != null ? { ...actorRaw, id: String(actorRaw.id) } as { id: string; role?: string; email?: string } : undefined;
     // triggerWorkflow persists a pending task itself if the run pauses.
     const result = await wfmod.triggerWorkflow(wf.id, input, user);
     started += 1;
@@ -315,8 +326,27 @@ async function _resumeWaiters(
     return 0;
   }
 
+  // THE APPLICATION REFUSED THESE to the person who sent the event (the event
+  // route asked `mayUse` for every workflow the event starts or resumes,
+  // src/lib/app-hooks/access.ts): their waiting runs stay waiting, for an
+  // event someone else may send. A task names its workflow as it was started
+  // (slug, name or FLOW id), so it is read back to the definition's slug.
+  const payload0 = evt.payload && typeof evt.payload === "object" ? (evt.payload as Record<string, unknown>) : {};
+  const refusedIds = Array.isArray(payload0.__appRefused) ? payload0.__appRefused.map(String) : [];
+  let defs: Map<string, { id: string }> | null = null;
+  if (refusedIds.length) {
+    try { defs = (await wfmod.loadWorkflows()) as unknown as Map<string, { id: string }>; } catch { defs = null; }
+  }
+
   let resumed = 0;
   for (const task of waiters) {
+    if (refusedIds.length) {
+      const slug = String(defs?.get(String(task.workflow_id))?.id ?? task.workflow_id);
+      if (refusedIds.includes(slug) || refusedIds.includes(String(task.workflow_id))) {
+        console.warn(`[events] ${evt.type}: ${slug} is not available to the person who sent it — its waiting run stays waiting`);
+        continue;
+      }
+    }
     const pv =
       typeof task.process_variables === "string"
         ? JSON.parse(task.process_variables || "{}")
@@ -324,6 +354,24 @@ async function _resumeWaiters(
     const payload =
       evt.payload && typeof evt.payload === "object" ? evt.payload : {};
     const input = buildResumeInput(pv, task.node_id, evt.type, payload);
+    // A SIGNED-OUT SENDER PUSHES THE RUN ON AS NOBODY. The run continues as
+    // its stored person (`__user`), but what it does next was set off by a
+    // caller nobody signed in for: marked, so a step that changes who may
+    // sign in (`set_account_access`) refuses it. A signed-in sender's event
+    // clears a mark the pause carried only when the run has a person of its own.
+    const anonymous = Boolean((payload as Record<string, unknown>).__anonymousCaller)
+      || Boolean((pv as Record<string, unknown>).__anonymousCaller && !_actorOf(pv));
+    if (anonymous) input.__anonymousCaller = true;
+    else delete input.__anonymousCaller;
+    // WHO PUSHED IT ON is recorded beside who it continues as: the run goes on
+    // as its stored person, but with what the sender chose, so a step that
+    // changes access checks the sender's role too (`__resumedBy`, the bus's own
+    // key; r19 review). A sweep with no sender records nobody.
+    const sender = (payload as { __actor?: { id?: unknown; role?: unknown; email?: unknown; activeOrgId?: unknown } | null }).__actor;
+    input.__resumedBy = sender && sender.id != null
+      ? { id: String(sender.id), role: sender.role == null ? null : String(sender.role), email: sender.email == null ? null : String(sender.email),
+          activeOrgId: sender.activeOrgId == null ? null : String(sender.activeOrgId) }
+      : null;
 
     // As whoever was running it when it paused (`__user`, stored at the pause).
     const result = await wfmod.triggerWorkflow(task.workflow_id, input, _actorOf(pv));

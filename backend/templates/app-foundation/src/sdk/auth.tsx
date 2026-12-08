@@ -6,12 +6,14 @@
 
 import { apiPath } from "@/lib/api-path";
 import * as React from "react";
-import { getSession, signIn, useSession } from "next-auth/react";
+import { getSession, signIn, signOut, useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ACCOUNT, AFTER_SIGNUP, type AccountField } from "@/lib/account";
 // Where a signed-in person lands: one rule for every sign-in form.
 import { afterSignIn, roleAfterSignIn } from "@/lib/landing";
 import { passwordHint, passwordRules } from "@/lib/password-rules";
+// The authenticator's QR code is drawn here, in the browser: no service sees the secret.
+import { qrPath } from "@/lib/qr";
 
 export type { AccountField };
 
@@ -30,8 +32,38 @@ function messageOf(body: unknown, fallback: string): string {
 /** Why a sign-in stopped short of a session (`lib/sign-in-guard.ts`): the
  *  address is paused, or a two-step code is wanted (or was wrong). */
 export interface SignInStop {
-  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY";
+  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL"
+    | "AUTHENTICATOR_UNREADABLE" | "SIGN_IN_UNAVAILABLE";
   until?: number; sentTo?: string; wait?: number; notice?: string; left?: number;
+  /** "authenticator": the code is the one the person's authenticator app shows
+   *  (a backup code is taken too); absent, it was emailed to `sentTo`. */
+  method?: "authenticator";
+  /** AUTHENTICATOR_ENROL: the ticket the set-up is fetched with
+   *  (`fetchEnrolment`) — the secret and backup codes come in that answer's
+   *  body, never in next-auth's error address. */
+  setup?: string;
+  /** TWO_STEP_WRONG while setting the app up: the form stays on the set-up. */
+  enrolling?: boolean;
+  /** After a sign-in link: what the next try carries in place of the link. */
+  pending?: string;
+}
+/** What setting up an authenticator app shows: the QR address, the secret, the backup codes. */
+export interface AuthenticatorEnrolment { secret: string; uri: string; backupCodes: string[] }
+
+/** The set-up an AUTHENTICATOR_ENROL stop points to, fetched with its ticket:
+ *  a new secret and backup codes, in the answer's body. Null when the ticket
+ *  is no good any more (the form starts again). */
+export async function fetchEnrolment(setup: string | undefined): Promise<AuthenticatorEnrolment | null> {
+  if (!setup) return null;
+  try {
+    const res = await fetch(apiPath("/api/auth/authenticator"), { method: "POST", headers: { "Content-Type": "application/json" },
+                                                                 body: JSON.stringify({ setup }), cache: "no-store" });
+    const b = await res.json().catch(() => null) as Record<string, unknown> | null;
+    if (!res.ok || !b) return null;
+    return { secret: String(b.secret ?? ""), uri: String(b.uri ?? ""), backupCodes: Array.isArray(b.backupCodes) ? b.backupCodes.map(String) : [] };
+  } catch {
+    return null;
+  }
 }
 function stopOf(error: unknown): SignInStop | null {
   if (typeof error !== "string" || !error.startsWith("{")) return null;
@@ -43,7 +75,15 @@ export function stopMessage(stop: SignInStop | null): string | null {
   switch (stop.code) {
     case "SIGN_IN_PAUSED": return `Sign-in is paused after 5 failed attempts. Try again after ${new Date(stop.until ?? Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}, or reset your password.`;
     case "TWO_STEP_REQUIRED": return null;
-    case "TWO_STEP_WRONG": return `That code is not right. ${stop.left ?? 0} ${stop.left === 1 ? "try" : "tries"} left.`;
+    case "AUTHENTICATOR_ENROL": return null;
+    case "SIGN_IN_UNAVAILABLE": return "Signing in could not be checked just now. Try again in a moment.";
+    case "AUTHENTICATOR_UNREADABLE": return "Your authenticator app cannot be checked any more. Ask an administrator to reset it; you will set it up again at your next sign-in.";
+    case "TWO_STEP_WRONG":
+      if (stop.method === "authenticator") {
+        return stop.left == null ? "Enter the 6-digit code from your authenticator app, or a backup code."
+          : `That code is not right. ${stop.left} ${stop.left === 1 ? "try" : "tries"} left before sign-in pauses.`;
+      }
+      return `That code is not right. ${stop.left ?? 0} ${stop.left === 1 ? "try" : "tries"} left.`;
     case "TWO_STEP_EXPIRED": return "That code has expired. Send a new one.";
     case "TWO_STEP_TOO_MANY": return "Too many wrong codes. Send a new one.";
   }
@@ -57,41 +97,67 @@ export function stopMessage(stop: SignInStop | null): string | null {
  *  TWO STEPS when the person turned two-step on: the first call stops with
  *  `step === "code"` (a code went to `stop.sentTo`); call again with the same
  *  email and password plus `{ code, remember }`. `resend()` asks for a new
- *  code. `pausedUntil` is set while sign-in for the address is paused. */
+ *  code. `pausedUntil` is set while sign-in for the address is paused.
+ *
+ *  AN AUTHENTICATOR APP when the person's role asks for one
+ *  (`signIn.roleRules`): `step === "code"` with `stop.method ===
+ *  "authenticator"` asks for the app's code (or a backup code); `step ===
+ *  "enrol"` sets one up first — `enrolment` holds the QR address, the secret
+ *  and the backup codes; `submitCode(code)` confirms it and signs in. Then
+ *  `step === "backupCodes"` shows the codes once; `finish()` goes on. After a
+ *  sign-in link, `magic(token)` signs in and the same steps follow. */
 export function useSignIn() {
   const router = useRouter();
   const search = useSearchParams();
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [stop, setStop] = React.useState<SignInStop | null>(null);
-  const [step, setStep] = React.useState<"password" | "code">("password");
-  const last = React.useRef<{ email: string; password: string } | null>(null);
-  const signInWith = React.useCallback(async (email: string, password: string, more?: { code?: string; remember?: boolean }) => {
+  const [step, setStep] = React.useState<"password" | "code" | "enrol" | "backupCodes">("password");
+  const [enrolment, setEnrolment] = React.useState<AuthenticatorEnrolment | null>(null);
+  const last = React.useRef<{ email: string; password: string } | { pending: string } | null>(null);
+  const go = React.useCallback(async () => {
+    // The page they were sent away from, else their role's own page
+    // (`lib/landing.ts`): "/" in the address is not a destination.
+    router.push(afterSignIn(search?.get("callbackUrl"), await roleAfterSignIn(getSession)));
+    router.refresh();
+  }, [router, search]);
+  /** One try: by password, or by what stands in for a spent sign-in link. */
+  const attempt = React.useCallback(async (by: { email: string; password: string } | { pending: string } | { token: string },
+                                           more?: { code?: string; remember?: boolean }) => {
     setPending(true);
     setError(null);
+    const enrolling = step === "enrol" && !!enrolment;
     try {
-      last.current = { email, password };
-      const r = await signIn("credentials", { email, password, redirect: false,
-        ...(more?.code ? { code: more.code, remember: more.remember ? "true" : "false" } : {}) });
+      if (!("token" in by)) last.current = by;
+      const r = "email" in by
+        ? await signIn("credentials", { email: by.email, password: by.password, redirect: false,
+            ...(more?.code ? { code: more.code, remember: more.remember ? "true" : "false" } : {}) })
+        : await signIn("magic", { ...by, redirect: false, ...(more?.code ? { code: more.code } : {}) });
       if (!r || r.error) {
         const s = stopOf(r?.error);
         if (s) {
+          if (s.pending) last.current = { pending: s.pending };
           setStop(s);
-          if (s.code === "SIGN_IN_PAUSED") setStep("password");
+          if (s.code === "SIGN_IN_PAUSED" || s.code === "AUTHENTICATOR_UNREADABLE" || s.code === "SIGN_IN_UNAVAILABLE") setStep("password");
+          else if (s.code === "AUTHENTICATOR_ENROL") {
+            const e = await fetchEnrolment(s.setup);
+            if (e) { setEnrolment(e); setStep("enrol"); }
+            else { setStep("password"); setError("Setting up your authenticator app could not start. Sign in again."); return false; }
+          } else if (s.enrolling) setStep("enrol");
           else setStep("code");
           setError(stopMessage(s));
         } else {
           setStop(null);
-          setError("That email and password do not match an account.");
+          setError("token" in by || "pending" in by ? "That sign-in link has expired or has already been used."
+            : "That email and password do not match an account.");
         }
         return false;
       }
       setStop(null);
-      // The page they were sent away from, else their role's own page
-      // (`lib/landing.ts`): "/" in the address is not a destination.
-      const to = afterSignIn(search?.get("callbackUrl"), await roleAfterSignIn(getSession));
-      router.push(to);
-      router.refresh();
+      // JUST SET UP: the backup codes, once, before going on.
+      if (enrolling && (enrolment?.backupCodes.length ?? 0) > 0) { setStep("backupCodes"); return true; }
+      setEnrolment(null);
+      await go();
       return true;
     } catch {
       setError("Signing in failed — check your connection and try again.");
@@ -99,15 +165,26 @@ export function useSignIn() {
     } finally {
       setPending(false);
     }
-  }, [router, search]);
+  }, [go, step, enrolment]);
+  const signInWith = React.useCallback((email: string, password: string, more?: { code?: string; remember?: boolean }) =>
+    attempt({ email, password }, more), [attempt]);
+  /** The code asked for (emailed, from the app, a backup code, or the first one confirming a new app). */
+  const submitCode = React.useCallback(async (code: string, remember = false) => {
+    if (!last.current) return false;
+    return attempt(last.current, { code, remember });
+  }, [attempt]);
+  /** A sign-in link's token, from the address the email opened. */
+  const magic = React.useCallback((token: string) => attempt({ token }), [attempt]);
   /** A new two-step code: the password again, no code. */
   const resend = React.useCallback(async () => {
-    if (last.current) await signInWith(last.current.email, last.current.password);
-  }, [signInWith]);
+    if (last.current) await attempt(last.current);
+  }, [attempt]);
+  /** Past the backup codes: where the person goes. */
+  const finish = React.useCallback(async () => { setEnrolment(null); await go(); }, [go]);
   /** Back to the email and password. */
-  const restart = React.useCallback(() => { setStep("password"); setStop(null); setError(null); }, []);
+  const restart = React.useCallback(() => { setStep("password"); setStop(null); setError(null); setEnrolment(null); }, []);
   const pausedUntil = stop?.code === "SIGN_IN_PAUSED" ? stop.until ?? null : null;
-  return { signIn: signInWith, pending, error, step, stop, pausedUntil, resend, restart };
+  return { signIn: signInWith, pending, error, step, stop, pausedUntil, resend, restart, submitCode, magic, enrolment, finish };
 }
 
 /** Forgot password: `request(email)` mails a six-digit code (the answer is
@@ -394,12 +471,15 @@ const SIGN_IN_ERRORS: Record<string, string> = {
   OAuthCallback: "Signing in through the provider did not complete.",
   Callback: "Signing in through the provider did not complete.",
   CredentialsSignin: "That sign-in link has expired or has already been used.",
+  UseAuthenticator: "Your account signs in with its password and authenticator app, not through this provider. "
+    + "No password yet? Use “Forgot password?” with this email address, or ask an administrator to send you an invitation.",
+  SignInUnavailable: "Signing in could not be checked just now. Try again in a moment.",
 };
 
 /** A finished sign-in through a provider, or a magic link opened from an
  *  email: the person arrives at `/login` with a session (or `?magic=`), and
  *  goes where the signed-in role goes. */
-function useArrival(setError: (s: string | null) => void) {
+function useArrival(setError: (s: string | null) => void, magic?: (token: string) => Promise<boolean>) {
   const router = useRouter();
   const search = useSearchParams();
   const [finishing, setFinishing] = React.useState(false);
@@ -409,6 +489,14 @@ function useArrival(setError: (s: string | null) => void) {
     const token = search?.get("magic");
     let live = true;
     (async () => {
+      if (token && magic) {
+        // Through the sign-in hook, so an authenticator asked for after the
+        // link is asked on the same form.
+        setFinishing(true);
+        await magic(token);
+        if (live) setFinishing(false);
+        return;
+      }
       if (token) {
         setFinishing(true);
         const r = await signIn("magic", { token, redirect: false });
@@ -573,16 +661,40 @@ export interface AuthFormProps {
 
 export function SignInForm({ submitLabel = "Sign in", className, look = {}, submitIcon, words = {},
                              beforeSubmit }: AuthFormProps) {
-  const { signIn: go, pending, error, step, stop, resend, restart } = useSignIn();
+  const { signIn: go, pending, error, step, stop, resend, restart, submitCode, magic, enrolment, finish } = useSignIn();
   const methods = useSignInMethods();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [code, setCode] = React.useState("");
   const [remember, setRemember] = React.useState(true);
   const [arrivalError, setArrivalError] = React.useState<string | null>(null);
-  const finishing = useArrival(setArrivalError);
+  const finishing = useArrival(setArrivalError, magic);
   const shown = error ?? arrivalError;
   if (finishing) return <p className={"text-sm text-muted-foreground " + (className ?? "")}>Signing you in…</p>;
+  if (step === "enrol" && enrolment) {
+    return (
+      <AuthenticatorEnrol className={className} look={look} enrolment={enrolment} pending={pending} error={shown}
+        submitLabel={submitLabel} onSubmit={(c) => void submitCode(c)} onBack={() => { setCode(""); restart(); }} />
+    );
+  }
+  if (step === "backupCodes" && enrolment) {
+    return <BackupCodes className={className} look={look} codes={enrolment.backupCodes} onDone={() => void finish()} />;
+  }
+  if (step === "code" && stop?.method === "authenticator") {
+    return (
+      <form className={"grid gap-5 " + (className ?? "")}
+        onSubmit={(e) => { e.preventDefault(); void submitCode(code); }}>
+        <p className="text-sm text-muted-foreground">Enter the 6-digit code your authenticator app shows for this account, or one of your backup codes.</p>
+        <Field id="auth-code" label="Code" required>
+          <input id="auth-code" autoComplete="one-time-code" maxLength={12} required className={look.input ?? inputClass}
+            value={code} onChange={(e) => setCode(e.target.value.trim())} />
+        </Field>
+        {shown && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{shown}</p>}
+        <button type="submit" disabled={pending || code.length < 6} className={BUTTON_BONES + (look.button ?? buttonClass)}>{pending && <Spinner />}{submitLabel}</button>
+        <button type="button" className="text-sm text-muted-foreground underline" onClick={() => { setCode(""); restart(); }}>Back</button>
+      </form>
+    );
+  }
   if (step === "code") {
     return (
       <form className={"grid gap-5 " + (className ?? "")}
@@ -720,4 +832,273 @@ export function SignUpForm({ submitLabel = "Create account", className, columns 
     </form>
     </LookContext.Provider>
   );
+}
+
+// ── An authenticator app (`signIn.roleRules[].authenticator`) ──────────────
+
+/** The QR code of `text`, drawn here as an SVG: the authenticator's secret is
+ *  never sent to a service to be drawn. */
+export function QrCode({ text, size = 192, className, label = "QR code" }: { text: string; size?: number; className?: string; label?: string }) {
+  const qr = React.useMemo(() => { try { return qrPath(text); } catch { return null; } }, [text]);
+  if (!qr) return null;
+  return (
+    <svg role="img" aria-label={label} width={size} height={size} viewBox={`0 0 ${qr.size} ${qr.size}`} shapeRendering="crispEdges"
+      className={className} style={{ background: "#fff" }}>
+      <rect width={qr.size} height={qr.size} fill="#fff" />
+      <path d={qr.path} fill="#000" />
+    </svg>
+  );
+}
+
+/** "ABCD EFGH …": a secret typed by hand, in fours. */
+function grouped(secret: string): string {
+  return String(secret ?? "").replace(/(.{4})/g, "$1 ").trim();
+}
+
+/** SETTING UP AN AUTHENTICATOR APP: scan the code (or type the secret), then
+ *  enter the first code the app shows. Used by `SignInForm` at a first
+ *  sign-in, and by `AuthenticatorSettings`; a drawn page may place it as it is. */
+export function AuthenticatorEnrol({ enrolment, onSubmit, onBack, pending, error, submitLabel = "Turn on", className, look = {} }: {
+  enrolment: AuthenticatorEnrolment; onSubmit: (code: string) => void; onBack?: () => void;
+  pending?: boolean; error?: string | null; submitLabel?: string; className?: string; look?: AuthLook;
+}) {
+  const [code, setCode] = React.useState("");
+  return (
+    <LookContext.Provider value={look}>
+      <form className={"grid gap-5 " + (className ?? "")} onSubmit={(e) => { e.preventDefault(); onSubmit(code); }}>
+        <div className="grid gap-2">
+          <p className="text-sm font-medium">Set up your authenticator app</p>
+          <p className="text-sm text-muted-foreground">Your account signs in with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password and the like). Scan this code with it, then enter the 6-digit code it shows.</p>
+        </div>
+        <div className="flex justify-center"><QrCode text={enrolment.uri} label="QR code to add this account to your authenticator app" /></div>
+        <p className="text-center text-xs text-muted-foreground">Cannot scan? Enter this key in the app: <code className="select-all font-mono text-foreground">{grouped(enrolment.secret)}</code></p>
+        <Field id="auth-enrol-code" label="Code from the app" required>
+          <input id="auth-enrol-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required className={look.input ?? inputClass}
+            value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+        </Field>
+        {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+        <button type="submit" disabled={pending || code.length !== 6} className={BUTTON_BONES + (look.button ?? buttonClass)}>{pending && <Spinner />}{submitLabel}</button>
+        {onBack && <button type="button" className="text-sm text-muted-foreground underline" onClick={onBack}>Back</button>}
+      </form>
+    </LookContext.Provider>
+  );
+}
+
+/** THE BACKUP CODES, SHOWN ONCE: each opens one sign-in when the phone is not
+ *  at hand. Only their digests are kept, so they cannot be shown again. */
+export function BackupCodes({ codes, onDone, doneLabel = "I have saved them", className, look = {} }: {
+  codes: string[]; onDone?: () => void; doneLabel?: string; className?: string; look?: AuthLook;
+}) {
+  const [copied, setCopied] = React.useState(false);
+  const text = codes.join("\n");
+  return (
+    <div className={"grid gap-4 " + (className ?? "")}>
+      <div className="grid gap-2">
+        <p className="text-sm font-medium">Save your backup codes</p>
+        <p className="text-sm text-muted-foreground">Each code signs you in once if your phone is not at hand. Keep them somewhere safe — they are shown only now.</p>
+      </div>
+      <ul className="grid grid-cols-2 gap-2 rounded-md border p-3 font-mono text-sm" aria-label="Backup codes">
+        {codes.map((c) => <li key={c} className="select-all">{c}</li>)}
+      </ul>
+      <div className="flex gap-3">
+        <button type="button" className={BUTTON_BONES + (look.secondary ?? secondaryButtonClass)}
+          onClick={() => { void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined); }}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <a className={BUTTON_BONES + (look.secondary ?? secondaryButtonClass)} download="backup-codes.txt"
+          href={`data:text/plain;charset=utf-8,${encodeURIComponent(text + "\n")}`}>Download</a>
+      </div>
+      {onDone && <button type="button" className={BUTTON_BONES + (look.button ?? buttonClass)} onClick={onDone}>{doneLabel}</button>}
+    </div>
+  );
+}
+
+export interface AuthenticatorState {
+  /** "off": not offered to this person; "optional": theirs to turn on or off; "required": set up at sign-in. */
+  rule: "off" | "optional" | "required";
+  on: boolean;
+  settingUp: boolean;
+  backupCodesLeft: number;
+}
+
+/** The signed-in person's authenticator app, for an account page: `start()`
+ *  begins setting it up (`enrolment`), `confirm(code)` turns it on,
+ *  `turnOff(code)` where the rule leaves it optional, `renewCodes(code)` a
+ *  fresh list of backup codes (`backupCodes`, shown once). */
+export function useAuthenticator() {
+  const [state, setState] = React.useState<AuthenticatorState | null>(null);
+  const [enrolment, setEnrolment] = React.useState<AuthenticatorEnrolment | null>(null);
+  const [backupCodes, setBackupCodes] = React.useState<string[] | null>(null);
+  const [pending, setPending] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const load = React.useCallback(async () => {
+    try {
+      const res = await fetch(apiPath("/api/auth/authenticator"));
+      if (res.ok) setState(await res.json());
+    } catch { /* stays as it was */ }
+  }, []);
+  React.useEffect(() => { void load(); }, [load]);
+  const call = React.useCallback(async (method: "POST" | "PUT" | "DELETE", body: Record<string, unknown> = {}) => {
+    setPending(true); setError(null);
+    try {
+      const res = await fetch(apiPath("/api/auth/authenticator"), { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const out = await res.json().catch(() => null);
+      if (!res.ok) { setError(messageOf(out, "That did not work. Try again.")); return null; }
+      return out as Record<string, unknown>;
+    } catch {
+      setError("Check your connection and try again.");
+      return null;
+    } finally {
+      setPending(false);
+    }
+  }, []);
+  const start = React.useCallback(async () => {
+    const out = await call("POST");
+    if (out) setEnrolment({ secret: String(out.secret ?? ""), uri: String(out.uri ?? ""), backupCodes: (out.backupCodes as string[]) ?? [] });
+    return !!out;
+  }, [call]);
+  const confirm = React.useCallback(async (code: string) => {
+    const out = await call("PUT", { code });
+    if (out) { setBackupCodes(enrolment?.backupCodes ?? []); setEnrolment(null); await load(); }
+    return !!out;
+  }, [call, enrolment, load]);
+  const turnOff = React.useCallback(async (code?: string) => {
+    const out = await call("DELETE", { code });
+    if (out) { setEnrolment(null); await load(); }
+    return !!out;
+  }, [call, load]);
+  const renewCodes = React.useCallback(async (code: string) => {
+    const out = await call("POST", { code, backupCodes: true });
+    if (out) { setBackupCodes((out.backupCodes as string[]) ?? []); await load(); }
+    return !!out;
+  }, [call, load]);
+  return { state, enrolment, backupCodes, clearBackupCodes: () => setBackupCodes(null), start, confirm, turnOff, renewCodes, pending, error, reload: load };
+}
+
+/** The account page's authenticator section, as the platform draws it: set
+ *  up, turn off (where optional), new backup codes. Renders nothing for a
+ *  person no rule offers it to. */
+export function AuthenticatorSettings({ className, look = {} }: { className?: string; look?: AuthLook }) {
+  const a = useAuthenticator();
+  const [code, setCode] = React.useState("");
+  const [asking, setAsking] = React.useState<"off" | "codes" | null>(null);
+  if (!a.state || (a.state.rule === "off" && !a.state.on)) return null;
+  if (a.backupCodes) return <BackupCodes className={className} look={look} codes={a.backupCodes} onDone={a.clearBackupCodes} doneLabel="Done" />;
+  if (a.enrolment) {
+    return <AuthenticatorEnrol className={className} look={look} enrolment={a.enrolment} pending={a.pending} error={a.error}
+      onSubmit={(c) => void a.confirm(c)} onBack={() => void a.turnOff()} />;
+  }
+  const s = a.state;
+  return (
+    <LookContext.Provider value={look}>
+      <div className={"grid gap-3 " + (className ?? "")}>
+        <p className="text-sm font-medium">Authenticator app</p>
+        <p className="text-sm text-muted-foreground">
+          {s.on ? `On. ${s.backupCodesLeft} backup ${s.backupCodesLeft === 1 ? "code" : "codes"} left.`
+            : s.rule === "required" ? "Your account must use one; you will set it up at your next sign-in."
+            : "Off. Turn it on to be asked for a code from your phone after your password."}
+        </p>
+        {!s.on && s.rule === "optional" && (
+          <button type="button" disabled={a.pending} className={BUTTON_BONES + (look.button ?? buttonClass)} onClick={() => void a.start()}>Turn on</button>
+        )}
+        {s.on && !asking && (
+          <div className="flex gap-3">
+            <button type="button" className={BUTTON_BONES + (look.secondary ?? secondaryButtonClass)} onClick={() => setAsking("codes")}>New backup codes</button>
+            {s.rule !== "required" && <button type="button" className={BUTTON_BONES + (look.secondary ?? secondaryButtonClass)} onClick={() => setAsking("off")}>Turn off</button>}
+          </div>
+        )}
+        {s.on && asking && (
+          <form className="grid gap-3" onSubmit={async (e) => {
+            e.preventDefault();
+            const done = asking === "off" ? await a.turnOff(code) : await a.renewCodes(code);
+            if (done) { setAsking(null); setCode(""); }
+          }}>
+            <Field id="auth-settings-code" label="A code from your authenticator app, or a backup code" required>
+              <input id="auth-settings-code" autoComplete="one-time-code" maxLength={12} required className={look.input ?? inputClass}
+                value={code} onChange={(e) => setCode(e.target.value.trim())} />
+            </Field>
+            <div className="flex gap-3">
+              <button type="submit" disabled={a.pending || code.length < 6} className={BUTTON_BONES + (look.button ?? buttonClass)}>
+                {a.pending && <Spinner />}{asking === "off" ? "Turn off" : "Make new codes"}
+              </button>
+              <button type="button" className={BUTTON_BONES + (look.secondary ?? secondaryButtonClass)} onClick={() => { setAsking(null); setCode(""); }}>Cancel</button>
+            </div>
+          </form>
+        )}
+        {a.error && <p role="alert" className="text-sm text-destructive">{a.error}</p>}
+      </div>
+    </LookContext.Provider>
+  );
+}
+
+// ── How long a session lasts (`sessionMaxHours`, `idleMinutes`) ───────────
+
+/** Why the browser signed the person out, as the sign-in page is told
+ *  (`/login?signedOut=idle`), in words. */
+export function signedOutMessage(reason: string | null | undefined): string | null {
+  if (reason === "idle") return "You were signed out after a period of inactivity. Sign in again to go on.";
+  if (reason === "expired") return "Your session reached its time limit. Sign in again to go on.";
+  return null;
+}
+
+const ACTIVITY = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
+
+/**
+ * THE BROWSER'S SIDE OF A SESSION'S LIMITS. Where the person's rule ends a
+ * session after so long idle or so many hours (`session.limits`, from the
+ * server), this watches for activity, tells the server of it at most once a
+ * minute (so the server's own measure agrees), and signs the person out when
+ * the time is up — to the sign-in page, which says why. The server refuses the
+ * session either way; this is what makes the end visible. Renders nothing; a
+ * person no rule limits is not watched.
+ */
+export function SessionLimits({ signInPath = "/login" }: { signInPath?: string }) {
+  const { data, status } = useSession();
+  const limits = (data as { limits?: { idleMinutes?: number; endsAt?: number } } | null)?.limits ?? null;
+  const lastInput = React.useRef(Date.now());
+  const lastPing = React.useRef(Date.now());
+  const ended = React.useRef(false);
+  const end = React.useCallback((reason: "idle" | "expired") => {
+    if (ended.current) return;
+    ended.current = true;
+    void signOut({ callbackUrl: apiPath(`${signInPath}?signedOut=${reason}`) });
+  }, [signInPath]);
+  React.useEffect(() => {
+    if (status !== "authenticated" || !limits) return;
+    ended.current = false;
+    lastInput.current = Date.now();
+    const idleMs = limits.idleMinutes ? limits.idleMinutes * 60_000 : 0;
+    const check = () => {
+      const now = Date.now();
+      if (limits.endsAt && now >= limits.endsAt) return end("expired");
+      if (idleMs && now - lastInput.current >= idleMs) return end("idle");
+    };
+    const onInput = () => {
+      const now = Date.now();
+      if (idleMs && now - lastInput.current >= idleMs) return end("idle");
+      lastInput.current = now;
+      // ACTIVITY REACHES THE SERVER, which measures idleness by requests.
+      if (now - lastPing.current > 60_000) { lastPing.current = now; void getSession(); }
+    };
+    ACTIVITY.forEach((e) => window.addEventListener(e, onInput, { passive: true }));
+    document.addEventListener("visibilitychange", check);
+    const timer = window.setInterval(check, 15_000);
+    return () => {
+      ACTIVITY.forEach((e) => window.removeEventListener(e, onInput));
+      document.removeEventListener("visibilitychange", check);
+      window.clearInterval(timer);
+    };
+  }, [status, limits?.idleMinutes, limits?.endsAt, end]); // eslint-disable-line react-hooks/exhaustive-deps
+  // THE SERVER ENDED IT FIRST (a laptop that slept, a tab left in the
+  // background): the session is gone while the limit had passed — say why.
+  const had = React.useRef<typeof limits>(null);
+  React.useEffect(() => {
+    if (status === "authenticated" && limits) { had.current = limits; return; }
+    const was = had.current;
+    if (status !== "unauthenticated" || !was || ended.current) return;
+    const now = Date.now();
+    if (was.endsAt && now >= was.endsAt) end("expired");
+    else if (was.idleMinutes && now - lastInput.current >= was.idleMinutes * 60_000 - 60_000) end("idle");
+  }, [status, limits, end]);
+  return null;
 }

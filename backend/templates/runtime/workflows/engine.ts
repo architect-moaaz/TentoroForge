@@ -115,9 +115,18 @@ export async function executeWorkflow(
   // THE ACTING USER IS A VARIABLE. A step reads `{{user.role}}` and a gate
   // reads `user.homePropertyId`; the server's user wins over anything the
   // request carried under that name, so a caller cannot pose as a stage.
+  // NOR WHEN NOBODY IS SIGNED IN: `user` in the variables is the actor, or the
+  // person a paused run stored (`__user`, the platform's own key), or absent —
+  // never a `user` field the request carried, which stays in `ctx.input`
+  // (r19 review: a signed-out caller's body `user` was read as the person).
+  const stored = input && typeof (input as any).__user === "object" && (input as any).__user?.id ? (input as any).__user : null;
+  const variables: Record<string, unknown> = { ...input };
+  if (user) variables.user = { ...user };
+  else if (stored) variables.user = { ...stored };
+  else delete variables.user;
   const ctx: WorkflowExecutionContext = {
     input,
-    variables: { ...input, ...(user ? { user: { ...user } } : {}) },
+    variables,
     log: [],
     user,
   };
@@ -127,6 +136,9 @@ export async function executeWorkflow(
   // and every log row shipped with workflowId="". See workflow-audit
   // reliability honorable mentions.
   (ctx as any).workflowId = workflow.id;
+  // And what the Blueprint calls it (`FLOW-012`), beside the slug: the
+  // application's message hook is told both (`message-tuning.ts`).
+  (ctx as any).workflowFlowId = (workflow as any).blueprintId ?? null;
   // Fork/join barrier state. Every parallel branch spread-copies ctx, so the
   // Map MUST live on the shared root ctx — creating it lazily inside the join
   // handler gave each branch its own Map, arrivals never reached the expected
@@ -692,6 +704,12 @@ async function executeNode(
           // said as it is, and the run is `refused` like a refused end.
           if ((actionOutput as { refusedByRule?: unknown }).refusedByRule === true) {
             throw Object.assign(new Error(String((actionOutput as { error?: unknown }).error)), { refused: true });
+          }
+          // A CHANGE TO WHO MAY SIGN IN THAT WAS REFUSED (`set_account_access`,
+          // directly or inside a for_each) is a refusal too: the run stops there
+          // and says why — never "completed" with its access step not done.
+          if ((actionOutput as { refusedAccess?: unknown }).refusedAccess === true) {
+            throw Object.assign(new Error(`${node.data.label || node.type}: ${String((actionOutput as { error?: unknown }).error)}`), { refused: true });
           }
           // Named by its step, as it always was, and in words a person can
           // read: a driver's text ("relation ... does not exist") stays in the log.

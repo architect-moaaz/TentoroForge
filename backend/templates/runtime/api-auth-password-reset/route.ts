@@ -23,7 +23,8 @@ import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { policy } from "@/lib/sign-in";
 import * as guard from "@/lib/sign-in-guard";
-import { passwordProblem } from "@/lib/password-rules";
+import { passwordProblem, passwordRefusal } from "@/lib/password-rules";
+import { roleRules } from "@/lib/sign-in-rules";
 
 export const runtime = "nodejs";
 
@@ -64,12 +65,28 @@ export async function PUT(request: Request): Promise<Response> {
   const code = String(body.code ?? "").replace(/\D/g, "");
   if (code.length !== 6) return said(400, "VALIDATION_ERROR", "Enter the 6-digit code from the email.");
   // The app's password rules (`signIn.passwordRules`), as at sign-up.
-  const problem = passwordProblem(password);
+  // Where roles have rules of their own the person's are held below, once it is known whose password this is.
+  const problem = roleRules().length ? null : passwordProblem(password);
   if (problem) return said(400, "VALIDATION_ERROR", problem);
   const person = email ? await personByEmail(email) : null;
   if (!person || ("isActive" in person && person.isActive === false)) return said(400, "WRONG_CODE", NOT_RIGHT);
-  const check = await guard.checkCode(person, "reset", code);
+  // THE CODE FIRST, NOT YET SPENT: only the holder of the address learns
+  // anything about the account (its role's rules) or sets off the leak lookup.
+  const check = await guard.checkCode(person, "reset", code, Date.now(), { keep: true });
   if (!check.ok) return said(400, "WRONG_CODE", NOT_RIGHT);
+  // The rules of the person's own role, where it has some (`signIn.roleRules`);
+  // refused, the code still holds for another try.
+  // Judged, as at sign-in, on every role the person holds — their row's and
+  // each organisation's — the strictest winning; unreadable, refused for now.
+  let judged: guard.Person = person;
+  if (roleRules().length) {
+    try { judged = await guard.withAllRoles(person); }
+    catch { return said(503, "SIGN_IN_UNAVAILABLE", "Your account could not be checked just now. Try again in a moment."); }
+  }
+  const refused = await passwordRefusal(password, judged);
+  if (refused) return said(400, "VALIDATION_ERROR", refused);
+  const spent = await guard.checkCode(person, "reset", code);
+  if (!spent.ok) return said(400, "WRONG_CODE", NOT_RIGHT);
   await db.update(users).set(guard.afterReset(person, await bcrypt.hash(password, 12)) as any).where(eq(users.id, person.id));
   return Response.json({ ok: true, email: person.email });
 }

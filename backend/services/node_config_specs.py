@@ -882,6 +882,8 @@ NODE_CONFIG_SPECS: dict[str, list[ConfigKey]] = {
 NODE_CONFIG_SPECS["invite_account"] = NODE_CONFIG_SPECS["send_email"]
 #: A role change touches only the app's own accounts: no service to configure.
 NODE_CONFIG_SPECS["set_account_role"] = []
+#: Turning a login off or on, or resetting its authenticator: the app's own accounts too.
+NODE_CONFIG_SPECS["set_account_access"] = []
 
 
 # --------------------------------------------------------------------------- #

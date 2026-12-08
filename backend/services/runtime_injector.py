@@ -570,6 +570,18 @@ def inject_runtime(output_dir: str, app_name: str | None = None, domain: str | N
     except Exception as e:
         errors.append(f"Failed to generate workflow API routes: {e}")
 
+    # The application's seams the engine and both routes call: the platform's
+    # default only where the app has none of its own; and the platform's helper
+    # the other doors ask them through (`lib/app-access.ts`), always current.
+    try:
+        aa_src = _TEMPLATE_DIR / "app-access.ts"
+        if aa_src.exists():
+            shutil.copy2(aa_src, src_lib / "app-access.ts")
+            copied.append("src/lib/app-access.ts")
+        copied += place_app_hooks(output_path)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"Failed to place the app hooks: {e}")
+
     # Generate the WorkflowTriggerButton component
     try:
         _generate_workflow_trigger_button(output_path)
@@ -856,6 +868,10 @@ def _place_password_rules(output_path: Path) -> list[str]:
         if not (lib_dst / "sign-in-policy.ts").exists() and (lib_src / "sign-in-policy.ts").exists():
             shutil.copy2(lib_src / "sign-in-policy.ts", lib_dst / "sign-in-policy.ts")
             written.append("src/lib/sign-in-policy.ts")
+        # A role's own rules, which the password rules read (`signIn.roleRules`).
+        if (lib_src / "sign-in-rules.ts").exists():
+            shutil.copy2(lib_src / "sign-in-rules.ts", lib_dst / "sign-in-rules.ts")
+            written.append("src/lib/sign-in-rules.ts")
     return written
 
 
@@ -906,6 +922,12 @@ def _inject_file_storage(output_path: Path) -> list[str]:
     if schema_src.exists() and schema_dir.exists():
         shutil.copy2(schema_src, schema_dir / "_forge_files.ts")
         written.append("src/db/schema/_forge_files.ts")
+        # Which record's entity a file belongs to (the file routes ask the
+        # application about it): a table of its own beside forge_files.
+        links_src = _TEMPLATE_DIR / "db" / "forge-file-links.schema.ts"
+        if links_src.exists():
+            shutil.copy2(links_src, schema_dir / "_forge_file_links.ts")
+            written.append("src/db/schema/_forge_file_links.ts")
         barrel = schema_dir / "index.ts"
         if barrel.exists():
             txt = barrel.read_text(encoding="utf-8")
@@ -1169,7 +1191,9 @@ def _inject_file_storage(output_path: Path) -> list[str]:
                      # a person is signed in on (`lib/sign-in-guard.ts`).
                      ("api-auth-two-step/route.ts", "auth/two-step/route.ts"),
                      ("api-auth-password-reset/route.ts", "auth/password-reset/route.ts"),
-                     ("api-auth-devices/route.ts", "auth/devices/route.ts")):
+                     ("api-auth-devices/route.ts", "auth/devices/route.ts"),
+                     # The person's own authenticator app (`signIn.roleRules`).
+                     ("api-auth-authenticator/route.ts", "auth/authenticator/route.ts")):
         src = _TEMPLATE_DIR / sub
         if src.exists():
             target = output_path / "src" / "app" / "api" / dst
@@ -1438,21 +1462,20 @@ def _ensure_package_deps(output_path: Path, deps: dict[str, str]) -> None:
         logger.warning("Could not ensure package.json deps: %s", e)
 
 
+DATA_API_ROUTE = "src/app/api/data/[...path]/route.ts"
+
+
 def _generate_data_api_route(output_path: Path) -> None:
     """Create src/app/api/data/[...path]/route.ts — catch-all for all entity CRUD.
 
     Discovers schema files from src/db/schema/ and generates direct imports
     to avoid barrel circular dependency issues.
     """
+    content = data_api_route_text(output_path)
+    if content is None:
+        return
     api_dir = output_path / "src" / "app" / "api" / "data" / "[...path]"
     api_dir.mkdir(parents=True, exist_ok=True)
-
-    template_src = Path(__file__).parent.parent / "templates" / "data-api-route.ts"
-    if not template_src.exists():
-        logger.warning("data-api-route.ts template not found at %s", template_src)
-        return
-
-    content = template_src.read_text()
 
     # The route drops what only the server writes (`@/lib/server-written`): the
     # list is the app's own, so the platform's empty one goes only where the
@@ -1462,6 +1485,25 @@ def _generate_data_api_route(output_path: Path) -> None:
     if sw_src.exists() and not sw_dst.exists():
         sw_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sw_src, sw_dst)
+    # And asks the application's own access hook, whose default goes only
+    # where the app has none.
+    place_app_hooks(output_path)
+
+    (api_dir / "route.ts").write_text(content)
+
+
+def data_api_route_text(output_path: Path) -> str | None:
+    """The data API route as this app is written with it: the platform's
+    template with the app's schema files imported directly (and its entity
+    aliases where it has them). None when the template is missing. Writes
+    nothing — `sync_app.refresh_engine` compares it with the app's copy."""
+    output_path = Path(output_path)
+    template_src = Path(__file__).parent.parent / "templates" / "data-api-route.ts"
+    if not template_src.exists():
+        logger.warning("data-api-route.ts template not found at %s", template_src)
+        return None
+
+    content = template_src.read_text()
 
     # Discover schema files and replace barrel import with direct imports
     schema_dir = output_path / "src" / "db" / "schema"
@@ -1522,7 +1564,30 @@ def _generate_data_api_route(output_path: Path) -> None:
             "registerEntity(name, value as any, { slug: name, aliases: aliasesFor(name) });",
         )
 
-    (api_dir / "route.ts").write_text(content)
+    return content
+
+
+#: The application's seams (`templates/app-foundation/src/lib/app-hooks`): the
+#: platform's engine and routes call them, the APPLICATION writes them. The
+#: platform's default (send as written; let through) is written only where the
+#: app has none, and never over the app's own — by a build, a refresh or a
+#: publish (`sync_app.APP_HOOK_FILES`, `assembly.SCAFFOLD_DEFAULTS`).
+APP_HOOK_FILES: tuple[str, ...] = ("src/lib/app-hooks/messages.ts", "src/lib/app-hooks/access.ts")
+
+
+def place_app_hooks(output_path: Path) -> list[str]:
+    """Write the platform's default app hooks the app does not have. Returns
+    the paths written; an app's own hook is never touched."""
+    foundation = _TEMPLATE_DIR.parent / "app-foundation"
+    written: list[str] = []
+    for rel in APP_HOOK_FILES:
+        src, dst = foundation / rel, Path(output_path) / rel
+        if not src.is_file() or dst.exists():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        written.append(rel)
+    return written
 
 
 def _canon_key(s: str) -> str:
@@ -1774,7 +1839,7 @@ def _generate_workflow_api_route(output_path: Path) -> None:
 export const maxDuration = 300;
 
 import { NextResponse } from "next/server";
-import { triggerWorkflow } from "@/lib/workflows";
+import { triggerWorkflow, loadWorkflows } from "@/lib/workflows";
 // THE TWO SENTENCES AN OWNER TYPES. "it crashed" and "it's really slow" reach
 // nothing unless the run says so: a dispatch that throws is reported with the
 // workflow and the KEYS of what the control sent (never the values), and one
@@ -1813,8 +1878,13 @@ export async function POST(
     // names is dropped. `__decision` and `__form` are the caller's, on a resume.
     // `__eventChain` is the bus's (events/triggers.ts): a caller who wrote it
     // would keep the processes it names from starting on this run's changes.
+    // EVERY OTHER ENGINE KEY TOO: `__byEvent` made a run read and write as the
+    // application, and `__user` answered `$user.id` (r19 review). Only
+    // `__decision` and `__form` are the caller's to send. A field named `user`
+    // is the caller's data and stays in the input; the engine never takes the
+    // person from it (`variables.user` is the actor, `$user.id` is ctx.user).
     for (const k of Object.keys(input)) {
-      if (/^__(step_|user$|guest$|origin$|eventChain$)/.test(k)) delete (input as any)[k];
+      if (/^__(?!decision$|form$)/.test(k)) delete (input as any)[k];
     }
     // WHERE THE APPLICATION IS, for a step that builds an absolute address
     // (a checkout's return pages): the request's own origin, behind a proxy too.
@@ -1846,6 +1916,11 @@ export async function POST(
     // The ROLE, which is the owner's own vocabulary — never the id or the
     // email beside it, which are a person.
     actingRole = user?.role ? String(user.role) : undefined;
+    // A RUN NOBODY SIGNED IN STARTED is marked, so a step that changes who may
+    // sign in (`set_account_access`) can tell it from the application's own
+    // scheduled run, which has no person either. Only this route sets it: the
+    // caller's own `__` keys were dropped above.
+    if (!user?.id) (input as any).__anonymousCaller = true;
     // A SIGNED-OUT VISITOR IS SOMEBODY TOO. Their guest token (the
     // `forge-guest` cookie) is what a record they make before signing in — a
     // guest's cart — is theirs by; the engine stamps it and reads by it. Made
@@ -1884,6 +1959,30 @@ export async function POST(
       || allowed.includes(String(user?.role ?? ""));
     if (!admitted) {
       return NextResponse.json({ error: "This action is not available to your role" }, { status: 403 });
+    }
+    // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): after the
+    // roles its pages declare, the application's `mayUse` is asked about a
+    // signed-in person's run — or the task they complete — by the definition's
+    // slug and its Blueprint id. A refusal is 403 { error, code: "APP_REFUSED" };
+    // a hook that throws lets it through, as the default does.
+    if (user?.id) {
+      let verdict: unknown = true;
+      try {
+        const hooks: any = await import("@/lib/app-hooks/access");
+        if (typeof hooks?.mayUse === "function") {
+          const def: any = (await loadWorkflows()).get(id);
+          verdict = await hooks.mayUse(
+            { id: String(user.id), email: user.email == null ? null : String(user.email), role: user.role == null ? null : String(user.role) },
+            { kind: "workflow", workflowId: String(def?.id ?? id), flowId: def?.blueprintId ? String(def.blueprintId) : null },
+          );
+        }
+      } catch (hookErr) {
+        console.warn(`[app-hooks] mayUse threw for workflow ${id}; let through as by default:`, hookErr);
+      }
+      if (verdict && typeof verdict === "object" && "refused" in (verdict as object)) {
+        const why = String((verdict as { refused?: unknown }).refused ?? "").trim() || "Not available to you";
+        return NextResponse.json({ error: why, code: "APP_REFUSED" }, { status: 403 });
+      }
     }
     let taskId = body.taskId;
 
@@ -1971,6 +2070,10 @@ export async function POST(
         markers[`__step_${resumeTaskRow.node_id}_form`] = submittedForm;
       }
       Object.assign(input, { ...pv, ...input, ...markers });
+      // WHO PUSHES THE RUN ON NOW: a signed-in person completing a task of a
+      // run a signed-out caller started is not that caller (and the reverse
+      // holds through the mark set above, which the merge kept).
+      if (user?.id) delete (input as any).__anonymousCaller;
     }
 
     // Detached mode (?detach=1): kick off the workflow and return
@@ -2119,16 +2222,68 @@ export async function POST(
   try {
     const { event } = await params;
     const body = await request.json().catch(() => ({}));
-    const input = body.input || body || {};
-    // Acting user from the SERVER session (workflow runtime defaults owner FKs
-    // from ctx.user.id — see the [id]/execute route).
+    const raw = body && typeof body === "object" ? (body.input && typeof body.input === "object" ? body.input : body) : {};
+    // THE ACTOR IS THE SESSION OR NOBODY, under the bus's own key `__actor`
+    // (r19 review: the bus took the payload's `user`, which a signed-out caller
+    // wrote). Every engine key the caller wrote (`__actor`, `__byEvent`,
+    // `__eventChain`, `__user`, …) is dropped; a `user` field is their data.
+    const input: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (k.startsWith("__")) continue;
+      input[k] = v;
+    }
     const session = await auth();
-    const su = session?.user as { id?: string; role?: string; email?: string | null } | undefined;
-    // The actor is the session or nobody — never a `user` the caller wrote
-    // into the body (any caller could have acted as anyone).
-    const user = su?.id ? { id: su.id, role: su.role, email: su.email ?? undefined } : undefined;
+    const su = session?.user as { id?: string; role?: string; email?: string | null; activeOrgId?: string | null } | undefined;
+    // The organisation they act in rides with them: a step that changes access
+    // reads their role THERE (r19 review).
+    const user = su?.id ? { id: su.id, role: su.role, email: su.email ?? undefined, activeOrgId: su.activeOrgId ?? null } : undefined;
+    // A signed-out caller's event is marked (see the execute route).
+    if (!user) input.__anonymousCaller = true;
 
-    const put = await emitEventAndProcess(event, { payload: { ...input, ...(user ? { user } : {}) } });
+    // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`) for each
+    // workflow this event starts AND each whose waiting runs it resumes (a
+    // `wait_for_event` step for it), asked for a signed-in person as the
+    // execute route asks: the bus skips the ones refused — a refused waiting
+    // run stays waiting. All refused: 403, nothing put.
+    if (user) {
+      try {
+        const hooks: any = await import("@/lib/app-hooks/access");
+        if (typeof hooks?.mayUse === "function") {
+          const { listWorkflows } = await import("@/lib/workflows");
+          const { findWorkflowsForEvent, findWorkflowsWaitingFor } = await import("@/lib/events/triggers");
+          const all = await listWorkflows();
+          const starts = [...(findWorkflowsForEvent(all, event) as any[])];
+          for (const wf of findWorkflowsWaitingFor(all, event) as any[]) {
+            if (!starts.some((s) => String(s.id) === String(wf.id))) starts.push(wf);
+          }
+          const refused: string[] = [];
+          let why = "";
+          for (const wf of starts) {
+            let verdict: unknown = true;
+            try {
+              verdict = await hooks.mayUse(
+                { id: String(user.id), email: user.email == null ? null : String(user.email), role: user.role == null ? null : String(user.role) },
+                { kind: "workflow", workflowId: String(wf.id), flowId: wf.blueprintId ? String(wf.blueprintId) : null },
+              );
+            } catch (hookErr) {
+              console.warn(`[app-hooks] mayUse threw for workflow ${wf.id}; let through as by default:`, hookErr);
+            }
+            if (verdict && typeof verdict === "object" && "refused" in (verdict as object)) {
+              refused.push(String(wf.id));
+              why = why || String((verdict as { refused?: unknown }).refused ?? "").trim();
+            }
+          }
+          if (starts.length && refused.length === starts.length) {
+            return NextResponse.json({ error: why || "Not available to you", code: "APP_REFUSED" }, { status: 403 });
+          }
+          if (refused.length) input.__appRefused = refused;
+        }
+      } catch (hookErr) {
+        console.warn("[app-hooks] the event's workflows could not be asked about; let through as by default:", hookErr);
+      }
+    }
+
+    const put = await emitEventAndProcess(event, { payload: { ...input, __actor: user ?? null } });
     if (!put) return NextResponse.json({ error: "the event could not be recorded" }, { status: 500 });
     return NextResponse.json({ event, accepted: true, eventId: "id" in put ? put.id : null }, { status: 202 });
   } catch (error) {
@@ -2603,16 +2758,27 @@ def _fix_hallucinated_workflow_routes(output_path: Path) -> list[str]:
  * engine API. The real runtime is stateless and function-based.
  *
  * Body: { workflowId?: string, eventName?: string, payload?: object }
+ *
+ * THE ACTOR IS THE SESSION OR NOBODY, as at /api/workflows/[id]/execute: a
+ * `user` in the body is never believed, the engine's own `__` keys are the
+ * engine's, a launch is held to the roles its pages declare, and the
+ * application's own `mayUse` (src/lib/app-hooks/access.ts) is asked.
  */
 import { NextResponse } from "next/server";
-import { triggerWorkflow, triggerWorkflowEvent } from "@/lib/workflows";
+import { triggerWorkflow, triggerWorkflowEvent, loadWorkflows, listWorkflows } from "@/lib/workflows";
 import { initializeRuntime } from "@/lib/runtime-loader";
+import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
+import { auth } from "@/auth";
 
 export async function POST(request: Request) {
   await initializeRuntime();
   try {
     const body = await request.json();
-    const { workflowId, eventName, payload } = body ?? {};
+    const { workflowId, eventName } = body ?? {};
+    const payload: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries((body?.payload && typeof body.payload === "object") ? body.payload : {})) {
+      if (!k.startsWith("__")) payload[k] = v;
+    }
 
     if (!workflowId && !eventName) {
       return NextResponse.json(
@@ -2621,12 +2787,48 @@ export async function POST(request: Request) {
       );
     }
 
+    const su = (await auth())?.user as { id?: string; role?: string; email?: string | null } | undefined;
+    const user = su?.id ? { ...su, id: String(su.id), role: su.role, email: su.email ?? undefined } : undefined;
+    if (!user) payload.__anonymousCaller = true;
+
+    // The workflows this call starts: the one named, or every api_event one the event names.
+    const all: any[] = workflowId ? [] : await listWorkflows();
+    const starts: any[] = workflowId
+      ? [(await loadWorkflows()).get(String(workflowId))].filter(Boolean)
+      : all.filter((w) => w?.definition?.trigger?.type === "api_event"
+          && (w.definition.trigger.event === eventName || w.name === eventName));
+    for (const wf of starts) {
+      const allowed = (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.id)]
+        ?? (wf.blueprintId ? (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.blueprintId)] : null) ?? null;
+      const admitted = !allowed || allowed.includes("*")
+        || (allowed.includes("@signed-in") && Boolean(user?.id)) || allowed.includes(String(user?.role ?? ""));
+      if (!admitted) return NextResponse.json({ error: "This action is not available to your role" }, { status: user ? 403 : 401 });
+      if (user) {
+        let verdict: unknown = true;
+        try {
+          const hooks: any = await import("@/lib/app-hooks/access");
+          if (typeof hooks?.mayUse === "function") {
+            verdict = await hooks.mayUse(
+              { id: user.id, email: user.email == null ? null : String(user.email), role: user.role == null ? null : String(user.role) },
+              { kind: "workflow", workflowId: String(wf.id), flowId: wf.blueprintId ? String(wf.blueprintId) : null },
+            );
+          }
+        } catch (hookErr) {
+          console.warn(`[app-hooks] mayUse threw for workflow ${wf.id}; let through as by default:`, hookErr);
+        }
+        if (verdict && typeof verdict === "object" && "refused" in (verdict as object)) {
+          const why = String((verdict as { refused?: unknown }).refused ?? "").trim() || "Not available to you";
+          return NextResponse.json({ error: why, code: "APP_REFUSED" }, { status: 403 });
+        }
+      }
+    }
+
     if (workflowId) {
-      const result = await triggerWorkflow(workflowId, payload || {}, body?.user);
+      const result = await triggerWorkflow(workflowId, payload, user as any);
       return NextResponse.json({ success: result.status !== "failed", result });
     }
 
-    const results = await triggerWorkflowEvent(eventName, payload || {}, body?.user);
+    const results = await triggerWorkflowEvent(eventName, payload, user as any);
     return NextResponse.json({ success: true, results });
   } catch (error) {
     return NextResponse.json(

@@ -39,10 +39,10 @@ export async function POST(request: Request) {
   if (!on()) return off();
   const bearer = (request.headers.get("authorization") ?? "").match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
   if (!bearer) return unauthorised("Connect with a token from this app's “Connect an AI assistant” page.");
-  const userId = await personOf(bearer);
-  if (!userId) return unauthorised("This token is not valid, or it was revoked.");
-  const signed = await signIn(userId);
-  if (!signed) return unauthorised("The person this token belongs to can no longer sign in.");
+  const held = await personOf(bearer);
+  if (!held) return unauthorised("This token is not valid, or it was revoked.");
+  const signed = await signIn(held.userId, held);
+  if (!signed) return unauthorised("This token no longer works (the person signed out everywhere, reset their password or can no longer sign in). Make a new one.");
 
   const origin = new URL(request.url).origin;
   const headers = { cookie: signed.cookie, "content-type": "application/json", accept: "application/json" };

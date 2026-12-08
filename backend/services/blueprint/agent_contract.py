@@ -694,6 +694,17 @@ class InvalidTrigger(AuthorRefusal):
     """A workflow's trigger, wait or deadline is not one the clock can read."""
 
 
+def _launched_by_roles(doc: dict, body: dict) -> bool:
+    """Whether a workflow is launched only by named roles: its launch roles
+    (`projection.launch_roles`, from the pages it is launched from) name at
+    least one role and neither "*" (anyone) nor "@signed-in"."""
+    from services.blueprint.projection import launch_roles
+    wid = str(body.get("id") or "__checking__")
+    others = [w for w in doc.get("workflows") or [] if isinstance(w, dict) and str(w.get("id")) != wid]
+    roles = launch_roles({**doc, "workflows": [*others, {**body, "id": wid}]}).get(wid)
+    return bool(roles) and "*" not in roles and "@signed-in" not in roles
+
+
 def check_workflow_triggers(result: "AgentResult", doc: dict | None = None) -> None:
     """A trigger the runtime will act on, a wait it can measure, a deadline
     it can hand on.
@@ -791,6 +802,36 @@ def check_workflow_triggers(result: "AgentResult", doc: dict | None = None) -> N
                 if not role or ("{{" not in role and role not in role_names):
                     problems.append(f"{name}/{key}: `set_account_role` gives a declared role's name as `role` "
                                     f"(or a template to one); got {cfg.get('role')!r}")
+            if str(cfg.get("actionType") or "") == "set_account_access":
+                if not (str(cfg.get("userId") or "").strip() or str(cfg.get("email") or "").strip()):
+                    problems.append(f"{name}/{key}: `set_account_access` names the person's `userId` or `email`")
+                flags = {f: cfg.get(f) for f in ("active", "resetAuthenticator", "endSessions") if cfg.get(f) not in (None, "")}
+                for f, v in flags.items():
+                    if not (isinstance(v, bool) or (isinstance(v, str) and "{{" in v)):
+                        problems.append(f"{name}/{key}: `set_account_access` `{f}` is true or false (or a template "
+                                        f"to one); got {v!r}")
+                allowed = cfg.get("allowedRoles")
+                if allowed is not None and not (isinstance(allowed, list) and allowed
+                                                and all(isinstance(r, str) and r in role_names for r in allowed)):
+                    problems.append(f"{name}/{key}: `set_account_access` `allowedRoles` lists declared roles' names; "
+                                    f"got {allowed!r}")
+                targets = cfg.get("targetRoles")
+                if targets is not None and not (isinstance(targets, list) and targets
+                                                and all(isinstance(r, str) and r in role_names for r in targets)):
+                    problems.append(f"{name}/{key}: `set_account_access` `targetRoles` lists declared roles' names "
+                                    f"(whom the step may change); got {targets!r}")
+                # WHO MAY RUN IT (r19 review): a signed-in person reaches the step only
+                # through a workflow launched from role-restricted pages, or a step
+                # naming `allowedRoles` — otherwise anyone signed in could reset
+                # anyone's authenticator. A scheduled or webhook-started workflow
+                # runs as the application (the runtime refuses a person there too).
+                if not allowed and kind not in ("schedule", "webhook") and not _launched_by_roles(doc, body):
+                    problems.append(f"{name}/{key}: `set_account_access` names who may run it — `allowedRoles` "
+                                    "(declared roles' names), or launch the workflow only from role-restricted pages")
+                if not ("active" in flags or flags.get("resetAuthenticator") not in (None, False)
+                        or flags.get("endSessions") not in (None, False)):
+                    problems.append(f"{name}/{key}: `set_account_access` says what changes — `active` (true or false), "
+                                    "`resetAuthenticator: true` or `endSessions: true`")
             if str(cfg.get("actionType") or "") == "create_checkout":
                 ref = cfg.get("reference")
                 if not (isinstance(ref, dict) and ref.get("entity") and ref.get("id") is not None):
