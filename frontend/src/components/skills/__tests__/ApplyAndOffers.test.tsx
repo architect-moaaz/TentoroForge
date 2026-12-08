@@ -119,7 +119,7 @@ describe("The app asks", () => {
     apiGet.mockResolvedValue(offerState);
     apiPost.mockResolvedValue({ changed: true, note: "", in_use: [] });
     await mount(<SkillOffers projectId="p1" />);
-    expect($('[data-testid="skill-offer"]')?.textContent).toContain("You picked “Copywriting” for this app");
+    expect($('[data-testid="skill-offer"]')?.textContent).toContain("“Copywriting” was picked for this app");
     expect($('[data-testid="skill-offer"]')?.textContent).toContain("Words that sell.");
     expect($('[data-testid="skill-offer"]')?.textContent).toContain("for the landing page");
     await click(Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Yes, use it") as HTMLElement);

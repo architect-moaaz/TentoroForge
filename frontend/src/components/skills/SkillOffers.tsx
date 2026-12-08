@@ -49,7 +49,7 @@ export function SkillOffers({ projectId, onAsk }: { projectId: string; onAsk?: (
     <div className="space-y-2 border-b bg-amber-50/60 p-3 dark:bg-slate-900" data-testid="skill-offers" role="region" aria-label="Skills picked for this app">
       {offers.map((o) => (
         <div key={o.skill.ref} className="rounded-lg border bg-white p-3 shadow-sm dark:bg-slate-950" data-testid="skill-offer">
-          <p className="flex items-center gap-1.5 text-sm font-medium"><Sparkles className="h-4 w-4 text-amber-600" />You picked “{o.skill.name}” for this app</p>
+          <p className="flex items-center gap-1.5 text-sm font-medium"><Sparkles className="h-4 w-4 text-amber-600" />“{o.skill.name}” was picked for this app{o.by ? ` by ${o.by}` : ""}</p>
           <p className="mt-1 text-sm text-muted-foreground">{o.skill.summary}</p>
           {o.note && <p className="mt-1 text-xs italic text-muted-foreground">“{o.note}”</p>}
           <p className="mt-2 text-sm">Use it from now on?</p>

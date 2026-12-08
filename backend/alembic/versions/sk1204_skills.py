@@ -1,7 +1,7 @@
 """skills: an organisation's own imported skills, and the ones it switched on
 
 Revision ID: sk1204_skills
-Revises: az1202_azure_hosting
+Revises: tk1208_tick_key_on_the_project
 Create Date: 2026-12-04
 """
 from alembic import op
@@ -10,7 +10,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "sk1204_skills"
-down_revision = "az1202_azure_hosting"
+down_revision = "tk1208_tick_key_on_the_project"
 branch_labels = None
 depends_on = None
 
