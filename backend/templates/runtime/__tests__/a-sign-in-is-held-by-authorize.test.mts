@@ -95,7 +95,9 @@ installHarness({
       export const signupIntentCookie = () => "intent";`,
     "@/lib/audit": "export const regulated = () => false;",
     "@/lib/tenancy": `export const NO_ORG = "00000000-0000-0000-0000-000000000000";
-      export const resolve = async (u) => { if (globalThis.__tenancyThrows) throw new Error("memberships unreadable");
+      export const resolve = async (u, opts = {}) => { if (globalThis.__tenancyThrows) throw new Error("memberships unreadable");
+        // As the real membershipsOf: an unreadable list throws only when asked to be strict.
+        if (globalThis.__membersBroken) { if (opts.strict) throw new Error("memberships unreadable"); return { role: u.role, activeOrgId: null, orgRole: null, memberships: [] }; }
         return { role: globalThis.__orgRole.get(u.id) ?? u.role, activeOrgId: globalThis.__orgRole.has(u.id) ? "org-now" : null, orgRole: null,
                  memberships: (globalThis.__members.get(u.id) ?? []).map((role, i) => ({ orgId: "org-" + i, role })) }; };
       export const policy = async () => ({}); export const tenancyOn = () => globalThis.__tenancyOn;
@@ -377,15 +379,45 @@ const pr = await reset.PUT(new Request("http://x", { method: "PUT", body: JSON.s
 ok(pr.status === 200 && !!g.pausedUntil(P("pr")) && P("pr").authenticatorFailures === 5, "a new password is set, and the codes' pause stands");
 globalThis.fetch = realFetch;
 
-// LOW g — the MCP token is minted like a session.
+// LOW g / round 4 MED 3 — the MCP token is the session that made it, and ends with it.
 const mcp: any = await import("../../app-foundation/src/lib/mcp/session.ts");
 G.__rows.set("m3", { ...P("m3"), sessionVersion: 3 });
-const minted = await mcp.signIn("m3");
+const madeAt = Date.now() - 60_000;
+const minted = await mcp.signIn("m3", { sessionVersion: 3, mfa: true, signedInAt: madeAt });
 const tok = JSON.parse(minted.cookie.split("=").slice(1).join("="));
-ok(tok.sv === 3 && tok.sat > 0 && tok.mfa === true, "under the person's session version, signed in now, and their authenticator counted");
+ok(tok.sv === 3 && tok.sat === madeAt && tok.mfa === true, "under the version it was made in, with that session's second factor and sign-in time");
 ok(["authenticatorSecret", "authenticatorBackupCodes", "signedInDevices", "password", "sessionVersion"].every((k) => !(k in tok.profile)),
    "no sign-in column rides in it");
 rf = await refresh(tok);
-ok(!!rf.token, "it is held by the jwt check (a bumped version no longer kills MCP for good)");
+ok(!!rf.token, "it is held by the jwt check");
+G.__rows.set("m3", { ...P("m3"), sessionVersion: 4 });
+eqJson(await mcp.signIn("m3", { sessionVersion: 3, mfa: true, signedInAt: madeAt }), null,
+       "a reset or \"sign out everywhere\" (the version moved on): the token no longer works");
+const noCode = await mcp.signIn("m3", { sessionVersion: 4, mfa: false, signedInAt: madeAt });
+ok(JSON.parse(noCode.cookie.split("=").slice(1).join("=")).mfa === undefined, "made in a session that never passed the code: it carries none");
+rf = await refresh(JSON.parse(noCode.cookie.split("=").slice(1).join("=")));
+ok(/authenticator/.test(rf.ended ?? ""), "and staff's role is not held with it");
+eqJson(await mcp.signIn("m3", { sessionVersion: null, mfa: false, signedInAt: null }), null,
+       "an old token (no version kept) for a person whose rule has an authenticator: refused, to be made again");
+ok(!!(await mcp.signIn("c2", { sessionVersion: null, mfa: false, signedInAt: null })), "an old token for a person no rule names: works as before");
+const tooOld = await mcp.signIn("m3", { sessionVersion: 4, mfa: true, signedInAt: Date.now() - 9 * 3_600_000 });
+rf = await refresh(JSON.parse(tooOld.cookie.split("=").slice(1).join("=")));
+ok(/time limit/.test(rf.ended ?? ""), "made in a session nine hours old: past staff's eight-hour limit");
+
+// Round 4 LOW 5 — memberships that cannot be read fail closed on the sign-in path (only there).
+G.__membersBroken = true;
+eqJson((await tryPassword("c2@ditans.test", "right-password-1")).code, "SIGN_IN_UNAVAILABLE", "an unreadable membership list is not read as none");
+G.__membersBroken = false;
+
+// Round 4 LOW 6 — the password routes judge every membership's role, as the sign-in does.
+person("cm", "Candidate");
+G.__members.set("cm", ["Candidate", "DITANS Support"]);
+globalThis.fetch = (async () => new Response("")) as any;
+const icm = await g.issueCode(P("cm"), "reset");
+const pcm = await reset.PUT(new Request("http://x", { method: "PUT", body: JSON.stringify({ email: "cm@ditans.test", code: icm.code, password: "Abcdef1!x" }) }));
+const bcm = await pcm.json();
+ok(pcm.status === 400 && /12 characters/.test(bcm.error.message), "a candidate who is staff in an organisation: held to staff's twelve characters at reset");
+globalThis.fetch = realFetch;
+G.__members.delete("cm");
 
 done("a sign-in is held by authorize");

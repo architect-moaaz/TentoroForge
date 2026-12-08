@@ -92,8 +92,17 @@ export async function POST(request: Request): Promise<Response> {
     // THE RULES OF THE ROLE THE PERSON WAS INVITED AS, where it has its own
     // (`signIn.roleRules`): not their name or email, not a known leak.
     const [invited] = await db.select().from(users).where(eq(users.email, invite.email)).limit(1);
-    const refused = await passwordRefusal(password, invited ? { email: invite.email, name: (invited as any).name ?? null,
-      role: (invited as any).role ?? null, accountType: (invited as any).accountType ?? null } : { email: invite.email });
+    // Judged, as at sign-in, on every role the person holds — their row's and
+    // each organisation's — the strictest winning; unreadable, refused for now.
+    let who: Record<string, unknown> = invited ? { ...(invited as any), email: invite.email } : { email: invite.email };
+    if (invited && roleRules().length) {
+      try { who = await (await import("@/lib/sign-in-guard")).withAllRoles(who as any); }
+      catch {
+        return Response.json({ error: { code: "SIGN_IN_UNAVAILABLE", message: "Your account could not be checked just now. Try again in a moment." } },
+          { status: 503 });
+      }
+    }
+    const refused = await passwordRefusal(password, who as any);
     if (refused) {
       return Response.json({ error: { code: "VALIDATION_ERROR", message: refused } }, { status: 400 });
     }

@@ -28,7 +28,10 @@ installHarness({
       static json(body, init = {}) { return new Response(JSON.stringify(body), { ...init, headers: { "content-type": "application/json", ...(init.headers || {}) } }); }
     }`,
     "@/lib/mcp/catalog.json": `export default ${JSON.stringify(CATALOG)};`,
-    "@/lib/mcp/tokens": `export async function personOf(t) { return t === "fmcp_good" ? "u-1" : t === "fmcp_admin" ? "u-2" : null; }`,
+    // The token's person, with what the session that made it was (2026-12-08).
+    "@/lib/mcp/tokens": `export async function personOf(t) {
+      const id = t === "fmcp_good" ? "u-1" : t === "fmcp_admin" ? "u-2" : null;
+      return id ? { userId: id, sessionVersion: 0, mfa: false, signedInAt: null } : null; }`,
     "@/lib/mcp/session": `export async function signIn(id) {
       return id === "u-1" ? { cookie: "forge-x.session-token=JWT1", person: { id, role: "Customer", email: "c@shop.test" } }
            : { cookie: "forge-x.session-token=JWT2", person: { id, role: "Admin", email: "a@shop.test" } }; }`,

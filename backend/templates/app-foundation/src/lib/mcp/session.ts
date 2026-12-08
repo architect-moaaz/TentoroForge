@@ -20,6 +20,8 @@ import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { sessionCookieName } from "@/lib/session-cookie";
 import { SIGN_IN_COLUMNS } from "@/lib/sign-in-guard";
+import { roleRules, ruleFor } from "@/lib/sign-in-rules";
+import type { Minted } from "@/lib/mcp/tokens";
 
 const MINUTES = 5;
 
@@ -36,25 +38,39 @@ function profileOf(row: Record<string, unknown>): Record<string, unknown> {
 
 export type SignedIn = { cookie: string; person: { id: string; role: string; email: string | null; name: string | null } };
 
-export async function signIn(userId: string): Promise<SignedIn | null> {
+/**
+ * `minted`: what the session that made the token was. The token holds only
+ * while the person's session version is still the one it was made under (a
+ * password reset, "sign out everywhere", an account switched off end it), and
+ * carries that session's second factor and sign-in time — never fresh ones —
+ * so a role's authenticator and time limit hold an assistant as they hold a
+ * browser. A token from before these were kept (no version) is refused where
+ * the person's rule asks for an authenticator: they make a new one.
+ */
+export async function signIn(userId: string, minted: Minted = { sessionVersion: null, mfa: false, signedInAt: null }): Promise<SignedIn | null> {
   const [row] = await db.select().from(users).where(eq((users as any).id, userId)).limit(1);
   const user = row as Record<string, any> | undefined;
   if (!user) return null;
   if ("isActive" in user && !user.isActive) return null;
+  const current = Number(user.sessionVersion ?? 0);
+  if (minted.sessionVersion != null && minted.sessionVersion !== current) return null;
+  if (minted.sessionVersion == null && roleRules().length) {
+    let judged: Record<string, any> = user;
+    try { judged = await (await import("@/lib/sign-in-guard")).withAllRoles(user as any); } catch { return null; }
+    const a = ruleFor(judged)?.authenticator;
+    if (a === "required" || a === "optional") return null;
+  }
   const role = String(user.role || user.accountType || "user");
   const name = user.name || `${user.firstName || ""} ${user.lastName || ""}`.trim() || null;
   const token = {
     sub: String(user.id), id: String(user.id), name, email: user.email ?? null, role,
     accountType: user.accountType ?? null, profile: profileOf(user),
     activeOrgId: user.activeOrgId ?? null, orgRole: null, refreshedAt: 0,
-    // LIKE ANY OTHER SESSION: issued under the person's session version, so
-    // "sign out everywhere" ends it and a later one is minted under the new
-    // version (without it every bump ended MCP access for good); signed in
-    // now, for a role's time limits; and — the token having been made by the
-    // person in a session that passed their authenticator — counted as having
-    // passed it where theirs is on.
-    sv: Number(user.sessionVersion ?? 0), sat: Date.now(),
-    ...(user.authenticatorOn === true ? { mfa: true } : {}),
+    // LIKE THE SESSION THAT MADE THE TOKEN: under the version it was made in
+    // (checked above), with that session's second factor and sign-in time.
+    sv: current,
+    ...(minted.signedInAt ? { sat: minted.signedInAt } : {}),
+    ...(minted.mfa ? { mfa: true } : {}),
   };
   const jwt = await encode({ token: token as any, secret: process.env.NEXTAUTH_SECRET || "dev-secret", maxAge: MINUTES * 60 });
   return { cookie: `${sessionCookieName()}=${jwt}`, person: { id: String(user.id), role, email: user.email ?? null, name } };
