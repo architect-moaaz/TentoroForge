@@ -52,6 +52,22 @@ export async function GET(req: Request): Promise<Response> {
   const encoder = new TextEncoder();
   const asked = req.headers.get("last-event-id") || new URL(req.url).searchParams.get("since") || "";
   let since: string | null = WATERMARK.test(asked) ? asked : null;
+  // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): a signed-in
+  // person hears only of changes to entities the application lets them read —
+  // a closed section's changes are not announced to them (r19 review). Asked
+  // once per entity for the life of the stream.
+  let access: typeof import("@/lib/app-access") | null = null;
+  try { access = await import("@/lib/app-access"); } catch { access = null; }
+  const actor = access ? await access.sessionActor() : null;
+  const heard = new Map<string, boolean>();
+  const mayHear = async (entity: string | null): Promise<boolean> => {
+    if (!access || !actor || !entity) return true;
+    if (!heard.has(entity)) {
+      const why = await access.refusalFor(actor, { kind: "entity", entity, table: await access.tableOf(entity), op: "read" });
+      heard.set(entity, why === null);
+    }
+    return heard.get(entity) as boolean;
+  };
   let closed = false;
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -96,12 +112,16 @@ export async function GET(req: Request): Promise<Response> {
           const rows = _rows(res);
           if (rows.length) {
             since = String(rows[rows.length - 1].at);
-            const events = rows.map((r) => ({
-              type: String(r.type),
-              entity: r.entity ?? null,
-              entityId: r.entity_id ?? null,
-              createdAt: r.at,
-            }));
+            const events = [];
+            for (const r of rows) {
+              if (!(await mayHear(r.entity ?? null))) continue;
+              events.push({
+                type: String(r.type),
+                entity: r.entity ?? null,
+                entityId: r.entity_id ?? null,
+                createdAt: r.at,
+              });
+            }
             send(`id: ${since}\ndata: ${JSON.stringify({ events })}\n\n`);
           } else {
             send(":hb\n\n");

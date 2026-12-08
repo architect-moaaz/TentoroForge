@@ -87,10 +87,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ integra
   const put = await emitEventAndProcess(event, {
     entity: integration,
     entityId: body?.id != null ? String(body.id) : null,
-    // A delivery is the other system's word, never a person's: a `user` (or an
-    // engine `__` key) in its body would be taken by the bus as the actor.
+    // A delivery is the other system's word, never a person's: no engine `__`
+    // key (`__actor` above all) comes from its body. Its own fields — a Slack
+    // `user` among them — are its data, and stay.
     payload: { ...Object.fromEntries(Object.entries(body && typeof body === "object" ? body : {})
-      .filter(([k]) => !k.startsWith("__") && k !== "user" && k !== "actor")), integration, event: named },
+      .filter(([k]) => !k.startsWith("__"))), integration, event: named },
     dedupeKey: key,
   });
   if (put && "duplicate" in put) return NextResponse.json({ duplicate: true, event }, { status: 200 });

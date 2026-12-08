@@ -20,6 +20,15 @@ export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const src = url.searchParams.get("src") ?? "";
   if (!src) return new Response("Missing src", { status: 400 });
+  // THE APPLICATION'S OWN SAY, as for a download (download-route.ts).
+  {
+    // A helper that cannot load (an app not yet brought current) lets it through, as the default does.
+    const refused = await import("@/lib/app-access").then(async ({ refusedAt, sessionActor }) => {
+      const refused = await refusedAt(await sessionActor(), "files", "read", "forge_files");
+      return refused;
+    }, () => null);
+    if (refused) return refused;
+  }
 
   // Absolute URL → proxy through so the same iframe/object embed works for
   // stored files AND public URLs without cross-origin / mixed-content headaches.

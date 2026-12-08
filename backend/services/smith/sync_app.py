@@ -104,6 +104,15 @@ RUNTIME_FILES: tuple[tuple[str, str], ...] = (
     # The live-refresh stream: reads where it got to as UTC, so a server
     # outside UTC does not send the last hours' events again (2026-11-18).
     ("api-events-stream/route.ts", "src/app/api/events/stream/route.ts"),
+    # THE DOORS THAT HAND A PERSON DATA ask the application's own `mayUse`
+    # through `lib/app-access.ts` (r19 review): an app kept the routes it was
+    # built with, so a closed section went on leaking through its export.
+    ("app-access.ts", "src/lib/app-access.ts"),
+    ("api-export/route.ts", "src/app/api/export/[entity]/route.ts"),
+    ("api-files/download-route.ts", "src/app/api/files/[id]/route.ts"),
+    ("api-files/preview-route.ts", "src/app/api/files/preview/route.ts"),
+    ("api-files/upload-route.ts", "src/app/api/files/upload/route.ts"),
+    ("api-documents/route.ts", "src/app/api/documents/pdf/route.ts"),
 )
 
 #: Sign-in logic every app runs, the platform's: where a signed-in person
@@ -188,6 +197,9 @@ ENGINE_FOUNDATION_FILES: tuple[str, ...] = (
     "src/sdk/client.tsx", "src/hooks/useEntityList.ts", "src/hooks/useEntityDetail.ts",
     # The form asks it which rules hold while the person types.
     "src/app/api/form-rules/route.ts",
+    # The phone's read API: the page's own reads over HTTP, and the
+    # application's `mayUse` asked there too (r19 review).
+    "src/app/api/read/[op]/route.ts",
     # Who is signed in and what the session says of them (the address still
     # to be proved among it), and the columns that keep it.
     "src/auth.ts", "src/db/schema/user.ts", "src/sdk/auth.tsx", "src/lib/session-cookie.ts",

@@ -152,7 +152,7 @@ def _strip(regex_line: str, keys: list[str]) -> list[str]:
     import subprocess
     rx = re.search(r"if \((/\^__.*?/)\.test\(k\)", regex_line).group(1)
     js = (f"const input = Object.fromEntries({json.dumps(keys)}.map(k => [k, 1]));"
-          f"for (const k of Object.keys(input)) {{ if ({rx}.test(k) || k === 'user' || k === 'actor') delete input[k]; }}"
+          f"for (const k of Object.keys(input)) {{ if ({rx}.test(k)) delete input[k]; }}"
           "console.log(JSON.stringify(Object.keys(input)));")
     return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
 
@@ -162,16 +162,16 @@ def test_the_execute_route_keeps_only_the_callers_own_keys(tmp_path):
     line = next(ln for ln in execute.splitlines() if ".test(k)" in ln and "delete (input as any)[k]" in ln)
     kept = _strip(line, ["title", "__decision", "__form", "__byEvent", "__user", "__step_x_completed",
                          "__anonymousCaller", "__appRefused", "user", "actor"])
-    assert kept == ["title", "__decision", "__form"]
+    assert kept == ["title", "__decision", "__form", "user", "actor"], "a field named user is the caller's data and stays"
     # marked only by the route, after the caller's keys are gone
     assert execute.index(".test(k)") < execute.index("if (!user?.id) (input as any).__anonymousCaller = true;")
 
 
 def test_the_event_route_drops_any_actor_and_asks_the_application(tmp_path):
     _, event = _routes(tmp_path)
-    assert 'if (k.startsWith("__") || k === "user" || k === "actor") continue;' in event
+    assert 'if (k.startsWith("__")) continue;' in event, "every engine key the caller wrote is dropped; their fields stay"
     assert "if (!user) input.__anonymousCaller = true;" in event
-    assert "payload: { ...input, ...(user ? { user } : {}) }" in event, "the session user, and only it, rides as the actor"
+    assert "payload: { ...input, __actor: user ?? null }" in event, "the session user, and only it, rides as the actor"
     assert 'await import("@/lib/app-hooks/access")' in event and "findWorkflowsForEvent(all, event)" in event
     assert "findWorkflowsWaitingFor(all, event)" in event, "the workflows whose waiting runs it resumes are asked about too"
     assert '{ kind: "workflow", workflowId: String(wf.id), flowId:' in event
@@ -192,7 +192,7 @@ def test_a_run_nobody_signed_in_started_stays_marked_in_what_it_starts():
 
 def test_a_delivery_never_names_an_actor():
     hook = (TEMPLATES / "runtime/api-webhooks/route.ts").read_text("utf-8")
-    assert '.filter(([k]) => !k.startsWith("__") && k !== "user" && k !== "actor")' in hook
+    assert '.filter(([k]) => !k.startsWith("__"))' in hook, "no engine key from a delivery; its own `user` stays as data"
 
 
 def test_a_reorder_is_an_update_the_application_is_asked_about():
@@ -222,3 +222,60 @@ def test_a_run_a_signed_out_event_resumes_is_marked():
     assert "Boolean((payload as Record<string, unknown>).__anonymousCaller)" in resume
     assert "if (anonymous) input.__anonymousCaller = true;" in resume
     assert resume.index("input.__anonymousCaller = true") < resume.index("wfmod.triggerWorkflow(task.workflow_id, input, _actorOf(pv))")
+
+
+# --------------------------------------------------------------------------- #
+# r19 third review: the actor never comes from input (LOW 8), the other doors
+# ask the application too (LOW-MED 4)
+# --------------------------------------------------------------------------- #
+
+def test_the_bus_takes_the_actor_only_from_its_own_key():
+    bus = (TEMPLATES / "runtime/events/bus.ts").read_text("utf-8")
+    dispatch = bus[bus.index("async function _dispatchEvent"):bus.index("async function _resumeWaiters")]
+    assert "(payload as { __actor?:" in dispatch and ".user;" not in dispatch
+    engine = (TEMPLATES / "runtime/workflows/index.ts").read_text("utf-8")
+    assert engine.count("__actor: (ctx as any).user ?? null,") == 2, "a run's record changes and emit_event carry its person"
+    data = (TEMPLATES / "runtime/data-engine.ts").read_text("utf-8")
+    assert "payload: { ...payload, __actor: payload?.user ?? null }" in data
+
+
+def test_the_person_is_never_a_variable_a_caller_sent():
+    engine = (TEMPLATES / "runtime/workflows/index.ts").read_text("utf-8")
+    assert "ctx.variables?.user?.id" not in engine and "ctx.variables?.user?.email" not in engine
+    run = (TEMPLATES / "runtime/workflows/engine.ts").read_text("utf-8")
+    assert "if (user) variables.user = { ...user };" in run and "else delete variables.user;" in run
+
+
+def test_the_doors_that_hand_out_data_ask_the_application():
+    helper = (TEMPLATES / "runtime/app-access.ts").read_text("utf-8")
+    assert 'await import("@/lib/app-hooks/access")' in helper and '{ error: why, code: "APP_REFUSED" }, { status: 403 }' in helper
+    for rel, ask in (("api-export/route.ts", 'refusedAt(actor, entity, "read", name)'),
+                     ("api-files/download-route.ts", 'refusedAt(await sessionActor(), "files", "read", "forge_files")'),
+                     ("api-files/preview-route.ts", 'refusedAt(await sessionActor(), "files", "read", "forge_files")'),
+                     ("api-files/upload-route.ts", 'refusedAt(await sessionActor(), "files", "create", "forge_files")'),
+                     ("api-documents/route.ts", 'refusedAt(await sessionActor(), "documents", "read", "documents")')):
+        assert ask in (TEMPLATES / "runtime" / rel).read_text("utf-8"), rel
+    stream = (TEMPLATES / "runtime/api-events-stream/route.ts").read_text("utf-8")
+    assert "if (!(await mayHear(r.entity ?? null))) continue;" in stream, "a closed section's changes are not announced"
+    read = (FOUNDATION / "src/app/api/read/[op]/route.ts").read_text("utf-8")
+    assert read.count("await appRefused(") == 2, "an entity read and a widget's source are both asked about"
+
+
+def test_existing_apps_get_the_gated_doors():
+    from services.smith.sync_app import ENGINE_FOUNDATION_FILES, RUNTIME_FILES
+    shipped = dict(RUNTIME_FILES)
+    for tmpl, rel in (("app-access.ts", "src/lib/app-access.ts"), ("api-export/route.ts", "src/app/api/export/[entity]/route.ts"),
+                      ("api-files/download-route.ts", "src/app/api/files/[id]/route.ts"),
+                      ("api-documents/route.ts", "src/app/api/documents/pdf/route.ts")):
+        assert shipped.get(tmpl) == rel
+    assert "src/app/api/read/[op]/route.ts" in ENGINE_FOUNDATION_FILES
+
+
+def test_the_agent_reads_only_through_the_doors_that_ask():
+    """The agent's tools call the app's own routes with the person's session
+    (`/api/data`, `/api/workflows/.../execute`, any other `/api/...` but the
+    agent's own), so each call is asked about at that door."""
+    tools = (TEMPLATES / "runtime/agents/tools.ts").read_text("utf-8")
+    assert "const base = `/api/data/${encodeURIComponent(entity)}`;" in tools
+    assert "/api/workflows/${encodeURIComponent(spec.workflowId)}/execute" in tools
+    assert "@/db" not in tools and "@/lib/data-engine" not in tools

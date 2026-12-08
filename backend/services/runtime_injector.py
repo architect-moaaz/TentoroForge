@@ -571,8 +571,13 @@ def inject_runtime(output_dir: str, app_name: str | None = None, domain: str | N
         errors.append(f"Failed to generate workflow API routes: {e}")
 
     # The application's seams the engine and both routes call: the platform's
-    # default only where the app has none of its own.
+    # default only where the app has none of its own; and the platform's helper
+    # the other doors ask them through (`lib/app-access.ts`), always current.
     try:
+        aa_src = _TEMPLATE_DIR / "app-access.ts"
+        if aa_src.exists():
+            shutil.copy2(aa_src, src_lib / "app-access.ts")
+            copied.append("src/lib/app-access.ts")
         copied += place_app_hooks(output_path)
     except Exception as e:  # noqa: BLE001
         errors.append(f"Failed to place the app hooks: {e}")
@@ -1867,12 +1872,13 @@ export async function POST(
     // names is dropped. `__decision` and `__form` are the caller's, on a resume.
     // `__eventChain` is the bus's (events/triggers.ts): a caller who wrote it
     // would keep the processes it names from starting on this run's changes.
-    // EVERY OTHER ENGINE KEY TOO, and any actor: `__byEvent` made a run read
-    // and write as the application, and a `user` (or `__user`) in the body
-    // answered `$user.id` for a caller who was not signed in (r19 review).
-    // Only `__decision` and `__form` are the caller's to send.
+    // EVERY OTHER ENGINE KEY TOO: `__byEvent` made a run read and write as the
+    // application, and `__user` answered `$user.id` (r19 review). Only
+    // `__decision` and `__form` are the caller's to send. A field named `user`
+    // is the caller's data and stays in the input; the engine never takes the
+    // person from it (`variables.user` is the actor, `$user.id` is ctx.user).
     for (const k of Object.keys(input)) {
-      if (/^__(?!decision$|form$)/.test(k) || k === "user" || k === "actor") delete (input as any)[k];
+      if (/^__(?!decision$|form$)/.test(k)) delete (input as any)[k];
     }
     // WHERE THE APPLICATION IS, for a step that builds an absolute address
     // (a checkout's return pages): the request's own origin, behind a proxy too.
@@ -2211,13 +2217,13 @@ export async function POST(
     const { event } = await params;
     const body = await request.json().catch(() => ({}));
     const raw = body && typeof body === "object" ? (body.input && typeof body.input === "object" ? body.input : body) : {};
-    // THE ACTOR IS THE SESSION OR NOBODY. The bus starts each workflow as the
-    // payload's `user`: a body carrying one let a signed-out caller act as
-    // anyone (r19 review). Any actor and every engine key (`__byEvent`,
-    // `__eventChain`, `__user`, …) the caller wrote is dropped.
+    // THE ACTOR IS THE SESSION OR NOBODY, under the bus's own key `__actor`
+    // (r19 review: the bus took the payload's `user`, which a signed-out caller
+    // wrote). Every engine key the caller wrote (`__actor`, `__byEvent`,
+    // `__eventChain`, `__user`, …) is dropped; a `user` field is their data.
     const input: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (k.startsWith("__") || k === "user" || k === "actor") continue;
+      if (k.startsWith("__")) continue;
       input[k] = v;
     }
     const session = await auth();
@@ -2269,7 +2275,7 @@ export async function POST(
       }
     }
 
-    const put = await emitEventAndProcess(event, { payload: { ...input, ...(user ? { user } : {}) } });
+    const put = await emitEventAndProcess(event, { payload: { ...input, __actor: user ?? null } });
     if (!put) return NextResponse.json({ error: "the event could not be recorded" }, { status: 500 });
     return NextResponse.json({ event, accepted: true, eventId: "id" in put ? put.id : null }, { status: 202 });
   } catch (error) {
