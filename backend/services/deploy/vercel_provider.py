@@ -622,10 +622,12 @@ class VercelDeployProvider:
             # test side always carries that key, over any row written before.
             test_tick_key = ""
             if side == envs.TEST:
-                # An app assembled before the key was minted at build (DITANS
-                # on forge-v3, 2026-11-30) gets one now, kept where the app
-                # keeps its others, so the clock and Test hold the same key.
-                test_tick_key = local_secrets.get("CRON_SECRET") or _keep_tick_key(Path(snapshot.output_dir))
+                # The platform keeps the key (`tick_key`): the one it holds,
+                # else the app's own, else a new one — written back into the
+                # app's files when they lost it, so the clock, the app and
+                # Test hold the same key (DITANS, 2026-11-30 and 2026-12-07).
+                from services.deploy.tick_key import for_test
+                test_tick_key = await for_test(self.db, snapshot.project_id, Path(snapshot.output_dir))
             if test_tick_key:
                 cron_secret = test_tick_key
             # THE APP'S OWN KEYS — the push pair it signs with and the key its
@@ -1132,23 +1134,9 @@ def _keep_tick_key(app_dir: Path) -> str:
     """Mint the app's CRON_SECRET and keep it in its `.env.local` — above
     the platform's managed block, which an integrations sync rewrites. ""
     when the file cannot be written (the publish goes on as before)."""
-    key = secrets.token_urlsafe(24)
-    f = app_dir / ".env.local"
-    try:
-        text = f.read_text("utf-8") if f.exists() else ""
-        line = f"CRON_SECRET={key}\n"
-        from services.env_writer import _MANAGED_MARKER
-        if _MANAGED_MARKER in text:
-            head, _, tail = text.partition(_MANAGED_MARKER)
-            text = head + ("" if not head or head.endswith("\n") else "\n") + line + _MANAGED_MARKER + tail
-        else:
-            text = text + ("" if not text or text.endswith("\n") else "\n") + line
-        f.write_text(text, "utf-8")
-    except OSError:
-        import logging
-        logging.getLogger(__name__).warning("[publish] could not keep a CRON_SECRET in %s", f, exc_info=True)
-        return ""
-    return key
+    from services.deploy.tick_key import mint, write_to_app
+    key = mint()
+    return key if write_to_app(app_dir, key) else ""
 
 
 def _slugify(name: str) -> str:
