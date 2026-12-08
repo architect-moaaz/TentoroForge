@@ -6,8 +6,10 @@ ended (2026-11-24).
 
 The platform calls it instead: every `INTERVAL_S` (an hour), each app whose test side
 is live and has clocked processes (`clock_check.clocked`) has its test tick
-called with the key the app keeps — the one a test publish always sends
-(`vercel_provider`, "TEST'S CLOCK IS THE PLATFORM'S TO WIND"). Started with
+called with the app's key as the platform keeps it (`tick_key`) — the one a
+test publish always sends (`vercel_provider`, "TEST'S CLOCK IS THE PLATFORM'S
+TO WIND"); an app the platform holds no key for yet is called with its own,
+which is stored the first time Test accepts it. Started with
 the backend on the leading worker; quiet when publishing is not set up."""
 from __future__ import annotations
 
@@ -38,6 +40,9 @@ class Site:
     short_id: str
     url: str
     app_dir: str
+    project_id: str = ""
+    #: The key the platform keeps for the app; "" when it holds none yet.
+    key: str = ""
 
 
 def _clocked(app_dir: str | Path) -> bool:
@@ -65,7 +70,8 @@ async def sites() -> list[Site]:
 
     async with async_session() as db:
         rows = (await db.execute(
-            select(Deployment.project_id, Deployment.url, Project.short_id, Project.output_dir)
+            select(Deployment.project_id, Deployment.url, Project.short_id, Project.output_dir,
+                   Project.tick_key_sealed)
             .join(Project, Project.id == Deployment.project_id)
             # Vercel's test sides only: an app on Azure runs as one always-on
             # process whose own clock ticks every minute (instrumentation.ts).
@@ -75,19 +81,21 @@ async def sites() -> list[Site]:
             .order_by(Deployment.created_at.desc()))).all()
     seen: set = set()
     out: list[Site] = []
-    for pid, url, short_id, output_dir in rows:
+    from services.deploy.tick_key import unseal
+    for pid, url, short_id, output_dir, sealed in rows:
         if pid in seen:
             continue
         seen.add(pid)
-        out.append(Site(short_id=short_id, url=str(url).rstrip("/"), app_dir=_deploy_app_dir(output_dir)))
+        out.append(Site(short_id=short_id, url=str(url).rstrip("/"), app_dir=_deploy_app_dir(output_dir),
+                        project_id=str(pid), key=unseal(sealed)))
     return out
 
 
 async def call(site: Site, client) -> int:
-    """Call one test side's tick with the app's own key; the HTTP status (0
-    when it did not answer)."""
-    from services.blueprint.assembly import existing_secrets
-    key = existing_secrets(site.app_dir).get("CRON_SECRET", "")
+    """Call one test side's tick with the app's key — the platform's, else the
+    one in the app's files; the HTTP status (0 when it did not answer)."""
+    from services.deploy.tick_key import adopt, in_app
+    key = site.key or in_app(site.app_dir)
     try:
         r = await client.get(f"{site.url}/api/cron/tick",
                              headers={"authorization": f"Bearer {key}"} if key else {})
@@ -103,6 +111,12 @@ async def call(site: Site, client) -> int:
         else:
             logger.warning("[test-clock] %s: Test's tick answered %s", site.short_id, status or "nothing")
     _last[site.short_id] = status
+    if status == 200 and key and not site.key and site.project_id:
+        # Test accepts the app's own key: the platform keeps it from now on.
+        try:
+            await adopt(site.project_id, key)
+        except Exception:  # noqa: BLE001 — kept at the next test publish instead
+            logger.warning("[test-clock] %s: could not keep the app's key", site.short_id, exc_info=True)
     return status
 
 
