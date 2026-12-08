@@ -183,6 +183,29 @@ export function eventRunInput(
   return input;
 }
 
+/** All workflows (deduped by id) with a `wait_for_event` step that waits for
+ * `eventType` — the runs such an event may resume. The step names its event
+ * as written (`config.event`, never a template: the engine reads it raw). */
+export function findWorkflowsWaitingFor<T extends { id?: string }>(
+  workflows: Iterable<T>,
+  eventType: string,
+): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (const wf of workflows) {
+    const id = String((wf as any)?.id ?? "");
+    if (id && seen.has(id)) continue;
+    if (id) seen.add(id);
+    const nodes: any[] = (wf as any)?.definition?.nodes ?? (wf as any)?.nodes ?? [];
+    const waits = (Array.isArray(nodes) ? nodes : []).some((n) => {
+      const cfg = n?.data?.config ?? n?.config ?? {};
+      return String(cfg?.actionType ?? "") === "wait_for_event" && String(cfg?.event ?? "").trim() === eventType;
+    });
+    if (waits) out.push(wf);
+  }
+  return out;
+}
+
 /** All workflows (deduped by id) whose event trigger matches `eventType`. */
 export function findWorkflowsForEvent<T extends { id?: string }>(
   workflows: Iterable<T>,

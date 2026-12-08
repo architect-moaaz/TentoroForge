@@ -322,8 +322,27 @@ async function _resumeWaiters(
     return 0;
   }
 
+  // THE APPLICATION REFUSED THESE to the person who sent the event (the event
+  // route asked `mayUse` for every workflow the event starts or resumes,
+  // src/lib/app-hooks/access.ts): their waiting runs stay waiting, for an
+  // event someone else may send. A task names its workflow as it was started
+  // (slug, name or FLOW id), so it is read back to the definition's slug.
+  const payload0 = evt.payload && typeof evt.payload === "object" ? (evt.payload as Record<string, unknown>) : {};
+  const refusedIds = Array.isArray(payload0.__appRefused) ? payload0.__appRefused.map(String) : [];
+  let defs: Map<string, { id: string }> | null = null;
+  if (refusedIds.length) {
+    try { defs = (await wfmod.loadWorkflows()) as unknown as Map<string, { id: string }>; } catch { defs = null; }
+  }
+
   let resumed = 0;
   for (const task of waiters) {
+    if (refusedIds.length) {
+      const slug = String(defs?.get(String(task.workflow_id))?.id ?? task.workflow_id);
+      if (refusedIds.includes(slug) || refusedIds.includes(String(task.workflow_id))) {
+        console.warn(`[events] ${evt.type}: ${slug} is not available to the person who sent it — its waiting run stays waiting`);
+        continue;
+      }
+    }
     const pv =
       typeof task.process_variables === "string"
         ? JSON.parse(task.process_variables || "{}")

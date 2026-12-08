@@ -2223,15 +2223,21 @@ export async function POST(
     if (!user) input.__anonymousCaller = true;
 
     // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`) for each
-    // workflow this event starts, asked for a signed-in person as the execute
-    // route asks: the bus skips the ones refused. All refused: 403, nothing put.
+    // workflow this event starts AND each whose waiting runs it resumes (a
+    // `wait_for_event` step for it), asked for a signed-in person as the
+    // execute route asks: the bus skips the ones refused — a refused waiting
+    // run stays waiting. All refused: 403, nothing put.
     if (user) {
       try {
         const hooks: any = await import("@/lib/app-hooks/access");
         if (typeof hooks?.mayUse === "function") {
           const { listWorkflows } = await import("@/lib/workflows");
-          const { findWorkflowsForEvent } = await import("@/lib/events/triggers");
-          const starts = findWorkflowsForEvent(await listWorkflows(), event) as any[];
+          const { findWorkflowsForEvent, findWorkflowsWaitingFor } = await import("@/lib/events/triggers");
+          const all = await listWorkflows();
+          const starts = [...(findWorkflowsForEvent(all, event) as any[])];
+          for (const wf of findWorkflowsWaitingFor(all, event) as any[]) {
+            if (!starts.some((s) => String(s.id) === String(wf.id))) starts.push(wf);
+          }
           const refused: string[] = [];
           let why = "";
           for (const wf of starts) {
