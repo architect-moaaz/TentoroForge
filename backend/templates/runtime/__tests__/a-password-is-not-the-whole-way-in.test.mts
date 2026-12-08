@@ -24,12 +24,19 @@ installHarness({
   stubs: {
     "@/db": "export const db = {};",
     "@/db/schema/user": "export const users = { id: 'id' };",
-    "drizzle-orm": "export const eq = () => ({});",
+    "drizzle-orm": "export const eq = () => ({}); export const inArray = () => ({}); export const or = () => ({});",
+    // No role rules here: the guard past the password, as every app without them has it.
+    "@/lib/sign-in-policy": "export const SIGN_IN = { password: true, magicLink: false, sso: [] };",
     "@/lib/workflows": `export const registerDefaultActions = () => {};
       export const getActionHandler = (n) => n === "send_email" ? async (c) => { globalThis.__mailed.push(c); return { sent: false, notice: "no email service is connected" }; } : null;`,
     "next/headers": "export const cookies = async () => ({ set: (n, v, o) => globalThis.__cookies.push({ n, v, o }) });",
   },
-  redirect: { "@/lib/session-cookie": new URL("../../app-foundation/src/lib/session-cookie.ts", import.meta.url).pathname },
+  redirect: {
+    "@/lib/session-cookie": new URL("../../app-foundation/src/lib/session-cookie.ts", import.meta.url).pathname,
+    "@/lib/sensitive-crypto": new URL("../sensitive-crypto.ts", import.meta.url).pathname,
+    "@/lib/authenticator": new URL("../../app-foundation/src/lib/authenticator.ts", import.meta.url).pathname,
+    "@/lib/sign-in-rules": new URL("../../app-foundation/src/lib/sign-in-rules.ts", import.meta.url).pathname,
+  },
 });
 
 process.env.NEXTAUTH_SECRET = "this-app";

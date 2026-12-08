@@ -23,7 +23,8 @@ import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { policy } from "@/lib/sign-in";
 import * as guard from "@/lib/sign-in-guard";
-import { passwordProblem } from "@/lib/password-rules";
+import { passwordProblem, passwordRefusal } from "@/lib/password-rules";
+import { roleRules } from "@/lib/sign-in-rules";
 
 export const runtime = "nodejs";
 
@@ -64,9 +65,14 @@ export async function PUT(request: Request): Promise<Response> {
   const code = String(body.code ?? "").replace(/\D/g, "");
   if (code.length !== 6) return said(400, "VALIDATION_ERROR", "Enter the 6-digit code from the email.");
   // The app's password rules (`signIn.passwordRules`), as at sign-up.
-  const problem = passwordProblem(password);
+  // Where roles have rules of their own the person's are held below, once it is known whose password this is.
+  const problem = roleRules().length ? null : passwordProblem(password);
   if (problem) return said(400, "VALIDATION_ERROR", problem);
   const person = email ? await personByEmail(email) : null;
+  // The rules of the person's own role, where it has some (`signIn.roleRules`);
+  // an address with no account is held to the app's, as anyone else is.
+  const refused = await passwordRefusal(password, person ?? { email });
+  if (refused) return said(400, "VALIDATION_ERROR", refused);
   if (!person || ("isActive" in person && person.isActive === false)) return said(400, "WRONG_CODE", NOT_RIGHT);
   const check = await guard.checkCode(person, "reset", code);
   if (!check.ok) return said(400, "WRONG_CODE", NOT_RIGHT);

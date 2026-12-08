@@ -863,6 +863,10 @@ def _place_password_rules(output_path: Path) -> list[str]:
         if not (lib_dst / "sign-in-policy.ts").exists() and (lib_src / "sign-in-policy.ts").exists():
             shutil.copy2(lib_src / "sign-in-policy.ts", lib_dst / "sign-in-policy.ts")
             written.append("src/lib/sign-in-policy.ts")
+        # A role's own rules, which the password rules read (`signIn.roleRules`).
+        if (lib_src / "sign-in-rules.ts").exists():
+            shutil.copy2(lib_src / "sign-in-rules.ts", lib_dst / "sign-in-rules.ts")
+            written.append("src/lib/sign-in-rules.ts")
     return written
 
 
@@ -1176,7 +1180,9 @@ def _inject_file_storage(output_path: Path) -> list[str]:
                      # a person is signed in on (`lib/sign-in-guard.ts`).
                      ("api-auth-two-step/route.ts", "auth/two-step/route.ts"),
                      ("api-auth-password-reset/route.ts", "auth/password-reset/route.ts"),
-                     ("api-auth-devices/route.ts", "auth/devices/route.ts")):
+                     ("api-auth-devices/route.ts", "auth/devices/route.ts"),
+                     # The person's own authenticator app (`signIn.roleRules`).
+                     ("api-auth-authenticator/route.ts", "auth/authenticator/route.ts")):
         src = _TEMPLATE_DIR / sub
         if src.exists():
             target = output_path / "src" / "app" / "api" / dst

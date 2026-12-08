@@ -18,15 +18,23 @@
  *     next request. A password reset forgets every session and every trusted
  *     browser (`sessionVersion`).
  *
- * The person's row is the users table's; nothing here is the Blueprint's.
+ *   - A ROLE'S OWN RULES (`signIn.roleRules`, `lib/sign-in-rules.ts`): an
+ *     authenticator app after the password or the sign-in link, a session that
+ *     ends after so many hours or so long idle, an email when a sign-in comes
+ *     from a browser or a country not seen before, and the roles told when a
+ *     sign-in pauses. None of it is asked of a person no rule names.
+ *
+ * The person's row is the users table's; the rules are the Blueprint's.
  *
  * Forge runtime — do not remove.
  */
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { isSecure, sessionCookiePrefix } from "@/lib/session-cookie";
+import * as authn from "@/lib/authenticator";
+import { appName, ruleFor } from "@/lib/sign-in-rules";
 
 export const PAUSE_AFTER = 5;
 export const PAUSE_MS = 15 * 60_000;
@@ -52,6 +60,8 @@ export interface Store {
    *  thirty seconds (DITANS Test, 2026-11-12: 18 pages of a validation run
    *  landed on the sign-in page). Optional: a store without it reads and writes. */
   update?(id: string, change: (fresh: Person) => Record<string, unknown> | null): Promise<Person | null>;
+  /** The people holding any of these roles (by name): who is told of a pause. */
+  inRoles?(roles: string[]): Promise<Person[]>;
 }
 const tableStore: Store = {
   async read(id) {
@@ -69,6 +79,11 @@ const tableStore: Store = {
       if (patch) await tx.update(users).set(patch as any).where(eq(users.id, id));
       return { ...(row as Person), ...(patch ?? {}) } as Person;
     });
+  },
+  async inRoles(roles) {
+    const cols = [(users as any).role, (users as any).accountType].filter(Boolean);
+    if (!cols.length || !roles.length) return [];
+    return (await db.select().from(users).where(or(...cols.map((c: any) => inArray(c, roles)))).limit(100)) as Person[];
   },
 };
 let store: Store = tableStore;
@@ -98,7 +113,20 @@ function same(a: string, b: string): boolean {
 /** Why a sign-in stopped short of a session. It travels as the `error` that
  *  next-auth hands the form, so it is one JSON string. */
 export interface Refusal {
-  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY";
+  code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL";
+  /** TWO_STEP_*: which code is wanted — one emailed (said as absent) or one
+   *  from the person's authenticator app, where a backup code is taken too. */
+  method?: "authenticator";
+  /** AUTHENTICATOR_ENROL: the secret to put into the app, by hand or as the QR
+   *  code of `uri`, and the backup codes — shown this once. `enrolling` on a
+   *  TWO_STEP_WRONG: the code that was to confirm it, so the form stays there. */
+  secret?: string;
+  uri?: string;
+  backupCodes?: string[];
+  enrolling?: boolean;
+  /** After a sign-in link, which is spent once: what the next try carries in
+   *  place of the link, to finish the same sign-in (ten minutes). */
+  pending?: string;
   /** SIGN_IN_PAUSED: when sign-in opens again (epoch ms). */
   until?: number;
   /** TWO_STEP_*: where the code went. */
@@ -144,6 +172,8 @@ export async function passwordFailed(p: Person, now = Date.now()): Promise<{ pau
     out = { pausedUntil: null, left: PAUSE_AFTER - failed };
     return { failedSignIns: failed };
   });
+  // THE ROLES THE PERSON'S RULE NAMES ARE TOLD (`pauseAlertRoles`).
+  if (out.pausedUntil) await tellOfPause(p, out.pausedUntil);
   return out;
 }
 
@@ -194,19 +224,21 @@ const MAIL: Record<CodeFor, { subject: (c: string) => string; body: (c: string) 
 export async function sendCode(p: Person, purpose: CodeFor, now = Date.now()): Promise<{ sentTo: string; wait?: number; notice?: string }> {
   const issued = await issueCode(p, purpose, now);
   if ("wait" in issued) return { sentTo: p.email, wait: issued.wait };
+  const notice = await mailTo(p.email, MAIL[purpose].subject(issued.code), MAIL[purpose].body(issued.code), true, "code");
+  return { sentTo: p.email, ...(notice ? { notice } : {}) };
+}
+
+/** An email by the step a process sends with; why it did not go, or null.
+ *  `own`: to the person's own address, about their own sign-in. */
+async function mailTo(to: string, subject: string, body: string, own: boolean, what = "email"): Promise<string | null> {
   const wf = await import("@/lib/workflows");
   wf.registerDefaultActions();
   const send = wf.getActionHandler("send_email");
-  let notice: string | undefined;
-  if (send) {
-    const out: any = await send({
-      to: p.email, toTheirOwnAddress: true, __private: true, subject: MAIL[purpose].subject(issued.code), body: MAIL[purpose].body(issued.code),
-    }, { input: {}, variables: {}, log: [] } as any);
-    if (!out?.sent) notice = String(out?.notice ?? out?.reason ?? "the code could not be sent: no email service is connected");
-  } else {
-    notice = "the code could not be sent: no email service is connected";
-  }
-  return { sentTo: p.email, ...(notice ? { notice } : {}) };
+  const none = `the ${what} could not be sent: no email service is connected`;
+  if (!send) return none;
+  const out: any = await send({ to, ...(own ? { toTheirOwnAddress: true } : {}), __private: true, subject, body },
+                              { input: {}, variables: {}, log: [] } as any);
+  return out?.sent ? null : String(out?.notice ?? out?.reason ?? none);
 }
 
 export type CodeCheck =
@@ -293,7 +325,7 @@ export async function trustThisBrowser(p: Person, now = Date.now()): Promise<voi
 
 // ── Sessions ───────────────────────────────────────────────────────────────
 
-export interface Device { id: string; agent: string; at: string; via: string }
+export interface Device { id: string; agent: string; at: string; via: string; seenAt?: string }
 
 /** "Chrome on macOS": enough to recognise a device, nothing more kept. */
 export function agentOf(ua: unknown): string {
@@ -358,9 +390,250 @@ export function afterReset(p: Person, passwordHash: string): Record<string, unkn
 }
 
 /** The columns of the users row that are the sign-in's alone: never in a
- *  session, never answered by the data API. */
+ *  session, never answered by the data API. A role's own rules (2026-12-08)
+ *  add the authenticator's sealed secret, the digests of its backup codes, the
+ *  last code step taken and the browsers a person is known on. */
 export const SIGN_IN_COLUMNS = [
   "password", "passwordHash", "emailCodeHash", "emailCodeExpiresAt", "emailCodeSentAt", "emailCodeAttempts",
   "signInCodeHash", "signInCodeFor", "signInCodeExpiresAt", "signInCodeSentAt", "signInCodeAttempts",
   "failedSignIns", "signInPausedUntil", "signedInDevices", "sessionVersion",
+  "authenticatorSecret", "authenticatorBackupCodes", "authenticatorLastStep", "knownDevices",
 ] as const;
+
+// ── A role's own rules: the authenticator ──────────────────────────────────
+
+/** What the authenticator asks of this sign-in: a code (it is on), to be set
+ *  up first (the person's rule requires it and it is not on yet), or nothing. */
+export function authenticatorStep(p: Person): "code" | "enrol" | null {
+  if (p.authenticatorOn === true && p.authenticatorSecret) return "code";
+  return ruleFor(p)?.authenticator === "required" ? "enrol" : null;
+}
+
+export interface Enrolment { secret: string; uri: string; backupCodes: string[] }
+
+/** SETTING ONE UP: a secret (the same one again while the first code has not
+ *  come back, so a page reloaded mid-way still matches the app), and a fresh
+ *  list of backup codes whose digests replace any before. Nothing is on until
+ *  a code from the app confirms it (`checkAuthenticator(…, enrolling)`). */
+export async function beginEnrolment(p: Person): Promise<Enrolment> {
+  let secret = p.authenticatorOn === true ? null : await authn.openSecret(p.authenticatorSecret);
+  const patch: Record<string, unknown> = { authenticatorOn: false };
+  if (!secret) {
+    secret = authn.newSecret();
+    patch.authenticatorSecret = await authn.sealSecret(secret);
+    patch.authenticatorLastStep = null;
+  }
+  const backupCodes = authn.newBackupCodes(ruleFor(p)?.backupCodes ?? 10);
+  patch.authenticatorBackupCodes = authn.backupCodeDigests(p.id, backupCodes);
+  await store.write(p.id, patch);
+  return { secret, uri: authn.otpauthUri({ issuer: appName() || "Sign-in", account: p.email, secret }), backupCodes };
+}
+
+export type AuthenticatorCheck =
+  | { ok: true; via: "app" | "backup"; left?: number }
+  | { ok: false; code: "MALFORMED" | "WRONG_CODE" | "NOT_SET_UP" };
+
+/** A code from the app — or, once it is on, a backup code — for this person.
+ *  A match is spent: the app's step is kept so it is not taken twice, a backup
+ *  code leaves the list. `enrolling`: the first code, which turns it on. */
+export async function checkAuthenticator(p: Person, entered: unknown, now = Date.now(), enrolling = false): Promise<AuthenticatorCheck> {
+  const secret = await authn.openSecret(p.authenticatorSecret);
+  if (!secret) return { ok: false, code: "NOT_SET_UP" };
+  if (!enrolling && authn.isBackupCode(entered)) {
+    let left: number | null = null;
+    await change(p.id, (fresh) => {
+      const rest = authn.spendBackupCode(p.id, fresh.authenticatorBackupCodes, entered);
+      if (!rest) return null;
+      left = rest.length;
+      return { authenticatorBackupCodes: rest };
+    });
+    return left === null ? { ok: false, code: "WRONG_CODE" } : { ok: true, via: "backup", left };
+  }
+  const digits = String(entered ?? "").replace(/\s/g, "");
+  if (!/^\d{6}$/.test(digits)) return { ok: false, code: "MALFORMED" };
+  let matched: number | null = null;
+  await change(p.id, (fresh) => {
+    const last = fresh.authenticatorLastStep == null ? null : Number(fresh.authenticatorLastStep);
+    matched = authn.checkTotp(secret, digits, now, last);
+    if (matched === null) return null;
+    return { authenticatorLastStep: matched, ...(enrolling ? { authenticatorOn: true } : {}) };
+  });
+  return matched === null ? { ok: false, code: "WRONG_CODE" } : { ok: true, via: "app" };
+}
+
+/** A fresh list of backup codes for a person whose authenticator is on; the old ones stop working. */
+export async function renewBackupCodes(p: Person): Promise<string[]> {
+  const codes = authn.newBackupCodes(ruleFor(p)?.backupCodes ?? 10);
+  await store.write(p.id, { authenticatorBackupCodes: authn.backupCodeDigests(p.id, codes) });
+  return codes;
+}
+
+/** The authenticator off and forgotten: turned off where the rule allows, or
+ *  reset by someone else (then the person sets one up again). */
+export const AUTHENTICATOR_CLEARED = { authenticatorSecret: null, authenticatorOn: false, authenticatorBackupCodes: [], authenticatorLastStep: null };
+export async function clearAuthenticator(p: Person): Promise<void> {
+  await store.write(p.id, { ...AUTHENTICATOR_CLEARED });
+}
+
+// ── Finishing a sign-in that was spent (a sign-in link) ────────────────────
+
+/** What the next try carries, in place of a sign-in link already spent, to
+ *  finish the same sign-in: the person, ten minutes, the session version (a
+ *  reset withdraws it), signed with the app's secret. It opens the code step
+ *  only — the code is still asked. */
+export function pendingTicket(p: Person, now = Date.now()): string {
+  const exp = now + CODE_TTL_MS;
+  return `${p.id}.${exp}.${mac(`pending:${p.id}:${exp}:${Number(p.sessionVersion ?? 0)}`)}`;
+}
+
+/** The person a ticket was made for, while it holds; else null. */
+export async function pendingPerson(ticket: unknown, now = Date.now()): Promise<Person | null> {
+  const [id, exp, sig] = String(ticket ?? "").split(".");
+  if (!id || !sig || !(Number(exp) > now) || Number(exp) - now > CODE_TTL_MS) return null;
+  const p = await store.read(id);
+  if (!p) return null;
+  return same(sig, mac(`pending:${p.id}:${exp}:${Number(p.sessionVersion ?? 0)}`)) ? p : null;
+}
+
+// ── Known browsers and countries, and the alert from a new one ─────────────
+
+export interface KnownDevice { id: string; agent: string; countries: string[]; firstAt: string; lastAt: string }
+export const KNOWN_DEVICES_KEPT = 20;
+const DEVICE_COOKIE_MS = 400 * 24 * 60 * 60_000;
+
+/** This browser's own long-lived mark: random, httpOnly; only its keyed digest is kept on the row. */
+export function deviceCookieName(): string {
+  return `${sessionCookiePrefix()}.device`;
+}
+
+export function knownDevicesOf(p: Person | null): KnownDevice[] {
+  const list = p?.knownDevices;
+  return Array.isArray(list) ? list.filter((d): d is KnownDevice => !!d && typeof d.id === "string") : [];
+}
+
+/** This sign-in against what the person's row knows: is the browser new, is
+ *  the country new, and the list as it is to be kept. A person with no list
+ *  yet is "first": remembered, not alerted (every account would be alerted
+ *  the first time the rule held for it). */
+export function noticeDevice(p: Person, browser: string, country: string | null, agent: string, now = Date.now()):
+  { known: KnownDevice[]; newBrowser: boolean; newCountry: boolean; first: boolean } {
+  const known = knownDevicesOf(p);
+  const id = mac(`device:${browser}`).slice(0, 32);
+  const at = new Date(now).toISOString();
+  const c = country ? country.toUpperCase() : null;
+  const hit = known.find((d) => d.id === id);
+  const newCountry = !!c && !known.some((d) => d.countries.includes(c));
+  const entry: KnownDevice = hit
+    ? { ...hit, agent: agent || hit.agent, lastAt: at, countries: c && !hit.countries.includes(c) ? [...hit.countries, c].slice(-10) : hit.countries }
+    : { id, agent, countries: c ? [c] : [], firstAt: at, lastAt: at };
+  return { known: [entry, ...known.filter((d) => d.id !== id)].slice(0, KNOWN_DEVICES_KEPT),
+           newBrowser: !hit, newCountry, first: known.length === 0 };
+}
+
+/** The country a request came from, when the host says (Vercel, Cloudflare). */
+export function countryOf(h: { get(name: string): string | null } | null | undefined): string | null {
+  const v = String(h?.get("x-vercel-ip-country") || h?.get("cf-ipcountry") || "").trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(v) && v !== "XX" ? v : null;
+}
+
+/**
+ * A SIGN-IN THAT WENT THROUGH, every way in alike: when (`lastSignInAt`), and
+ * — where the person's rule asks (`newDeviceAlert`) — the browser and country
+ * remembered and the person emailed when either is new. Never stops a sign-in.
+ */
+export async function rememberSignIn(p: Person, now = Date.now()): Promise<{ alerted: boolean; notice?: string }> {
+  try {
+    if ("lastSignInAt" in (users as unknown as Record<string, unknown>)) await store.write(p.id, { lastSignInAt: new Date(now) });
+  } catch (err) {
+    console.warn("[auth] when the person last signed in could not be written:", err instanceof Error ? err.message : err);
+  }
+  if (!ruleFor(p)?.newDeviceAlert) return { alerted: false };
+  try {
+    const { cookies, headers } = await import("next/headers");
+    const jar = await cookies(), h = await headers();
+    let browser = jar.get(deviceCookieName())?.value ?? "";
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(browser)) {
+      browser = randomBytes(18).toString("base64url");
+      jar.set(deviceCookieName(), browser, { httpOnly: true, sameSite: "lax", path: "/", secure: isSecure(), maxAge: Math.floor(DEVICE_COOKIE_MS / 1000) });
+    }
+    const country = countryOf(h);
+    const agent = agentOf(h.get("user-agent"));
+    let seen: ReturnType<typeof noticeDevice> | null = null;
+    await change(p.id, (fresh) => { seen = noticeDevice(fresh, browser, country, agent, now); return { knownDevices: seen.known }; });
+    const s = seen as ReturnType<typeof noticeDevice> | null;
+    if (!s || s.first || (!s.newBrowser && !s.newCountry)) return { alerted: false };
+    const app = appName() || "your account";
+    const where = [agent || "a browser", country ? `in ${country}` : ""].filter(Boolean).join(" ");
+    const when = new Date(now).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+    const notice = await mailTo(p.email, `New sign-in to ${app}`,
+      `Your account was signed in to from ${s.newBrowser ? "a browser" : "a country"} not seen before: ${where}, at ${when}. ` +
+      "If this was you, there is nothing to do. If it was not, reset your password now and tell your administrator.", true);
+    if (notice) console.warn(`[auth] a new-device alert was not emailed: ${notice}`);
+    return { alerted: !notice, ...(notice ? { notice } : {}) };
+  } catch (err) {
+    console.warn("[auth] the browser could not be remembered:", err instanceof Error ? err.message : err);
+    return { alerted: false };
+  }
+}
+
+// ── The roles told when a sign-in pauses ───────────────────────────────────
+
+/** A sign-in paused: a notification to each role the person's rule names
+ *  (`pauseAlertRoles`) — the bell of everyone in it — and an email to each of
+ *  them where one can be sent. It names the account and when it opens again,
+ *  and links nowhere. Never stops the pause. */
+export async function tellOfPause(p: Person, until: number): Promise<{ told: number; mailed: number }> {
+  const roles = ruleFor(p)?.pauseAlertRoles ?? [];
+  if (!roles.length) return { told: 0, mailed: 0 };
+  const title = "A sign-in was paused";
+  const message = `Sign-in for ${p.email} was paused after ${PAUSE_AFTER} wrong attempts in a row. It opens again at `
+    + `${new Date(until).toISOString().replace("T", " ").slice(0, 16)} UTC.`;
+  let told = 0, mailed = 0;
+  try {
+    const schema: any = await import("@/db/schema");
+    const table = schema.forgeNotifications;
+    if (table) {
+      for (const role of roles) {
+        await (db as any).insert(table).values({ title, message, userId: null, role, type: "warning", read: false });
+        told++;
+      }
+    }
+  } catch (err) {
+    console.warn("[auth] the pause could not be notified:", err instanceof Error ? err.message : err);
+  }
+  try {
+    const people = store.inRoles ? await store.inRoles(roles) : [];
+    for (const who of people) {
+      if (!who.email || who.id === p.id || ("isActive" in who && who.isActive === false)) continue;
+      if (!(await mailTo(String(who.email), title, message, false))) mailed++;
+    }
+  } catch (err) {
+    console.warn("[auth] the pause could not be emailed:", err instanceof Error ? err.message : err);
+  }
+  return { told, mailed };
+}
+
+// ── How long a session lasts ───────────────────────────────────────────────
+
+/** When this session was last active, as the person's row keeps it (epoch ms). */
+export function seenAtOf(p: Person | null, sid: string): number | null {
+  const d = devicesOf(p).find((x) => x.id === sid);
+  const t = d ? new Date((d as Device).seenAt ?? d.at).getTime() : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+/** When this session signed in, as the row keeps it (epoch ms). */
+export function signedInAtOf(p: Person | null, sid: string): number | null {
+  const d = devicesOf(p).find((x) => x.id === sid);
+  const t = d ? new Date(d.at).getTime() : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+/** Activity on a session, on the row: what an idle limit is measured from. */
+export async function touch(personId: string, sid: string, now = Date.now()): Promise<void> {
+  await change(personId, (p) => {
+    const list = devicesOf(p);
+    if (!list.some((d) => d.id === sid)) return null;
+    return { signedInDevices: list.map((d) => (d.id === sid ? { ...d, seenAt: new Date(now).toISOString() } : d)) };
+  });
+}
