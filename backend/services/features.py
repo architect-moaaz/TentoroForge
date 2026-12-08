@@ -53,6 +53,8 @@ CATALOGUE: tuple[Feature, ...] = (
     Feature("templates", "Templates", "Start an app from a template or a suggested app.", "build", True),
     Feature("portal", "Portal", "The organisation's portal of apps, tasks and activity.", "build", True),
     Feature("brand", "Brand", "The company's brand profile, discovered from its logo or site.", "build", True),
+    # Off until the super admin opens it: phase 1 lets owners and admins see every copied row (2026-12-09).
+    Feature("data_studio", "Data Studio", "See, explore and ask about the data in the organisation's apps.", "build", False),
     # Workspace
     Feature("code_view", "Code tab", "Read the app's source files inside Forge.", "workspace", False, source_out=True),
     Feature("legacy_editors", "Legacy editors", "The schema, AHTML and IR editors.", "workspace", True, enforced="ui"),

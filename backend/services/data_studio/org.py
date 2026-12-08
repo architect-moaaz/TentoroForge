@@ -1,0 +1,85 @@
+"""An organisation's apps, as Data Studio sees them: their Blueprints (for the
+catalogue) and the database each one's records are copied from.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import uuid
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from services.data_studio import catalogue as C
+
+logger = logging.getLogger(__name__)
+
+
+def _blueprint(output_dir: str) -> dict | None:
+    p = Path(output_dir) / ".forge" / "blueprint" / "current.json"
+    try:
+        return json.loads(p.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+async def projects(db: AsyncSession, org_id: uuid.UUID) -> list[Any]:
+    from models.project import Project, ProjectStatus
+
+    rows = (await db.execute(select(Project).where(Project.org_id == org_id,
+                                                   Project.status != ProjectStatus.archived))).scalars().all()
+    return [p for p in rows if p.output_dir]
+
+
+async def catalogue_for(db: AsyncSession, org_id: uuid.UUID) -> tuple[C.Catalogue, list[Any]]:
+    """The organisation's catalogue, from every app that has a Blueprint."""
+    found = await projects(db, org_id)
+
+    def read() -> C.Catalogue:
+        entries = []
+        for p in found:
+            doc = _blueprint(p.output_dir)
+            if doc:
+                entries.append((p.short_id, p.name, p.output_dir, doc))
+        return C.build(entries)
+
+    return await asyncio.to_thread(read), found
+
+
+def _app_dir(output_dir: str) -> Path:
+    nested = Path(output_dir) / "app"
+    return nested if (nested / "package.json").exists() else Path(output_dir)
+
+
+async def where_to_copy_from(db: AsyncSession, found: list[Any]) -> dict[str, tuple[str, str]]:
+    """App short id → (database url, "production" | "preview").
+
+    A published app is copied from its Production database (its Neon project,
+    the way publishing reaches it). An app never published has only the
+    database it runs on here, labelled "preview" so its demo rows are never
+    mistaken for real ones."""
+    from models.deployment import Deployment
+    from services.blueprint.assembly import app_database_url
+
+    out: dict[str, tuple[str, str]] = {}
+    for p in found:
+        dep = (await db.execute(
+            select(Deployment).where(Deployment.project_id == p.id, Deployment.environment == "production",
+                                     Deployment.status == "succeeded", Deployment.neon_project_id.isnot(None))
+            .order_by(Deployment.created_at.desc()).limit(1))).scalar_one_or_none()
+        if dep is not None:
+            try:
+                from services.deploy.neon_client import NeonClient
+                url = await NeonClient().get_connection_uri(dep.neon_project_id, pooled=False)
+                out[p.short_id] = (url, "production")
+                continue
+            except Exception as exc:  # noqa: BLE001 — said on the app's line, never a guess at another database
+                logger.warning("[studio] %s: Production database not reachable: %s", p.short_id, exc)
+                out[p.short_id] = ("", "production")
+                continue
+        url = app_database_url(_app_dir(p.output_dir))
+        out[p.short_id] = (url, "preview") if url else ("", "none")
+    return out

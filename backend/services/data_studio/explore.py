@@ -1,0 +1,60 @@
+"""Explore: one record type's rows as a friendly spreadsheet (spec §3.3).
+
+Filters are the same conditions a report uses, so a filter chip and a report's
+"where" mean one thing. A field that points at another record shows that
+record's name, not its id. Sensitive fields appear as a masked column, with
+the reason, and their values were never copied.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from services.data_studio import query as Q
+from services.data_studio.catalogue import Catalogue
+
+MASK = "••••"
+PAGE = 100
+
+
+def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, Any]] | None = None,
+         sort: dict[str, Any] | None = None, limit: int = PAGE, offset: int = 0,
+         copied: list[str] | None = None) -> dict[str, Any]:
+    import duckdb
+
+    record = cat.record(record_key)
+    if record is None:
+        raise Q.QueryProblem(f"There is no “{record_key}” in your data.")
+    checked = Q.check(cat, {"from": {"record": record_key}, "where": where or []})
+    s = Q._Sql(org_id, cat, record)
+    have = set(copied) if copied is not None else None
+    shown = [f for f in record.fields if f.kind != "id" and (f.sensitive or have is None or f.name in have)]
+    select, cols = [], []
+    for i, f in enumerate(shown):
+        if f.sensitive:
+            select.append(f"'{MASK}' AS c{i}")
+        else:
+            select.append(f"{s.shown(f)} AS c{i}")
+        cols.append({"key": f.name, "label": f.label, "kind": f.kind, "sensitive": f.sensitive,
+                     "why": f"Sensitive in {record.app_name} — not copied into Data Studio." if f.sensitive else ""})
+    if not select:
+        select = ["t.\"id\" AS c0"]
+        cols = [{"key": "id", "label": "Id", "kind": "id", "sensitive": False, "why": ""}]
+    conds = [s.cond(c) for c in checked.q["where"]]
+    base = f"FROM {Q._parquet(org_id, record)} AS t " + " ".join(s.joins)
+    if conds:
+        base += " WHERE " + " AND ".join(conds)
+    order = ""
+    if sort and record.field(str(sort.get("by"))) and not record.field(str(sort["by"])).sensitive:
+        idx = next((i for i, f in enumerate(shown) if f.name == sort["by"]), None)
+        if idx is not None:
+            order = f" ORDER BY c{idx} {'ASC' if sort.get('order') == 'asc' else 'DESC'} NULLS LAST"
+    limit = max(1, min(int(limit or PAGE), 500))
+    con = duckdb.connect()
+    try:
+        total = con.execute(f"SELECT count(*) {base}", s.params).fetchone()[0]
+        data = con.execute(f"SELECT {', '.join(select)} {base}{order} LIMIT {limit} OFFSET {max(0, int(offset))}",
+                           s.params).fetchall()
+    finally:
+        con.close()
+    return {"record": record_key, "name": record.label, "app": record.app_name, "columns": cols,
+            "rows": [[Q._json(v) for v in r] for r in data], "total": int(total), "offset": int(offset)}

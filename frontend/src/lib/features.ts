@@ -10,7 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
 
 export type FeatureKey =
-  | "drafts_room" | "discover" | "templates" | "portal" | "brand"
+  | "drafts_room" | "discover" | "templates" | "portal" | "brand" | "data_studio"
   | "code_view" | "legacy_editors" | "agents" | "office" | "monitoring"
   | "publish" | "mobile_builds" | "code_export"
   | "integrations" | "mcp_servers" | "skills";

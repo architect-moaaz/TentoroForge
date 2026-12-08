@@ -469,6 +469,30 @@ Each phase ships on its own and is measured with real people before the next.
 
 ---
 
+### Phase 1 as built (2026-12-09)
+
+- **Where:** `backend/services/data_studio/` (catalogue, store, sync, query,
+  explore, ask, org), `backend/routers/data_studio.py` under
+  `/api/orgs/{org_id}/studio`, pages under `frontend/src/app/org/[orgId]/data-studio/`.
+- **Switch:** feature `data_studio`, off until the super admin opens it for an
+  organisation.
+- **Who:** organisation owners and admins only. Per-person rows (§4.2) need a
+  person's Forge login tied to their account in each app — that tie arrives
+  with sharing in phase 2, and Studio opens to everyone then.
+- **Sensitive fields are never copied** (not just masked): with no per-viewer
+  access yet, a sensitive value has nowhere it may be shown. Explore shows the
+  column, locked, with the reason.
+- **The copy:** whole tables on "Refresh data", from a published app's
+  Production database (its Neon project), else from the database the app runs
+  on here, labelled **Preview** everywhere it shows. Keeping it fresh from the
+  apps' record events (§7.2) replaces this loop in a later phase.
+- **The store** is the platform's own disk (`FORGE_STUDIO_DIR`, default
+  `backend/data/studio/<org>/`), Parquet per table, read by DuckDB.
+- **Not yet:** cross-app links (the map shows links inside each app), Terms,
+  compare-with, saving reports, boards, sharing, exports, sources, feeds.
+- **Found while building:** Blueprints write the same relationship both ways
+  round, so a link is read from whichever side holds `id`.
+
 ## 14. Open questions
 
 1. **Pricing:** is Studio part of every plan, or a paid add-on (store size, AI

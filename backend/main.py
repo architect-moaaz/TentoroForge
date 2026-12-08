@@ -108,6 +108,7 @@ from routers.brand import router as brand_router
 from routers.brand_discovery import router as brand_discovery_router
 from routers.usage import router as usage_router
 from routers.drafts_room import router as drafts_room_router
+from routers.data_studio import router as data_studio_router
 from routers.admin import router as admin_router
 from routers.admin_agents import router as admin_agents_router
 from routers.admin_credits import router as admin_credits_router
@@ -300,6 +301,7 @@ app.include_router(usage_router)
 # The Drafts Room: Smith and a person work an idea out, study references and
 # agree a draft before any app exists; agreeing creates and builds the app.
 app.include_router(drafts_room_router)
+app.include_router(data_studio_router)
 app.include_router(admin_router)
 app.include_router(admin_agents_router)
 app.include_router(admin_credits_router)

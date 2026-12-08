@@ -21,6 +21,7 @@ import {
   LogOut,
   PencilRuler,
   ShieldCheck,
+  Database,
 } from "lucide-react";
 import { NotificationBell } from "@/components/NotificationBell";
 import { AuthGuard } from "@/components/auth-guard";
@@ -65,6 +66,12 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/drafts-room", label: "Drafts Room", icon: PencilRuler, feature: "drafts_room" },
       { href: "/discover", label: "Discover", icon: Sparkles, feature: "discover" },
       { href: "/templates", label: "Templates", icon: LayoutTemplate, feature: "templates" },
+    ],
+  },
+  {
+    label: "DATA",
+    items: [
+      { href: "/data-studio", label: "Data Studio", icon: Database, feature: "data_studio" },
     ],
   },
   {

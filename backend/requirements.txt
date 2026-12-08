@@ -125,3 +125,6 @@ tzdata>=2024.1
 pypdf>=4.2.0
 # The live phone preview carries its two update sockets with it (services/phone_live_proxy.py); uvicorn[standard] brings it too, but this imports it directly.
 websockets>=13
+# Data Studio: the organisation store is Parquet read by DuckDB
+duckdb>=1.0.0
+pyarrow>=15.0.0
