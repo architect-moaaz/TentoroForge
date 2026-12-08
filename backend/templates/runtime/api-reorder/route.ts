@@ -79,7 +79,13 @@ export async function PATCH(
       );
     }
 
+    // A ROW THE PERSON MAY NOT CHANGE IS SAID, NEVER SKIPPED IN SILENCE. The
+    // write is the signed-in person's (ownership rules hold), so a row outside
+    // what they may update is refused by the engine; the answer names every
+    // such row and why, and is not "ok" unless every row moved: 200 all moved,
+    // 207 some, 403 none.
     const updated: Array<{ id: string; sortOrder: number }> = [];
+    const refused: Array<{ id: string; error: string }> = [];
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i];
       const sortOrder = newOrder[i];
@@ -89,10 +95,13 @@ export async function PATCH(
         updated.push({ id, sortOrder });
       } catch (err) {
         console.error("[api/data/reorder] update failed", entity, id, err);
+        refused.push({ id, error: err instanceof Error ? err.message : String(err) });
       }
     }
 
-    return NextResponse.json({ ok: true, entity, updated });
+    const status = refused.length === 0 ? 200 : updated.length ? 207 : 403;
+    return NextResponse.json({ ok: refused.length === 0, entity, updated, refused,
+      ...(refused.length ? { error: `${refused.length} of ${ids.length} could not be moved` } : {}) }, { status });
   } catch (err) {
     console.error("[api/data/reorder] PATCH", err);
     return NextResponse.json({ error: "internal_error" }, { status: 500 });

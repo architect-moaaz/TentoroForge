@@ -13,13 +13,19 @@ from services.catalog import workflow_nodes
 from services.node_config_specs import NODE_CONFIG_SPECS
 
 DOC = {"roles": [{"id": "ROLE-001", "name": "Operations"}],
-       "data": {"entities": [{"id": "ENTITY-001", "name": "Staff"}]}}
+       "data": {"entities": [{"id": "ENTITY-001", "name": "Staff"}]},
+       "pages": [{"id": "PAGE-001", "name": "Staff admin", "access": "role_restricted", "users": ["ROLE-001"]},
+                 {"id": "PAGE-002", "name": "Dashboard", "access": "authenticated", "users": ["ROLE-001"]},
+                 {"id": "PAGE-003", "name": "Home", "access": "public"}]}
 
 
-def _flow(cfg: dict) -> AgentResult:
+def _flow(cfg: dict, *, launched_from: list[str] | None = None, trigger: str = "manual") -> AgentResult:
+    body = {"name": "Deactivate staff", "trigger": {"kind": trigger, **({"cron": "0 * * * *"} if trigger == "schedule" else {})},
+            "steps": [{"key": "off", "type": "action", "config": cfg}]}
+    if launched_from is not None:
+        body["launchedFrom"] = launched_from
     return AgentResult(task_id="T", agent="workflow", proposals=[ArtifactProposal(
-        section="workflows", natural_key="Deactivate staff", body={"name": "Deactivate staff", "trigger": {"kind": "manual"},
-                                                                  "steps": [{"key": "off", "type": "action", "config": cfg}]})])
+        section="workflows", natural_key="Deactivate staff", body=body)])
 
 
 @pytest.mark.parametrize("cfg", [
@@ -30,7 +36,7 @@ def _flow(cfg: dict) -> AgentResult:
     {"actionType": "set_account_access", "userId": "{{person.userId}}", "active": False, "allowedRoles": ["Operations"]},
 ])
 def test_a_person_and_a_change_passes(cfg):
-    check_workflow_triggers(_flow(cfg), DOC)
+    check_workflow_triggers(_flow(cfg, launched_from=["PAGE-001"]), DOC)
 
 
 @pytest.mark.parametrize("cfg,said", [
@@ -43,7 +49,27 @@ def test_a_person_and_a_change_passes(cfg):
 ])
 def test_a_step_naming_nobody_changing_nothing_or_saying_it_in_words_is_refused(cfg, said):
     with pytest.raises(InvalidTrigger, match=said):
-        check_workflow_triggers(_flow(cfg), DOC)
+        check_workflow_triggers(_flow(cfg, launched_from=["PAGE-001"]), DOC)
+
+
+RESET = {"actionType": "set_account_access", "userId": "{{person.userId}}", "resetAuthenticator": True}
+
+
+@pytest.mark.parametrize("launched_from", [None, [], ["PAGE-002"], ["PAGE-003"], ["PAGE-001", "PAGE-002"]])
+def test_a_step_nobody_names_who_may_run_is_refused(launched_from):
+    """MED 3 (r19 review): no restricted launch pages and no allowedRoles is
+    anyone signed in resetting anyone's authenticator."""
+    with pytest.raises(InvalidTrigger, match="names who may run it"):
+        check_workflow_triggers(_flow(RESET, launched_from=launched_from), DOC)
+
+
+@pytest.mark.parametrize("cfg,launched_from,trigger", [
+    (RESET, ["PAGE-001"], "manual"),                                    # launched only from a restricted page
+    ({**RESET, "allowedRoles": ["Operations"]}, None, "manual"),       # or names who may
+    (RESET, None, "schedule"),                                          # or runs as the application
+])
+def test_a_step_with_who_may_run_it_passes(cfg, launched_from, trigger):
+    check_workflow_triggers(_flow(cfg, launched_from=launched_from, trigger=trigger), DOC)
 
 
 def test_the_step_writer_is_told_how_to_turn_someone_off():
@@ -77,6 +103,17 @@ def test_the_catalogue_and_the_writer_say_it_sits_behind_launch_roles():
     assert "`allowedRoles`" in prompt and "launch roles" in prompt
 
 
+def test_the_runtime_asks_for_launch_roles_or_allowed_roles():
+    from pathlib import Path
+    engine = (Path(__file__).resolve().parents[2] / "templates" / "runtime" / "workflows" / "index.ts").read_text("utf-8")
+    step = engine[engine.index('registerActionHandler("set_account_access"'):]
+    step = step[: step.index("registerActionHandler(", 10)]
+    assert "if (actorId && !allowedRoles.length && !(await _launchedByRoles(ctx)))" in step
+    assert "if ((ctx.variables as any)?.__anonymousCaller)" in step, "a signed-out caller's mark refuses whoever the run continues as"
+    helper = engine[engine.index("async function _launchedByRoles"):][:900]
+    assert 'import("./launch-roles")' in helper and '!roles.includes("*") && !roles.includes("@signed-in")' in helper
+
+
 def test_the_step_holds_its_own_line_on_who_runs_it():
     """MED 7 (r19 review): a workflow with no launch roles admits anybody, so
     the step refuses a run nobody signed in started (`__anonymousCaller`, which
@@ -87,5 +124,4 @@ def test_the_step_holds_its_own_line_on_who_runs_it():
     step = engine[engine.index('registerActionHandler("set_account_access"'):]
     step = step[: step.index("registerActionHandler(", 10)]
     assert "const actor = (ctx as any).user" in step
-    assert "if (!actorId && (ctx.variables as any)?.__anonymousCaller)" in step
     assert "allowedRoles.includes(String(actor?.role" in step
