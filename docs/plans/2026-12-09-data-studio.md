@@ -298,7 +298,7 @@ type StudioQuery = {
 ### 7.2 Forge apps flow in continuously
 - Each app's Production records are copied into the store and kept fresh from
   the record events apps already send when data changes
-  (`backend/templates/runtime/events/bus.ts`, [process writes on the event bus]),
+  (`backend/templates/runtime/events/bus.ts`),
   with a nightly full check that repairs anything missed.
 - Questions never touch an app's own database, so Studio cannot slow an app.
 - The copy keeps the columns that carry access (owner, member, tenant), so §4.2
