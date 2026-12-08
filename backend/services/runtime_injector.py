@@ -2052,6 +2052,10 @@ export async function POST(
         markers[`__step_${resumeTaskRow.node_id}_form`] = submittedForm;
       }
       Object.assign(input, { ...pv, ...input, ...markers });
+      // WHO PUSHES THE RUN ON NOW: a signed-in person completing a task of a
+      // run a signed-out caller started is not that caller (and the reverse
+      // holds through the mark set above, which the merge kept).
+      if (user?.id) delete (input as any).__anonymousCaller;
     }
 
     // Detached mode (?detach=1): kick off the workflow and return

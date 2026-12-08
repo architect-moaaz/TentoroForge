@@ -2783,6 +2783,19 @@ export function registerDefaultActions(): void {
     return { changed: true, userId: id, role, previous };
   });
 
+  /** Whether this run's workflow is launched only by named roles: its launch
+   *  roles (`launch-roles.ts`, projected from the pages it launches from) are a
+   *  list naming at least one role and neither "*" (anyone) nor "@signed-in". */
+  async function _launchedByRoles(ctx: WorkflowExecutionContext): Promise<boolean> {
+    let launch: Record<string, string[] | null> = {};
+    try { launch = ((await import("./launch-roles")) as any).LAUNCH_ROLES ?? {}; } catch { return false; }
+    for (const key of [(ctx as any).workflowId, (ctx as any).workflowFlowId]) {
+      const roles = key ? launch[String(key)] : undefined;
+      if (Array.isArray(roles) && roles.length && !roles.includes("*") && !roles.includes("@signed-in")) return true;
+    }
+    return false;
+  }
+
   // set_account_access — A PERSON'S WAY IN, TURNED OFF OR ON BY THE PROCESS.
   // An administrator who deactivated a member of staff changed a record the
   // application keeps; the login — the platform's `users` row, which no
@@ -2794,13 +2807,16 @@ export function registerDefaultActions(): void {
   // `endSessions` signs them out everywhere and changes nothing else. Nobody
   // does any of it to themselves.
   //
-  // WHO MAY RUN IT. The step should sit behind launch roles, but a workflow
-  // that names none admits anybody, so the step holds its own line too: a
-  // signed-in person (in `allowedRoles` when the step names them), or the
-  // application itself — a scheduled run, a signed delivery — which has no
-  // person. A run nobody signed in started (`__anonymousCaller`, set only by
-  // the HTTP routes and carried into the processes its changes start) is
-  // refused. `allowedRoles` does not hold the application's own runs.
+  // WHO MAY RUN IT. A workflow with no launch roles admits anybody signed in,
+  // and with someone's password an authenticator reset is the whole way in
+  // (r19 review). So the step holds its own line: a signed-in person only
+  // where the workflow is launched from role-restricted pages (its launch
+  // roles name roles — not "*" nor "@signed-in") or the step names
+  // `allowedRoles` (and then their role must be in it); the application
+  // itself — a scheduled run, a signed delivery — has no person and may. A run
+  // a signed-out caller set going (`__anonymousCaller`: set only by the HTTP
+  // routes, carried into what its changes start and into a run a signed-out
+  // event resumes) is refused, whoever it continues as.
   //
   //   config: { userId | email, active?: boolean | template, resetAuthenticator?, endSessions?, allowedRoles?: string[] }
   //   output: { changed, userId, active, reset } — `changed: false` when the
@@ -2832,12 +2848,15 @@ export function registerDefaultActions(): void {
     // person, a record change's author) — never a variable a caller could set.
     const actor = (ctx as any).user as { id?: unknown; role?: unknown } | undefined;
     const actorId = actor?.id != null ? String(actor.id).trim() : "";
-    if (!actorId && (ctx.variables as any)?.__anonymousCaller) {
-      return fail("nobody signed in started this run, and only a signed-in person or the application itself may change access");
+    if ((ctx.variables as any)?.__anonymousCaller) {
+      return fail("someone who is not signed in set this run going, and only a signed-in person or the application itself may change access");
     }
     const allowedRoles = Array.isArray(cfg.allowedRoles) ? (cfg.allowedRoles as unknown[]).map((r) => String(r).trim()).filter(Boolean) : [];
     if (actorId && allowedRoles.length && !allowedRoles.includes(String(actor?.role ?? "").trim())) {
       return fail(`only ${allowedRoles.join(", ")} may change a person's access`);
+    }
+    if (actorId && !allowedRoles.length && !(await _launchedByRoles(ctx))) {
+      return fail("a person's access is changed only by a workflow launched from role-restricted pages, or a step that names `allowedRoles`");
     }
     const userId = String(_resolveRef(cfg.userId ?? cfg.user ?? "", ctx) ?? "").trim();
     const email = String(_resolveRef(cfg.email ?? "", ctx) ?? "").trim().toLowerCase();

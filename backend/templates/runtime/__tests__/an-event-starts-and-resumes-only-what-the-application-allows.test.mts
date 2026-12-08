@@ -67,7 +67,8 @@ installHarness({
         for (const d of globalThis.__DEFS) { m.set(d.id, d); m.set(d.name, d); if (d.blueprintId) m.set(d.blueprintId, d); }
         return m;
       }
-      export async function triggerWorkflow(id, input) {
+      export async function triggerWorkflow(id, input, user) {
+        (globalThis.__INPUTS = globalThis.__INPUTS || []).push({ id, input, user });
         (Object.keys(input).some((k) => k.startsWith("__step_")) ? globalThis.__RESUMED : globalThis.__STARTED).push(id);
         return { status: "completed" };
       }`,
@@ -98,6 +99,25 @@ g.__RESUMED = []; g.__STARTED = [];
 await bus.emitEventAndProcess("payment.received", { payload: { amount: 5, user: { id: "u-2" } } });
 await settle();
 eqJson([g.__STARTED, g.__RESUMED], [["thank-payer"], ["FLOW-010"]], "starts what it starts and resumes the run still waiting");
+
+console.log("a run a signed-out sender pushes on");
+g.__TASKS.push({ id: "t3", workflow_id: "ship-order", node_id: "wait_payment",
+                 process_variables: { __waiting_event: "payment.received", __user: { id: "u-admin", role: "Administrator" } } });
+g.__INPUTS = [];
+await bus.emitEventAndProcess("payment.received", { payload: { amount: 1, __anonymousCaller: true } });
+await settle();
+const pushed = g.__INPUTS.find((r: any) => r.id === "ship-order");
+eqJson([pushed?.user?.id, pushed?.input?.__anonymousCaller], ["u-admin", true],
+       "continues as its stored person, but marked as set going by someone not signed in");
+
+console.log("a run a signed-in sender pushes on");
+g.__TASKS.push({ id: "t4", workflow_id: "ship-order", node_id: "wait_payment",
+                 process_variables: { __waiting_event: "payment.received", __anonymousCaller: true, __user: { id: "u-admin" } } });
+g.__INPUTS = [];
+await bus.emitEventAndProcess("payment.received", { payload: { amount: 1, user: { id: "u-2" } } });
+await settle();
+eqJson(g.__INPUTS.find((r: any) => r.id === "ship-order")?.input?.__anonymousCaller, undefined,
+       "is not marked, when the run has a person of its own");
 console.warn = warn;
 
 done("an event starts and resumes only what the application allows");

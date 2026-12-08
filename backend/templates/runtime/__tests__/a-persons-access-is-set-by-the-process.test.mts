@@ -49,6 +49,7 @@ installHarness({
     "../events/emit-node": "export const makeEmitEventHandler = () => async () => ({});",
     "../feel-lite": "export const evaluateExpression = () => null;",
     "./types": noop,
+    "./launch-roles": "export const LAUNCH_ROLES = { 'change-access': ['Administrator'], 'FLOW-020': ['Administrator'], 'open-to-all': ['@signed-in'], 'public-form': ['*'] };",
     fs: "export const promises = {}; export default { promises };",
     path: "export default { join: (...a) => a.join('/'), resolve: (...a) => a.join('/') }; export const join = (...a) => a.join('/');",
   },
@@ -58,7 +59,8 @@ const mod: any = await import("../workflows/index.ts");
 mod.registerDefaultActions();
 const access = g.__handlers["set_account_access"];
 ok(typeof access === "function", "set_account_access is registered");
-const ctx: any = { input: {}, user: { id: "u-admin", role: "Administrator" }, variables: { person: "u-staff", on: false }, log: [] };
+// A workflow launched from the administrators' own pages (launch-roles.ts).
+const ctx: any = { input: {}, workflowId: "change-access", user: { id: "u-admin", role: "Administrator" }, variables: { person: "u-staff", on: false }, log: [] };
 const staff = g.__users.find((u: any) => u.id === "u-staff");
 
 console.log("an administrator turns a member of staff off");
@@ -102,15 +104,37 @@ console.log("who may run it");
 const before2 = staff.isActive;
 const anonymous = await access({ actionType: "set_account_access", userId: "u-staff", active: false },
                                { input: {}, variables: { __anonymousCaller: true, user: { id: "u-admin" }, __user: { id: "u-admin" } }, log: [] });
-ok(String(anonymous.error).includes("nobody signed in started this run") && staff.isActive === before2,
+ok(String(anonymous.error).includes("not signed in set this run going") && staff.isActive === before2,
    "a run nobody signed in started is refused — whatever `user` its variables claim");
 const scheduled = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true, allowedRoles: ["Administrator"] },
                                { input: {}, variables: { scheduledAt: "2026-12-08T10:00:00Z" }, log: [] });
 eqJson([scheduled.changed, scheduled.error], [true, undefined], "the application's own scheduled run may, and `allowedRoles` does not hold it");
-const desk: any = { input: {}, user: { id: "u-desk", role: "Operations" }, variables: {}, log: [] };
+const desk: any = { input: {}, workflowId: "open-to-all", user: { id: "u-desk", role: "Operations" }, variables: {}, log: [] };
 const outsider = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"] }, desk);
 ok(String(outsider.error).includes("only Administrator may change") && staff.isActive === true, "a signed-in person outside `allowedRoles` is refused");
 const admin = await access({ actionType: "set_account_access", userId: "u-staff", active: false, allowedRoles: ["Administrator"] }, ctx);
 eqJson([admin.changed, staff.isActive], [true, false], "and one inside it may");
+
+console.log("a signed-in person, where nothing names who may");
+const asAdmin = (workflowId: string | undefined, flowId?: string) =>
+  ({ input: {}, workflowId, workflowFlowId: flowId ?? null, user: { id: "u-admin", role: "Administrator" }, variables: {}, log: [] });
+const svBefore = staff.sessionVersion;
+const loose = await access({ actionType: "set_account_access", userId: "u-staff", resetAuthenticator: true }, asAdmin("no-launch-roles"));
+ok(String(loose.error).includes("launched from role-restricted pages") && staff.sessionVersion === svBefore,
+   "a workflow with no launch roles and a step with no allowedRoles is refused — no authenticator reset for anyone signed in");
+for (const wf of ["open-to-all", "public-form"]) {
+  const open = await access({ actionType: "set_account_access", userId: "u-staff", active: true }, asAdmin(wf));
+  ok(String(open.error).includes("launched from role-restricted pages"), `launch roles that admit everyone (${wf}) do not count`);
+}
+const byFlow = await access({ actionType: "set_account_access", userId: "u-staff", active: true }, asAdmin("renamed-slug", "FLOW-020"));
+eqJson([byFlow.changed, staff.isActive], [true, true], "launch roles are found by the Blueprint id too");
+const named = await access({ actionType: "set_account_access", userId: "u-staff", endSessions: true, allowedRoles: ["Administrator"] }, asAdmin("no-launch-roles"));
+eqJson(named.changed, true, "and a step that names allowedRoles needs no launch roles");
+
+console.log("a run a signed-out event pushed on");
+const resumed = await access({ actionType: "set_account_access", userId: "u-staff", active: false },
+  { input: {}, workflowId: "change-access", user: { id: "u-admin", role: "Administrator" }, variables: { __anonymousCaller: true }, log: [] });
+ok(String(resumed.error).includes("not signed in set this run going") && staff.isActive === true,
+   "is refused even though it continues as the administrator who paused it");
 
 done("a person's access is set by the process");

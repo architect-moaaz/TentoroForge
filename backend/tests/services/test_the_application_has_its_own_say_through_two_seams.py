@@ -202,3 +202,23 @@ def test_a_reorder_is_an_update_the_application_is_asked_about():
     assert '{ error: why, code: "APP_REFUSED" }, { status: 403 }' in route
     assert route.index("hooks.mayUse(") < route.index("(engine as any).update(")
     assert "update(entity, id, { sortOrder }, { user: session.user as any })" in route
+    # a row the person may not change is named, never a silent partial
+    assert "refused.push({ id, error:" in route
+    assert "const status = refused.length === 0 ? 200 : updated.length ? 207 : 403;" in route
+    assert "ok: refused.length === 0, entity, updated, refused" in route
+
+
+def test_a_signed_in_person_pushing_a_run_on_is_not_the_signed_out_caller_who_started_it(tmp_path):
+    execute, _ = _routes(tmp_path)
+    merge = execute.index("Object.assign(input, { ...pv, ...input, ...markers });")
+    assert execute.index("if (user?.id) delete (input as any).__anonymousCaller;", merge) - merge < 600
+
+
+def test_a_run_a_signed_out_event_resumes_is_marked():
+    """LOW (r19 review): it continues as its stored person, so the mark is what
+    stops set_account_access there (run-app-hooks-tests.sh runs it)."""
+    bus = (TEMPLATES / "runtime/events/bus.ts").read_text("utf-8")
+    resume = bus[bus.index("async function _resumeWaiters"):]
+    assert "Boolean((payload as Record<string, unknown>).__anonymousCaller)" in resume
+    assert "if (anonymous) input.__anonymousCaller = true;" in resume
+    assert resume.index("input.__anonymousCaller = true") < resume.index("wfmod.triggerWorkflow(task.workflow_id, input, _actorOf(pv))")

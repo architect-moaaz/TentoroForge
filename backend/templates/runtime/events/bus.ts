@@ -350,6 +350,15 @@ async function _resumeWaiters(
     const payload =
       evt.payload && typeof evt.payload === "object" ? evt.payload : {};
     const input = buildResumeInput(pv, task.node_id, evt.type, payload);
+    // A SIGNED-OUT SENDER PUSHES THE RUN ON AS NOBODY. The run continues as
+    // its stored person (`__user`), but what it does next was set off by a
+    // caller nobody signed in for: marked, so a step that changes who may
+    // sign in (`set_account_access`) refuses it. A signed-in sender's event
+    // clears a mark the pause carried only when the run has a person of its own.
+    const anonymous = Boolean((payload as Record<string, unknown>).__anonymousCaller)
+      || Boolean((pv as Record<string, unknown>).__anonymousCaller && !_actorOf(pv));
+    if (anonymous) input.__anonymousCaller = true;
+    else delete input.__anonymousCaller;
 
     // As whoever was running it when it paused (`__user`, stored at the pause).
     const result = await wfmod.triggerWorkflow(task.workflow_id, input, _actorOf(pv));
