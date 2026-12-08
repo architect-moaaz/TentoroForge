@@ -807,6 +807,19 @@ export function _resolveRef(ref: unknown, ctx: WorkflowExecutionContext): unknow
       const v = _firstPresent(inner as string, ctx);
       return v == null ? "" : String(v);
     });
+    // A FORMULA INSIDE TEXT: `INC-{{string(count(found.rows) + 1)}}`, `sent to
+    // {{count(rows.output)}} people`. Only a path was filled in, so the formula
+    // stayed as its own text and the record or message carried it — DITANS's
+    // incident code read "INC-{{string(year(now()))}}-…" (r21, 2026-12-09). Each
+    // one is worked out as a sole template is; one that does not parse stays as
+    // written, and a name (`{{node-3.id}}`) is read as a path below.
+    ref = ref.replace(/\{\{([^{}]*)\}\}/g, (m, inner) => {
+      if (/^\s*[\w$.[\]-]+\s*$/.test(inner as string)) return m;
+      try {
+        const v = evaluateExpression(inner as string, (ctx.variables ?? {}) as Record<string, unknown>);
+        return v == null ? "" : String(v);
+      } catch { return m; }
+    });
     return ref.replace(/\{\{\s*([\w.[\]]+)\s*\}\}/g, (_m, k) => {
       const key = k as string;
       // Fast path: flat lookup, then bracket-free dot-walk (legacy behaviour
