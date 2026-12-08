@@ -41,6 +41,12 @@ export function SkillSheet({
               <SheetDescription>{skill.summary}</SheetDescription>
               <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 <dt>Category</dt><dd>{skill.category_name}</dd>
+                <dt>Used by</dt>
+                <dd data-testid="skill-used-by">
+                  {(skill.applies_to ?? []).length > 0
+                    ? (skill.applies_to ?? []).join(" · ")
+                    : "Smith only: it guides your changes in chat, not the first build"}
+                </dd>
                 <dt>Author</dt><dd>{skill.author || "—"}</dd>
                 {(skill.stars ?? 0) > 0 && (<><dt>GitHub stars</dt><dd>{compactStars(skill.stars ?? 0)} (source repository)</dd></>)}
                 <dt>Licence</dt><dd>{skill.license || "not stated"}</dd>

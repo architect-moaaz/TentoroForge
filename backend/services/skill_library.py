@@ -27,6 +27,8 @@ from typing import Any
 
 import yaml
 
+from services import skill_router as _router
+
 logger = logging.getLogger(__name__)
 
 LIBRARY_DIR = Path(__file__).resolve().parents[1] / "skills" / "library"
@@ -85,6 +87,15 @@ class Skill:
     #: A skill the organisation imported keeps its text here; a library skill
     #: reads it from disk (`body_of`).
     inline_body: str | None = field(default=None, repr=False, compare=False)
+    #: The agents that read this skill (`services.skill_router.route`): decided per skill,
+    #: always ending with "smith". `routed_by` says why, in words.
+    agents: tuple[str, ...] = ("smith",)
+    routed_by: str = ""
+
+    @property
+    def build_agents(self) -> tuple[str, ...]:
+        """The build agents that read it (Smith, who reads every skill in use, left out)."""
+        return tuple(a for a in self.agents if a != "smith")
 
     @property
     def category_name(self) -> str:
@@ -195,13 +206,18 @@ def load_one(folder: Path) -> Skill:
         raise LibraryError(f"{slug}: source.ref must be a full commit sha")
     tags = tuple(str(t).strip().lower() for t in info.get("tags") or [] if str(t).strip())[:8]
     summary = collapse(info.get("summary")) or _first_sentence(description)
+    try:
+        routed = _router.route(slug=slug, name=name, category=category, tags=tags, declared=info.get("agents"),
+                               who=slug)
+    except _router.RouteError as exc:
+        raise LibraryError(str(exc)) from None
     return Skill(
         ref=f"library:{slug}", slug=slug, source="library", name=display_name(name), description=description,
         summary=summary[:200], category=category, tags=tags, author=collapse(info.get("author")),
         license=licence, source_url=str(source.get("url") or ""), source_ref=str(source.get("ref") or ""),
         repo=str(source.get("repo") or ""), files=tuple(str(f) for f in files), size=total,
         imported_at=str(info.get("imported_at") or ""),
-        stars=_stars(info.get("stars")),
+        stars=_stars(info.get("stars")), agents=routed.agents, routed_by=routed.why,
     )
 
 

@@ -59,6 +59,9 @@ class OrgSkill(Base):
     summary: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
     category: Mapped[str] = mapped_column(String(32), nullable=False, default="engineering", server_default="engineering")
     tags: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    #: The build agents that read it, chosen at import and checked against `skill_router.AGENTS`;
+    #: NULL = the router decides from its category and words, as for a library skill.
+    agents: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     author: Mapped[str] = mapped_column(String(128), nullable=False, default="", server_default="")
     license: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")

@@ -7,6 +7,7 @@ import json
 import pytest
 
 from services import skill_library as lib
+from services import skill_router as router
 from services import skills as sk
 from services.build_usage import carrying
 
@@ -114,24 +115,25 @@ def test_concurrent_turn_on_loses_nothing(app):
 # ---- what agents are given --------------------------------------------------
 
 def test_no_skills_means_no_block(app):
-    for agent in sk.READS:
+    for agent in sk.AGENTS:
         assert sk.block_for(agent, app) == ""
     assert sk.smith_section(app) != "" or True  # the index may still list what exists
 
 
-def test_block_routes_by_category_and_frames_as_material(app):
-    d = pick("design")
+def test_block_routes_by_skill_and_frames_as_material(app):
+    d = lib.library()["frontend-design"]          # visual direction: art direction + design system only
     sk.turn_on(app, d)
-    ui = sk.block_for("ui_engineer", app)
-    assert d.name in ui and "never outranks" in ui
-    other = [a for a, c in sk.READS.items() if "design" not in c]
+    for agent in ("ui_director", "accessibility"):
+        block = sk.block_for(agent, app)
+        assert d.name in block and "never outranks" in block
+    other = [a for a in sk.AGENTS if a not in d.agents]
     assert other and all(sk.block_for(a, app) == "" for a in other)
 
 
 def test_block_respects_budget(app):
     for s in sorted(lib.library().values(), key=lambda s: s.ref)[:12]:
         sk.turn_on(app, s)
-    for agent in sk.READS:
+    for agent in sk.AGENTS:
         assert len(sk.block_for(agent, app)) <= sk.TOTAL_CHARS + 2000
 
 
@@ -188,10 +190,10 @@ def test_skill_from_text_ok_and_rejections():
 
 
 def test_imported_skill_is_filed_by_what_it_says_or_by_choice():
-    seo = ("---\nname: Meta Tags\ndescription: Write title tags and meta descriptions that rank in search.\n---\n"
+    seo = ("---\nname: SEO Meta Tags\ndescription: Write title tags and meta descriptions that rank in search.\n---\n"
            + "Write a unique title tag and meta description for every page for search engines. " * 8)
     f = sk.skill_from_text(seo, source_url="https://github.com/a/b", source_ref="a" * 40)
-    assert f["category"] in ("seo", "content", "marketing")
+    assert f["category"] == "seo"
     f = sk.skill_from_text(seo, source_url="https://github.com/a/b", source_ref="a" * 40, category="security")
     assert f["category"] == "security"
     f = sk.skill_from_text(seo, source_url="https://github.com/a/b", source_ref="a" * 40, category="bogus")
@@ -290,27 +292,58 @@ def test_offers_are_capped_and_survive_garbage(app):
 def test_every_build_agent_reads_skills_or_says_it_does_not():
     from services.blueprint.orchestrator import DAG
     agents = {n.agent for n in DAG.values() if getattr(n, "agent", None)}
-    forgotten = agents - set(sk.READS) - sk.READS_NONE
+    forgotten = agents - set(sk.AGENTS) - sk.READS_NONE - router.GENERATORS
     assert not forgotten, f"build agents that neither read skills nor opt out: {sorted(forgotten)}"
 
 
-def test_every_agent_that_reads_skills_gets_a_skill_of_its_category(app):
-    """For each agent, switch on one library skill of a category it reads and
-    require the text to land in that agent's block (no silent empty block)."""
-    for agent, cats in sk.READS.items():
-        match = next((s for s in sorted(lib.library().values(), key=lambda s: s.ref)
-                      if s.category in cats), None)
-        assert match is not None, f"no library skill for {agent} ({cats})"
-        sk.turn_on(app, match)
+def test_no_skill_is_sent_to_an_agent_that_runs_no_model():
+    """backend/frontend/api/page_template generate code with no model: a skill sent
+    there would be read by nobody. They must never be targets."""
+    from services.blueprint.orchestrator import DAG
+    model_agents = {n.agent for n in DAG.values() if n.kind == "agent"}
+    assert not (router.GENERATORS & set(sk.AGENTS)), "a code generator is listed as a reader"
+    for a in router.GENERATORS:
+        assert a not in model_agents, f"{a} now runs a model: take it out of GENERATORS"
+    # and every agent that does call a model (except the ones that read none) is a reader
+    assert model_agents - sk.READS_NONE <= set(sk.AGENTS), sorted(model_agents - sk.READS_NONE - set(sk.AGENTS))
+
+
+def test_every_library_skill_routes_to_real_agents_and_smith():
+    for s in lib.library().values():
+        assert s.agents and s.agents[-1] == "smith", s.slug
+        assert set(s.agents) <= set(sk.AGENTS), (s.slug, s.agents)
+        assert s.routed_by, s.slug
+
+
+def test_a_skill_reaches_only_the_agents_it_is_routed_to(app):
+    """The core promise: for EVERY library skill and EVERY agent, the agent's block holds the
+    skill exactly when the router names that agent for it."""
+    for s in sorted(lib.library().values(), key=lambda s: s.slug):
+        sk.turn_on(app, s)
         try:
-            block = sk.block_for(agent, app)
-            assert match.name in block, f"{agent} did not receive {match.slug}"
+            for agent in sk.AGENTS:
+                got = s.name in sk.block_for(agent, app)
+                assert got == (agent in s.agents), f"{s.slug} -> {agent}: got {got}, routed {s.agents}"
         finally:
-            sk.turn_off(app, match)
+            sk.turn_off(app, s)
+
+
+def test_agents_the_graph_does_not_know_get_nothing_and_are_named_once(app, caplog):
+    sk.turn_on(app, pick("design"))
+    with caplog.at_level("WARNING"):
+        assert sk.block_for("a_new_agent", app) == ""
+        assert sk.block_for("a_new_agent", app) == ""
+    assert sum("a_new_agent" in r.message for r in caplog.records) == 1
+    assert sk.block_for("verification", app) == ""
+
+
+def test_the_block_says_which_part_of_the_work_it_is_for(app):
+    sk.turn_on(app, pick("design"))
+    assert "the look and feel" in sk.block_for("ui_director", app).lower() or "art direction" in sk.block_for("ui_director", app).lower()
 
 
 def test_every_call_site_asks_for_a_name_the_table_knows():
-    """A call site that names an agent READS lacks gets nothing, silently."""
+    """A call site that names an agent the router lacks gets nothing, silently."""
     import pathlib, re
     root = pathlib.Path(__file__).resolve().parents[2] / "services"
     asked = set()
@@ -318,7 +351,7 @@ def test_every_call_site_asks_for_a_name_the_table_knows():
         for m in re.finditer(r'(?:block_for|_owner_skills)\(\s*"([a-z_]+)"', f.read_text()):
             asked.add(m.group(1))
     assert asked, "found no call sites"
-    assert asked <= set(sk.READS), f"call sites use unknown agents: {sorted(asked - set(sk.READS))}"
+    assert asked <= set(sk.AGENTS), f"call sites use unknown agents: {sorted(asked - set(sk.AGENTS))}"
 
 
 def test_use_is_recorded_per_agent(app):
@@ -341,3 +374,14 @@ def test_smith_carries_the_text_of_skills_in_use_not_only_their_names(app):
 
 def test_smith_section_has_no_skill_text_when_none_in_use(app):
     assert "MUST follow" not in sk.smith_section(app)
+
+
+def test_a_record_of_use_goes_when_the_skill_does(app):
+    s = lib.library()["frontend-design"]
+    sk.turn_on(app, s)
+    sk.block_for("ui_director", app)
+    used = lambda: json.loads((app / sk.USED).read_text())["agents"]  # noqa: E731
+    assert "ui_director" in used()
+    sk.turn_off(app, s)
+    assert sk.block_for("ui_director", app) == ""
+    assert "ui_director" not in used()

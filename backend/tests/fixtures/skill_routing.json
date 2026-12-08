@@ -1,0 +1,562 @@
+{
+ "ab-test-analysis": [
+  "analytics"
+ ],
+ "ab-testing": [
+  "analytics"
+ ],
+ "accessibility-compliance": [
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "accessibility-engineering": [
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "ad-creative": [],
+ "ads": [],
+ "ai-seo": [
+  "page_design"
+ ],
+ "analytics": [
+  "analytics",
+  "integration"
+ ],
+ "animate": [
+  "ui_director",
+  "ui_engineer"
+ ],
+ "animate-expo": [
+  "native_engineer"
+ ],
+ "animation-performance": [
+  "ui_engineer"
+ ],
+ "api-design-principles": [
+  "integration"
+ ],
+ "apple-design": [
+  "ui_engineer"
+ ],
+ "architecture-decision-records": [],
+ "architecture-patterns": [],
+ "aso": [],
+ "astro": [],
+ "attribution": [],
+ "auth-implementation-patterns": [
+  "security",
+  "requirement"
+ ],
+ "avoid-ai-writing": [
+  "page_design"
+ ],
+ "billing-automation": [
+  "integration",
+  "workflow",
+  "business_rules"
+ ],
+ "brand-landingpage": [
+  "ui_director",
+  "page_design"
+ ],
+ "business-name-fit": [
+  "product_analysis"
+ ],
+ "c4-architecture": [],
+ "changelog-automation": [],
+ "churn-prevention": [],
+ "ci-cd-and-automation": [],
+ "claude-d3js-skill": [
+  "analytics"
+ ],
+ "code-review-excellence": [],
+ "code-simplification": [],
+ "cohort-analysis": [
+  "analytics",
+  "product_analysis"
+ ],
+ "competitive-landscape": [
+  "product_analysis",
+  "domain_intelligence"
+ ],
+ "competitor-profiling": [
+  "domain_intelligence"
+ ],
+ "competitors": [],
+ "content-strategy": [
+  "page_design"
+ ],
+ "conversion-tracking": [],
+ "copy-editing": [
+  "page_design"
+ ],
+ "copywriting": [
+  "page_design"
+ ],
+ "create-prd": [
+  "requirement"
+ ],
+ "create-technical-spike": [],
+ "cro": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "customer-journey-map": [
+  "product_analysis",
+  "requirement",
+  "solution_architecture"
+ ],
+ "customer-research": [
+  "product_analysis",
+  "requirement",
+  "solution_architecture"
+ ],
+ "data-storytelling": [
+  "analytics"
+ ],
+ "database-migration": [
+  "data_model"
+ ],
+ "debugging-strategies": [],
+ "deployment-pipeline-design": [],
+ "deprecation-and-migration": [],
+ "design-system-patterns": [
+  "accessibility",
+  "kit_engineer",
+  "ui_director"
+ ],
+ "documentation-writer": [],
+ "e2e-testing-patterns": [],
+ "eas-app-stores": [
+  "native_engineer"
+ ],
+ "email-template-builder": [
+  "integration",
+  "workflow"
+ ],
+ "emails": [],
+ "emil-design-eng": [
+  "ui_director",
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "error-handling-patterns": [
+  "workflow"
+ ],
+ "exploratory-data-analysis": [
+  "analytics"
+ ],
+ "expo-data-fetching": [
+  "native_engineer"
+ ],
+ "expo-design-system": [
+  "native_engineer"
+ ],
+ "expo-router": [
+  "native_engineer"
+ ],
+ "fastapi-expert": [],
+ "fastapi-templates": [],
+ "find-bugs": [],
+ "firebase-basics": [],
+ "firebase-expert": [],
+ "frontend-design": [
+  "ui_director",
+  "accessibility"
+ ],
+ "frontend-ui-engineering": [
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "gdpr-compliant": [
+  "security",
+  "requirement"
+ ],
+ "gdpr-data-handling": [
+  "security",
+  "requirement"
+ ],
+ "gestures": [
+  "ui_engineer"
+ ],
+ "google-analytics-data-api-basics": [
+  "analytics",
+  "integration"
+ ],
+ "gsap-framer-scroll-animation": [
+  "ui_engineer"
+ ],
+ "gtm-positioning-strategy": [
+  "product_analysis"
+ ],
+ "gtm-product-led-growth": [
+  "product_analysis"
+ ],
+ "idea-refine": [],
+ "ideal-customer-profile": [
+  "product_analysis"
+ ],
+ "interaction-design": [
+  "ui_director",
+  "ui_engineer"
+ ],
+ "internal-comms": [],
+ "interview-script": [],
+ "javascript-testing-patterns": [],
+ "kpi-dashboard-design": [
+  "analytics"
+ ],
+ "landing-page-conversion-audit": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "launch": [],
+ "lead-magnets": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "link-building": [],
+ "literature-review": [
+  "domain_intelligence"
+ ],
+ "markdown-mermaid-writing": [],
+ "market-research-reports": [
+  "domain_intelligence"
+ ],
+ "market-sizing-analysis": [
+  "product_analysis",
+  "domain_intelligence"
+ ],
+ "marketing-ideas": [],
+ "marketing-psychology": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "mcp-builder": [
+  "integration"
+ ],
+ "mermaid-diagrams": [],
+ "metrics-dashboard": [
+  "analytics"
+ ],
+ "mobile-design": [
+  "ui_director",
+  "accessibility",
+  "native_engineer"
+ ],
+ "mobile-ios-design": [
+  "native_engineer"
+ ],
+ "mobile-native": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "monetization-strategy": [
+  "business_rules",
+  "page_design",
+  "product_analysis"
+ ],
+ "multi-stage-dockerfile": [],
+ "nextjs-app-router-patterns": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "nextjs-developer": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "nodejs-backend-patterns": [],
+ "north-star-metric": [
+  "analytics",
+  "product_analysis"
+ ],
+ "observability-and-instrumentation": [],
+ "onboarding": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "openapi-spec-generation": [
+  "integration"
+ ],
+ "opportunity-solution-tree": [],
+ "paywalls": [
+  "business_rules",
+  "page_design",
+  "product_analysis"
+ ],
+ "pci-compliance": [
+  "integration",
+  "workflow",
+  "business_rules",
+  "security"
+ ],
+ "performance-optimization": [
+  "ui_engineer"
+ ],
+ "pick-ui-library": [
+  "kit_engineer",
+  "ui_engineer"
+ ],
+ "planning-and-task-breakdown": [],
+ "playwright-expert": [],
+ "popups": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "postgresql-table-design": [
+  "data_model"
+ ],
+ "postmortem-writing": [],
+ "pr-writer": [],
+ "prd": [
+  "requirement"
+ ],
+ "pre-mortem": [],
+ "premium-frontend-ui": [
+  "ui_director",
+  "ui_engineer"
+ ],
+ "pricing": [
+  "business_rules",
+  "page_design",
+  "product_analysis"
+ ],
+ "prioritization-frameworks": [],
+ "product-marketing": [
+  "product_analysis"
+ ],
+ "product-strategy": [
+  "product_analysis",
+  "domain_intelligence"
+ ],
+ "programmatic-seo": [
+  "page_design"
+ ],
+ "progressive-web-app": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "prompt-engineering-patterns": [],
+ "python-testing-patterns": [],
+ "rag-implementation": [],
+ "react-expert": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "react-native-architecture": [
+  "native_engineer"
+ ],
+ "react-native-design": [
+  "native_engineer"
+ ],
+ "react-state-management": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "receiving-code-review": [],
+ "referrals": [],
+ "release-notes": [],
+ "responsive-design": [
+  "ui_director",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "review-animations": [
+  "ui_engineer"
+ ],
+ "roadmap-communicator": [],
+ "schema": [
+  "page_design",
+  "ui_engineer"
+ ],
+ "scientific-critical-thinking": [],
+ "screen-reader-testing": [
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "seaborn": [
+  "analytics"
+ ],
+ "secrets-management": [
+  "security"
+ ],
+ "security-and-hardening": [
+  "security",
+  "requirement"
+ ],
+ "security-requirement-extraction": [
+  "security",
+  "requirement"
+ ],
+ "seo-audit": [
+  "page_design"
+ ],
+ "seo-cluster": [
+  "page_design"
+ ],
+ "seo-content": [
+  "page_design"
+ ],
+ "seo-content-brief": [],
+ "seo-hreflang": [
+  "page_design",
+  "ui_engineer"
+ ],
+ "seo-images": [
+  "page_design",
+  "ui_engineer"
+ ],
+ "seo-local": [
+  "page_design"
+ ],
+ "seo-technical": [
+  "page_design",
+  "ui_engineer"
+ ],
+ "server-side-conversion-tracking": [],
+ "shadcn": [
+  "kit_engineer",
+  "ui_engineer"
+ ],
+ "shipping-and-launch": [],
+ "signup": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "site-architecture": [
+  "solution_architecture",
+  "page_design"
+ ],
+ "social": [],
+ "spec-driven-development": [
+  "requirement"
+ ],
+ "sql-optimization-patterns": [
+  "data_model"
+ ],
+ "sql-queries": [
+  "data_model",
+  "analytics"
+ ],
+ "startup-metrics-framework": [
+  "analytics",
+  "product_analysis"
+ ],
+ "statistical-analysis": [
+  "analytics"
+ ],
+ "statistical-power": [
+  "analytics"
+ ],
+ "statsmodels": [
+  "analytics"
+ ],
+ "stride-analysis-patterns": [
+  "security",
+  "requirement"
+ ],
+ "stripe-best-practices": [
+  "integration",
+  "workflow",
+  "business_rules"
+ ],
+ "stripe-implementation-planner": [
+  "integration",
+  "workflow",
+  "business_rules"
+ ],
+ "stripe-integration": [
+  "integration",
+  "workflow",
+  "business_rules"
+ ],
+ "supabase": [],
+ "supabase-postgres-best-practices": [],
+ "supabase-rls-policies": [],
+ "survey-design": [],
+ "systematic-debugging": [],
+ "tailwind-design-system": [
+  "accessibility",
+  "kit_engineer",
+  "ui_director"
+ ],
+ "tanstack-query-expert": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "taste-skill": [
+  "ui_director",
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "test-driven-development": [],
+ "test-scenarios": [
+  "requirement"
+ ],
+ "theme-factory": [
+  "accessibility",
+  "kit_engineer",
+  "ui_director"
+ ],
+ "threat-mitigation-mapping": [
+  "security",
+  "requirement"
+ ],
+ "transformers-js": [],
+ "turnstile-spin": [
+  "security",
+  "ui_engineer"
+ ],
+ "typescript-advanced-types": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "typescript-pro": [
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "user-personas": [
+  "product_analysis",
+  "requirement",
+  "solution_architecture"
+ ],
+ "user-stories": [
+  "requirement"
+ ],
+ "value-proposition": [
+  "page_design",
+  "solution_architecture"
+ ],
+ "verification-before-completion": [],
+ "visual-design-foundations": [
+  "accessibility",
+  "kit_engineer",
+  "ui_director"
+ ],
+ "vue-expert": [],
+ "wcag-audit-patterns": [
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "web-component-design": [
+  "accessibility",
+  "ui_engineer",
+  "kit_engineer"
+ ],
+ "web-performance-optimization": [
+  "ui_engineer"
+ ],
+ "workers-best-practices": [],
+ "writing-plans": [],
+ "zod-validation-expert": [
+  "ui_engineer",
+  "kit_engineer"
+ ]
+}

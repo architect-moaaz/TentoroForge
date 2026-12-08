@@ -61,12 +61,21 @@ def _in_use(output_dir: str) -> dict[str, sk.Active]:
     return {a.skill.ref: a for a in sk.effective(output_dir)[0]}
 
 
+def _reads(s: lib.Skill) -> str:
+    """Who applies a skill, in words: the build stages that read it (so a person knows what it will
+    change on the next build), or that only Smith applies it."""
+    from services import skill_router as router
+    if not s.build_agents:
+        return "applied by Smith when you work on the app, not by the build stages"
+    return "read by these build stages: " + " | ".join(router.agent_label(a) for a in s.build_agents) + " (and by Smith)"
+
+
 def _line(s: lib.Skill, active: dict[str, sk.Active]) -> str:
     use = ""
     if s.ref in active:
         use = " — IN USE here"
     who = f"{s.author}, " if s.author else ""
-    return f"- {s.name} [{s.slug}] ({s.category_name}; {who}{s.license or 'licence not stated'}){use}: {s.summary}"
+    return f"- {s.name} [{s.slug}] ({s.category_name}; {who}{s.license or 'licence not stated'}){use}: {s.summary} [{_reads(s)}]"
 
 
 def _unknown(name: object, output_dir: str) -> str:
@@ -125,7 +134,7 @@ def read_skill(args: dict, *, output_dir: str) -> str:
     extra = [f for f in skill.files if f != "SKILL.md"]
     tail = ("\n\nReference files (read with `file`): " + ", ".join(extra)) if extra else ""
     src = f"{skill.source_url} ({skill.license or 'licence not stated'})" if skill.source_url else skill.license or "organisation"
-    return f"{skill.name} [{skill.slug}] — {skill.category_name}. Source: {src}\n{_MATERIAL}\n\n" + _clip(body) + tail
+    return f"{skill.name} [{skill.slug}] — {skill.category_name}. Source: {src}. Who applies it: {_reads(skill)}.\n{_MATERIAL}\n\n" + _clip(body) + tail
 
 
 def use_skill(args: dict, *, output_dir: str, user: str = "", unattended: bool = False, turn: str = "") -> str:
@@ -149,7 +158,7 @@ def use_skill(args: dict, *, output_dir: str, user: str = "", unattended: bool =
         if not sk.was_proposed(output_dir, skill, turn or "-"):
             sk.propose(output_dir, skill, turn or "-")
             return (f"NOT SWITCHED ON YET. {skill.name} [{skill.slug}]: {skill.summary} "
-                    f"({skill.category_name}; {skill.author or 'organisation'}, {skill.license or 'licence not stated'}). "
+                    f"({skill.category_name}; {skill.author or 'organisation'}, {skill.license or 'licence not stated'}; {_reads(skill)}). "
                     "Now ask the person with `ask_user`, in one or two plain sentences that say what this skill does "
                     "and what it would change in their app, and give the chips “Yes, use it” and “No, skip it”. "
                     "Do NOT call use_skill again this turn. When they answer yes on their next message, call "

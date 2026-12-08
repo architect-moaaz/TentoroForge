@@ -18,6 +18,8 @@ export interface Skill {
   files: string[];
   /** GitHub stars of the repository it came from (0 = unknown). */
   stars?: number;
+  /** The build stages that read it, in words (what each one writes). Empty: only Smith applies it. */
+  applies_to?: string[];
   on_for_org: boolean;
   apps_using?: number | null;
   body?: string;
