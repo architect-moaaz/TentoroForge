@@ -54,8 +54,30 @@ export function appName(): string {
  *  session resolved in their organisation (`sessionRole`, or a token's `baseRole`). */
 export function rolesOf(who: { role?: unknown; accountType?: unknown; sessionRole?: unknown; baseRole?: unknown } | null | undefined): string[] {
   const out: string[] = [];
-  for (const v of [who?.role, who?.accountType, who?.sessionRole, who?.baseRole]) if (typeof v === "string" && v && !out.includes(v)) out.push(v);
+  // `sessionRole` may be a list: the role in every organisation the person belongs to.
+  for (const v of [who?.role, who?.accountType, who?.sessionRole, who?.baseRole].flat()) if (typeof v === "string" && v && !out.includes(v)) out.push(v);
   return out;
+}
+
+/** Two sets of password rules as one: the stricter of each. A role's rules
+ *  tighten the app's, never loosen them. */
+export function strictestPassword(a: RolePasswordRules, b: RolePasswordRules | null | undefined): RolePasswordRules {
+  if (!b) return a;
+  const minLength = Math.max(a.minLength, b.minLength);
+  return {
+    minLength, maxLength: Math.max(minLength, Math.min(a.maxLength, b.maxLength)),
+    upper: !!(a.upper || b.upper), lower: !!(a.lower || b.lower), number: !!(a.number || b.number), symbol: !!(a.symbol || b.symbol),
+    ...(a.leakCheck || b.leakCheck ? { leakCheck: true } : {}), ...(a.notPersonal || b.notPersonal ? { notPersonal: true } : {}),
+  };
+}
+
+/** What a rule asks that a session was not issued under: an authenticator it
+ *  never passed, or limits it carries no sign-in time for. Null when it holds. */
+export function beyond(rule: RoleRule | null, t: { mfa?: unknown; sat?: unknown }): "authenticator" | "limits" | null {
+  if (!rule) return null;
+  if (rule.authenticator === "required" && t.mfa !== true) return "authenticator";
+  if ((rule.idleMinutes || rule.sessionMaxHours) && !Number(t.sat)) return "limits";
+  return null;
 }
 
 const STRENGTH = { off: 0, optional: 1, required: 2 } as const;
@@ -72,14 +94,7 @@ export function strictest(rules: RoleRule[]): RoleRule | null {
   const pws = rules.map((r) => r.passwordRules).filter((x): x is RolePasswordRules => !!x);
   const out: RoleRule = { roles: [...new Set(rules.flatMap((r) => r.roles))], authenticator: auth,
     backupCodes: Math.max(...rules.map((r) => Number(r.backupCodes) || 0)) };
-  if (pws.length) {
-    const minLength = Math.max(...pws.map((r) => r.minLength));
-    out.passwordRules = {
-      minLength, maxLength: Math.max(minLength, Math.min(...pws.map((r) => r.maxLength))),
-      upper: pws.some((r) => r.upper), lower: pws.some((r) => r.lower), number: pws.some((r) => r.number), symbol: pws.some((r) => r.symbol),
-      ...(pws.some((r) => r.leakCheck) ? { leakCheck: true } : {}), ...(pws.some((r) => r.notPersonal) ? { notPersonal: true } : {}),
-    };
-  }
+  if (pws.length) out.passwordRules = pws.reduce((a, b) => strictestPassword(a, b));
   const maxH = min(rules.map((r) => r.sessionMaxHours)), idle = min(rules.map((r) => r.idleMinutes));
   if (maxH) out.sessionMaxHours = maxH;
   if (idle) out.idleMinutes = idle;

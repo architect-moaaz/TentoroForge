@@ -23,7 +23,7 @@
  * Forge runtime — do not remove.
  */
 import * as policyModule from "@/lib/sign-in-policy";
-import { ruleFor } from "@/lib/sign-in-rules";
+import { ruleFor, strictestPassword } from "@/lib/sign-in-rules";
 
 export interface PasswordRules {
   minLength: number; maxLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean;
@@ -36,11 +36,13 @@ export const DEFAULT_PASSWORD_RULES: PasswordRules = {
   minLength: 8, maxLength: 128, upper: false, lower: false, number: false, symbol: false,
 };
 
-/** The app's rules — or, given a role (or the person), that role's own when it has some. */
+/** The app's rules — and, given a role (or the person), that role's own on
+ *  top: the stricter of each, so a role's rules tighten the app's, never loosen them. */
 export function passwordRules(who?: string | string[] | PasswordOwner | null): PasswordRules {
   const own = who ? ruleFor(who as any)?.passwordRules : undefined;
-  const said = own ?? (policyModule as unknown as { SIGN_IN?: { passwordRules?: Partial<PasswordRules> } }).SIGN_IN?.passwordRules;
-  const r: PasswordRules = { ...DEFAULT_PASSWORD_RULES, ...(said ?? {}) };
+  const app = (policyModule as unknown as { SIGN_IN?: { passwordRules?: Partial<PasswordRules> } }).SIGN_IN?.passwordRules;
+  const base: PasswordRules = { ...DEFAULT_PASSWORD_RULES, ...(app ?? {}) };
+  const r: PasswordRules = own ? strictestPassword(base, own) : base;
   const min = Math.max(6, Math.min(Number(r.minLength) || DEFAULT_PASSWORD_RULES.minLength, 128));
   return { ...r, minLength: min, maxLength: Math.max(min, Number(r.maxLength) || DEFAULT_PASSWORD_RULES.maxLength) };
 }

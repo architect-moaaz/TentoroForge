@@ -150,23 +150,25 @@ eqJson([merged.authenticator, merged.backupCodes, merged.idleMinutes, merged.ses
 
 // ── a role's password rules ──
 eqJson(pw.passwordRules("DITANS Operations").minLength, 12, "staff: twelve characters");
+eqJson([pw.passwordRules("DITANS Operations").maxLength, pw.passwordRules("DITANS Operations").upper], [32, true],
+       "a role's rules tighten the app's (its 128 is held to the app's 32, the app's uppercase kept), never loosen them");
 eqJson(pw.passwordRules({ role: "Candidate" }).minLength, 8, "everyone else: the app's eight");
 const staff = { email: "nadia.haddad@ditans.test", name: "Nadia Haddad", accountType: "DITANS Operations" };
 ok(pw.passwordProblem("short pass", pw.passwordRules(staff), staff)?.includes("12 characters"), "eleven characters are refused for staff");
-eqJson(pw.passwordProblem("correct horse battery haddad", pw.passwordRules(staff), staff), "Choose a password that does not contain your name or email address.", "the surname is refused");
-ok(pw.passwordProblem("my nadia.haddad pass", pw.passwordRules(staff), staff) !== null, "the email's local part is refused");
-ok(pw.passwordProblem("correct horse battery staple", pw.passwordRules(staff), staff) === null, "a long phrase of other words passes");
+eqJson(pw.passwordProblem("Correct-Horse-9-Haddad", pw.passwordRules(staff), staff), "Choose a password that does not contain your name or email address.", "the surname is refused");
+ok(pw.passwordProblem("My-nadia.haddad-pass-9", pw.passwordRules(staff), staff) !== null, "the email's local part is refused");
+ok(pw.passwordProblem("Correct-Horse-Battery-9", pw.passwordRules(staff), staff) === null, "a long phrase of other words passes (with the app's own upper, number, symbol)");
 ok(pw.passwordHint(pw.passwordRules(staff)).includes("Not your name or email, nor a password known from a data breach."), "the hint says so");
 // the leak check: the range lookup by its first five characters only
 const asked: string[] = [];
-const sha = (await import("node:crypto")).createHash("sha1").update("correct horse battery staple").digest("hex").toUpperCase();
+const sha = (await import("node:crypto")).createHash("sha1").update("Correct-Horse-Battery-9").digest("hex").toUpperCase();
 const range = async (url: string) => { asked.push(url); return new Response(`0018A45C4D1DEF81644B54AB7F969B88D65:1\r\n${sha.slice(5)}:3861493\r\n`); };
-eqJson(await pw.passwordRefusal("correct horse battery staple", staff, { fetch: range }), "That password has appeared in a known data breach. Choose another.", "a leaked password is refused");
+eqJson(await pw.passwordRefusal("Correct-Horse-Battery-9", staff, { fetch: range }), "That password has appeared in a known data breach. Choose another.", "a leaked password is refused");
 eqJson(asked, [`https://api.pwnedpasswords.com/range/${sha.slice(0, 5)}`], "only the first five characters of its SHA-1 were sent");
 const clean = async () => new Response("0018A45C4D1DEF81644B54AB7F969B88D65:1\r\n");
-eqJson(await pw.passwordRefusal("plum orchard lantern river", staff, { fetch: clean }), null, "a password not in the range passes");
+eqJson(await pw.passwordRefusal("Plum-Orchard-Lantern-7", staff, { fetch: clean }), null, "a password not in the range passes");
 const down = async () => { throw new Error("unreachable"); };
-eqJson(await pw.passwordRefusal("plum orchard lantern river", staff, { fetch: down }), null, "the lookup unreachable: let through (with a log)");
+eqJson(await pw.passwordRefusal("Plum-Orchard-Lantern-7", staff, { fetch: down }), null, "the lookup unreachable: let through (with a log)");
 eqJson(await pw.passwordRefusal("Abcdefg1!", { email: "c@x.test", role: "Candidate" }, { fetch: () => { throw new Error("asked"); } }), null,
        "a candidate: the app's rules, no lookup");
 
@@ -198,15 +200,15 @@ const e2 = await g.beginEnrolment(P("s1"));
 ok(e2.secret !== e1.secret, "asked again: a NEW secret — one seen once is not a generator for later");
 ok(e2.backupCodes[0] !== e1.backupCodes[0], "with fresh backup codes, the first list withdrawn");
 eqJson(g.authenticatorStep(P("s1")), "enrol", "still setting up");
-eqJson(await g.checkAuthenticator(P("s1"), a.totp(e1.secret, T), T, true), { ok: false, code: "WRONG_CODE" }, "the older secret's code does not confirm it");
+eqJson(await g.checkAuthenticator(P("s1"), a.totp(e1.secret, T), T, true), { ok: false, code: "WRONG_CODE", left: 4, pausedUntil: null }, "the older secret's code does not confirm it");
 eqJson(await g.checkAuthenticator(P("s1"), e2.backupCodes[0], T, true), { ok: false, code: "MALFORMED" }, "a backup code cannot confirm the set-up");
 eqJson(await g.checkAuthenticator(P("s1"), a.totp(e2.secret, T), T, true), { ok: true, via: "app" }, "the newest secret's code confirms it");
 eqJson([P("s1").authenticatorOn, g.authenticatorStep(P("s1"))], [true, "code"], "on: every sign-in now asks for a code");
-eqJson(await g.checkAuthenticator(P("s1"), a.totp(e2.secret, T), T + 5_000), { ok: false, code: "WRONG_CODE" }, "the same code is not taken twice");
+eqJson(await g.checkAuthenticator(P("s1"), a.totp(e2.secret, T), T + 5_000), { ok: false, code: "WRONG_CODE", left: 4, pausedUntil: null }, "the same code is not taken twice");
 eqJson(await g.checkAuthenticator(P("s1"), a.totp(e2.secret, T + 30_000), T + 30_000), { ok: true, via: "app" }, "the next one is");
 eqJson(await g.checkAuthenticator(P("s1"), e2.backupCodes[2], T + 60_000), { ok: true, via: "backup", left: 9 }, "a backup code signs in once");
-eqJson(await g.checkAuthenticator(P("s1"), e2.backupCodes[2], T + 61_000), { ok: false, code: "WRONG_CODE" }, "and never again");
-eqJson(await g.checkAuthenticator(P("s1"), e1.backupCodes[0], T + 62_000), { ok: false, code: "WRONG_CODE" }, "a withdrawn list opens nothing");
+eqJson(await g.checkAuthenticator(P("s1"), e2.backupCodes[2], T + 61_000), { ok: false, code: "WRONG_CODE", left: 4, pausedUntil: null }, "and never again (counted)");
+eqJson(await g.checkAuthenticator(P("s1"), e1.backupCodes[0], T + 62_000), { ok: false, code: "WRONG_CODE", left: 3, pausedUntil: null }, "a withdrawn list opens nothing");
 const renewed = await g.renewBackupCodes(P("s1"));
 eqJson([renewed.length, P("s1").authenticatorBackupCodes.length], [10, 10], "new backup codes replace the old");
 // ── wrong codes are counted apart, and a right password does not set them back ──
@@ -217,7 +219,10 @@ for (let i = 1; i <= 4; i++) {
 }
 eqJson(P("s1").failedSignIns, 0, "wrong codes are not wrong passwords");
 const fifthCode = await g.secondFactorFailed(P("s1"), T + 100_000);
-eqJson([fifthCode.pausedUntil, P("s1").authenticatorFailures], [T + 100_000 + 15 * 60_000, 0], "the fifth wrong code pauses sign-in");
+eqJson([fifthCode.pausedUntil, P("s1").authenticatorFailures], [T + 100_000 + 15 * 60_000, 5], "the fifth wrong code pauses sign-in (the row keeps the cause while it lasts)");
+eqJson(g.afterReset(P("s1"), "h", T + 200_000).signInPausedUntil, undefined, "a password reset does not lift a pause the codes caused");
+eqJson(g.afterReset({ ...P("s1"), authenticatorFailures: 0 }, "h", T + 200_000).signInPausedUntil, null, "it lifts a password pause, as before");
+eqJson((await g.secondFactorFailed({ ...P("s1") }, T + 100_000 + 16 * 60_000)).left, 4, "once the pause is over the count starts again");
 rows.set("s1", { ...P("s1"), signInPausedUntil: null, authenticatorFailures: 3, failedSignIns: 2 });
 await g.passwordPassed(P("s1"));
 eqJson([P("s1").authenticatorFailures, P("s1").failedSignIns], [0, 0], "a whole sign-in (both steps) sets both counts back");

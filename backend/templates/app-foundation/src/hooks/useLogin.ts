@@ -4,7 +4,7 @@ import { useState } from "react";
 import { getSession, signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { afterSignIn, roleAfterSignIn } from "@/lib/landing";
-import { stopMessage, type AuthenticatorEnrolment, type SignInStop } from "@/sdk/auth";
+import { fetchEnrolment, stopMessage, type AuthenticatorEnrolment, type SignInStop } from "@/sdk/auth";
 
 /**
  * The sign-in form's state. Past the password the platform may stop short of
@@ -56,10 +56,13 @@ export function useLogin(callbackUrl: string = "/dashboard") {
         try { s = result.error.startsWith("{") ? JSON.parse(result.error) : null; } catch { s = null; }
         setStop(s);
         if (s?.code === "AUTHENTICATOR_ENROL") {
-          setEnrolment({ secret: s.secret ?? "", uri: s.uri ?? "", backupCodes: s.backupCodes ?? [] });
+          // The set-up comes in a body, fetched with the stop's ticket.
+          const e = await fetchEnrolment(s.setup);
+          if (!e) { setStep("password"); setError("Setting up your authenticator app could not start. Sign in again."); return; }
+          setEnrolment(e);
           setStep("enrol");
         } else if (s?.enrolling) setStep("enrol");
-        else if (s && s.code !== "SIGN_IN_PAUSED" && s.code !== "AUTHENTICATOR_UNREADABLE") setStep("code");
+        else if (s && !["SIGN_IN_PAUSED", "AUTHENTICATOR_UNREADABLE", "SIGN_IN_UNAVAILABLE"].includes(s.code)) setStep("code");
         setError(s ? stopMessage(s) ?? "" : "Invalid email or password");
       } else if (result?.ok) {
         if (enrolling && (enrolment?.backupCodes.length ?? 0) > 0) { setStep("backupCodes"); return; }

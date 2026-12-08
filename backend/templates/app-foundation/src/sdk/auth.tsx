@@ -33,14 +33,15 @@ function messageOf(body: unknown, fallback: string): string {
  *  address is paused, or a two-step code is wanted (or was wrong). */
 export interface SignInStop {
   code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL"
-    | "AUTHENTICATOR_UNREADABLE";
+    | "AUTHENTICATOR_UNREADABLE" | "SIGN_IN_UNAVAILABLE";
   until?: number; sentTo?: string; wait?: number; notice?: string; left?: number;
   /** "authenticator": the code is the one the person's authenticator app shows
    *  (a backup code is taken too); absent, it was emailed to `sentTo`. */
   method?: "authenticator";
-  /** AUTHENTICATOR_ENROL: what to put into the app (`uri` as a QR code, or
-   *  `secret` by hand) and the backup codes, shown this once. */
-  secret?: string; uri?: string; backupCodes?: string[];
+  /** AUTHENTICATOR_ENROL: the ticket the set-up is fetched with
+   *  (`fetchEnrolment`) — the secret and backup codes come in that answer's
+   *  body, never in next-auth's error address. */
+  setup?: string;
   /** TWO_STEP_WRONG while setting the app up: the form stays on the set-up. */
   enrolling?: boolean;
   /** After a sign-in link: what the next try carries in place of the link. */
@@ -48,6 +49,22 @@ export interface SignInStop {
 }
 /** What setting up an authenticator app shows: the QR address, the secret, the backup codes. */
 export interface AuthenticatorEnrolment { secret: string; uri: string; backupCodes: string[] }
+
+/** The set-up an AUTHENTICATOR_ENROL stop points to, fetched with its ticket:
+ *  a new secret and backup codes, in the answer's body. Null when the ticket
+ *  is no good any more (the form starts again). */
+export async function fetchEnrolment(setup: string | undefined): Promise<AuthenticatorEnrolment | null> {
+  if (!setup) return null;
+  try {
+    const res = await fetch(apiPath("/api/auth/authenticator"), { method: "POST", headers: { "Content-Type": "application/json" },
+                                                                 body: JSON.stringify({ setup }), cache: "no-store" });
+    const b = await res.json().catch(() => null) as Record<string, unknown> | null;
+    if (!res.ok || !b) return null;
+    return { secret: String(b.secret ?? ""), uri: String(b.uri ?? ""), backupCodes: Array.isArray(b.backupCodes) ? b.backupCodes.map(String) : [] };
+  } catch {
+    return null;
+  }
+}
 function stopOf(error: unknown): SignInStop | null {
   if (typeof error !== "string" || !error.startsWith("{")) return null;
   try { const r = JSON.parse(error); return r && typeof r.code === "string" ? r as SignInStop : null; } catch { return null; }
@@ -59,6 +76,7 @@ export function stopMessage(stop: SignInStop | null): string | null {
     case "SIGN_IN_PAUSED": return `Sign-in is paused after 5 failed attempts. Try again after ${new Date(stop.until ?? Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}, or reset your password.`;
     case "TWO_STEP_REQUIRED": return null;
     case "AUTHENTICATOR_ENROL": return null;
+    case "SIGN_IN_UNAVAILABLE": return "Signing in could not be checked just now. Try again in a moment.";
     case "AUTHENTICATOR_UNREADABLE": return "Your authenticator app cannot be checked any more. Ask an administrator to reset it; you will set it up again at your next sign-in.";
     case "TWO_STEP_WRONG":
       if (stop.method === "authenticator") {
@@ -120,10 +138,11 @@ export function useSignIn() {
         if (s) {
           if (s.pending) last.current = { pending: s.pending };
           setStop(s);
-          if (s.code === "SIGN_IN_PAUSED" || s.code === "AUTHENTICATOR_UNREADABLE") setStep("password");
+          if (s.code === "SIGN_IN_PAUSED" || s.code === "AUTHENTICATOR_UNREADABLE" || s.code === "SIGN_IN_UNAVAILABLE") setStep("password");
           else if (s.code === "AUTHENTICATOR_ENROL") {
-            setEnrolment({ secret: s.secret ?? "", uri: s.uri ?? "", backupCodes: s.backupCodes ?? [] });
-            setStep("enrol");
+            const e = await fetchEnrolment(s.setup);
+            if (e) { setEnrolment(e); setStep("enrol"); }
+            else { setStep("password"); setError("Setting up your authenticator app could not start. Sign in again."); return false; }
           } else if (s.enrolling) setStep("enrol");
           else setStep("code");
           setError(stopMessage(s));
@@ -452,7 +471,9 @@ const SIGN_IN_ERRORS: Record<string, string> = {
   OAuthCallback: "Signing in through the provider did not complete.",
   Callback: "Signing in through the provider did not complete.",
   CredentialsSignin: "That sign-in link has expired or has already been used.",
-  UseAuthenticator: "Your account signs in with its password and authenticator app, not through this provider.",
+  UseAuthenticator: "Your account signs in with its password and authenticator app, not through this provider. "
+    + "No password yet? Use “Forgot password?” with this email address, or ask an administrator to send you an invitation.",
+  SignInUnavailable: "Signing in could not be checked just now. Try again in a moment.",
 };
 
 /** A finished sign-in through a provider, or a magic link opened from an
