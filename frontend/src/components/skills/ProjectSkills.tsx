@@ -17,6 +17,7 @@ import { api } from "@/lib/api";
 import { errorText, filterSkills, sortSkills, viaLabel, type ProjectSkills, type Skill } from "@/lib/skills";
 import { useSmithDraftStore } from "@/stores/smithDraft";
 import { Button } from "@/components/ui/button";
+import { ReplaceDialog } from "@/components/skills/ReplaceDialog";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
@@ -35,6 +36,7 @@ export function ProjectSkillsButton({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const ask = useSmithDraftStore((s) => s.ask);
+  const [replacing, setReplacing] = useState<Skill | null>(null);
 
   const { data, isLoading, isError } = useQuery<ProjectSkills>({
     queryKey: key,
@@ -51,10 +53,11 @@ export function ProjectSkillsButton({
   );
 
   const change = useMutation({
-    mutationFn: (v: { skill: Skill; on: boolean }) =>
-      api.put(`/api/projects/${projectId}/skills/${v.skill.source}/${v.skill.slug}`, { on: v.on }),
+    mutationFn: (v: { skill: Skill; on: boolean; replace?: string[] }) =>
+      api.put(`/api/projects/${projectId}/skills/${v.skill.source}/${v.skill.slug}`, { on: v.on, ...(v.replace?.length ? { replace: v.replace } : {}) }),
     onSuccess: (_r, v) => {
       toast.success(v.on ? `${v.skill.name} is on for this app.` : `${v.skill.name} is off for this app.`);
+      setReplacing(null);
       qc.invalidateQueries({ queryKey: ["project-skills", projectId] });
     },
     onError: (err) => toast.error(errorText(err, "That did not change.")),
@@ -93,7 +96,7 @@ export function ProjectSkillsButton({
             Guidance Smith and the builders follow here. You can also just tell Smith: “use the SEO audit skill”.
           </SheetDescription>
         </SheetHeader>
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto py-4">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
           {isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
           {isError && <p className="text-sm text-red-600">Skills could not be loaded.</p>}
           {data && (
@@ -120,6 +123,25 @@ export function ProjectSkillsButton({
                       </li>
                     ))}
                   </ul>
+                )}
+                {(data.held ?? []).length > 0 && (
+                  <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200" data-testid="held">
+                    <p className="font-medium">Not followed: it overlaps another skill</p>
+                    <p className="mt-0.5">Two skills on one subject can disagree, so only one is followed. Choose which to keep.</p>
+                    <ul className="mt-2 space-y-2">
+                      {(data.held ?? []).map((h) => (
+                        <li key={h.skill.ref} className="rounded-md border border-amber-200 bg-white/70 p-2 dark:border-amber-800 dark:bg-slate-950/50">
+                          <p><b>{h.skill.name}</b> overlaps <b>{h.because.name}</b>, which is followed.</p>
+                          <div className="mt-1.5 flex flex-wrap gap-2">
+                            <Button size="sm" variant="outline" disabled={change.isPending} data-testid="held-keep-winner"
+                              onClick={() => change.mutate({ skill: h.skill, on: false })}>Remove {h.skill.name}</Button>
+                            <Button size="sm" variant="outline" disabled={change.isPending} data-testid="held-swap"
+                              onClick={() => change.mutate({ skill: h.skill, on: true, replace: [h.because.ref] })}>Use {h.skill.name} instead</Button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
                 {data.gone.length > 0 && (
                   <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200" data-testid="gone">
@@ -150,11 +172,16 @@ export function ProjectSkillsButton({
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium">{s.name}</p>
                           <p className="line-clamp-2 text-xs text-muted-foreground">{s.summary}</p>
+                          {(s.clashes ?? []).length > 0 && (
+                            <p className="mt-1 text-xs text-amber-700 dark:text-amber-300" data-testid="overlap-hint">
+                              Overlaps {(s.clashes ?? []).map((c) => c.name).join(", ")}
+                            </p>
+                          )}
                         </div>
-                        <Button size="sm" variant="outline" aria-label={`Use ${s.name}`} disabled={change.isPending || inUse.length >= max}
-                          title={inUse.length >= max ? `An app follows up to ${max} skills at once` : undefined}
-                          onClick={() => change.mutate({ skill: s, on: true })}>
-                          <Plus className="mr-1 h-3.5 w-3.5" />Use
+                        <Button size="sm" variant="outline" aria-label={`Use ${s.name}`} disabled={change.isPending || (inUse.length >= max && (s.clashes ?? []).length === 0)}
+                          title={inUse.length >= max && (s.clashes ?? []).length === 0 ? `An app follows up to ${max} skills at once` : undefined}
+                          onClick={() => ((s.clashes ?? []).length > 0 ? setReplacing(s) : change.mutate({ skill: s, on: true }))}>
+                          <Plus className="mr-1 h-3.5 w-3.5" />{(s.clashes ?? []).length > 0 ? "Replace…" : "Use"}
                         </Button>
                       </li>
                     ))}
@@ -164,6 +191,11 @@ export function ProjectSkillsButton({
             </>
           )}
         </div>
+        {replacing && (
+          <ReplaceDialog skillName={replacing.name} clashes={replacing.clashes ?? []} where="this app" busy={change.isPending}
+            onCancel={() => setReplacing(null)}
+            onConfirm={() => change.mutate({ skill: replacing, on: true, replace: (replacing.clashes ?? []).map((c) => c.ref) })} />
+        )}
       </SheetContent>
     </Sheet>
   );

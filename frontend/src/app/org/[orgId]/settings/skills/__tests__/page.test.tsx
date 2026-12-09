@@ -68,7 +68,7 @@ async function renderPage() {
   await act(async () => { root.render(<QueryClientProvider client={client}><SkillsSettings orgId="org_x" /></QueryClientProvider>); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
-beforeEach(() => { apiGet.mockReset(); apiPost.mockReset(); apiPut.mockClear(); apiDelete.mockClear(); });
+beforeEach(() => { window.history.replaceState(null, "", "/"); apiGet.mockReset(); apiPost.mockReset(); apiPut.mockClear(); apiDelete.mockClear(); });
 afterEach(() => { act(() => root?.unmount()); container?.remove(); client?.clear(); document.body.innerHTML = ""; });
 
 const cards = () => Array.from(document.querySelectorAll('[data-testid="skill-card"]'));
@@ -120,6 +120,7 @@ describe("Settings → Skills", () => {
     apiGet.mockResolvedValue(catalogue(true));
     apiPost.mockRejectedValue(new Error("That repository was not found, or it is private."));
     await renderPage();
+    await act(async () => { (container.querySelector('[data-testid="tab-custom"]') as HTMLButtonElement).click(); });
     await act(async () => { (container.querySelector('[data-testid="add-skill-button"]') as HTMLButtonElement).click(); });
     const input = document.getElementById("skill-url") as HTMLInputElement;
     await type(input, "https://github.com/a/b");
@@ -133,5 +134,85 @@ describe("Settings → Skills", () => {
     apiGet.mockRejectedValue(new Error("boom"));
     await renderPage();
     expect(container.textContent).toContain("could not be loaded");
+  });
+
+  it("opens on Built-in, switches to Custom, and keeps the choice in the address", async () => {
+    apiGet.mockResolvedValue({ ...catalogue(false), skills: [...catalogue(false).skills,
+      mk("our-tone", "Our Tone", "content", { source: "org", ref: "org:our-tone", origin: "created", can_edit: true, author: "Asha" })] });
+    await renderPage();
+    expect(container.querySelector('[data-testid="panel-builtin"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("Our Tone");
+    await act(async () => { (container.querySelector('[data-testid="tab-custom"]') as HTMLButtonElement).click(); });
+    expect(container.querySelector('[data-testid="panel-custom"]')).not.toBeNull();
+    expect(container.textContent).toContain("Our Tone");
+    expect(container.textContent).not.toContain("SEO Audit");
+    expect(window.location.search).toContain("tab=custom");
+    await act(async () => { (container.querySelector('[data-testid="tab-builtin"]') as HTMLButtonElement).click(); });
+    expect(window.location.search).not.toContain("tab=custom");
+  });
+
+  it("any member sees the create button and an empty Custom tab invites the first skill", async () => {
+    apiGet.mockResolvedValue({ ...catalogue(false), can_create: true });
+    await renderPage();
+    await act(async () => { (container.querySelector('[data-testid="tab-custom"]') as HTMLButtonElement).click(); });
+    expect(container.querySelector('[data-testid="create-skill-empty"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="add-skill-button"]')).toBeNull();
+  });
+
+  it("creates a skill: blocks Save until valid, sends the fields, then shows it under Custom", async () => {
+    const created = mk("our-tone", "Our Tone", "content", { source: "org", ref: "org:our-tone", origin: "created", can_edit: true, author: "Asha" });
+    let list = catalogue(false);
+    apiGet.mockImplementation(async (u: string) => {
+      if (u.endsWith("/skills/stages")) return { stages: [] };
+      return list;
+    });
+    apiPost.mockImplementation(async (u: string, b?: any) => {
+      if (u.endsWith("/skills/preview")) return { category: "content", category_name: "Content & copy", agents: [], applies_to: [], why: "", suggested: "content", smith_only: true };
+      list = { ...list, skills: [...list.skills, created] };
+      return created;
+    });
+    await renderPage();
+    await act(async () => { (container.querySelector('[data-testid="tab-custom"]') as HTMLButtonElement).click(); });
+    await act(async () => { (container.querySelector('[data-testid="create-skill-empty"]') as HTMLButtonElement).click(); });
+    const save = () => document.querySelector('[data-testid="save-skill"]') as HTMLButtonElement;
+    expect(document.querySelector('[data-testid="skill-editor"]')).not.toBeNull();
+    await act(async () => { save().click(); });
+    expect(apiPost.mock.calls.some((c) => c[0] === "/api/orgs/org_x/skills")).toBe(false);
+    expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/name|when|Write at least|Choose/);
+    await type(document.getElementById("skill-name") as HTMLInputElement, "Our Tone");
+    const area = async (id: string, v: string) => {
+      const el = document.getElementById(id) as HTMLTextAreaElement;
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      await act(async () => { set.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); });
+    };
+    await area("skill-description", "Whenever words are written for customers.");
+    await area("skill-body", "- Write headlines in sentence case.\n- Never use exclamation marks.\n- Keep sentences short and plain, and say what the button does.");
+    const sel = document.getElementById("skill-category") as HTMLSelectElement;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      set.call(sel, "content"); sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(save().disabled).toBe(false);
+    await act(async () => { save().click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const call = apiPost.mock.calls.find((c) => c[0] === "/api/orgs/org_x/skills");
+    expect(call).toBeTruthy();
+    expect((call![1] as any).name).toBe("Our Tone");
+    expect((call![1] as any).category).toBe("content");
+    expect(container.textContent).toContain("Our Tone");
+  });
+
+  it("switching one on for every app asks first when it overlaps one already on for every app", async () => {
+    const base = catalogue(true);
+    base.skills[0] = { ...base.skills[0], clashes: [{ ref: "library:copywriting", name: "Copywriting", why: "Copywriting covers the same ground" }] } as any;
+    apiGet.mockResolvedValue(base);
+    await renderPage();
+    const sw = container.querySelector('button[role="switch"][aria-label="Use SEO Audit in all apps"]') as HTMLButtonElement;
+    await act(async () => { sw.click(); });
+    expect(apiPut).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="replace-dialog"]')?.textContent).toContain("Copywriting");
+    expect(document.querySelector('[data-testid="replace-dialog"]')?.textContent).toContain("every app");
+    await act(async () => { (document.querySelector('[data-testid="replace-confirm"]') as HTMLButtonElement).click(); });
+    expect(apiPut).toHaveBeenCalledWith("/api/orgs/org_x/skills/library/seo-audit/use", { on: true, replace: ["library:copywriting"] });
   });
 });

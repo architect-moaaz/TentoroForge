@@ -43,10 +43,13 @@ SKILLS: tuple[tuple[str, str, dict[str, str]], ...] = (
      "THE PERSON CONFIRMS FIRST, even for a skill they named: the first call only puts it to them (you get "
      "its summary back and must `ask_user` what it does, with Yes/No chips); it is switched on by a call on "
      "a LATER turn, after they said yes. Never on your own. "
+     "If it covers the same ground as a skill already in use you are told which: put that to the person (replace "
+     "the old one with the new, or keep the old) and, when they choose to replace, call again with `replace` "
+     "naming those skills (comma separated). Two skills on one subject are never both used. "
      "It guides what is written from now on and changes nothing that exists: when they want it applied to "
      "what is already built, do that work next, following it. Not for every app: that is the "
      "organisation's choice in Settings → Skills.",
-     {"name": "string", "action": "string"}),
+     {"name": "string", "action": "string", "replace": "string"}),
 )
 SKILL_NAMES: frozenset[str] = frozenset(name for name, _d, _a in SKILLS)
 
@@ -70,10 +73,19 @@ def _reads(s: lib.Skill) -> str:
     return "read by these build stages: " + " | ".join(router.agent_label(a) for a in s.build_agents) + " (and by Smith)"
 
 
+def _who(s: lib.Skill) -> str:
+    if s.source == "org" and not s.source_url:
+        return f"custom skill written by {s.author or 'your team'}"
+    return f"{s.author or 'organisation'}, {s.license or 'licence not stated'}"
+
+
 def _line(s: lib.Skill, active: dict[str, sk.Active]) -> str:
     use = ""
     if s.ref in active:
         use = " — IN USE here"
+    if s.source == "org" and not s.source_url:
+        who = f"written by {s.author}" if s.author else "written by your team"   # a custom skill has no licence
+        return f"- {s.name} [{s.slug}] (Custom, {who}; {s.category_name}){use}: {s.summary} [{_reads(s)}]"
     who = f"{s.author}, " if s.author else ""
     return f"- {s.name} [{s.slug}] ({s.category_name}; {who}{s.license or 'licence not stated'}){use}: {s.summary} [{_reads(s)}]"
 
@@ -137,6 +149,16 @@ def read_skill(args: dict, *, output_dir: str) -> str:
     return f"{skill.name} [{skill.slug}] — {skill.category_name}. Source: {src}. Who applies it: {_reads(skill)}.\n{_MATERIAL}\n\n" + _clip(body) + tail
 
 
+def _replace_refs(raw, output_dir: str) -> list[str]:
+    """The refs of the skills the person agreed to replace (named by Smith, comma separated)."""
+    out = []
+    for part in str(raw or "").split(","):
+        found = sk.resolve(part.strip(), output_dir) if part.strip() else None
+        if found is not None:
+            out.append(found.ref)
+    return out
+
+
 def use_skill(args: dict, *, output_dir: str, user: str = "", unattended: bool = False, turn: str = "") -> str:
     action = lib.collapse(args.get("action") or "add").lower()
     if action not in ("add", "remove", "on", "off"):
@@ -155,15 +177,24 @@ def use_skill(args: dict, *, output_dir: str, user: str = "", unattended: bool =
             return f"{skill.name} is already in use in this app."
         # THE PERSON CONFIRMS FIRST, EVERY TIME — even a skill they named. Put it to them with what it
         # does; switch it on only on a LATER turn, after they said yes.
+        wanted = _replace_refs(args.get("replace"), output_dir)
         if not sk.was_proposed(output_dir, skill, turn or "-"):
             sk.propose(output_dir, skill, turn or "-")
+            clashes = sk.clashes_for(output_dir, skill)
+            if clashes:
+                names = ", ".join(c.name for c in clashes)
+                return (f"NOT SWITCHED ON YET, AND IT OVERLAPS WHAT THIS APP ALREADY USES. {skill.name} [{skill.slug}] covers the "
+                        f"same ground as: {names}. Two skills on one subject can disagree, so they are never both used. "
+                        f"Ask the person with `ask_user`, in plain words, whether to replace {names} with {skill.name}, with the "
+                        f"chips “Yes, replace it” and “No, keep what I have”. Do NOT call use_skill again this turn. If they say yes, "
+                        f"call use_skill again on their next message with `replace` set to {names}; if no, leave things as they are.")
             return (f"NOT SWITCHED ON YET. {skill.name} [{skill.slug}]: {skill.summary} "
-                    f"({skill.category_name}; {skill.author or 'organisation'}, {skill.license or 'licence not stated'}; {_reads(skill)}). "
+                    f"({skill.category_name}; {_who(skill)}; {_reads(skill)}). "
                     "Now ask the person with `ask_user`, in one or two plain sentences that say what this skill does "
                     "and what it would change in their app, and give the chips “Yes, use it” and “No, skip it”. "
                     "Do NOT call use_skill again this turn. When they answer yes on their next message, call "
                     "use_skill again for this skill and it will be switched on; if they say no, leave it.")
-        changed, note = sk.turn_on(output_dir, skill, by=user, via="smith")
+        changed, note = sk.turn_on(output_dir, skill, by=user, via="smith", replace=wanted)
         sk.clear_proposal(output_dir, skill.ref)
         if changed:
             note += (" It guides everything written from now on; it has changed nothing that already exists. "

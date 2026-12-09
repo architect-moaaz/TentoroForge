@@ -31,6 +31,24 @@ Written guidance (a `SKILL.md`, as in Claude's skills) that Smith and the build 
 - A record is removed when the agent is handed nothing (skill turned off).
 - Fixed 2026-12-08: skills were routed by category only (Expo skills reached web UI agents, ads skills reached UI agents) and four listed agents (`backend`, `frontend`, `api`, `page_template`) run no model, so their skills were read by nobody. Fixed 2026-12-04: the workflow-steps author asked for skills under a name `READS` didn't know (got none); Smith only saw skill summaries, not their text.
 
+## Custom skills (written by the organisation) — 2026-12-08
+Settings → Skills has two tabs: **Built-in** (the platform library) and **Custom** (the organisation's own; `?tab=custom` deep-links).
+- **Any member** can create one (Custom tab → "Create skill"): name, "When should it be used?", "What should be followed?" (a template is offered), a category (suggested from the text by `skill_router.suggest_category`), and a live "Who will follow it" preview (`POST /skills/preview`). Manual stage choice is optional (`GET /skills/stages`).
+- **Visibility**: stored in `org_skills` (ref `org:<slug>`), so every member of that organisation sees and can use it; no other organisation can read, list, edit or delete it (403/404 on every door, tested with a second org and a non-member, and live on Postgres).
+- **Who can change it**: its writer or an org admin edit/remove it (`PUT`/`DELETE /skills/org/{slug}`); only admins use a skill in *all* apps or import from GitHub. A skill imported from GitHub cannot be overwritten by hand (409) and a written one cannot be overwritten by an import.
+- **Rules**: names unique per org and not equal to a built-in; name 3–80, description 10–500, body 80–40,000 chars; max 50 per org; invisible characters and pasted front matter are cleaned; injection phrases are rejected; concurrent creates retry on address collision (live check: 10 parallel same-name creates → 1 created, 9 × 409).
+- Editing/removing propagates to the per-app snapshot and prompts; removal cascades to apps' choices (`gone`).
+- Tests: `tests/routers/test_custom_skills.py`, `frontend/.../settings/skills/__tests__/page.test.tsx`.
+
+## Overlapping skills (never both) — 2026-12-08
+Two skills on one subject can disagree, so an app never follows both. `services/skill_overlap.py` decides, with no model: each skill's distinctive words (name x3, tags x2, summary/description x1, library-wide common words dropped, rare words weighted) are compared by cosine; two overlap at >= 0.5 sharing >= 2 distinctive words, or when their names are the same. About 28 library pairs overlap; the reviewed list is `tests/fixtures/skill_overlaps.json` (a change shows as a diff).
+- **Adding** (app panel, Smith, answering an offer, bulk "switch on now") a skill that overlaps one in use is refused in words (`SkillClash`, 409) naming them. The person chooses to remove them and use the new one (`replace` refs; every overlapping skill must be named; swapped in one locked step), or keeps what they have. The app panel marks such skills "Overlaps X" with a **Replace…** button and a confirmation dialog.
+- **For every app** (admin switch) the same check runs against what is already on for every app (409 unless `replace`; serialised per organisation with a Postgres advisory lock, so two overlapping switches at once leave exactly one). The catalogue marks each skill's `clashes`.
+- **A clash that arrives afterwards** (the organisation later switches on, for every app, a skill that overlaps one this app chose): the app's own choice has priority, the other is **held back** — never reaches an agent or Smith's page — and the app panel lists it ("Not followed: it overlaps …") with "Remove X" / "Use X instead".
+- **Writing a skill**: the editor warns when the draft covers the same ground as an existing skill (`similar` in the preview); it can still be saved.
+- Smith: `use_skill` tells the person which skills overlap and asks; it replaces only after a yes (`replace`).
+- Tests: `tests/services/test_skill_overlap.py`, `test_skill_collisions.py`, `tests/routers/test_skill_collisions_api.py`; live-checked on Postgres (10 rounds of 3 overlapping skills switched on concurrently: exactly one on each time).
+
 ## One open question at a time
 Smith keeps a single pending proposal per app (`propose()` overwrites). A "yes" can therefore switch on only the skill most recently put to the person, never an older one.
 

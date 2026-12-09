@@ -10,7 +10,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { compactStars, safeSourceUrl, type Skill } from "@/lib/skills";
+import { compactStars, safeSourceUrl, timeAgo, type Skill } from "@/lib/skills";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 export function SkillSheet({
@@ -47,10 +47,20 @@ export function SkillSheet({
                     ? (skill.applies_to ?? []).join(" · ")
                     : "Smith only: it guides your changes in chat, not the first build"}
                 </dd>
-                <dt>Author</dt><dd>{skill.author || "—"}</dd>
-                {(skill.stars ?? 0) > 0 && (<><dt>GitHub stars</dt><dd>{compactStars(skill.stars ?? 0)} (source repository)</dd></>)}
-                <dt>Licence</dt><dd>{skill.license || "not stated"}</dd>
-                <dt>Version</dt><dd className="font-mono">{skill.source_ref.slice(0, 7) || "—"}</dd>
+                {skill.origin === "created" ? (
+                  <>
+                    <dt>Written by</dt><dd data-testid="skill-written-by">{skill.author || "Your team"}</dd>
+                    {skill.updated_at && <><dt>Updated</dt><dd>{timeAgo(skill.updated_at)}</dd></>}
+                    <dt>Visible to</dt><dd>Everyone in your organisation</dd>
+                  </>
+                ) : (
+                  <>
+                    <dt>Author</dt><dd>{skill.author || "—"}</dd>
+                    {(skill.stars ?? 0) > 0 && (<><dt>GitHub stars</dt><dd>{compactStars(skill.stars ?? 0)} (source repository)</dd></>)}
+                    <dt>Licence</dt><dd>{skill.license || "not stated"}</dd>
+                    <dt>Version</dt><dd className="font-mono">{skill.source_ref.slice(0, 7) || "—"}</dd>
+                  </>
+                )}
                 {link && (
                   <>
                     <dt>Source</dt>
@@ -63,7 +73,7 @@ export function SkillSheet({
                 )}
               </dl>
             </SheetHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto py-4 pr-1">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
               {isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
               {isError && <p className="text-sm text-red-600">This skill could not be loaded.</p>}
               {data?.body && (
@@ -72,7 +82,7 @@ export function SkillSheet({
                 </article>
               )}
             </div>
-            {actions && <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">{actions}</div>}
+            {actions && <div className="flex flex-wrap items-center justify-end gap-2 border-t p-4">{actions}</div>}
           </>
         )}
       </SheetContent>
