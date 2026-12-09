@@ -12,6 +12,12 @@ writes SQL that runs.
      "period": {"field": "settledDate", "window": "this_year"},
      "sort": {"by": "paid", "order": "desc"}, "limit": 20, "show": "auto"}
 
+A report may add calculations — `"calcs": [{"key": "c1", "label": "Payout with tax",
+"expression": "[Payout] * 1.2"}]` — read by `formula` (never run as written) and
+used anywhere a field is: grouped by, added up, filtered on. A value can be shown
+`"as": "share"` (its % of the total). With `"columns": [...]` and no measures the
+report is a list of records — those columns, in that order — not a summary.
+
 It extends `QuerySource` in `templates/runtime/data-engine.ts` — measures by up
 to two dimensions — with conditions, periods and links, and keeps its rule
 that a question can be answered only from fields that exist.
@@ -30,7 +36,7 @@ from typing import Any
 from services.data_studio import store
 from services.data_studio.catalogue import Catalogue, Field, RecordType
 
-AGGREGATIONS = ("count", "sum", "avg", "min", "max", "distinct")
+AGGREGATIONS = ("count", "sum", "avg", "median", "min", "max", "distinct")
 BUCKETS = ("day", "week", "month", "quarter", "year")
 OPS = ("is", "is_not", "in", "gt", "gte", "lt", "lte", "between", "contains", "empty", "not_empty")
 WINDOWS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month", "last_7_days",
@@ -40,6 +46,20 @@ MAX_LIMIT = 1000
 _NUMERIC = ("money", "number")
 _DATES = ("date", "time")
 _KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}$")
+MAX_CALCS, MAX_COLUMNS, LIST_LIMIT = 12, 25, 200
+_CALC_KIND = {"number": "number", "text": "text", "date": "date", "flag": "flag"}
+
+
+@dataclass(frozen=True)
+class CalcField:
+    """A calculation, standing where a field would: grouped by, added up, filtered on."""
+    name: str            # its key, e.g. "c1"
+    label: str
+    kind: str            # number | text | date | flag
+    expression: str
+    sensitive: bool = False
+    choices: tuple = ()
+    links_to: str = ""
 
 
 class QueryProblem(ValueError):
@@ -64,13 +84,77 @@ def _nearest(name: str, record: RecordType) -> str:
     return f" — did you mean {shown}?" if shown else ""
 
 
-def _field(record: RecordType, name: Any, *, purpose: str) -> Field:
+def _field(record: RecordType, name: Any, *, purpose: str, calcs: dict[str, CalcField] | None = None) -> Any:
+    if calcs and str(name or "") in calcs:
+        return calcs[str(name)]
     f = record.field(str(name or ""))
     if f is None:
         raise QueryProblem(f"{record.label} has no field “{name}” to {purpose}{_nearest(str(name), record)}")
     if f.sensitive:
         raise QueryProblem(f"“{f.label}” is sensitive in {record.app_name}, so Data Studio does not use it.")
     return f
+
+
+def lookup(record: RecordType, q: dict[str, Any], name: str) -> Any:
+    """A field of the record, or one of the report's calculations, by name."""
+    for c in q.get("calcs") or []:
+        if c["key"] == name:
+            return CalcField(c["key"], c["label"], c["kind"], c["expression"])
+    return record.field(name)
+
+
+def _formula_names(record: RecordType) -> dict[str, Field]:
+    """What a formula may call a field: its label or its name, any case. Sensitive
+    fields are named too, so using one is refused as sensitive, not as unknown."""
+    out: dict[str, Field] = {}
+    for f in record.fields:
+        out[f.name.lower()] = f
+        out[f.label.lower()] = f
+    return out
+
+
+def check_calcs(record: RecordType, raw: Any) -> list[dict[str, Any]]:
+    """The report's calculations, each read and given a kind; a QueryProblem
+    names the one that cannot be worked out, and why."""
+    from services.data_studio import formula as FX
+
+    if not raw:
+        return []
+    if not isinstance(raw, list):
+        raise QueryProblem("Calculations come as a list.")
+    if len(raw) > MAX_CALCS:
+        raise QueryProblem(f"A report can have at most {MAX_CALCS} calculations.")
+    names = _formula_names(record)
+    done: list[dict[str, Any]] = []
+    for i, c in enumerate(raw):
+        c = c if isinstance(c, dict) else {}
+        key = str(c.get("key") or f"c{i + 1}")
+        if not _KEY.match(key) or record.field(key) or any(d["key"] == key for d in done):
+            key = f"calc{i + 1}"
+        label = str(c.get("label") or "").strip()[:60] or f"Calculation {i + 1}"
+        earlier = {d["label"].lower(): d for d in done}
+
+        def resolve(name: str, earlier=earlier):
+            n = name.lower()
+            if n in earlier:
+                return FX.Out('"calc"', earlier[n]["kind"])
+            f = names.get(n)
+            if f is None:
+                return None
+            if f.sensitive:
+                raise FX.FormulaProblem(f"“{f.label}” is sensitive in {record.app_name}, so Data Studio does not use it.")
+            return FX.Out(_q(f.name), _formula_kind(f))
+        try:
+            out, _ = FX.compile(str(c.get("expression") or ""), resolve,
+                                known=sorted({f.label for f in record.fields if not f.sensitive} | set(earlier)))
+        except FX.FormulaProblem as exc:
+            raise QueryProblem(f"“{label}”: {exc}") from None
+        done.append({"key": key, "label": label, "expression": str(c.get("expression")).strip(), "kind": out.kind})
+    return done
+
+
+def _formula_kind(f: Any) -> str:
+    return {"money": "number", "number": "number", "date": "date", "time": "date", "flag": "flag"}.get(f.kind, "text")
 
 
 def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
@@ -84,8 +168,19 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         names = ", ".join(r.label for r in cat.records()[:12])
         raise QueryProblem(f"There is no “{key}” in your data. You have: {names}.")
 
+    calcs = check_calcs(record, q.get("calcs"))
+    cf = {c["key"]: CalcField(c["key"], c["label"], c["kind"], c["expression"]) for c in calcs}
+
+    # a list of records: these columns, in this order — no adding up
+    columns = []
+    if q.get("columns") and not q.get("measures") and not q.get("dimensions"):
+        for name in list(q["columns"])[:MAX_COLUMNS]:
+            f = _field(record, name, purpose="show", calcs=cf)
+            if f.name not in columns:
+                columns.append(f.name)
+
     measures = []
-    for i, m in enumerate(q.get("measures") or [{"aggregation": "count"}]):
+    for i, m in enumerate([] if columns else (q.get("measures") or [{"aggregation": "count"}])):
         agg = str((m or {}).get("aggregation") or "count")
         if agg not in AGGREGATIONS:
             raise QueryProblem(f"“{agg}” is not a way to add things up.")
@@ -94,32 +189,33 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             mkey = f"m{i + 1}"
         f = None
         if agg != "count":
-            f = _field(record, m.get("field"), purpose="add up")
-            if agg in ("sum", "avg") and f.kind not in _NUMERIC:
+            f = _field(record, m.get("field"), purpose="add up", calcs=cf)
+            if agg in ("sum", "avg", "median") and f.kind not in _NUMERIC:
                 raise QueryProblem(f"“{f.label}” is not a number, so it cannot be "
-                                   f"{'added up' if agg == 'sum' else 'averaged'}.")
+                                   f"{ {'sum': 'added up', 'avg': 'averaged', 'median': 'given a middle value'}[agg] }.")
             if agg in ("min", "max") and f.kind not in _NUMERIC + _DATES:
                 raise QueryProblem(f"“{f.label}” has no smallest or largest.")
-        measures.append({"key": mkey, "aggregation": agg, "field": f.name if f else None})
-    if len(measures) > 4:
-        raise QueryProblem("A report shows at most four numbers at once.")
+        shown_as = "share" if m.get("as") == "share" and agg in ("count", "sum", "distinct") else None
+        measures.append({"key": mkey, "aggregation": agg, "field": f.name if f else None, **({"as": shown_as} if shown_as else {})})
+    if len(measures) > 6:
+        raise QueryProblem("A report shows at most six values at once.")
 
     dims = []
-    for d in (q.get("dimensions") or [])[:2]:
-        f = _field(record, (d or {}).get("field"), purpose="group by")
+    for d in ([] if columns else (q.get("dimensions") or [])[:2]):
+        f = _field(record, (d or {}).get("field"), purpose="group by", calcs=cf)
         bucket = d.get("bucket")
         if f.kind in _DATES:
             bucket = bucket if bucket in BUCKETS else "month"
         elif bucket:
             bucket = None
-        if f.kind in _NUMERIC + ("file",):
+        if f.kind in _NUMERIC + ("file",) and not isinstance(f, CalcField):
             raise QueryProblem(f"Grouping by “{f.label}” would make one group per amount; "
                                "group by something like a status, a name or a date instead.")
         dims.append({"field": f.name, "bucket": bucket})
 
     where = []
     for c in q.get("where") or []:
-        f = _field(record, (c or {}).get("field"), purpose="filter on")
+        f = _field(record, (c or {}).get("field"), purpose="filter on", calcs=cf)
         op = str(c.get("op") or "is")
         if op not in OPS:
             raise QueryProblem(f"“{op}” is not a condition Data Studio knows.")
@@ -130,6 +226,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             value = [value]
         if op == "between" and not (isinstance(value, list) and len(value) == 2):
             raise QueryProblem("“between” needs two values.")
+        if op in ("is", "is_not") and f.kind == "flag":
+            value = str(value).strip().lower() in ("true", "yes", "1")
         if f.kind == "choice" and op in ("is", "is_not", "in") and f.choices:
             wanted = value if isinstance(value, list) else [value]
             fixed = []
@@ -145,7 +243,7 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     period = None
     p = q.get("period")
     if isinstance(p, dict) and p.get("field"):
-        f = _field(record, p.get("field"), purpose="pick a period by")
+        f = _field(record, p.get("field"), purpose="pick a period by", calcs=cf)
         if f.kind not in _DATES:
             raise QueryProblem(f"“{f.label}” is not a date, so it cannot set a period.")
         window = p.get("window") if p.get("window") in WINDOWS else None
@@ -155,13 +253,18 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         period = {"field": f.name, "window": window, "range": rng}
 
     sort = q.get("sort") if isinstance(q.get("sort"), dict) else None
-    keys = {m["key"] for m in measures} | {d["field"] for d in dims}
+    keys = {m["key"] for m in measures} | {d["field"] for d in dims} | set(columns)
     if sort and sort.get("by") not in keys:
         sort = None
-    limit = max(1, min(int(q.get("limit") or (MAX_LIMIT if dims else 1)), MAX_LIMIT))
-    show = q.get("show") if q.get("show") in SHOWS else "auto"
-    return Checked(record, {"from": {"record": record.key}, "measures": measures, "dimensions": dims,
-                            "where": where, "period": period, "sort": sort, "limit": limit, "show": show})
+    limit = max(1, min(int(q.get("limit") or (LIST_LIMIT if columns else MAX_LIMIT if dims else 1)), MAX_LIMIT))
+    show = "table" if columns else q.get("show") if q.get("show") in SHOWS else "auto"
+    out = {"from": {"record": record.key}, "measures": measures, "dimensions": dims,
+           "where": where, "period": period, "sort": sort, "limit": limit, "show": show}
+    if calcs:
+        out["calcs"] = calcs
+    if columns:
+        out["columns"] = columns
+    return Checked(record, out)
 
 
 # ── periods ────────────────────────────────────────────────────────────────
@@ -224,8 +327,10 @@ def label_field(record: RecordType) -> Field | None:
 
 
 class _Sql:
-    def __init__(self, org_id: Any, cat: Catalogue, record: RecordType, allowed: Any = None):
+    def __init__(self, org_id: Any, cat: Catalogue, record: RecordType, allowed: Any = None, q: dict[str, Any] | None = None):
         self.org_id, self.cat, self.record = org_id, cat, record
+        self.q = q or {}
+        self._calc_sql: dict[str, str] = {}
         self.joins: list[str] = []
         self.params: list[Any] = []
         #: `slices.Slice` (record key → ids it may read, or None for all); None reads every row.
@@ -258,10 +363,41 @@ class _Sql:
         self.tables[name] = sorted(ids)
         return f"CAST({alias}.\"id\" AS VARCHAR) IN (SELECT id FROM {name})"
 
-    def col(self, f: Field) -> str:
+    def field(self, name: str) -> Any:
+        """A field of the record or one of the report's calculations."""
+        return lookup(self.record, self.q, name)
+
+    def col(self, f: Any) -> str:
+        if isinstance(f, CalcField):
+            return f"({self.calc(f)})"
         return "t." + _q(f.name)
 
-    def shown(self, f: Field) -> str:
+    def calc(self, c: CalcField) -> str:
+        """A calculation as SQL over this report's rows — read by `formula`, never run as written."""
+        from services.data_studio import formula as FX
+
+        if c.name in self._calc_sql:
+            return self._calc_sql[c.name]
+        names = _formula_names(self.record)
+        earlier = {}
+        for x in self.q.get("calcs") or []:
+            if x["key"] == c.name:
+                break
+            earlier[x["label"].lower()] = CalcField(x["key"], x["label"], x["kind"], x["expression"])
+
+        def resolve(name: str):
+            n = name.lower()
+            if n in earlier:
+                return FX.Out(f"({self.calc(earlier[n])})", earlier[n].kind)
+            f = names.get(n)
+            if f is None:
+                return None
+            return FX.Out(self.shown(f) if f.kind == "link" else self.col(f), _formula_kind(f))
+        out, _ = FX.compile(c.expression, resolve)
+        self._calc_sql[c.name] = out.sql
+        return out.sql
+
+    def shown(self, f: Any) -> str:
         """The field as a person reads it: a link shows the linked row's label."""
         if f.kind == "link" and f.links_to:
             target = self.cat.record(f.links_to)
@@ -275,7 +411,7 @@ class _Sql:
                 return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
         return self.col(f)
 
-    def bucket(self, f: Field, bucket: str) -> str:
+    def bucket(self, f: Any, bucket: str) -> str:
         c = f"CAST({self.col(f)} AS DATE)"
         if bucket == "quarter":
             return f"CAST(year({c}) AS VARCHAR) || '-Q' || CAST(quarter({c}) AS VARCHAR)"
@@ -283,7 +419,7 @@ class _Sql:
         return f"strftime(date_trunc('{bucket}', {c}), '{fmt}')"
 
     def cond(self, c: dict[str, Any]) -> str:
-        f = self.record.field(c["field"])
+        f = self.field(c["field"])
         op, v = c["op"], c["value"]
         col = self.shown(f) if f.kind == "link" else self.col(f)
         if op == "empty":
@@ -293,6 +429,8 @@ class _Sql:
         if op == "contains":
             self.params.append(f"%{v}%")
             return f"CAST({col} AS VARCHAR) ILIKE ?"
+        if op in ("is", "is_not") and f.kind == "flag" and isinstance(v, bool):
+            return f"COALESCE(CAST({col} AS BOOLEAN), FALSE) {'=' if op == 'is' else '<>'} {'TRUE' if v else 'FALSE'}"
         if op in ("is", "is_not") and f.kind not in _NUMERIC + _DATES:
             self.params.append(str(v))
             return f"lower(CAST({col} AS VARCHAR)) {'=' if op == 'is' else '<>'} lower(?)"
@@ -308,7 +446,7 @@ class _Sql:
         return f"CAST({col} AS {cast}) {sym} CAST(? AS {cast})"
 
     def period(self, p: dict[str, Any]) -> list[str]:
-        f = self.record.field(p["field"])
+        f = self.field(p["field"])
         lo, hi = window_range(p["window"]) if p.get("window") else (None, None)
         rng = p.get("range") or {}
         lo = rng.get("from") or lo
@@ -326,24 +464,31 @@ class _Sql:
 def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = None) -> tuple[str, list[Any], list[dict[str, Any]], dict[str, list[str]]]:
     """SQL, its parameters, the columns it returns, and the id tables it reads."""
     r, q = checked.record, checked.q
-    s = _Sql(org_id, cat, r, allowed)
+    s = _Sql(org_id, cat, r, allowed, q)
     select, cols, group = [], [], []
+    for i, name in enumerate(q.get("columns") or []):
+        f = s.field(name)
+        select.append(f"{s.shown(f)} AS c{i}")
+        cols.append({"key": name, "label": f.label, "kind": f.kind, "role": "column"})
     for i, d in enumerate(q["dimensions"]):
-        f = r.field(d["field"])
+        f = s.field(d["field"])
         expr = s.bucket(f, d["bucket"]) if d["bucket"] else s.shown(f)
         select.append(f"{expr} AS d{i}")
         group.append(f"d{i}")
         cols.append({"key": d["field"], "label": f.label, "kind": "date" if d["bucket"] else f.kind,
                      "bucket": d["bucket"], "role": "dimension"})
     for m in q["measures"]:
-        f = r.field(m["field"]) if m["field"] else None
+        f = s.field(m["field"]) if m["field"] else None
         expr = {"count": "count(*)", "distinct": f"count(DISTINCT {s.col(f)})" if f else "count(*)"}.get(m["aggregation"])
         if expr is None:
             cast = "DOUBLE" if f.kind in _NUMERIC else "DATE"
-            expr = f"{m['aggregation']}(CAST({s.col(f)} AS {cast}))"
+            expr = f"{m['aggregation']}(TRY_CAST({s.col(f)} AS {cast}))"
+        if m.get("as") == "share":
+            expr = f"round(100.0 * {expr} / NULLIF(sum({expr}) OVER (), 0), 1)"
         select.append(f"{expr} AS {_q(m['key'])}")
-        cols.append({"key": m["key"], "label": measure_label(r, m), "kind": f.kind if f and m["aggregation"] in
-                     ("sum", "avg", "min", "max") else "number", "role": "measure"})
+        kind = "percent" if m.get("as") == "share" else \
+            f.kind if f and m["aggregation"] in ("sum", "avg", "median", "min", "max") else "number"
+        cols.append({"key": m["key"], "label": measure_label(r, m, q), "kind": kind, "role": "measure"})
     conds = [s.cond(c) for c in q["where"]]
     if q["period"]:
         conds += s.period(q["period"])
@@ -358,7 +503,8 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
     sort = q.get("sort")
     if sort:
         by = sort["by"]
-        target = next((f"d{i}" for i, d in enumerate(q["dimensions"]) if d["field"] == by), _q(by))
+        target = next((f"d{i}" for i, d in enumerate(q["dimensions"]) if d["field"] == by),
+                      next((f"c{i}" for i, c in enumerate(q.get("columns") or []) if c == by), _q(by)))
         sql += f" ORDER BY {target} {'ASC' if sort.get('order') == 'asc' else 'DESC'} NULLS LAST"
     elif group:
         sql += (" ORDER BY d0 ASC" if q["dimensions"][0]["bucket"]
@@ -436,9 +582,13 @@ def _json(v: Any) -> Any:
 
 def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -> str:
     """The chart for the shape (spec §3.4), unless the object asks for one."""
+    if q.get("columns"):
+        return "table"
     if q.get("show") and q["show"] != "auto":
         return q["show"]
     dims = [c for c in cols if c["role"] == "dimension"]
+    if len([c for c in cols if c["role"] == "measure"]) > 1:
+        return "table"
     if not dims:
         return "number" if len(rows) == 1 and len(cols) == 1 else "table"
     if dims[0].get("bucket"):
@@ -450,14 +600,14 @@ def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[An
 
 # ── words ──────────────────────────────────────────────────────────────────
 
-def measure_label(r: RecordType, m: dict[str, Any]) -> str:
-    f = r.field(m["field"]) if m.get("field") else None
-    return {"count": f"Number of {r.label.lower()} records",
-            "sum": f"Total {f.label.lower() if f else ''}",
-            "avg": f"Average {f.label.lower() if f else ''}",
-            "min": f"Smallest {f.label.lower() if f else ''}",
-            "max": f"Largest {f.label.lower() if f else ''}",
-            "distinct": f"Different {f.label.lower() if f else ''}"}[m["aggregation"]].strip()
+def measure_label(r: RecordType, m: dict[str, Any], q: dict[str, Any] | None = None) -> str:
+    f = lookup(r, q or {}, m["field"]) if m.get("field") else None
+    name = f.label.lower() if f else ""
+    text = {"count": f"Number of {r.label.lower()} records",
+            "sum": f"Total {name}", "avg": f"Average {name}", "median": f"Middle {name}",
+            "min": f"Smallest {name}", "max": f"Largest {name}",
+            "distinct": f"Different {name}"}[m["aggregation"]].strip()
+    return f"{text} (% of all)" if m.get("as") == "share" else text
 
 
 def _value(v: Any) -> str:
@@ -471,15 +621,21 @@ def how(checked: Checked) -> str:
     r, q = checked.record, checked.q
     verbs = []
     for m in q["measures"]:
-        f = r.field(m["field"]) if m.get("field") else None
+        f = lookup(r, q, m["field"]) if m.get("field") else None
         label = f.label.lower() if f else ""
         verbs.append({"count": "counted the records", "sum": f"added up {label}", "avg": f"averaged {label}",
+                      "median": f"took the middle value of {label}",
                       "min": f"took the smallest {label}", "max": f"took the largest {label}",
-                      "distinct": f"counted the different values of {label}"}[m["aggregation"]])
-    text = "I " + " and ".join(verbs) + f" in {r.label} ({r.app_name})"
+                      "distinct": f"counted the different values of {label}"}[m["aggregation"]]
+                     + (" as a share of the whole" if m.get("as") == "share" else ""))
+    if q.get("columns"):
+        shown = [lookup(r, q, c).label for c in q["columns"]]
+        text = f"I listed {', '.join(shown[:-1]) + ' and ' if len(shown) > 1 else ''}{shown[-1]} from {r.label} ({r.app_name})"
+    else:
+        text = "I " + " and ".join(verbs) + f" in {r.label} ({r.app_name})"
     conds = []
     for c in q["where"]:
-        f = r.field(c["field"])
+        f = lookup(r, q, c["field"])
         name = f.label.lower()
         conds.append({"is": f"{name} is {_value(c['value'])}", "is_not": f"{name} is not {_value(c['value'])}",
                       "in": f"{name} is {_value(c['value'])}", "gt": f"{name} is over {c['value']}",
@@ -492,7 +648,7 @@ def how(checked: Checked) -> str:
         text += ", where " + " and ".join(conds)
     p = q.get("period")
     if p:
-        f = r.field(p["field"])
+        f = lookup(r, q, p["field"])
         if p.get("window") and p["window"] != "all":
             text += f", with {f.label.lower()} in {p['window'].replace('_', ' ')}"
         elif p.get("range"):
@@ -501,7 +657,9 @@ def how(checked: Checked) -> str:
     if q["dimensions"]:
         parts = []
         for d in q["dimensions"]:
-            f = r.field(d["field"])
+            f = lookup(r, q, d["field"])
             parts.append(f"{d['bucket']} of {f.label.lower()}" if d["bucket"] else f.label.lower())
         text += ", grouped by " + " and ".join(parts)
+    for c in q.get("calcs") or []:
+        text += f"; {c['label']} is {c['expression']}"
     return text + "."

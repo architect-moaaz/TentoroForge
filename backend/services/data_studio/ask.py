@@ -29,7 +29,7 @@ Reply with ONE JSON object and nothing else, in one of three shapes:
 
 REPORT is:
 {"from": {"record": "<record key>"},
- "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|min|max|distinct", "field": "<field name, omitted for count>"}],
+ "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share (optional: show as % of the total)"}],
  "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}],
  "where": [{"field": "<field name>", "op": "is|is_not|in|gt|gte|lt|lte|between|contains|empty|not_empty", "value": ...}],
  "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|this_year|last_year|all"},
@@ -44,6 +44,7 @@ Rules:
 - "Most", "top", "highest" mean sort descending with a sensible limit; "over time" or "by month" means a date dimension with a bucket.
 - Never use a field marked sensitive.
 - Prefer the simplest report that answers the question.
+- A report on screen may carry "calcs" (calculations: {"key", "label", "expression"}) and "columns" (a list of records instead of totals). Keep them exactly as they are unless asked to change them; a calc's key can be used wherever a field name can.
 """
 
 _JSON = re.compile(r"\{.*\}", re.S)
@@ -172,3 +173,62 @@ def draft_board(cat: Catalogue, for_whom: str, *, complete: Callable[..., str] |
             "body": {"tiles": tiles, "filters": [], "period": None, "rows": "own",
                      "description": str(reply.get("description") or "")[:500]},
             "dropped": dropped}
+
+
+# ── a calculation in words ─────────────────────────────────────────────────
+
+FORMULA_SYSTEM = """You write one calculation for a report, in Data Studio's formula language, from what a person asks for.
+
+The language: field names in square brackets exactly as listed, like [Payout]; text in double quotes; numbers as digits; + - * / for numbers; & to join text; = <> < > <= >= to compare. Only these functions exist:
+{functions}
+
+Reply with ONE JSON object and nothing else:
+{{"label": "<a short name for the new column, in the person's words>", "expression": "<the formula>"}}
+or, when the fields listed cannot give what they ask for:
+{{"cannot": "<one sentence saying what is missing>"}}
+"""
+
+
+def formula_from_words(cat: Catalogue, record_key: str, words: str, *, calcs: list[dict[str, Any]] | None = None,
+                       complete: Callable[..., str] | None = None) -> dict[str, Any]:
+    """`{"label", "expression"}` that `query.check_calcs` accepts, or `{"cannot": ...}`.
+    The model sees field names and kinds, never a row; what it writes is read by
+    `formula` like anything a person types, and sent back once when it does not read."""
+    from services.data_studio import formula as FX
+
+    if complete is None:
+        from services import llm_client
+        complete = llm_client.complete
+    record = cat.record(record_key)
+    if record is None:
+        return {"cannot": "Pick what the report looks at first."}
+    words = (words or "").strip()[:400]
+    if not words:
+        return {"cannot": "Say what the new column should work out."}
+    fns = "\n".join(f"- {f['usage']}: {f['about']} e.g. {f['example']}" for f in FX.catalogue()["functions"])
+    fields = "\n".join(f"- [{f.label}] ({f.kind}{'; choices: ' + ', '.join(f.choices[:12]) if f.choices else ''})"
+                       for f in record.fields if not f.sensitive and f.kind not in ("id", "file"))
+    earlier = "\n".join(f"- [{c['label']}] ({c['kind']}) = {c['expression']}" for c in calcs or [])
+    user = (f"# Fields of {record.label}\n{fields}\n"
+            + (f"\n# Calculations already in the report (usable by name)\n{earlier}\n" if earlier else "")
+            + f"\n# What they want\n{words}")
+    messages = [{"role": "user", "content": user}]
+    problem = ""
+    for _ in range(2):
+        text = complete(system=FORMULA_SYSTEM.format(functions=fns), messages=messages, model=_model(), max_tokens=400)
+        try:
+            reply = _parse(text)
+        except (ValueError, json.JSONDecodeError):
+            problem = "That was not one JSON object."
+        else:
+            if reply.get("cannot"):
+                return {"cannot": str(reply["cannot"])[:300]}
+            label, expression = str(reply.get("label") or "").strip()[:60], str(reply.get("expression") or "").strip()
+            try:
+                done = Q.check_calcs(record, [*(calcs or []), {"label": label or "New column", "expression": expression}])
+                return {"label": done[-1]["label"], "expression": done[-1]["expression"], "kind": done[-1]["kind"]}
+            except Q.QueryProblem as exc:
+                problem = str(exc)
+        messages = messages + [{"role": "assistant", "content": text},
+                               {"role": "user", "content": f"That does not read: {problem} Reply again with one JSON object."}]
+    return {"cannot": f"I could not write that as a calculation: {problem}"}

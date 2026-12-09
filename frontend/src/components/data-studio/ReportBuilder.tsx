@@ -1,254 +1,558 @@
 "use client";
-// The sentence builder (spec §3.4): "From [Claims] show [total payout] by [carrier]
-// for [last month] where [status is Approved]". Every blank is a picker in the
-// app's own words; fields can be dragged onto a blank; words change the report
-// in view. It edits the same report object Ask writes.
+// The report builder: fields dragged (or clicked) into Rows, Values and Filters —
+// or into Columns for a list of records — functions on each value, calculations
+// a person writes or describes in words, and "Generate report". It edits the same
+// report object Ask writes (backend services/data_studio/query.py).
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { BarChart3, Calendar, CheckSquare, ChevronDown, Coins, GripVertical, Hash, Link2, List, Plus, Sparkles, Table2, TrendingUp, Type, X } from "lucide-react";
+import {
+  BarChart3, Calendar, CheckSquare, ChevronDown, Coins, FunctionSquare, GripVertical, Hash, Link2, List, ListChecks,
+  Pencil, Play, Plus, Rows3, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, X,
+} from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, studio2, WINDOWS, type Answer, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
 import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
+import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
 import { btn, Busy, Notice } from "@/components/data-studio/kit";
 
+export type Measure = { key: string; aggregation: string; field?: string | null; as?: "share" | null };
 export type Query = {
   from: { record: string };
-  measures: { key: string; aggregation: string; field?: string | null }[];
+  measures: Measure[];
   dimensions?: { field: string; bucket?: string | null }[];
   where?: { field: string; op: string; value?: unknown }[];
   period?: { field: string; window?: string | null } | null;
+  calcs?: Calc[];
+  columns?: string[];
+  sort?: { by: string; order: "asc" | "desc" } | null;
   show?: string; limit?: number;
 };
 
-const AGG_WORDS: Record<string, string> = { count: "Number of records", sum: "Total", avg: "Average", min: "Smallest", max: "Largest", distinct: "Different" };
+/** A field or a calculation, as the builder handles it. */
+type Item = { name: string; label: string; kind: string; choices: string[]; calc?: Calc };
+
+const FUNCS: { id: string; w: string; needs?: "number" | "order" }[] = [
+  { id: "count", w: "Count" }, { id: "sum", w: "Sum", needs: "number" }, { id: "avg", w: "Average", needs: "number" },
+  { id: "median", w: "Middle value", needs: "number" }, { id: "min", w: "Smallest", needs: "order" },
+  { id: "max", w: "Largest", needs: "order" }, { id: "distinct", w: "Count different" },
+];
 const OPS = [{ id: "is", w: "is" }, { id: "is_not", w: "is not" }, { id: "gt", w: "is over" }, { id: "lt", w: "is under" },
   { id: "contains", w: "contains" }, { id: "empty", w: "is empty" }, { id: "not_empty", w: "is filled in" }];
-const KIND_ICON: Record<string, typeof Hash> = { money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type };
+const KIND_ICON: Record<string, typeof Hash> = {
+  money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type,
+};
+const SHOWS = [
+  { id: "auto", label: "Best fit", Icon: Sparkles }, { id: "bar", label: "Bars", Icon: BarChart3 }, { id: "line", label: "Line", Icon: TrendingUp },
+  { id: "number", label: "Number", Icon: Hash }, { id: "table", label: "Table", Icon: Table2 },
+];
+const isNum = (k: string) => k === "money" || k === "number";
+const isDate = (k: string) => k === "date" || k === "time";
+const LIMITS = { rows: 2, values: 6, columns: 25 } as const;
 
 export function firstQuery(r: StudioRecord): Query {
   return { from: { record: r.key }, measures: [{ key: "m1", aggregation: "count" }], dimensions: [], where: [], period: null };
 }
 
-/** A blank in the sentence: a select dressed as the word it stands for. */
-function Blank({ label, value, onChange, children, over }: {
-  label: string; value: string; onChange: (v: string) => void; children: React.ReactNode; over?: boolean;
-}) {
-  return (
-    <span className={`relative inline-flex items-center rounded-lg transition-shadow ${over ? "ring-2 ring-ds-act ring-offset-2 ring-offset-ds-paper" : ""}`}>
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
-        className="cursor-pointer appearance-none [field-sizing:content] rounded-lg border-b-2 border-ds-act/40 bg-ds-act-soft py-0.5 pl-2.5 pr-7 font-semibold text-ds-act hover:border-ds-act focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act">
-        {children}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-1.5 h-4 w-4 text-ds-act" aria-hidden="true" />
-    </span>
-  );
+function newKey(prefix: string, taken: string[]): string {
+  for (let i = 1; ; i++) if (!taken.includes(`${prefix}${i}`)) return `${prefix}${i}`;
 }
+
+type Zone = "rows" | "values" | "filters" | "columns";
 
 export function ReportBuilder({ orgId, overview, query, onQuery }: {
   orgId: string; overview: Overview; query: Query; onQuery: (q: Query) => void;
 }) {
   const records = useMemo(() => overview.apps.flatMap((a) => a.records.map((r) => ({ ...r, app: a.name }))), [overview]);
   const record = records.find((r) => r.key === query.from.record);
-  const fields = (record?.fields ?? []).filter((f) => !f.sensitive && f.kind !== "id" && f.kind !== "file");
-  const numeric = fields.filter((f) => f.kind === "money" || f.kind === "number");
-  const dates = fields.filter((f) => f.kind === "date" || f.kind === "time");
-  const groupable = fields.filter((f) => f.kind !== "money" && f.kind !== "number");
-  const m = query.measures[0] ?? { key: "m1", aggregation: "count" };
-  const d = query.dimensions?.[0];
+  const calcs = query.calcs ?? [];
+  const fields: Item[] = useMemo(() => [
+    ...(record?.fields ?? []).filter((f: StudioField) => !f.sensitive && f.kind !== "id" && f.kind !== "file")
+      .map((f) => ({ name: f.name, label: f.label, kind: f.kind, choices: f.choices })),
+    ...calcs.map((c) => ({ name: c.key, label: c.label, kind: c.kind ?? "text", choices: [], calc: c })),
+  ], [record, calcs]);
+  const byName = (n?: string | null) => fields.find((f) => f.name === n);
+  const listMode = !!query.columns?.length || (query.measures.length === 0 && !query.dimensions?.length);
   const set = (patch: Partial<Query>) => onQuery({ ...query, ...patch });
-  const [words, setWords] = useState("");
-  const [dragOver, setDragOver] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
 
-  const { data: answer, error, isFetching } = useQuery({
-    queryKey: ["studio-q", orgId, JSON.stringify(query)],
-    queryFn: () => studio2.query(orgId, query as unknown as Record<string, unknown>),
-    enabled: !!record,
+  const [find, setFind] = useState("");
+  const [over, setOver] = useState<Zone | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [calcOpen, setCalcOpen] = useState<Calc | "new" | null>(null);
+  const [words, setWords] = useState("");
+
+  // ── generating ──
+  const [generated, setGenerated] = useState<Query | null>(null);
+  const key = JSON.stringify(query);
+  const { data: answer, error, isFetching, refetch } = useQuery({
+    queryKey: ["studio-q", orgId, JSON.stringify(generated)],
+    queryFn: () => studio2.query(orgId, generated as unknown as Record<string, unknown>),
+    enabled: !!generated && !!record,
   });
+  const generate = () => { if (generated && JSON.stringify(generated) === key) refetch(); else setGenerated(query); };
+  const stale = !!generated && JSON.stringify(generated) !== key;
+  useEffect(() => { if (!generated && record) setGenerated(query); }, [record]);  // eslint-disable-line react-hooks/exhaustive-deps
+
   const change = useMutation({
     mutationFn: () => studio2.change(orgId, words, query as unknown as Record<string, unknown>),
-    onSuccess: (r) => { if (r.kind === "answer") { onQuery(r.query as unknown as Query); setWords(""); } },
+    onSuccess: (r) => { if (r.kind === "answer") { const q = r.query as unknown as Query; onQuery(q); setGenerated(q); setWords(""); } },
   });
 
-  const measureValue = m.aggregation === "count" ? "count" : `${m.aggregation}:${m.field}`;
-  const pickMeasure = (v: string) => {
-    const [aggregation, field] = v.split(":");
-    set({ measures: [{ key: "m1", aggregation, field: field || null }] });
+  // ── putting a field into a zone ──
+  const measures = query.measures;
+  const dims = query.dimensions ?? [];
+  const where = query.where ?? [];
+  const columns = query.columns ?? [];
+  const put = (zone: Zone, it: Item) => {
+    setMenu(null);
+    if (zone === "rows") {
+      if (dims.some((d) => d.field === it.name) || dims.length >= LIMITS.rows) return;
+      set({ dimensions: [...dims, { field: it.name, bucket: isDate(it.kind) ? "month" : null }], columns: undefined,
+            measures: measures.length ? measures : [{ key: "m1", aggregation: "count" }] });
+    } else if (zone === "values") {
+      if (measures.length >= LIMITS.values) return;
+      const aggregation = isNum(it.kind) ? "sum" : "distinct";
+      set({ measures: [...measures, { key: newKey("m", measures.map((m) => m.key)), aggregation, field: it.name }], columns: undefined });
+    } else if (zone === "filters") {
+      set({ where: [...where, { field: it.name, op: it.choices.length || it.kind === "flag" ? "is" : "not_empty",
+                                value: it.choices[0] ?? (it.kind === "flag" ? "yes" : undefined) }] });
+    } else if (zone === "columns") {
+      if (columns.includes(it.name) || columns.length >= LIMITS.columns) return;
+      set({ columns: [...columns, it.name], measures: [], dimensions: [] });
+    }
   };
-  const drop = (blankId: string, name: string) => {
-    const f = fields.find((x) => x.name === name);
-    setDragOver(null); setDragging(false);
-    if (!f) return;
-    if (blankId === "show") set({ measures: [{ key: "m1", aggregation: f.kind === "money" || f.kind === "number" ? "sum" : "distinct", field: f.name }] });
-    if (blankId === "by" && f.kind !== "money" && f.kind !== "number") set({ dimensions: [{ field: f.name, bucket: f.kind === "date" || f.kind === "time" ? "month" : null }] });
-    if (blankId === "where") set({ where: [...(query.where ?? []), { field: f.name, op: f.choices.length ? "is" : "not_empty", value: f.choices[0] }] });
-  };
-  const zone = (id: string) => ({
-    onDragOver: (e: React.DragEvent) => { e.preventDefault(); setDragOver(id); },
-    onDragLeave: () => setDragOver(null),
-    onDrop: (e: React.DragEvent) => { e.preventDefault(); drop(id, e.dataTransfer.getData("text/field")); },
+  const dropProps = (zone: Zone) => ({
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); setOver(zone); },
+    onDragLeave: () => setOver(null),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault(); setOver(null); setDragging(false);
+      const name = e.dataTransfer.getData("text/field");
+      const it = byName(name);
+      if (it) put(zone, it);
+    },
   });
+  /** Reorder inside a zone: drop one chip on another. */
+  const move = <T,>(list: T[], from: number, to: number): T[] => {
+    const next = [...list];
+    const [x] = next.splice(from, 1);
+    next.splice(to, 0, x);
+    return next;
+  };
+
+  const setMode = (list: boolean) => {
+    if (list === listMode) return;
+    if (list) {
+      const start = [...dims.map((d) => d.field), ...measures.map((m) => m.field).filter(Boolean) as string[]];
+      set({ columns: start.length ? start : fields.slice(0, 5).map((f) => f.name), measures: [], dimensions: [] });
+    } else {
+      set({ columns: undefined, measures: [{ key: "m1", aggregation: "count" }], dimensions: [] });
+    }
+  };
+
+  const saveCalc = (c: Calc) => {
+    const exists = calcs.some((x) => x.key === c.key);
+    set({ calcs: exists ? calcs.map((x) => (x.key === c.key ? c : x)) : [...calcs, c] });
+    setCalcOpen(null);
+  };
+  const removeCalc = (c: Calc) => {
+    set({
+      calcs: calcs.filter((x) => x.key !== c.key),
+      measures: measures.filter((m) => m.field !== c.key),
+      dimensions: dims.filter((d) => d.field !== c.key),
+      where: where.filter((w) => w.field !== c.key),
+      columns: query.columns ? columns.filter((x) => x !== c.key) : undefined,
+    });
+  };
+
+  const shown = fields.filter((f) => !find.trim() || f.label.toLowerCase().includes(find.trim().toLowerCase()));
+  /** Why a field can't go into a zone now, or null when it can. */
+  const blocked = (z: Zone, it: Item): string | null => {
+    if (z === "rows") return dims.some((d) => d.field === it.name) ? "already there" : dims.length >= LIMITS.rows ? "Rows is full" : null;
+    if (z === "values") return measures.length >= LIMITS.values ? "Values is full" : null;
+    if (z === "columns") return columns.includes(it.name) ? "already there" : columns.length >= LIMITS.columns ? "Columns is full" : null;
+    return null;
+  };
+  const plain = shown.filter((f) => !f.calc);
+  const made = shown.filter((f) => f.calc);
+  const dateFields = fields.filter((f) => isDate(f.kind));
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-      <div className="min-w-0 flex-1 space-y-5">
-        <section className="space-y-5 rounded-2xl border border-ds-line bg-ds-paper p-6">
-          <p className="flex flex-wrap items-center gap-x-2.5 gap-y-3 text-[19px] leading-relaxed text-ds-ink">
-            <span>From</span>
-            <Blank label="Which records" value={query.from.record} onChange={(v) => { const r = records.find((x) => x.key === v); if (r) onQuery(firstQuery(r)); }}>
-              {overview.apps.map((a) => (
-                <optgroup key={a.short_id} label={a.name}>{a.records.map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</optgroup>
-              ))}
-            </Blank>
-            <span>show</span>
-            <span {...zone("show")}>
-              <Blank label="What to show" value={measureValue} onChange={pickMeasure} over={dragOver === "show"}>
-                <option value="count">{AGG_WORDS.count.toLowerCase()}</option>
-                {numeric.flatMap((f) => ["sum", "avg", "min", "max"].map((a) => <option key={`${a}:${f.name}`} value={`${a}:${f.name}`}>{AGG_WORDS[a].toLowerCase()} {f.label.toLowerCase()}</option>))}
-                {groupable.filter((f) => f.kind !== "date" && f.kind !== "time").map((f) => <option key={`distinct:${f.name}`} value={`distinct:${f.name}`}>different {f.label.toLowerCase()}</option>)}
-              </Blank>
+      {/* ── fields ── */}
+      <aside className="w-full shrink-0 lg:sticky lg:top-16 lg:w-72">
+        <div className="space-y-4 rounded-2xl border border-ds-line bg-ds-paper p-4">
+          <label className="block space-y-1.5">
+            <span className="block text-[13px] font-medium text-ds-ink-2">The report looks at</span>
+            <span className="relative block">
+              <select value={query.from.record} aria-label="What the report looks at"
+                onChange={(e) => { const r = records.find((x) => x.key === e.target.value); if (r) { onQuery(firstQuery(r)); setGenerated(null); } }}
+                className="w-full appearance-none rounded-[10px] border border-ds-line bg-ds-paper py-2 pl-3 pr-8 text-sm font-semibold text-ds-ink focus:border-ds-act focus:outline-none">
+                {overview.apps.map((a) => (
+                  <optgroup key={a.short_id} label={a.name}>{a.records.map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</optgroup>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-ink-3" aria-hidden="true" />
             </span>
-            <span {...zone("by")} className="inline-flex flex-wrap items-center gap-2.5">
-              <span>by</span>
-              <Blank label="Group by" value={d?.field ?? ""} over={dragOver === "by"} onChange={(v) => {
-                const f = fields.find((x) => x.name === v);
-                set({ dimensions: f ? [{ field: f.name, bucket: f.kind === "date" || f.kind === "time" ? "month" : null }] : [] });
-              }}>
-                <option value="">nothing</option>
-                {groupable.map((f) => <option key={f.name} value={f.name}>{f.label.toLowerCase()}</option>)}
-              </Blank>
-              {d && dates.some((x) => x.name === d.field) && (
-                <Blank label="Group dates by" value={d.bucket ?? "month"} onChange={(v) => set({ dimensions: [{ field: d.field, bucket: v }] })}>
-                  {["day", "week", "month", "quarter", "year"].map((b) => <option key={b} value={b}>{b}</option>)}
-                </Blank>
-              )}
-            </span>
-            {dates.length > 0 && (
-              <span className="inline-flex flex-wrap items-center gap-2.5">
-                <span>for</span>
-                <Blank label="Period" value={query.period?.window ?? "all"} onChange={(v) => set({
-                  period: v === "all" ? null : { field: query.period?.field ?? dates[0].name, window: v } })}>
-                  {WINDOWS.map((w) => <option key={w.id} value={w.id}>{w.label.toLowerCase()}</option>)}
-                </Blank>
-                {query.period && dates.length > 1 && (
-                  <Blank label="By which date" value={query.period.field} onChange={(v) => set({ period: { ...query.period!, field: v } })}>
-                    {dates.map((f) => <option key={f.name} value={f.name}>by {f.label.toLowerCase()}</option>)}
-                  </Blank>
-                )}
-              </span>
-            )}
-          </p>
-          <div {...zone("where")}
-            className={`flex flex-wrap items-center gap-2 rounded-xl border border-dashed p-2.5 transition-colors ${dragOver === "where" ? "border-ds-act bg-ds-act-soft/50" : dragging ? "border-ds-act/50" : "border-ds-line"}`}>
-            <span className="px-1 text-[15px] text-ds-ink-2">{(query.where ?? []).length ? "Only where" : "All of them, or only where…"}</span>
-            {(query.where ?? []).map((c, i) => <Condition key={i} cond={c} fields={fields}
-              onChange={(n) => set({ where: (query.where ?? []).map((x, k) => (k === i ? n : x)) })}
-              onRemove={() => set({ where: (query.where ?? []).filter((_, k) => k !== i) })} />)}
-            <button type="button" onClick={() => fields[0] && set({ where: [...(query.where ?? []), { field: fields[0].name, op: "is", value: fields[0].choices[0] ?? "" }] })}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-medium text-ds-act hover:bg-ds-act-soft">
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add a condition
-            </button>
+          </label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ds-ink-3" aria-hidden="true" />
+            <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a field" aria-label="Find a field"
+              className="h-9 w-full rounded-lg border border-ds-line bg-ds-wash pl-8 pr-2 text-sm text-ds-ink placeholder:text-ds-ink-3 focus:border-ds-act focus:outline-none" />
           </div>
-          <form className="flex items-center gap-2 rounded-xl bg-ds-wash p-1.5 pl-3" onSubmit={(e) => { e.preventDefault(); if (words.trim()) change.mutate(); }}>
-            <Sparkles className="h-4 w-4 shrink-0 text-ds-act" aria-hidden="true" />
-            <label htmlFor="change-words" className="sr-only">Change it in your own words</label>
-            <input id="change-words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Or say what to change, for example: make it weekly and only open ones"
-              className="h-9 min-w-0 flex-1 bg-transparent text-sm text-ds-ink outline-none placeholder:text-ds-ink-3" />
-            <button type="submit" disabled={change.isPending || !words.trim()} className={btn("secondary", "sm")}><Busy on={change.isPending} />Change it</button>
-          </form>
-          {change.data && change.data.kind !== "answer" && (
-            <Notice tone="warn">{change.data.kind === "clarify" ? change.data.clarify.question : change.data.cannot}</Notice>
-          )}
-          {change.isError && <Notice tone="bad">{change.error instanceof ApiError ? change.error.message : "That change could not be made. Try picking it in the sentence."}</Notice>}
-        </section>
-        <Result answer={answer} error={error} loading={isFetching} show={query.show ?? "auto"} onShow={(show) => set({ show })} />
-      </div>
-      <aside className="w-full shrink-0 lg:sticky lg:top-16 lg:w-64">
-        <div className="rounded-2xl border border-ds-line bg-ds-paper p-4">
-          <h2 className="text-sm font-semibold text-ds-ink">Fields</h2>
-          <p className="mb-3 mt-0.5 text-[13px] text-ds-ink-2">Drag one onto a blue blank.</p>
-          <div className="max-h-[60vh] space-y-1 overflow-y-auto">
-            {fields.map((f) => <FieldChip key={f.name} f={f} onDrag={setDragging} />)}
-            {!fields.length && <p className="text-[13px] text-ds-ink-3">This kind of record has no fields to use.</p>}
+          <div>
+            <p className="mb-1.5 text-[13px] text-ds-ink-2">Drag a field into the report, or click it.</p>
+            <ul className="max-h-[42vh] space-y-0.5 overflow-y-auto pr-1">
+              {plain.map((f) => (
+                <FieldChip key={f.name} it={f} open={menu === f.name} onOpen={() => setMenu(menu === f.name ? null : f.name)}
+                  onDrag={setDragging} onPut={(z) => put(z, f)} listMode={listMode} blocked={(z) => blocked(z, f)} />
+              ))}
+              {!plain.length && <li className="px-2 py-1 text-[13px] text-ds-ink-3">{find ? "No field by that name." : "No fields to use."}</li>}
+            </ul>
+          </div>
+          <div className="border-t border-ds-line pt-3">
+            <div className="mb-1.5 flex items-center justify-between">
+              <p className="text-[13px] font-medium text-ds-ink">Calculations</p>
+              <button type="button" onClick={() => setCalcOpen("new")} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[13px] font-medium text-ds-act hover:bg-ds-act-soft">
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />New
+              </button>
+            </div>
+            <ul className="space-y-0.5">
+              {made.map((f) => (
+                <FieldChip key={f.name} it={f} open={menu === f.name} onOpen={() => setMenu(menu === f.name ? null : f.name)}
+                  onDrag={setDragging} onPut={(z) => put(z, f)} listMode={listMode} blocked={(z) => blocked(z, f)}
+                  onEdit={() => setCalcOpen(f.calc!)} onRemove={() => removeCalc(f.calc!)} />
+              ))}
+              {!made.length && (
+                <li className="px-1 text-[13px] leading-snug text-ds-ink-3">
+                  Make a new column from others, like a payout with tax or the days a claim was open.
+                </li>
+              )}
+            </ul>
           </div>
         </div>
       </aside>
+
+      {/* ── the report ── */}
+      <div className="min-w-0 flex-1 space-y-5">
+        <section className="space-y-4 rounded-2xl border border-ds-line bg-ds-paper p-5">
+          <div role="radiogroup" aria-label="What kind of report" className="inline-flex rounded-xl bg-ds-wash p-1 ring-1 ring-inset ring-ds-line">
+            {[{ list: false, label: "Totals and counts", Icon: Sigma }, { list: true, label: "A list of records", Icon: ListChecks }].map(({ list, label, Icon }) => (
+              <button key={label} type="button" role="radio" aria-checked={listMode === list} onClick={() => setMode(list)}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-medium ${listMode === list ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>
+                <Icon className="h-4 w-4" aria-hidden="true" />{label}
+              </button>
+            ))}
+          </div>
+
+          {!listMode ? (
+            <>
+              <DropZone zone="rows" title="Rows" hint="Drop a field to split the report by it, like Carrier or Month." over={over} dragging={dragging} drop={dropProps("rows")}
+                full={dims.length >= LIMITS.rows}>
+                {dims.map((d, i) => {
+                  const it = byName(d.field);
+                  return (
+                    <Chip key={d.field} label={it?.label ?? d.field} kind={it?.kind ?? "text"} index={i} zone="rows"
+                      onMove={(from, to) => set({ dimensions: move(dims, from, to) })} onRemove={() => set({ dimensions: dims.filter((_, k) => k !== i) })}>
+                      {it && isDate(it.kind) && (
+                        <InlineSelect label="Group dates by" value={d.bucket ?? "month"} onChange={(v) => set({ dimensions: dims.map((x, k) => (k === i ? { ...x, bucket: v } : x)) })}
+                          options={["day", "week", "month", "quarter", "year"].map((b) => ({ value: b, label: `by ${b}` }))} />
+                      )}
+                    </Chip>
+                  );
+                })}
+              </DropZone>
+              <DropZone zone="values" title="Values" hint="Drop a field to add it up, average it or count it." over={over} dragging={dragging} drop={dropProps("values")}
+                full={measures.length >= LIMITS.values}
+                extra={measures.every((m) => m.aggregation !== "count") && measures.length < LIMITS.values && (
+                  <button type="button" onClick={() => set({ measures: [...measures, { key: newKey("m", measures.map((m) => m.key)), aggregation: "count" }] })}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-medium text-ds-act hover:bg-ds-act-soft">
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />Count of records
+                  </button>
+                )}>
+                {measures.map((m, i) => {
+                  const it = byName(m.field);
+                  const kind = it?.kind ?? "number";
+                  const allowed = FUNCS.filter((f) => !m.field ? f.id === "count"
+                    : f.id !== "count" && (!f.needs || (f.needs === "number" ? isNum(kind) : isNum(kind) || isDate(kind))));
+                  return (
+                    <Chip key={m.key} label={m.field ? it?.label ?? m.field : "Records"} kind={m.field ? kind : "number"} index={i} zone="values"
+                      onMove={(from, to) => set({ measures: move(measures, from, to) })}
+                      onRemove={() => set({ measures: measures.filter((_, k) => k !== i) })}
+                      lead={m.field ? (
+                        <InlineSelect label="Function" value={m.aggregation} strong
+                          onChange={(v) => set({ measures: measures.map((x, k) => (k === i ? { ...x, aggregation: v, as: ["count", "sum", "distinct"].includes(v) ? x.as : null } : x)) })}
+                          options={allowed.map((f) => ({ value: f.id, label: f.w }))} />
+                      ) : <span className="font-semibold text-ds-act">Count</span>}>
+                      {["count", "sum", "distinct"].includes(m.aggregation) && (
+                        <button type="button" aria-pressed={m.as === "share"} title="Show as a share of the total"
+                          onClick={() => set({ measures: measures.map((x, k) => (k === i ? { ...x, as: x.as === "share" ? null : "share" } : x)) })}
+                          className={`rounded-md px-1.5 py-0.5 text-[12px] font-semibold ${m.as === "share" ? "bg-ds-act text-white" : "text-ds-ink-3 hover:text-ds-ink"}`}>%</button>
+                      )}
+                    </Chip>
+                  );
+                })}
+              </DropZone>
+            </>
+          ) : (
+            <DropZone zone="columns" title="Columns" hint="Drop the fields to list, then drag them into the order you want." over={over} dragging={dragging} drop={dropProps("columns")}
+              full={columns.length >= LIMITS.columns}>
+              {columns.map((c, i) => {
+                const it = byName(c);
+                return (
+                  <Chip key={c} label={it?.label ?? c} kind={it?.kind ?? "text"} index={i} zone="columns"
+                    onMove={(from, to) => set({ columns: move(columns, from, to) })}
+                    onRemove={() => set({ columns: columns.filter((_, k) => k !== i) })} />
+                );
+              })}
+            </DropZone>
+          )}
+
+          <DropZone zone="filters" title="Filters" hint="Drop a field to keep only some records." over={over} dragging={dragging} drop={dropProps("filters")}>
+            {where.map((c, i) => (
+              <Condition key={i} cond={c} it={byName(c.field)} fields={fields}
+                onChange={(n) => set({ where: where.map((x, k) => (k === i ? n : x)) })}
+                onRemove={() => set({ where: where.filter((_, k) => k !== i) })} />
+            ))}
+          </DropZone>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-ds-line pt-4 text-sm">
+            {dateFields.length > 0 && (
+              <span className="flex items-center gap-2 text-ds-ink-2">Period
+                <InlineSelect label="Period" value={query.period?.window ?? "all"} boxed
+                  onChange={(v) => set({ period: v === "all" ? null : { field: query.period?.field ?? dateFields[0].name, window: v } })}
+                  options={WINDOWS.map((w) => ({ value: w.id, label: w.label }))} />
+                {query.period && dateFields.length > 1 && (
+                  <InlineSelect label="By which date" value={query.period.field} boxed onChange={(v) => set({ period: { ...query.period!, field: v } })}
+                    options={dateFields.map((f) => ({ value: f.name, label: `by ${f.label.toLowerCase()}` }))} />
+                )}
+              </span>
+            )}
+            <SortPicker query={query} byName={byName} onSort={(sort) => set({ sort })} listMode={listMode} />
+            {!listMode && (
+              <div role="group" aria-label="Show as" className="ml-auto flex rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
+                {SHOWS.map(({ id, label, Icon }) => (
+                  <button key={id} type="button" onClick={() => set({ show: id })} aria-pressed={(query.show ?? "auto") === id} title={label}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${(query.show ?? "auto") === id ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden xl:inline">{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 border-t border-ds-line pt-4">
+            <form className="flex min-w-[260px] flex-1 items-center gap-2 rounded-xl bg-ds-wash p-1.5 pl-3" onSubmit={(e) => { e.preventDefault(); if (words.trim()) change.mutate(); }}>
+              <Sparkles className="h-4 w-4 shrink-0 text-ds-act" aria-hidden="true" />
+              <label htmlFor="change-words" className="sr-only">Change it in your own words</label>
+              <input id="change-words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Or say what to change: make it weekly, only paid ones"
+                className="h-9 min-w-0 flex-1 bg-transparent text-sm text-ds-ink outline-none placeholder:text-ds-ink-3" />
+              <button type="submit" disabled={change.isPending || !words.trim()} className={btn("secondary", "sm")}><Busy on={change.isPending} />Change it</button>
+            </form>
+            <button type="button" onClick={generate} disabled={!record || (listMode ? !columns.length : !measures.length)} className={`${btn("primary")} h-11 px-5`}>
+              <Busy on={isFetching}><Play className="h-4 w-4" aria-hidden="true" /></Busy>Generate report
+            </button>
+          </div>
+          {change.data && change.data.kind !== "answer" && (
+            <Notice tone="warn">{change.data.kind === "clarify" ? change.data.clarify.question : change.data.cannot}</Notice>
+          )}
+          {change.isError && <Notice tone="bad">{change.error instanceof ApiError ? change.error.message : "That change could not be made. Try dragging the fields instead."}</Notice>}
+        </section>
+
+        <Result answer={answer} error={error} loading={isFetching} stale={stale} onGenerate={generate} listMode={listMode} />
+      </div>
+
+      {calcOpen && record && (
+        <CalcDialog orgId={orgId} record={record.key} fields={fields.filter((f) => !f.calc)} calcs={calcs}
+          editing={calcOpen === "new" ? null : calcOpen} keyFor={() => newKey("c", calcs.map((c) => c.key))}
+          onSave={saveCalc} onClose={() => setCalcOpen(null)} />
+      )}
     </div>
   );
 }
 
-function FieldChip({ f, onDrag }: { f: StudioField; onDrag: (on: boolean) => void }) {
-  const Icon = KIND_ICON[f.kind] ?? Type;
-  return (
-    <div draggable onDragStart={(e) => { e.dataTransfer.setData("text/field", f.name); onDrag(true); }} onDragEnd={() => onDrag(false)}
-      className="group flex cursor-grab items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-ds-ink hover:bg-ds-wash active:cursor-grabbing">
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-ds-wash text-ds-ink-2 group-hover:bg-ds-act-soft group-hover:text-ds-act">
-        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      </span>
-      <span className="min-w-0 flex-1 truncate">{f.label}</span>
-      <GripVertical className="h-3.5 w-3.5 text-ds-ink-3 opacity-0 group-hover:opacity-100" aria-hidden="true" />
-    </div>
-  );
-}
+// ── the pieces ─────────────────────────────────────────────────────────────
 
-function Condition({ cond, fields, onChange, onRemove }: {
-  cond: { field: string; op: string; value?: unknown }; fields: StudioField[];
-  onChange: (c: { field: string; op: string; value?: unknown }) => void; onRemove: () => void;
+function FieldChip({ it, open, onOpen, onDrag, onPut, listMode, blocked, onEdit, onRemove }: {
+  it: Item; open: boolean; onOpen: () => void; onDrag: (on: boolean) => void; onPut: (z: Zone) => void; listMode: boolean;
+  blocked: (z: Zone) => string | null; onEdit?: () => void; onRemove?: () => void;
 }) {
-  const f = fields.find((x) => x.name === cond.field);
-  const needsValue = cond.op !== "empty" && cond.op !== "not_empty";
-  const sel = "rounded-md border-0 bg-transparent py-0.5 pl-1.5 pr-6 text-[13px] font-medium text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act";
+  const Icon = it.calc ? FunctionSquare : KIND_ICON[it.kind] ?? Type;
+  const actions: { zone: Zone; w: string }[] = listMode
+    ? [{ zone: "columns", w: "Show as a column" }, { zone: "filters", w: "Filter by it" }]
+    : [{ zone: "rows", w: "Split the report by it" }, { zone: "values", w: isNum(it.kind) ? "Add it up" : "Count it" }, { zone: "filters", w: "Filter by it" }];
   return (
-    <span className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-ds-act-soft py-0.5 pl-1 pr-1 ring-1 ring-inset ring-ds-act/20">
-      <select aria-label="Field" value={cond.field} onChange={(e) => onChange({ field: e.target.value, op: "is", value: fields.find((x) => x.name === e.target.value)?.choices[0] ?? "" })} className={sel}>
-        {fields.map((x) => <option key={x.name} value={x.name}>{x.label}</option>)}
-      </select>
-      <select aria-label="Condition" value={cond.op} onChange={(e) => onChange({ ...cond, op: e.target.value })} className={`${sel} font-normal text-ds-ink-2`}>
-        {OPS.filter((o) => !["gt", "lt"].includes(o.id) || f?.kind === "money" || f?.kind === "number" || f?.kind === "date").map((o) => <option key={o.id} value={o.id}>{o.w}</option>)}
-      </select>
-      {needsValue && (f?.choices.length ? (
-        <select aria-label="Value" value={String(cond.value ?? "")} onChange={(e) => onChange({ ...cond, value: e.target.value })} className={sel}>
-          {f.choices.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-      ) : (
-        <input aria-label="Value" value={String(cond.value ?? "")} onChange={(e) => onChange({ ...cond, value: e.target.value })}
-          type={f?.kind === "date" ? "date" : "text"} className="w-28 rounded-md border border-ds-line bg-ds-paper px-1.5 py-0.5 text-[13px] text-ds-ink focus:border-ds-act focus:outline-none" />
-      ))}
-      <button type="button" aria-label="Remove this condition" onClick={onRemove} className="rounded-md p-1 text-ds-ink-3 hover:bg-ds-paper hover:text-ds-bad"><X className="h-3.5 w-3.5" /></button>
+    <li className="relative">
+      <div draggable onDragStart={(e) => { e.dataTransfer.setData("text/field", it.name); e.dataTransfer.effectAllowed = "copy"; onDrag(true); }}
+        onDragEnd={() => onDrag(false)}
+        className="group flex cursor-grab items-center gap-2 rounded-lg px-1.5 py-1 text-sm text-ds-ink hover:bg-ds-wash active:cursor-grabbing">
+        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${it.calc ? "bg-ds-act-soft text-ds-act" : "bg-ds-wash text-ds-ink-2 group-hover:bg-ds-act-soft group-hover:text-ds-act"}`}>
+          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <button type="button" onClick={onOpen} aria-expanded={open} className="min-w-0 flex-1 truncate text-left" title={it.calc ? it.calc.expression : `Add ${it.label} to the report`}>
+          {it.label}
+        </button>
+        {onEdit && <button type="button" aria-label={`Change ${it.label}`} onClick={onEdit} className="rounded p-0.5 text-ds-ink-3 opacity-0 hover:text-ds-ink group-hover:opacity-100 focus:opacity-100"><Pencil className="h-3.5 w-3.5" /></button>}
+        {onRemove && <button type="button" aria-label={`Remove ${it.label}`} onClick={onRemove} className="rounded p-0.5 text-ds-ink-3 opacity-0 hover:text-ds-bad group-hover:opacity-100 focus:opacity-100"><Trash2 className="h-3.5 w-3.5" /></button>}
+        <GripVertical className="h-3.5 w-3.5 shrink-0 text-ds-ink-3 opacity-0 group-hover:opacity-100" aria-hidden="true" />
+      </div>
+      {open && (
+        <div role="menu" className="ds-rise absolute left-8 right-0 z-30 mt-1 overflow-hidden rounded-xl border border-ds-line bg-ds-paper py-1 shadow-[0_16px_40px_-16px_rgba(27,42,64,0.35)]">
+          {actions.map((a) => { const why = blocked(a.zone); return (
+            <button key={a.zone} type="button" role="menuitem" onClick={() => onPut(a.zone)} disabled={!!why}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-ds-ink hover:bg-ds-wash disabled:cursor-not-allowed disabled:text-ds-ink-3 disabled:hover:bg-transparent">
+              {a.zone === "rows" ? <Rows3 className="h-3.5 w-3.5 text-ds-ink-3" /> : a.zone === "values" ? <Sigma className="h-3.5 w-3.5 text-ds-ink-3" />
+                : a.zone === "columns" ? <ListChecks className="h-3.5 w-3.5 text-ds-ink-3" /> : <Search className="h-3.5 w-3.5 text-ds-ink-3" />}
+              {a.w}
+              {why && <span className="ml-auto text-[11px]">{why}</span>}
+            </button>
+          ); })}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function DropZone({ zone, title, hint, over, dragging, drop, children, extra, full }: {
+  zone: Zone; title: string; hint: string; over: Zone | null; dragging: boolean;
+  drop: { onDragOver: (e: React.DragEvent) => void; onDragLeave: () => void; onDrop: (e: React.DragEvent) => void };
+  children?: React.ReactNode; extra?: React.ReactNode; full?: boolean;
+}) {
+  const items = Array.isArray(children) ? children.filter(Boolean) : children ? [children] : [];
+  const hot = over === zone;
+  return (
+    <div {...drop} data-zone={zone}
+      className={`grid gap-3 rounded-xl border-2 border-dashed p-3 transition-colors sm:grid-cols-[96px_minmax(0,1fr)] ${hot ? "border-ds-act bg-ds-act-soft/60" : dragging ? "border-ds-act/40" : "border-ds-line"}`}>
+      <span className="pt-1 text-sm font-semibold text-ds-ink">{title}</span>
+      <div className="flex min-h-[34px] flex-wrap items-center gap-2">
+        {items.length ? children : <span className="text-[13px] text-ds-ink-3">{hint}</span>}
+        {extra}
+        {full && <span className="text-xs text-ds-ink-3">That’s as many as fit.</span>}
+      </div>
+    </div>
+  );
+}
+
+function Chip({ label, kind, index, zone, onMove, onRemove, lead, children }: {
+  label: string; kind: string; index: number; zone: Zone; onMove: (from: number, to: number) => void; onRemove: () => void;
+  lead?: React.ReactNode; children?: React.ReactNode;
+}) {
+  const [hot, setHot] = useState(false);
+  const Icon = KIND_ICON[kind] ?? Type;
+  return (
+    <span draggable
+      onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/chip", `${zone}:${index}`); e.dataTransfer.effectAllowed = "move"; }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("text/chip")) { e.preventDefault(); e.stopPropagation(); setHot(true); } }}
+      onDragLeave={() => setHot(false)}
+      onDrop={(e) => {
+        const [z, i] = e.dataTransfer.getData("text/chip").split(":");
+        setHot(false);
+        if (z === zone) { e.preventDefault(); e.stopPropagation(); onMove(Number(i), index); }
+      }}
+      className={`inline-flex cursor-grab items-center gap-1.5 rounded-lg bg-ds-paper py-1 pl-1.5 pr-1 text-[13px] text-ds-ink ring-1 ring-inset active:cursor-grabbing ${hot ? "ring-2 ring-ds-act" : "ring-ds-line"}`}>
+      <GripVertical className="h-3.5 w-3.5 text-ds-ink-3" aria-hidden="true" />
+      {lead}
+      <Icon className="h-3.5 w-3.5 text-ds-ink-3" aria-hidden="true" />
+      <span className="font-medium">{label}</span>
+      {children}
+      <button type="button" aria-label={`Remove ${label}`} onClick={onRemove} className="rounded-md p-0.5 text-ds-ink-3 hover:bg-ds-bad-soft hover:text-ds-bad"><X className="h-3.5 w-3.5" /></button>
     </span>
   );
 }
 
-const SHOWS = [
-  { id: "auto", label: "Best fit", Icon: Sparkles }, { id: "bar", label: "Bars", Icon: BarChart3 }, { id: "line", label: "Line", Icon: TrendingUp },
-  { id: "number", label: "Number", Icon: Hash }, { id: "table", label: "Table", Icon: Table2 },
-];
-
-function Result({ answer, error, loading, show, onShow }: {
-  answer?: Answer; error: unknown; loading: boolean; show: string; onShow: (s: string) => void;
+function InlineSelect({ label, value, options, onChange, strong = false, boxed = false }: {
+  label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; strong?: boolean; boxed?: boolean;
 }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-ds-line bg-ds-paper">
+    <span className="relative inline-flex items-center">
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
+        className={`cursor-pointer appearance-none [field-sizing:content] rounded-md py-0.5 pl-1.5 pr-5 text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act
+          ${boxed ? "border border-ds-line bg-ds-paper py-1 pl-2.5 pr-7 text-sm text-ds-ink" : strong ? "bg-ds-act-soft font-semibold text-ds-act" : "bg-transparent text-ds-ink-2"}`}>
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      <ChevronDown className={`pointer-events-none absolute ${boxed ? "right-2" : "right-0.5"} h-3.5 w-3.5 ${strong ? "text-ds-act" : "text-ds-ink-3"}`} aria-hidden="true" />
+    </span>
+  );
+}
+
+function SortPicker({ query, byName, onSort, listMode }: {
+  query: Query; byName: (n?: string | null) => Item | undefined; onSort: (s: Query["sort"]) => void; listMode: boolean;
+}) {
+  const choices = listMode
+    ? (query.columns ?? []).map((c) => ({ value: c, label: byName(c)?.label ?? c }))
+    : [...(query.dimensions ?? []).map((d) => ({ value: d.field, label: byName(d.field)?.label ?? d.field })),
+       ...query.measures.map((m) => ({ value: m.key, label: m.field ? `${FUNCS.find((f) => f.id === m.aggregation)?.w ?? ""} ${byName(m.field)?.label ?? ""}`.trim() : "Count" }))];
+  if (!choices.length) return null;
+  const s = query.sort;
+  return (
+    <span className="flex items-center gap-2 text-ds-ink-2">Sort by
+      <InlineSelect label="Sort by" value={s?.by ?? ""} boxed onChange={(v) => onSort(v ? { by: v, order: s?.order ?? "desc" } : null)}
+        options={[{ value: "", label: "best fit" }, ...choices]} />
+      {s && <InlineSelect label="Order" value={s.order} boxed onChange={(v) => onSort({ ...s, order: v as "asc" | "desc" })}
+        options={[{ value: "desc", label: "high to low" }, { value: "asc", label: "low to high" }]} />}
+    </span>
+  );
+}
+
+function Condition({ cond, it, fields, onChange, onRemove }: {
+  cond: { field: string; op: string; value?: unknown }; it?: Item; fields: Item[];
+  onChange: (c: { field: string; op: string; value?: unknown }) => void; onRemove: () => void;
+}) {
+  const needsValue = cond.op !== "empty" && cond.op !== "not_empty";
+  const kind = it?.kind ?? "text";
+  const ordered = isNum(kind) || isDate(kind);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-ds-act-soft py-0.5 pl-2 pr-1 text-[13px] ring-1 ring-inset ring-ds-act/20">
+      <InlineSelect label="Field" value={cond.field} strong
+        onChange={(v) => { const f = fields.find((x) => x.name === v); onChange({ field: v, op: "is", value: f?.choices[0] ?? "" }); }}
+        options={fields.map((x) => ({ value: x.name, label: x.label }))} />
+      <InlineSelect label="Condition" value={cond.op} onChange={(v) => onChange({ ...cond, op: v })}
+        options={OPS.filter((o) => !["gt", "lt"].includes(o.id) || ordered).map((o) => ({ value: o.id, label: o.w }))} />
+      {needsValue && (it?.choices.length ? (
+        <InlineSelect label="Value" value={String(cond.value ?? "")} strong onChange={(v) => onChange({ ...cond, value: v })}
+          options={it.choices.map((c) => ({ value: c, label: c }))} />
+      ) : kind === "flag" ? (
+        <InlineSelect label="Value" value={String(cond.value ?? "yes")} strong onChange={(v) => onChange({ ...cond, value: v })}
+          options={[{ value: "yes", label: "yes" }, { value: "no", label: "no" }]} />
+      ) : (
+        <input aria-label="Value" value={String(cond.value ?? "")} onChange={(e) => onChange({ ...cond, value: e.target.value })}
+          type={isDate(kind) ? "date" : isNum(kind) ? "number" : "text"}
+          className="w-28 rounded-md border border-ds-line bg-ds-paper px-1.5 py-0.5 text-[13px] text-ds-ink focus:border-ds-act focus:outline-none" />
+      ))}
+      <button type="button" aria-label="Remove this filter" onClick={onRemove} className="rounded-md p-0.5 text-ds-ink-3 hover:bg-ds-paper hover:text-ds-bad"><X className="h-3.5 w-3.5" /></button>
+    </span>
+  );
+}
+
+function Result({ answer, error, loading, stale, onGenerate, listMode }: {
+  answer?: Answer; error: unknown; loading: boolean; stale: boolean; onGenerate: () => void; listMode: boolean;
+}) {
+  const dims = answer?.columns.filter((c) => c.role === "dimension").length ?? 0;
+  const values = answer?.columns.filter((c) => c.role === "measure").length ?? 0;
+  const ref = useRef<HTMLElement>(null);
+  return (
+    <section ref={ref} className="overflow-hidden rounded-2xl border border-ds-line bg-ds-paper">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-line px-6 py-3">
-        <span className="text-[13px] text-ds-ink-2">{loading ? "Working it out…" : answer ? (answer.source === "production" ? `Live data${answer.synced_at ? `, copied ${ago(answer.synced_at)}` : ""}` : "Preview data from an unpublished app") : ""}</span>
-        <div role="group" aria-label="Draw it as" className="flex rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
-          {SHOWS.map(({ id, label, Icon }) => (
-            <button key={id} type="button" onClick={() => onShow(id)} aria-pressed={show === id} title={label}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${show === id ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>
-              <Icon className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden sm:inline">{label}</span>
-            </button>
-          ))}
-        </div>
+        <span className="text-[13px] text-ds-ink-2">
+          {loading ? "Generating…" : answer ? (answer.source === "production" ? `Live data${answer.synced_at ? `, copied ${ago(answer.synced_at)}` : ""}`
+            : answer.source === "preview" ? "Preview data from an unpublished app" : "From an outside source") : "Not generated yet"}
+          {answer && !loading && <span className="ml-3 text-ds-ink-3">{answer.rows.length.toLocaleString()} {answer.rows.length === 1 ? "row" : "rows"}</span>}
+        </span>
+        {stale && !loading && (
+          <button type="button" onClick={onGenerate} className="inline-flex items-center gap-1.5 rounded-full bg-ds-warn-soft px-3 py-1 text-[13px] font-medium text-ds-warn hover:underline">
+            Your changes aren’t shown yet. Generate again
+          </button>
+        )}
       </div>
-      <div className={`space-y-5 p-6 transition-opacity ${loading ? "opacity-60" : ""}`}>
-        {error ? <Notice tone="warn">{error instanceof ApiError ? error.message : "This report can’t be worked out as it stands. Change a blank above."}</Notice>
+      <div className={`space-y-5 p-6 transition-opacity ${loading || stale ? "opacity-60" : ""}`}>
+        {error ? <Notice tone="warn">{error instanceof ApiError ? error.message : "This report can’t be worked out as it stands. Change something above."}</Notice>
           : answer ? (<>
-            <Sentence answer={answer} />
+            {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
             <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} />
             {(answer as Answer & { notes?: string[] }).notes?.map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
             <p className="border-t border-ds-line pt-4 text-[13px] leading-relaxed text-ds-ink-2"><span className="font-medium text-ds-ink">How I got this: </span>{answer.how}</p>
-          </>) : <div className="h-40 animate-pulse rounded-xl bg-ds-wash" />}
+          </>) : loading ? <div className="h-40 animate-pulse rounded-xl bg-ds-wash" />
+          : <p className="py-10 text-center text-sm text-ds-ink-2">Drag fields into the report, then press Generate report.</p>}
       </div>
     </section>
   );

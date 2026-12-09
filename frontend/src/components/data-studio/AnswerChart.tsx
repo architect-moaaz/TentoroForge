@@ -43,7 +43,69 @@ export function AnswerChart({ chart, columns, rows, compact = false }: { chart: 
     if (chart === "bar") return <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />;
     return <Line d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />;
   }
+  if (dims.length === 2 && measures.length === 1 && chart === "table") {
+    return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} />;
+  }
   return <AnswerTable columns={columns} rows={rows} />;
+}
+
+/** Two groupings and one value as a cross-table: the first down, the second across, totals at the ends. */
+function Pivot({ columns, rows, di, mi }: { columns: Column[]; rows: unknown[][]; di: [number, number]; mi: number }) {
+  const [a, b] = [columns[di[0]], columns[di[1]]];
+  const m = columns[mi];
+  const key = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+  const downs = Array.from(new Set(rows.map((r) => key(r[di[0]]))));
+  const acrosses = Array.from(new Set(rows.map((r) => key(r[di[1]])))).slice(0, 24);
+  const cell = new Map(rows.map((r) => [`${key(r[di[0]])}\u0000${key(r[di[1]])}`, Number(r[mi]) || 0]));
+  const adds = m.kind !== "percent" && !/^(Average|Middle|Smallest|Largest)/.test(m.label);
+  const sum = (xs: number[]) => xs.reduce((x, y) => x + y, 0);
+  const max = Math.max(1, ...Array.from(cell.values()));
+  // one way of writing figures in the whole table: two places when any value has them
+  const places = m.kind === "money" || Array.from(cell.values()).some((v) => !Number.isInteger(v));
+  const fig = (v: number) => (places && m.kind !== "percent"
+    ? v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : show(v, m.kind));
+  return (
+    <figure className="space-y-2">
+      <div className="overflow-x-auto rounded-xl border border-ds-line">
+        <table className="w-full text-sm tabular-nums">
+          <thead className="bg-ds-wash">
+            <tr>
+              <th scope="col" className="whitespace-nowrap px-3 py-2.5 text-left text-xs font-semibold text-ds-ink-2">{a.label} \ {b.label}</th>
+              {acrosses.map((x) => <th key={x} scope="col" className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold text-ds-ink-2">{show(x || null, b.kind)}</th>)}
+              {adds && <th scope="col" className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold text-ds-ink">Total</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-ds-line">
+            {downs.map((y) => {
+              const vals = acrosses.map((x) => cell.get(`${y}\u0000${x}`));
+              return (
+                <tr key={y} className="hover:bg-ds-wash/60">
+                  <th scope="row" className="whitespace-nowrap px-3 py-2 text-left font-medium text-ds-ink">{show(y || null, a.kind)}</th>
+                  {vals.map((v, i) => (
+                    <td key={i} className="whitespace-nowrap px-3 py-2 text-right text-ds-ink"
+                      style={v ? { backgroundColor: `color-mix(in oklab, var(--ds-act) ${Math.round((v / max) * 22)}%, transparent)` } : undefined}>
+                      {v === undefined ? <span className="text-ds-ink-3">—</span> : fig(v)}
+                    </td>
+                  ))}
+                  {adds && <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-ds-ink">{fig(sum(vals.map((v) => v ?? 0)))}</td>}
+                </tr>
+              );
+            })}
+          </tbody>
+          {adds && (
+            <tfoot className="border-t-2 border-ds-line bg-ds-wash/60">
+              <tr>
+                <th scope="row" className="px-3 py-2 text-left font-semibold text-ds-ink">Total</th>
+                {acrosses.map((x) => <td key={x} className="px-3 py-2 text-right font-semibold text-ds-ink">{fig(sum(downs.map((y) => cell.get(`${y}\u0000${x}`) ?? 0)))}</td>)}
+                <td className="px-3 py-2 text-right font-semibold text-ds-ink">{fig(sum(Array.from(cell.values())))}</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      <figcaption className="text-xs text-ds-ink-3">{m.label} by {a.label.toLowerCase()} and {b.label.toLowerCase()}</figcaption>
+    </figure>
+  );
 }
 
 function Bars({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean }) {

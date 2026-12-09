@@ -1,7 +1,7 @@
 // Data Studio — what the backend answers (backend/routers/data_studio.py).
 import { api } from "@/lib/api";
 
-export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file";
+export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent";
 
 export interface StudioField {
   name: string;
@@ -52,7 +52,7 @@ export interface Column {
   key: string;
   label: string;
   kind: FieldKind;
-  role?: "dimension" | "measure";
+  role?: "dimension" | "measure" | "column";
   bucket?: string | null;
   sensitive?: boolean;
   why?: string;
@@ -112,6 +112,7 @@ export const studio = {
 export function show(value: unknown, kind: FieldKind | undefined): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "number") {
+    if (kind === "percent") return `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
     if (kind === "money") return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
   }
@@ -229,6 +230,11 @@ export const studio2 = {
   run: (orgId: string, id: string, body: { filters?: { label: string; value: unknown }[] | null; period?: string | null } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
   query: (orgId: string, query: Record<string, unknown>) => api.post<Answer>(`${b2(orgId)}/query`, { query }),
+  functions: (orgId: string) => api.get<{ functions: { name: string; group: string; usage: string; about: string; example: string }[]; operators: { symbol: string; about: string }[] }>(`${b2(orgId)}/functions`),
+  checkFormula: (orgId: string, body: { record: string; label?: string; expression: string; calcs?: unknown[] }) =>
+    api.post<{ label: string; expression: string; kind: string; sample: unknown[] }>(`${b2(orgId)}/formula/check`, body),
+  formulaWords: (orgId: string, body: { record: string; words: string; calcs?: unknown[] }) =>
+    api.post<{ label: string; expression: string; kind: string; sample: unknown[] }>(`${b2(orgId)}/formula/words`, body),
   change: (orgId: string, words: string, current: Record<string, unknown>) =>
     api.post<Answer | Clarify | Cannot>(`${b2(orgId)}/ask`, { question: words, current }),
   draft: (orgId: string, for_whom: string) => api.post<Item & { dropped: number }>(`${b2(orgId)}/boards/draft`, { for_whom }),

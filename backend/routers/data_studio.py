@@ -217,6 +217,66 @@ async def run_query(org_id: uuid.UUID, body: QueryIn, user: PlatformUser = Depen
     return {**out, **_freshness(ctx.manifest, record.app if record else ""), "notes": allowed.notes}
 
 
+# ── the report builder's functions and calculations ─────────────────────────
+
+@router.get("/functions")
+async def functions(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What a calculation can call, as the builder lists it."""
+    from services.data_studio import formula as FX
+
+    await _ctx(org_id, user, db)
+    return FX.catalogue()
+
+
+class FormulaIn(BaseModel):
+    record: str = PField(min_length=1, max_length=200)
+    expression: str = PField(default="", max_length=600)
+    label: str = PField(default="", max_length=60)
+    words: str = PField(default="", max_length=400)
+    calcs: list[dict[str, Any]] = PField(default_factory=list, max_length=12)
+
+
+async def _sample(org_id: uuid.UUID, c: Ctx, db: AsyncSession, body: FormulaIn, label: str, expression: str) -> dict[str, Any]:
+    """The calculation checked, and its first few values as the report would show them."""
+    ctx = await R.context(db, org_id)
+    calcs = [*body.calcs, {"key": "preview", "label": label or "New column", "expression": expression}]
+    q = {"from": {"record": body.record}, "calcs": calcs, "columns": ["preview"], "limit": 8}
+    allowed = await R.slice_for(db, ctx, c.reader, [q])
+    try:
+        out = await asyncio.to_thread(Q.run, org_id, ctx.cat, q, allowed=allowed)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    kind = next((x["kind"] for x in out["query"].get("calcs") or [] if x["key"] == "preview"), "text")
+    return {"label": label or "New column", "expression": expression, "kind": kind, "sample": [r[0] for r in out["rows"]]}
+
+
+@router.post("/formula/check")
+async def check_formula(org_id: uuid.UUID, body: FormulaIn, user: PlatformUser = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A calculation as typed: read, given a kind, and tried on a few rows — or why not, in words."""
+    c = await _ctx(org_id, user, db)
+    return await _sample(org_id, c, db, body, body.label.strip(), body.expression)
+
+
+@router.post("/formula/words")
+async def formula_in_words(org_id: uuid.UUID, body: FormulaIn, user: PlatformUser = Depends(get_current_user),
+                           db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A calculation described in words, written as a formula the person can read and change."""
+    from services import credits
+    from services.build_usage import acting, usage_scope
+
+    c = await _ctx(org_id, user, db)
+    await credits.gate(db, org_id=org_id, user_email=user.email, estimate=ASK_USD / 5, turn=True)
+    ctx = await R.context(db, org_id)
+    with acting(user=user.email, org=str(org_id)), \
+            usage_scope(agent="data_studio_formula", project=f"studio-{org_id}", phase="change", kind="generation"):
+        said = await asyncio.to_thread(AI.formula_from_words, ctx.cat, body.record, body.words, calcs=body.calcs)
+    if "cannot" in said:
+        raise HTTPException(status_code=422, detail=said["cannot"])
+    return await _sample(org_id, c, db, body, said["label"], said["expression"])
+
+
 class AskIn(BaseModel):
     question: str = PField(min_length=1, max_length=600)
     history: list[dict[str, str]] = PField(default_factory=list)
