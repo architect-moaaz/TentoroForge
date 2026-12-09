@@ -176,7 +176,12 @@ def drizzle_column(field: dict) -> tuple[str, str]:
     derived_now = (builder == "timestamp"
                    and str(field.get("name") or "").lower() in DERIVED_ON_CREATE
                    and str(field.get("name") or "").lower() not in _HAPPENS_LATER)
-    if field.get("defaultNow") or derived_now:
+    # …AND NOT EVEN WHEN A FIELD SAYS SO. A schema written before this rule
+    # (DITANS `stage_runs.completed_at`, 2026-12-09) read back as
+    # `defaultNow: true`, so every screening stage was "completed" the moment
+    # it opened and Complete Stage Run refused them all as already done.
+    later = str(field.get("name") or "").lower() in _HAPPENS_LATER
+    if (field.get("defaultNow") and not later) or derived_now:
         line += ".defaultNow()"
     default = field.get("default")
     if default is None and builder == "boolean" and field.get("required"):

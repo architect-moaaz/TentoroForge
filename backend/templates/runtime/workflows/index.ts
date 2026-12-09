@@ -994,6 +994,24 @@ function _resolveMap(map: unknown, ctx: WorkflowExecutionContext): Record<string
 // whose var the form didn't supply must be OMITTED, not inserted as the literal
 // var-name string (which crashes typed columns, e.g. "landlordId" into a uuid).
 const _BARE_IDENT = /^[A-Za-z_]\w*$/;
+
+/**
+ * A WORD THAT NAMES A RECORD IS STILL THE WORD — UNLESS THE COLUMN HOLDS AN ID.
+ * A bare value is looked up as a variable (`{landlordId: "landlordId"}`), so a
+ * where-value that happened to be the name of a record input became that
+ * record: DITANS "Record Interview Outcome" has an input `interview`, and
+ * `{kind: "interview"}` on its interview processes compared `kind` with the
+ * interview row and found nothing (2026-12-09). A record can only stand for
+ * its id, so it stands for the id in an id column and for nothing anywhere
+ * else: there, the author wrote the word.
+ */
+export function _wordOrRecord(ref: unknown, value: unknown, col?: unknown, field?: string): unknown {
+  if (typeof ref !== "string" || !_BARE_IDENT.test(ref)) return value;
+  if (!value || typeof value !== "object" || value instanceof Date || Array.isArray(value)) return value;
+  const type = String((col as { columnType?: unknown } | undefined)?.columnType ?? "");
+  if (/PgUUID/i.test(type) || /(^id|Id|_id)$/.test(field ?? "")) return (value as { id?: unknown }).id ?? value;
+  return ref;
+}
 const _VALUE_TOKENS = ["CURRENT_TIMESTAMP", "NOW()", "true", "false"];
 
 /**
@@ -1083,7 +1101,7 @@ export function _resolveValueMap(
         continue;
       }
       const value = ref && typeof ref === "object" && !(ref instanceof Date)
-        ? _resolveJson(ref, ctx) : _resolveRef(ref, ctx);
+        ? _resolveJson(ref, ctx) : _wordOrRecord(ref, _resolveRef(ref, ctx), table?.[field], field);
       out[field] = _coerceValue(value, table?.[field]);
     }
   }
@@ -1383,8 +1401,9 @@ export function _buildWhere(
       const ops = _comparisons(ref);
       if (ops) {
         const one = (op: { name: string; value: any }): any => {
-          const raw = _resolveRef(op.value, ctx);
-          const list = Array.isArray(op.value) ? op.value.map((x: unknown) => _resolveRef(x, ctx)) : raw;
+          const raw = _wordOrRecord(op.value, _resolveRef(op.value, ctx), table[field], field);
+          const list = Array.isArray(op.value)
+            ? op.value.map((x: unknown) => _wordOrRecord(x, _resolveRef(x, ctx), table[field], field)) : raw;
           if (op.name === "in" || op.name === "notIn") {
             // ONE OF THESE RECORDS: `positionId in {{find_positions.output}}`
             // handed the rows themselves, and Postgres got "[object Object]"
@@ -1427,7 +1446,7 @@ export function _buildWhere(
           `name as a literal value`,
         );
       }
-      const v = _resolveRef(ref, ctx);
+      const v = _wordOrRecord(ref, _resolveRef(ref, ctx), table[field], field);
       // An empty-string / null / undefined WHERE ref means the caller (a
       // trigger form or upstream node) didn't supply the id/lookup value.
       // Never let it reach Postgres — a typed column crashes with

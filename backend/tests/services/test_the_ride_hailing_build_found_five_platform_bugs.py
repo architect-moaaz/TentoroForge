@@ -102,6 +102,17 @@ def test_only_what_is_stamped_at_creation_defaults_to_now():
         assert ".defaultNow()" not in line, f"{later} records something that happens later: a ride must not be born completed"
 
 
+
+def test_a_later_event_never_defaults_to_now_even_when_a_field_says_so():
+    """A schema written before the rule reads back as `defaultNow: true`: DITANS's
+    `stage_runs.completed_at` made every screening stage "completed" as it opened (2026-12-09)."""
+    for later in ("completedAt", "readAt", "deletedAt", "archivedAt"):
+        line, _ = drizzle_column({"name": later, "type": "timestamp", "defaultNow": True})
+        assert ".defaultNow()" not in line, later
+    line, _ = drizzle_column({"name": "startedAt", "type": "timestamp", "defaultNow": True})
+    assert ".defaultNow()" in line   # an event that is the creation itself may still say so
+
+
 # -- 6. a seeded login starts where a signup does -----------------------------------------------
 
 def test_the_seed_gives_each_login_the_same_starting_values_as_a_signup():
