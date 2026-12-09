@@ -107,6 +107,7 @@ export function SkillEditor({
         const body: Record<string, unknown> = { name: draft.name, description: draft.description, body: draft.body };
         if (draft.category) body.category = draft.category;
         if (draft.agents !== null) body.agents = draft.agents;
+        if (skill?.source === "org") body.slug = skill.slug;   // renaming a skill never makes it its own duplicate
         const p = await api.post<SkillPreview>(`/api/orgs/${orgId}/skills/preview`, body);
         if (mine !== seq.current) return;
         setPreview(p);
@@ -119,7 +120,7 @@ export function SkillEditor({
       }
     }, 350);
     return () => clearTimeout(t);
-  }, [open, ready, orgId, draft.name, draft.description, draft.body, draft.category, draft.agents, categoryChosen]);
+  }, [open, ready, orgId, draft.name, draft.description, draft.body, draft.category, draft.agents, categoryChosen, skill?.source, skill?.slug]);
 
   const save = useMutation({
     mutationFn: () => {

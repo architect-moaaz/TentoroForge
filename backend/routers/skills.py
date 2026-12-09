@@ -153,6 +153,8 @@ class PreviewBody(BaseModel):
     #: Blank: suggest one from what is written.
     category: str | None = Field(default=None, max_length=40)
     agents: list[str] | None = Field(default=None, max_length=20)
+    #: The custom skill being edited, if any: never listed as covering the same ground as itself.
+    slug: str | None = Field(default=None, max_length=64)
 
 
 class PreviewOut(BaseModel):
@@ -279,7 +281,9 @@ def _decorate(out: SkillOut, row: OrgSkill | None, viewer_id: uuid.UUID, admin: 
     """What only the organisation's own skills carry: who may change it, and whether its agents were chosen."""
     if row is None:
         return out
-    out.can_edit = bool(admin or (row.created_by is not None and row.created_by == viewer_id))
+    # Its writer may change it until an admin switches it on for every app; from then on its text reaches
+    # every app's agents, so only an admin changes or removes it (as only an admin switched it on).
+    out.can_edit = bool(admin or (row.created_by is not None and row.created_by == viewer_id and not out.on_for_org))
     out.agents_chosen = row.agents is not None
     out.updated_at = row.updated_at.isoformat(timespec="seconds") if getattr(row, "updated_at", None) else ""
     return out
@@ -462,7 +466,7 @@ async def remove_custom(org_id: uuid.UUID, slug: str, user: PlatformUser = Depen
                         db: AsyncSession = Depends(get_db)) -> None:
     member = await require_org_member(org_id, user, db)
     row = await _own_row(db, org_id, slug)
-    _may_change(row, user, member)
+    _may_change(row, user, member, on_for_org=await _on_for_org(db, org_id, slug))
     await db.execute(delete(SkillUse).where(SkillUse.org_id == org_id, SkillUse.skill_ref == f"org:{slug}"))
     await db.delete(row)
     await db.commit()
@@ -478,9 +482,21 @@ async def _own_row(db: AsyncSession, org_id: uuid.UUID, slug: str) -> OrgSkill:
     return row
 
 
-def _may_change(row: OrgSkill, user: PlatformUser, member: Any) -> None:
-    if _is_admin(member) or (row.created_by is not None and row.created_by == user.id):
+async def _on_for_org(db: AsyncSession, org_id: uuid.UUID, slug: str) -> bool:
+    return (await db.execute(select(SkillUse.id).where(SkillUse.org_id == org_id, SkillUse.skill_ref == f"org:{slug}")
+                             .limit(1))).first() is not None
+
+
+def _may_change(row: OrgSkill, user: PlatformUser, member: Any, *, on_for_org: bool = False) -> None:
+    if _is_admin(member):
         return
+    if row.created_by is not None and row.created_by == user.id:
+        if not on_for_org:
+            return
+        # Switching a skill on for every app is an admin's call; changing its text afterwards would change what
+        # every app follows without one, and removing it would take it off every app.
+        raise HTTPException(status_code=403, detail="An admin has switched this skill on for every app, so only an admin "
+                            "can change or remove it now.")
     raise HTTPException(status_code=403, detail="Only the person who wrote this skill, or an admin, can change or remove it.")
 
 
@@ -566,7 +582,7 @@ async def update_skill(org_id: uuid.UUID, slug: str, body: SkillBody, user: Plat
     """Change a custom skill. Its address (slug) stays; apps that use it follow the new text the next time they are opened."""
     member = await require_org_member(org_id, user, db)
     row = await _own_row(db, org_id, slug)
-    _may_change(row, user, member)
+    _may_change(row, user, member, on_for_org=await _on_for_org(db, org_id, slug))
     uid, admin = user.id, _is_admin(member)
     if row.source_url:
         raise HTTPException(status_code=409, detail="This skill was imported from GitHub, so its text is the one on GitHub. "
@@ -588,8 +604,9 @@ async def preview_skill(org_id: uuid.UUID, body: PreviewBody, user: PlatformUser
     draft_slug = sk.slugify(body.name) or "draft"
     draft = lib.Skill(ref=f"org:{draft_slug}", slug=draft_slug, source="org", name=body.name.strip(),
                       description=body.description, summary=body.description[:200], category=body.category or "")
+    editing = f"org:{body.slug}" if body.slug else ""
     similar = [_clash_out(c) for c in skill_overlap.clashes_with(
-        draft, [x for x in sk.catalogue(custom=custom).values() if x.ref != draft.ref])][:4]
+        draft, [x for x in sk.catalogue(custom=custom).values() if x.ref not in (draft.ref, editing)])][:4]
     category, suggested, why = body.category or None, False, ""
     if category and category not in lib.CATEGORIES:
         raise HTTPException(status_code=422, detail="Choose one of the listed categories.")

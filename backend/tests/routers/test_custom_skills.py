@@ -316,7 +316,9 @@ async def test_removing_a_skill_takes_it_out_of_every_app_that_used_it(world, tm
     sk.turn_on(tmp_path, sk.catalogue(tmp_path)[only_here["ref"]], by="ann", via="app")
     assert {a.skill.ref for a in sk.effective(tmp_path)[0]} == {s["ref"], only_here["ref"]}
     assert (await world["ann"].delete(url(world, "org", only_here["slug"]))).status_code == 204
-    assert (await world["ann"].delete(url(world, "org", s["slug"]))).status_code == 204
+    # on for every app, so its writer cannot take it away from every app; an admin can
+    assert (await world["ann"].delete(url(world, "org", s["slug"]))).status_code == 403
+    assert (await world["owner"].delete(url(world, "org", s["slug"]))).status_code == 204
     async with async_session() as db:
         assert not (await db.execute(select(SkillUse).where(SkillUse.skill_ref == s["ref"]))).scalars().all()
         await sk.adopt(tmp_path, uuid.UUID(world["org"]), db)
@@ -378,3 +380,37 @@ async def test_a_custom_skill_works_in_the_app_picker_and_for_smith(world, tmp_p
     assert "page_design" not in found and "Pages:" in found                      # says which build stage follows it
     read = skill_tools.read_skill({"name": "brand voice"}, output_dir=str(tmp_path))
     assert "Always write plural nouns" in read
+
+
+# ---- once an admin switched it on for every app ------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_skill_on_for_every_app_is_changed_only_by_an_admin(world):
+    """Switching a skill on for every app is an admin's call. Its writer changing the text afterwards would change
+    what every app follows without one, and removing it would take it off every app."""
+    slug = (await world["ann"].post(url(world), json=draft())).json()["slug"]
+    assert (await world["owner"].put(url(world, "org", slug, "use"), json={"on": True})).status_code == 200
+    mine = next(x for x in (await world["ann"].get(url(world))).json()["skills"] if x["slug"] == slug)
+    assert mine["on_for_org"] is True and mine["can_edit"] is False
+    assert (await world["ann"].get(url(world, "org", slug))).json()["can_edit"] is False
+    r = await world["ann"].put(url(world, "org", slug), json=draft(body="Changed after the admin said yes. " * 4))
+    assert r.status_code == 403 and "admin" in r.json()["detail"]
+    assert (await world["ann"].delete(url(world, "org", slug))).status_code == 403
+    assert (await world["ann"].get(url(world, "org", slug))).json()["body"] == BODY.strip()
+    # an admin still can; and once it is off for every app again, its writer can too
+    assert (await world["owner"].put(url(world, "org", slug), json=draft(body="The admin's wording. " * 6))).status_code == 200
+    assert (await world["owner"].put(url(world, "org", slug, "use"), json={"on": False})).status_code == 200
+    assert (await world["ann"].get(url(world, "org", slug))).json()["can_edit"] is True
+    assert (await world["ann"].put(url(world, "org", slug), json=draft(body="Ann's wording again. " * 6))).status_code == 200
+    assert (await world["ann"].delete(url(world, "org", slug))).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_a_skill_being_edited_is_never_listed_as_covering_its_own_ground(world):
+    slug = (await world["ann"].post(url(world), json=draft())).json()["slug"]
+    renamed = {"name": "Our REST API style", "description": "How we shape our REST endpoints.", "body": BODY,
+               "category": "integrations"}
+    others = (await world["ann"].post(url(world, "preview"), json=renamed)).json()["similar"]
+    assert slug in [c["ref"].split(":", 1)[1] for c in others], "a new draft like it is told it overlaps"
+    editing = (await world["ann"].post(url(world, "preview"), json={**renamed, "slug": slug})).json()["similar"]
+    assert f"org:{slug}" not in [c["ref"] for c in editing]
