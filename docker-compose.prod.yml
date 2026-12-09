@@ -145,7 +145,11 @@ services:
       S3_REGION: ${S3_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Data Studio's organisation store (Parquet copies, uploaded files) —
+      # on the bind mount below so a rebuilt image keeps it.
+      FORGE_STUDIO_DIR: /studio
     volumes:
+      - ./data/studio:/studio
       # Per-app git repos + generated code. Bind mount so a container
       # rebuild never orphans a user's project. Path is /output (repo
       # root), not /app/output — services/project_service.py resolves
