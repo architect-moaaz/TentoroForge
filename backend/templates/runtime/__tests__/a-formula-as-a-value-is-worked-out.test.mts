@@ -80,4 +80,17 @@ eqJson(interpolateValue("Tier {{tier}}", vars), "Tier A", "a template inside tex
 eqJson(mod._resolveRef("{{node-3.output}}", { ...ctx, variables: vars }), "{{node-3.output}}",
        "the workflow module leaves a hyphenated name as it did, never subtraction");
 
+// A formula inside text is worked out too (DITANS r21: the incident code was
+// stored as "INC-{{string(year(now()))}}-{{string(count(count_year.rows) + 1)}}").
+const tctx: any = { ...ctx, variables: { ...ctx.variables, count_year: { rows: [{}, {}, {}] }, sent: { output: [1, 2] }, state: null } };
+eqJson(mod._resolveRef("INC-{{string(today().year)}}-{{string(count(count_year.rows) + 1)}}", tctx), `INC-${new Date().getFullYear()}-4`,
+       "formulas inside text are worked out");
+eqJson(mod._resolveRef("sent to {{count(sent.output)}} people, tier {{tier}}", tctx), "sent to 2 people, tier A",
+       "a formula and a path in the same text");
+eqJson(mod._resolveRef('Updated{{if state != null then " — " + state else ""}}', tctx), "Updated", "an if inside text");
+eqJson(mod._resolveRef("On {{item.sentAt|date:en}}", tctx), "On {{item.sentAt|date:en}}", "inside text, one that does not parse stays as written");
+eqJson(mod._resolveRef("Done {{node-3.output}}", { ...ctx, variables: vars }), "Done {{node-3.output}}", "inside text, a hyphenated name is never subtraction");
+eqJson(interpolateValue("INC-{{string(count(count_year.rows) + 1)}}", tctx.variables), "INC-4", "the engine works a formula inside text out");
+eqJson(interpolateValue("Done {{node-3.output}}", vars), "Done kept", "the engine still reads a hyphenated name inside text");
+
 done("write-value formula");

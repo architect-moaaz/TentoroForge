@@ -368,6 +368,13 @@ export function interpolateValue(value: unknown, variables: Record<string, unkno
     return v === undefined ? null : v;
   }
   return value.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_m, p) => {
+    // A formula inside text is worked out, as a whole-value one is (r21).
+    if (!p.includes("??") && !/^[\w$.[\]-]+$/.test(p)) {
+      try {
+        const f = evaluateExpression(p, variables);
+        return f === null || f === undefined ? "" : String(f);
+      } catch { /* read as before */ }
+    }
     const v = evaluate(p);
     return v === null || v === undefined ? "" : String(v);
   });

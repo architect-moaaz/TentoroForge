@@ -209,7 +209,9 @@ export async function triggerWorkflow(
       refused: true,
       log: [],
       output: {},
-      error: `${workflow.name} needs ${missing.join(", ")} — nothing was changed.`,
+      // In words the person reads in a toast: "Fill in what changed, reason first"
+      // — it read "Draft Legal Text Version needs whatChanged" (DITANS r21).
+      error: `Fill in ${missing.map((m) => m.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase()).join(", ")} first — nothing was changed.`,
     };
   }
 
@@ -806,6 +808,19 @@ export function _resolveRef(ref: unknown, ctx: WorkflowExecutionContext): unknow
     ref = ref.replace(/\{\{([^{}]*\?\?[^{}]*)\}\}/g, (_m, inner) => {
       const v = _firstPresent(inner as string, ctx);
       return v == null ? "" : String(v);
+    });
+    // A FORMULA INSIDE TEXT: `INC-{{string(count(found.rows) + 1)}}`, `sent to
+    // {{count(rows.output)}} people`. Only a path was filled in, so the formula
+    // stayed as its own text and the record or message carried it — DITANS's
+    // incident code read "INC-{{string(year(now()))}}-…" (r21, 2026-12-09). Each
+    // one is worked out as a sole template is; one that does not parse stays as
+    // written, and a name (`{{node-3.id}}`) is read as a path below.
+    ref = ref.replace(/\{\{([^{}]*)\}\}/g, (m, inner) => {
+      if (/^\s*[\w$.[\]-]+\s*$/.test(inner as string)) return m;
+      try {
+        const v = evaluateExpression(inner as string, (ctx.variables ?? {}) as Record<string, unknown>);
+        return v == null ? "" : String(v);
+      } catch { return m; }
     });
     return ref.replace(/\{\{\s*([\w.[\]]+)\s*\}\}/g, (_m, k) => {
       const key = k as string;
