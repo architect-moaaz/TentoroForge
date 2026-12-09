@@ -464,9 +464,30 @@ export function evaluate(node: ASTNode, ctx: Context): unknown {
         }
       }
 
+      // A DATE IS COMPARED AS A DATE. node-postgres reads a `date` column as a
+      // JS Date, whose text is "Sun Jun 21 2026 …": against "2026-12-18" every
+      // comparison came out by the weekday's letter, and DITANS's "extend the
+      // deadline" refused every later date (r21, 2026-12-09). Two Dates compare by
+      // time; a Date against a calendar date compares by its own calendar day;
+      // against anything else, by its ISO text.
+      const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const text = (v: unknown, other: unknown): string =>
+        v instanceof Date
+          ? (typeof other === "string" && /^\d{4}-\d{2}-\d{2}$/.test(other.trim()) ? day(v) : v.toISOString())
+          : String(v);
+      if (left instanceof Date && right instanceof Date) {
+        const lt = left.getTime(), rt = right.getTime();
+        switch (node.operator) {
+          case "<": return lt < rt;
+          case "<=": return lt <= rt;
+          case ">": return lt > rt;
+          case ">=": return lt >= rt;
+        }
+      }
+
       // String comparison (non-numeric operands, e.g. ISO dates)
-      const ls = String(left);
-      const rs = String(right);
+      const ls = text(left, right);
+      const rs = text(right, left);
       switch (node.operator) {
         case "<": return ls < rs;
         case "<=": return ls <= rs;
