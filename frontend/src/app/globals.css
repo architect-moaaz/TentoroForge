@@ -225,3 +225,68 @@ button, a, input, select, textarea {
     @apply bg-background text-foreground;
   }
 }
+/* ── Data Studio ──────────────────────────────────────────────────────────
+   Studio's own palette inside Forge's frame: navy ink on white and a cool
+   wash, Forge indigo for what you can press and for the figure that leads an
+   answer, a soft indigo for the figures beside it. Utilities: text-ds-ink,
+   bg-ds-wash, border-ds-line, bg-ds-act … (components/data-studio/kit.tsx). */
+@theme inline {
+  --color-ds-ink: var(--ds-ink);
+  --color-ds-ink-2: var(--ds-ink-2);
+  --color-ds-ink-3: var(--ds-ink-3);
+  --color-ds-paper: var(--ds-paper);
+  --color-ds-wash: var(--ds-wash);
+  --color-ds-line: var(--ds-line);
+  --color-ds-act: var(--ds-act);
+  --color-ds-act-strong: var(--ds-act-strong);
+  --color-ds-act-soft: var(--ds-act-soft);
+  --color-ds-rest: var(--ds-rest);
+  --color-ds-good: var(--ds-good);
+  --color-ds-good-soft: var(--ds-good-soft);
+  --color-ds-warn: var(--ds-warn);
+  --color-ds-warn-soft: var(--ds-warn-soft);
+  --color-ds-bad: var(--ds-bad);
+  --color-ds-bad-soft: var(--ds-bad-soft);
+}
+:root {
+  --ds-ink: #1b2a40;
+  --ds-ink-2: #526079;
+  --ds-ink-3: #8691a5;
+  --ds-paper: #ffffff;
+  --ds-wash: #f5f7fb;
+  --ds-line: #e2e7f0;
+  --ds-act: #444ce7;
+  --ds-act-strong: #3538cd;
+  --ds-act-soft: #eef1ff;
+  --ds-rest: #c9d3fb;
+  --ds-good: #0f7a5c;
+  --ds-good-soft: #e6f5ef;
+  --ds-warn: #8f5200;
+  --ds-warn-soft: #fff3dc;
+  --ds-bad: #b42318;
+  --ds-bad-soft: #fdecea;
+}
+.dark {
+  --ds-ink: #e7ecf5;
+  --ds-ink-2: #a6b1c5;
+  --ds-ink-3: #77839a;
+  --ds-paper: #151c28;
+  --ds-wash: #0e131c;
+  --ds-line: #273141;
+  --ds-act: #8098f9;
+  --ds-act-strong: #a4bcfd;
+  --ds-act-soft: #1d2450;
+  --ds-rest: #3a4373;
+  --ds-good: #5fd0a6;
+  --ds-good-soft: #10291f;
+  --ds-warn: #f2b65a;
+  --ds-warn-soft: #2e2210;
+  --ds-bad: #f59a91;
+  --ds-bad-soft: #351513;
+}
+/* An answer's bars grow in once, when it arrives — not for anyone who asked for less motion. */
+@keyframes ds-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.ds-grow { transform-origin: left center; animation: ds-grow 520ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes ds-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.ds-rise { animation: ds-rise 360ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .ds-grow, .ds-rise { animation: none; } }

@@ -4,54 +4,63 @@
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
-import { Loader2, Plus, Sparkles } from "lucide-react";
+import { LayoutGrid, Plus, Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { studio2 } from "@/lib/data-studio";
-import { StudioHeader, useOverview } from "@/components/data-studio/StudioHeader";
+import { useOverview } from "@/components/data-studio/StudioHeader";
 import { ItemList } from "@/components/data-studio/ItemList";
+import { btn, Busy, Empty, Notice, PageHead, StudioPage } from "@/components/data-studio/kit";
+
+const FOR_WHOM = ["the operations manager, every Monday", "the finance team at month end", "me, to check every morning"];
 
 function Boards({ orgId }: { orgId: string }) {
   const router = useRouter();
   const { data } = useOverview(orgId);
   const [forWhom, setForWhom] = useState("");
   const draft = useMutation({
-    mutationFn: () => studio2.draft(orgId, forWhom),
+    mutationFn: (who: string) => studio2.draft(orgId, who),
     onSuccess: (b) => router.push(`/org/${orgId}/data-studio/boards/${b.id}`),
   });
   const blank = useMutation({
     mutationFn: () => studio2.create(orgId, { kind: "board", name: "New board", body: { tiles: [] } }),
     onSuccess: (b) => router.push(`/org/${orgId}/data-studio/boards/${b.id}?edit=1`),
   });
+  const go = (who: string) => { if (who.trim() && !draft.isPending) { setForWhom(who); draft.mutate(who); } };
   return (
-    <div className="flex min-h-full flex-col">
-      <StudioHeader orgId={orgId} />
-      <div className="mx-auto w-full max-w-4xl space-y-6 px-6 py-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Boards</h1>
-          {data?.me?.can_create && (
-            <button type="button" onClick={() => blank.mutate()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50 dark:border-slate-700">
-              <Plus className="h-4 w-4" />Blank board
+    <StudioPage orgId={orgId}>
+      <PageHead title="Boards" lead="A board puts the numbers someone checks often on one page, under one set of filters."
+        actions={data?.me?.can_create && (
+          <button type="button" onClick={() => blank.mutate()} disabled={blank.isPending} className={btn("secondary")}>
+            <Busy on={blank.isPending}><Plus className="h-4 w-4" aria-hidden="true" /></Busy>Blank board
+          </button>
+        )} />
+      {data?.me?.can_create && (
+        <form onSubmit={(e) => { e.preventDefault(); go(forWhom); }} className="space-y-3 rounded-2xl border border-ds-line bg-ds-paper p-6">
+          <label htmlFor="for-whom" className="flex items-center gap-2 text-base font-semibold text-ds-ink">
+            <Sparkles className="h-4 w-4 text-ds-act" aria-hidden="true" />Make a board for…
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <input id="for-whom" value={forWhom} onChange={(e) => setForWhom(e.target.value)} autoComplete="off"
+              placeholder="Who is it for, and when do they look?"
+              className="h-11 min-w-0 flex-1 rounded-[10px] border border-ds-line bg-ds-paper px-3.5 text-[15px] text-ds-ink placeholder:text-ds-ink-3 focus:border-ds-act focus:outline-none focus:ring-2 focus:ring-ds-act/20" />
+            <button type="submit" disabled={draft.isPending || !forWhom.trim()} className={`${btn("primary")} h-11`}>
+              <Busy on={draft.isPending} />{draft.isPending ? "Drafting" : "Draft it"}
             </button>
-          )}
-        </div>
-        {data?.me?.can_create && (
-          <form onSubmit={(e) => { e.preventDefault(); if (forWhom.trim()) draft.mutate(); }}
-            className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <label htmlFor="for-whom" className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="h-4 w-4 text-blue-600" />Make a board for…</label>
-            <div className="flex flex-wrap gap-2">
-              <input id="for-whom" value={forWhom} onChange={(e) => setForWhom(e.target.value)} placeholder="e.g. the claims manager, every Monday"
-                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
-              <button type="submit" disabled={draft.isPending || !forWhom.trim()} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                {draft.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Draft it
-              </button>
-            </div>
-            <p className="text-xs text-slate-500">I pick the reports that person would look at, from your data. Keep, remove or move any of them.</p>
-            {draft.isError && <p className="text-sm text-red-700">{draft.error instanceof ApiError ? draft.error.message : "Could not draft a board."}</p>}
-          </form>
-        )}
-        <ItemList orgId={orgId} kind="board" hrefOf={(i) => `/org/${orgId}/data-studio/boards/${i.id}`} empty="No boards yet." />
-      </div>
-    </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13px] text-ds-ink-3">For example</span>
+            {FOR_WHOM.map((w) => (
+              <button key={w} type="button" onClick={() => go(w)} disabled={draft.isPending}
+                className="rounded-full border border-ds-line px-3 py-1 text-[13px] text-ds-ink-2 hover:border-ds-act hover:text-ds-ink">{w}</button>
+            ))}
+          </div>
+          <p className="text-[13px] text-ds-ink-2">I pick the reports that person would look at, from your data. Keep, move or remove any of them after.</p>
+          {draft.isError && <Notice tone="bad">{draft.error instanceof ApiError ? draft.error.message : "The board could not be drafted. Try saying who it is for another way."}</Notice>}
+        </form>
+      )}
+      <ItemList orgId={orgId} kind="board" hrefOf={(i) => `/org/${orgId}/data-studio/boards/${i.id}`}
+        empty={<Empty icon={<LayoutGrid className="h-5 w-5" />} title="No boards yet" body="Say who a board is for above, and I’ll draft one you can change." />} />
+    </StudioPage>
   );
 }
 

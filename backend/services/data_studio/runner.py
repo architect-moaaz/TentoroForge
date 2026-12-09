@@ -133,10 +133,12 @@ def fresh_text(ctx: Context, apps: set[str]) -> str:
     parts = []
     for a in sorted(apps):
         m = (ctx.manifest.get("apps") or {}).get(a) or {}
-        src = {"production": "Production data", "preview": "Preview data (not published)"}.get(m.get("source"), "Not copied")
-        if m.get("synced_at"):
+        src = {"production": "Production data", "preview": "Preview data (not published)",
+               "source": "From an outside source"}.get(m.get("source"), "Not copied")
+        if m.get("synced_at") and m.get("source"):
             mins = max(0, int((time.time() - float(m["synced_at"])) // 60))
-            src += f", copied {mins} min ago" if mins < 120 else f", copied {mins // 60} h ago"
+            src += (", copied just now" if mins < 1 else f", copied {mins} min ago" if mins < 120
+                    else f", copied {mins // 60} h ago" if mins < 2880 else f", copied {mins // 1440} days ago")
         parts.append(src)
     return "; ".join(dict.fromkeys(parts)) or "No data copied yet"
 

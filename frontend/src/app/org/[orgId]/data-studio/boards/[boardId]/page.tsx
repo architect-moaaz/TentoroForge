@@ -3,16 +3,18 @@
 // add a report or a note; share, export, schedule, versions.
 
 import { Suspense, use, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, Download, History, Loader2, Pencil, Plus, Share2, Trash2 } from "lucide-react";
+import { BadgeCheck, BarChart3, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { studio2, WINDOWS, type Tile } from "@/lib/data-studio";
-import { StudioHeader, useOverview } from "@/components/data-studio/StudioHeader";
+import { show, studio2, WINDOWS, type Tile } from "@/lib/data-studio";
+import { useOverview } from "@/components/data-studio/StudioHeader";
 import { BoardGrid } from "@/components/data-studio/BoardGrid";
 import { ShareDialog } from "@/components/data-studio/ShareDialog";
 import { ExportMenu } from "@/components/data-studio/ExportMenu";
 import { Versions } from "@/components/data-studio/Versions";
+import { Badge, btn, Busy, Dialog, Empty, MenuItem, More, Notice, Spinner, StudioPage } from "@/components/data-studio/kit";
 
 function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const router = useRouter();
@@ -27,6 +29,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const [name, setName] = useState("");
   const [panel, setPanel] = useState<"share" | "export" | "versions" | "add" | null>(null);
   useEffect(() => { if (item && !name) setName(item.name); }, [item, name]);
+  useEffect(() => { if (editing && item && draft === null) setDraft((item.body?.tiles as Tile[]) ?? []); }, [editing, item, draft]);
 
   const { data: result, isFetching, error } = useQuery({
     queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period],
@@ -45,82 +48,111 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const answered = new Map((result?.tiles ?? []).map((t) => [t.id, t]));
   const layout: Tile[] = (draft ?? (item?.body?.tiles as Tile[] | undefined) ?? []).map((t) => ({ ...t, ...(answered.get(t.id) ?? {}), w: t.w, h: t.h, title: t.title }));
   const options = result?.filter_options ?? [];
-  const btn = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800";
   const valueOf = (label: string) => String((filters ?? result?.filters ?? []).find((f) => f.label === label)?.value ?? "");
+  const startEditing = () => { setEditing(true); setDraft((item?.body?.tiles as Tile[]) ?? []); };
 
+  if (!item) return <StudioPage orgId={orgId} wide><Spinner label="Opening the board" /></StudioPage>;
   return (
-    <div className="flex min-h-full flex-col">
-      <StudioHeader orgId={orgId} />
-      <div className="space-y-4 px-6 py-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
+    <StudioPage orgId={orgId} wide>
+      <div className="space-y-3">
+        <Link href={`/org/${orgId}/data-studio/boards`} className="inline-flex items-center gap-1 text-[13px] font-medium text-ds-ink-2 hover:text-ds-ink">
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />Boards
+        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-3">
               {editing ? (
                 <input aria-label="Board name" value={name} onChange={(e) => setName(e.target.value)}
-                  className="min-w-0 rounded-md border border-slate-300 px-2 py-1 text-2xl font-semibold dark:border-slate-700 dark:bg-slate-900" />
-              ) : <h1 className="truncate text-2xl font-semibold text-slate-900 dark:text-white">{item?.name}</h1>}
-              {item?.trusted && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800"><BadgeCheck className="h-3.5 w-3.5" />Trusted</span>}
+                  className="min-w-0 flex-1 rounded-lg border border-ds-line bg-ds-paper px-2 py-0.5 text-[28px] font-semibold tracking-[-0.015em] text-ds-ink focus:border-ds-act focus:outline-none" />
+              ) : <h1 className="truncate text-[28px] font-semibold tracking-[-0.015em] text-ds-ink">{item.name}</h1>}
+              {item.trusted && <Badge tone="good"><BadgeCheck className="h-3.5 w-3.5" />Trusted</Badge>}
             </div>
-            <p className="text-xs text-slate-500">{result?.fresh}{result ? ` · ${result.rows_mode === "same" ? "everyone sees the owner’s numbers" : "each person sees their own rows"}` : ""}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {editing ? (
-              <>
-                <button type="button" className={btn} onClick={() => setPanel("add")}><Plus className="h-4 w-4" />Add</button>
-                <button type="button" className={btn} onClick={() => { setEditing(false); setDraft(null); setName(item?.name ?? ""); }}>Cancel</button>
-                <button type="button" onClick={() => save.mutate()} disabled={save.isPending}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-                  {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Save
-                </button>
-              </>
-            ) : (
-              <>
-                {canEdit && <button type="button" className={btn} onClick={() => { setEditing(true); setDraft((item?.body?.tiles as Tile[]) ?? []); }}><Pencil className="h-4 w-4" />Edit</button>}
-                <button type="button" className={btn} onClick={() => setPanel("versions")}><History className="h-4 w-4" />Versions</button>
-                <button type="button" className={btn} onClick={() => setPanel("export")}><Download className="h-4 w-4" />Export</button>
-                {canEdit && <button type="button" className={btn} onClick={() => setPanel("share")}><Share2 className="h-4 w-4" />Share</button>}
-                {overview?.me?.is_admin && <button type="button" className={btn} onClick={() => trust.mutate(!item?.trusted)}>{item?.trusted ? "Not trusted" : "Mark Trusted"}</button>}
-                {item?.level === "owner" && <button type="button" className={btn} aria-label="Delete board" onClick={() => { if (confirm("Delete this board?")) remove.mutate(); }}><Trash2 className="h-4 w-4" /></button>}
-              </>
+            {result && !editing && (
+              <p className="text-[13px] text-ds-ink-2">
+                {result.rows_mode === "same" ? "Everyone sees the owner’s numbers." : "Each person sees only the rows they’re allowed to."} {result.fresh}
+              </p>
             )}
           </div>
+          {!editing && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={btn("secondary")} onClick={() => setPanel("export")}><Download className="h-4 w-4" aria-hidden="true" />Export</button>
+              {canEdit && <button type="button" className={btn("secondary")} onClick={() => setPanel("share")}><Share2 className="h-4 w-4" aria-hidden="true" />Share</button>}
+              {canEdit && <button type="button" className={btn("primary")} onClick={startEditing}><Pencil className="h-4 w-4" aria-hidden="true" />Edit board</button>}
+              <More>{(close) => (<>
+                <MenuItem onClick={() => { close(); setPanel("versions"); }}><History className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Earlier versions</MenuItem>
+                {overview?.me?.is_admin && <MenuItem onClick={() => { close(); trust.mutate(!item.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
+                {item.level === "owner" && <MenuItem danger onClick={() => { close(); if (confirm("Delete this board for everyone it is shared with?")) remove.mutate(); }}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete board</MenuItem>}
+              </>)}</More>
+            </div>
+          )}
         </div>
-        {(
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
-            <label className="flex items-center gap-2 text-xs text-slate-500">Period
-              <select value={period ?? result?.period ?? "all"} onChange={(e) => setPeriod(e.target.value)}
-                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
-                {WINDOWS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
-              </select>
-            </label>
-            {options.map((o) => (
-              <label key={o.label} className="flex items-center gap-2 text-xs text-slate-500">{o.label}
-                <select value={valueOf(o.label)} onChange={(e) => {
-                  const rest = (filters ?? result?.filters ?? []).filter((f) => f.label !== o.label);
-                  setFilters(e.target.value ? [...rest, { label: o.label, value: e.target.value }] : rest);
-                }} className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
-                  <option value="">All</option>{o.choices.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </label>
-            ))}
-            {isFetching && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
-            <span className="ml-auto text-xs text-slate-500">Filters apply to every tile</span>
-          </div>
-        )}
-        {(result?.notes ?? []).map((n) => <p key={n} className="text-xs text-amber-800 dark:text-amber-300">{n}</p>)}
-        {error && <p className="text-sm text-red-700">{error instanceof ApiError ? error.message : "This board could not be opened."}</p>}
-        {save.isError && <p className="text-sm text-red-700">{save.error instanceof ApiError ? save.error.message : "Could not save."}</p>}
-        {layout.length === 0 && !editing ? <p className="text-sm text-slate-500">This board is empty.{canEdit ? " Press Edit to add reports." : ""}</p>
-          : <BoardGrid tiles={layout} editing={editing} onChange={setDraft} />}
       </div>
-      {panel === "add" && <AddTile orgId={orgId} onAdd={(t) => { setDraft([...(draft ?? []), t]); setPanel(null); }} onClose={() => setPanel(null)} />}
-      {panel === "share" && item && <ShareDialog orgId={orgId} itemId={item.id} kind="board" name={item.name} filterOptions={options}
+
+      {editing && (
+        <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ds-ink px-5 py-3 text-ds-paper shadow-lg">
+          <span className="text-sm">Editing. Drag tiles to move them, and use each tile’s controls to resize or remove it.</span>
+          <span className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setPanel("add")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-sm font-semibold hover:bg-white/20"><Plus className="h-4 w-4" aria-hidden="true" />Add a tile</button>
+            <button type="button" onClick={() => { setEditing(false); setDraft(null); setName(item.name); }} className="inline-flex h-9 items-center rounded-lg px-3 text-sm font-semibold hover:bg-white/10">Cancel</button>
+            <button type="button" onClick={() => save.mutate()} disabled={save.isPending} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-ds-paper px-4 text-sm font-semibold text-ds-ink hover:opacity-90 disabled:opacity-60">
+              <Busy on={save.isPending} />Save board
+            </button>
+          </span>
+        </div>
+      )}
+
+      {!editing && (
+        <div className="flex flex-wrap items-center gap-2">
+          <FilterPill label="Period" value={period ?? result?.period ?? "all"} onChange={(v) => setPeriod(v)}
+            options={WINDOWS.map((w) => ({ value: w.id, label: w.label }))} />
+          {options.map((o) => (
+            <FilterPill key={o.label} label={o.label} value={valueOf(o.label)} onChange={(v) => {
+              const rest = (filters ?? result?.filters ?? []).filter((f) => f.label !== o.label);
+              setFilters(v ? [...rest, { label: o.label, value: v }] : rest);
+            }} options={[{ value: "", label: "All" }, ...o.choices.map((c) => ({ value: c, label: show(c, "choice") }))]} />
+          ))}
+          <span className="text-[13px] text-ds-ink-3">{isFetching ? "Updating…" : "These apply to every tile."}</span>
+        </div>
+      )}
+      {(result?.notes ?? []).map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
+      {error && <Notice tone="bad">{error instanceof ApiError ? error.message : "This board could not be opened."}</Notice>}
+      {save.isError && <Notice tone="bad">{save.error instanceof ApiError ? save.error.message : "The board could not be saved."}</Notice>}
+      {layout.length === 0 && !editing ? (
+        <Empty icon={<LayoutGrid className="h-5 w-5" />} title="This board is empty"
+          body={canEdit ? "Add a saved report or a note. You can also add any answer from Ask straight onto a board." : "Its owner hasn’t added anything yet."}>
+          {canEdit && <button type="button" onClick={() => { startEditing(); setPanel("add"); }} className={btn("primary")}><Plus className="h-4 w-4" aria-hidden="true" />Add a tile</button>}
+        </Empty>
+      ) : layout.length === 0 && editing ? (
+        <button type="button" onClick={() => setPanel("add")}
+          className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ds-line text-sm font-medium text-ds-ink-2 hover:border-ds-act hover:text-ds-act">
+          <Plus className="h-5 w-5" aria-hidden="true" />Add the first tile
+        </button>
+      ) : <BoardGrid tiles={layout} editing={editing} onChange={setDraft} />}
+
+      {panel === "add" && <AddTile orgId={orgId} onAdd={(t) => { setDraft([...(draft ?? (item.body?.tiles as Tile[]) ?? []), t]); setPanel(null); }} onClose={() => setPanel(null)} />}
+      {panel === "share" && <ShareDialog orgId={orgId} itemId={item.id} kind="board" name={item.name} filterOptions={options}
         linksAllowed={!!overview?.me?.links_allowed} onClose={() => setPanel(null)} />}
-      {panel === "export" && item && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} filters={filters} period={period}
+      {panel === "export" && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} filters={filters} period={period}
         canSchedule={canEdit} onClose={() => setPanel(null)} />}
-      {panel === "versions" && item && <Versions orgId={orgId} itemId={item.id} canEdit={canEdit}
+      {panel === "versions" && <Versions orgId={orgId} itemId={item.id} canEdit={canEdit}
         onRestored={(saved) => { setName(saved.name); setPanel(null); }} onClose={() => setPanel(null)} />}
-    </div>
+    </StudioPage>
+  );
+}
+
+/** A filter that reads as "Status: All ▾". */
+function FilterPill({ label, value, options, onChange }: {
+  label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void;
+}) {
+  const on = value !== "" && value !== "all";
+  return (
+    <label className={`relative inline-flex items-center gap-1 rounded-full py-1.5 pl-3.5 pr-3 text-[13px] ring-1 ring-inset transition-colors ${on ? "bg-ds-act-soft text-ds-ink ring-ds-act/30" : "bg-ds-paper text-ds-ink-2 ring-ds-line hover:ring-ds-ink-3"}`}>
+      <span>{label}:</span>
+      <span className="font-semibold text-ds-ink">{options.find((o) => o.value === value)?.label ?? "All"}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="absolute inset-0 cursor-pointer opacity-0">
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -128,22 +160,28 @@ function AddTile({ orgId, onAdd, onClose }: { orgId: string; onAdd: (t: Tile) =>
   const { data: reports } = useQuery({ queryKey: ["studio-items", orgId, "report"], queryFn: () => studio2.items(orgId, "report") });
   const id = () => `t${Date.now().toString(36)}`;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 p-6" onClick={onClose}>
-      <section role="dialog" aria-modal="true" aria-label="Add to the board" onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md space-y-3 rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900">
-        <h2 className="text-lg font-semibold">Add to the board</h2>
-        <button type="button" onClick={() => onAdd({ id: id(), kind: "text", title: "Note", text: "", w: 2, h: 1 })}
-          className="w-full rounded-lg border border-dashed border-slate-300 px-3 py-2 text-left text-sm dark:border-slate-600">A note (text)</button>
-        <h3 className="text-sm font-semibold text-slate-600">A saved report</h3>
-        <ul className="max-h-80 space-y-1 overflow-y-auto">
-          {(reports ?? []).map((r) => (
-            <li key={r.id}><button type="button" onClick={() => onAdd({ id: id(), kind: "report", report_id: r.id, title: r.name, w: 2, h: 1 })}
-              className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-800">{r.name}</button></li>
-          ))}
-          {reports && !reports.length && <li className="text-sm text-slate-500">No saved reports yet.</li>}
-        </ul>
-      </section>
-    </div>
+    <Dialog title="Add a tile" onClose={onClose} width="max-w-md">
+      <button type="button" onClick={() => onAdd({ id: id(), kind: "text", title: "Note", text: "", w: 2, h: 1 })}
+        className="flex w-full items-center gap-3 rounded-xl border border-ds-line p-3.5 text-left hover:border-ds-act">
+        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-ds-wash text-ds-ink-2"><StickyNote className="h-4 w-4" aria-hidden="true" /></span>
+        <span><span className="block text-sm font-semibold text-ds-ink">A note</span><span className="block text-[13px] text-ds-ink-2">Words for whoever reads the board.</span></span>
+      </button>
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold text-ds-ink">A saved report</h3>
+        {!reports ? <Spinner /> : reports.length ? (
+          <ul className="max-h-80 space-y-1 overflow-y-auto">
+            {reports.map((r) => (
+              <li key={r.id}>
+                <button type="button" onClick={() => onAdd({ id: id(), kind: "report", report_id: r.id, title: r.name, w: 2, h: 1 })}
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-ds-ink hover:bg-ds-wash">
+                  <BarChart3 className="h-4 w-4 shrink-0 text-ds-act" aria-hidden="true" /><span className="truncate">{r.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-[13px] text-ds-ink-2">No saved reports yet. Ask a question and press Save as report, or add the answer straight from Ask.</p>}
+      </div>
+    </Dialog>
   );
 }
 

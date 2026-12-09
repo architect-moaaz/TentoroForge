@@ -3,12 +3,12 @@
 // Shows the cut it was made to show; asks for a password or an emailed code when it was made to.
 
 import { use, useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { AnswerChart } from "@/components/data-studio/AnswerChart";
+import { Download, Loader2, LockKeyhole } from "lucide-react";
+import { BoardGrid } from "@/components/data-studio/BoardGrid";
 import { FORMATS, type RunResult } from "@/lib/data-studio";
+import { Badge, btn, Busy, field, Label, Notice } from "@/components/data-studio/kit";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
-const SPAN: Record<number, string> = { 1: "lg:col-span-1", 2: "lg:col-span-2", 3: "lg:col-span-3", 4: "lg:col-span-4" };
 
 type About = { name: string; kind: string; mode: string; allow_export: boolean; needs: { password: boolean; email_domain: string | null }; cut_label: string };
 
@@ -32,6 +32,7 @@ function Opened({ token }: { token: string }) {
   const [sent, setSent] = useState(false);
   const [data, setData] = useState<(RunResult & { name: string }) | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState<string | null>(null);
 
   useEffect(() => { call<About>(token).then(setAbout, (e) => setError(e.message)); }, [token]);
   const open = useCallback(async () => {
@@ -42,65 +43,78 @@ function Opened({ token }: { token: string }) {
   useEffect(() => { if (about && !about.needs.password && !about.needs.email_domain) open(); }, [about]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportAs = async (format: string) => {
-    const res = await fetch(`${API}/api/studio-links/${token}/export`, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ format, password: password || null, email: email || null, code: code || null }) });
-    if (!res.ok) { setError("Export failed."); return; }
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement("a");
-    a.href = url; a.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || `export.${format}`;
-    a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setExporting(format);
+    try {
+      const res = await fetch(`${API}/api/studio-links/${token}/export`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format, password: password || null, email: email || null, code: code || null }) });
+      if (!res.ok) { setError("The file could not be made. Try again in a moment."); return; }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url; a.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || `export.${format}`;
+      a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } finally { setExporting(null); }
   };
 
-  const inp = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm";
+  const locked = about && !data && (about.needs.password || about.needs.email_domain);
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900">
-      <div className="mx-auto max-w-6xl space-y-6">
-        {error && !about && <p className="rounded-lg bg-white p-6 text-center text-slate-700 shadow-sm">{error}</p>}
-        {about && !data && (about.needs.password || about.needs.email_domain) && (
-          <form onSubmit={(e) => { e.preventDefault(); open(); }} className="mx-auto max-w-sm space-y-3 rounded-xl bg-white p-6 shadow-sm">
-            <h1 className="text-lg font-semibold">{about.name}</h1>
-            {about.needs.password && <label className="block text-sm">Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inp} mt-1`} /></label>}
-            {about.needs.email_domain && (
-              <div className="space-y-2">
-                <label className="block text-sm">Your @{about.needs.email_domain} address
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={`${inp} mt-1`} /></label>
+    <main className="min-h-screen bg-ds-wash px-5 py-10 text-ds-ink lg:px-10">
+      <div className="mx-auto max-w-6xl space-y-8">
+        {error && !about && (
+          <div className="mx-auto max-w-md space-y-2 rounded-2xl border border-ds-line bg-ds-paper p-8 text-center">
+            <p className="text-lg font-semibold">This link can’t be opened</p>
+            <p className="text-sm text-ds-ink-2">{error} If you need it, ask whoever sent it for a new one.</p>
+          </div>
+        )}
+        {locked && (
+          <form onSubmit={(e) => { e.preventDefault(); open(); }} className="ds-rise mx-auto max-w-sm space-y-5 rounded-2xl border border-ds-line bg-ds-paper p-7">
+            <div className="space-y-2">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-ds-act-soft text-ds-act"><LockKeyhole className="h-5 w-5" aria-hidden="true" /></span>
+              <h1 className="text-xl font-semibold">{about!.name}</h1>
+              <p className="text-sm text-ds-ink-2">Whoever shared this asked for {about!.needs.password && about!.needs.email_domain ? "a password and your work email" : about!.needs.password ? "a password" : "your work email"} first.</p>
+            </div>
+            {about!.needs.password && <Label text="Password"><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={field} autoComplete="current-password" /></Label>}
+            {about!.needs.email_domain && (
+              <div className="space-y-3">
+                <Label text={`Your @${about!.needs.email_domain} address`}><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={field} autoComplete="email" /></Label>
                 {!sent ? (
-                  <button type="button" onClick={async () => { try { await call(`${token}/code`, { email }); setSent(true); } catch (e) { setError((e as Error).message); } }}
-                    className="rounded-md border border-slate-300 px-3 py-1.5 text-sm">Send me a code</button>
-                ) : <label className="block text-sm">The code we sent<input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" className={`${inp} mt-1`} /></label>}
+                  <button type="button" disabled={!email.includes("@")} onClick={async () => { try { await call(`${token}/code`, { email }); setSent(true); setError(null); } catch (e) { setError((e as Error).message); } }}
+                    className={btn("secondary", "sm")}>Email me a code</button>
+                ) : <Label text="The code we emailed you"><input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" className={field} /></Label>}
               </div>
             )}
-            <button type="submit" disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}Open
-            </button>
-            {error && <p className="text-sm text-red-700">{error}</p>}
+            <button type="submit" disabled={busy} className={`${btn("primary")} w-full`}><Busy on={busy} />Open it</button>
+            {error && <Notice tone="bad">{error}</Notice>}
           </form>
         )}
-        {about && !data && !about.needs.password && !about.needs.email_domain && !error && <Loader2 className="mx-auto h-6 w-6 animate-spin text-slate-400" />}
+        {about && !data && !locked && !error && (
+          <div className="flex items-center justify-center gap-2 py-20 text-sm text-ds-ink-2"><Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />Opening {about.name}…</div>
+        )}
+        {about && !data && !locked && error && <Notice tone="bad">{error}</Notice>}
         {data && (
           <>
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h1 className="text-2xl font-semibold">{data.name}</h1>
-                <p className="text-xs text-slate-500">{about?.cut_label} · {data.fresh}</p>
+            <header className="flex flex-wrap items-end justify-between gap-4">
+              <div className="space-y-2">
+                <p className="text-[13px] text-ds-ink-3">Shared with you from Forge Data Studio</p>
+                <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.02em]">{data.name}</h1>
+                <div className="flex flex-wrap items-center gap-2 text-[13px] text-ds-ink-2">
+                  {about?.cut_label && about.cut_label !== "All of it" && <Badge tone="info">{about.cut_label}</Badge>}
+                  <span>{data.fresh}</span>
+                </div>
               </div>
               {about?.allow_export && (
-                <div className="flex flex-wrap gap-2">{FORMATS.map((f) => (
-                  <button key={f.id} type="button" onClick={() => exportAs(f.id)} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium">{f.name}</button>
-                ))}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] text-ds-ink-2">Download</span>
+                  {FORMATS.map((f) => (
+                    <button key={f.id} type="button" title={f.about} disabled={!!exporting} onClick={() => exportAs(f.id)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-ds-line bg-ds-paper px-3 py-1 text-[13px] text-ds-ink hover:border-ds-act disabled:opacity-60">
+                      {exporting === f.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Download className="h-3.5 w-3.5 text-ds-ink-3" aria-hidden="true" />}{f.name}
+                    </button>
+                  ))}
+                </div>
               )}
-            </div>
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-              {data.tiles.map((t) => (
-                <section key={t.id} className={`flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 ${SPAN[t.w ?? 2] ?? SPAN[2]}`}>
-                  <h2 className="text-sm font-semibold">{t.title}</h2>
-                  {t.kind === "text" ? <p className="whitespace-pre-wrap text-sm">{t.text}</p>
-                    : t.error ? <p className="text-sm text-amber-800">{t.error}</p>
-                    : t.columns && t.rows ? <AnswerChart chart={t.chart ?? "table"} columns={t.columns} rows={t.rows} /> : null}
-                </section>
-              ))}
-            </div>
-            <p className="text-center text-xs text-slate-400">Shared from Forge Data Studio</p>
+            </header>
+            {error && <Notice tone="bad">{error}</Notice>}
+            <BoardGrid tiles={data.tiles} />
           </>
         )}
       </div>

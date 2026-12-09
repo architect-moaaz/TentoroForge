@@ -166,6 +166,13 @@ export interface Me { user_id: string; is_admin: boolean; can_create: boolean; c
 export interface ItemSummary {
   id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed"; name: string; folder_id: string | null;
   owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
+  /** Shapes for a list card, never a value from the data (backend items.glance). */
+  glance?: {
+    chart?: "number" | "bar" | "line" | "table"; record?: string | null;
+    tiles?: [number, number, string][];
+    from?: string | null; to?: string | null; to_kind?: string; side?: string | null; paused?: boolean;
+    source_kind?: string; tables?: number;
+  };
 }
 export interface Item extends ItemSummary { body: Record<string, any> }
 
@@ -289,3 +296,76 @@ export const WINDOWS: { id: string; label: string }[] = [
   { id: "last_7_days", label: "Last 7 days" }, { id: "last_30_days", label: "Last 30 days" }, { id: "last_90_days", label: "Last 90 days" },
   { id: "this_quarter", label: "This quarter" }, { id: "this_year", label: "This year" }, { id: "last_year", label: "Last year" },
 ];
+
+
+// ── words for people ──────────────────────────────────────────────────────
+
+/** "4 min ago", "yesterday", "3 Dec" — how long since, as a person says it. */
+export function ago(when: string | number | null | undefined): string {
+  if (when === null || when === undefined || when === "") return "";
+  // the server keeps UTC; a time written without a zone is still UTC, not the viewer's local time
+  const t = typeof when === "number" ? when * (when < 1e12 ? 1000 : 1)
+    : Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(when) || !when.includes("T") ? when : `${when}Z`);
+  if (!Number.isFinite(t)) return "";
+  const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  if (mins < 1440) return `${Math.round(mins / 60)} h ago`;
+  if (mins < 2880) return "yesterday";
+  if (mins < 10080) return `${Math.round(mins / 1440)} days ago`;
+  return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+/** A piece of an answer's sentence: words, or a figure drawn as a figure. */
+export type Said = string | { n: string };
+
+/** The answer in one plain sentence, worked out from its rows — never by a model,
+ *  so it can only say what the rows say. */
+export function sayAnswer(a: Pick<Answer, "chart" | "columns" | "rows" | "query">): Said[] {
+  const cols = a.columns.map((c, i) => [c, i] as const);
+  const dim = cols.find(([c]) => c.role === "dimension");
+  const mea = cols.find(([c]) => c.role === "measure");
+  const agg = String(((a.query as { measures?: { aggregation?: string }[] })?.measures ?? [])[0]?.aggregation ?? "count");
+  if (!a.rows.length) return ["Nothing matches."];
+  if (!mea) return [`Here ${a.rows.length === 1 ? "is the 1 row" : `are the ${a.rows.length.toLocaleString()} rows`} that match.`];
+  const [m, mi] = mea;
+  const fig = (v: unknown) => ({ n: show(v, m.kind) });
+  if (!dim || a.chart === "number") return [`${m.label}: `, fig(a.rows[0][mi]), "."];
+  const [d, di] = dim;
+  const label = (r: unknown[]) => show(r[di], d.kind);
+  const vals = a.rows.map((r) => Number(r[mi]) || 0);
+  if (a.chart === "line" || d.bucket) {
+    const first = a.rows[0], last = a.rows[a.rows.length - 1];
+    const same = Number(first[mi]) === Number(last[mi]);
+    const out: Said[] = same
+      ? [`${m.label} was `, fig(last[mi]), ` in ${label(first)} and again in ${label(last)}.`]
+      : [`${m.label} went from `, fig(first[mi]), ` in ${label(first)} to `, fig(last[mi]), ` in ${label(last)}.`];
+    const peak = vals.indexOf(Math.max(...vals));
+    if (a.rows.length > 2 && peak !== vals.length - 1 && peak !== 0) out.push(` The highest was `, fig(a.rows[peak][mi]), ` in ${label(a.rows[peak])}.`);
+    return out;
+  }
+  if (a.rows.length === 1) return [`${label(a.rows[0])}: `, fig(a.rows[0][mi]), "."];
+  const order = vals.map((v, k) => k).sort((x, y) => vals[y] - vals[x]);
+  const top = order[0], low = order[order.length - 1];
+  if (vals[top] === vals[low]) return [`Each ${d.label.toLowerCase()} has `, fig(a.rows[top][mi]), "."];
+  const adds = agg === "count" || agg === "sum" || agg === "distinct";
+  const total = vals.reduce((x, y) => x + y, 0);
+  const tied = order.filter((k) => vals[k] === vals[top]);
+  if (tied.length > 1) {   // a shared lead is said as one
+    const names = tied.slice(0, 3).map((k) => label(a.rows[k]));
+    const who = tied.length > 3 ? `${names.join(", ")} and ${tied.length - 3} more` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+    return adds && total > 0
+      ? [`${who} share the lead with `, fig(a.rows[top][mi]), ` each, of the `, fig(total), ` in all.`]
+      : [`${who} share the top spot at `, fig(a.rows[top][mi]), "."];
+  }
+  if (adds && total > 0) {
+    const pct = Math.round((vals[top] / total) * 100);
+    return [`${label(a.rows[top])} leads with `, fig(a.rows[top][mi]), `, `, { n: `${pct}%` }, ` of the `, fig(total), ` in all.`];
+  }
+  return [`${label(a.rows[top])} is highest at `, fig(a.rows[top][mi]), `; ${label(a.rows[low])} is lowest at `, fig(a.rows[low][mi]), "."];
+}
+
+/** The sentence as plain text — for titles, history and screen readers. */
+export function sayText(a: Pick<Answer, "chart" | "columns" | "rows" | "query">): string {
+  return sayAnswer(a).map((p) => (typeof p === "string" ? p : p.n)).join("");
+}

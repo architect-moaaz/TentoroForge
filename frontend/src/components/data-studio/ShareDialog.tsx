@@ -4,9 +4,10 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Link2, Loader2, X } from "lucide-react";
+import { Check, Copy, Link2, Search, UserRound, Users, X } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { studio2, type LinkInfo, type Principal, type Share } from "@/lib/data-studio";
+import { Badge, btn, Busy, Dialog, field, Label, Notice, pick } from "@/components/data-studio/kit";
 
 export function ShareDialog({ orgId, itemId, kind, name, filterOptions, linksAllowed, onClose }: {
   orgId: string; itemId: string; kind: string; name: string;
@@ -30,72 +31,76 @@ export function ShareDialog({ orgId, itemId, kind, name, filterOptions, linksAll
     mutationFn: () => studio2.setShares(orgId, itemId, list, kind === "board" || kind === "report" ? rowMode : undefined),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["studio-shares", orgId, itemId] }); onClose(); },
   });
-  const kindWord = (p: Principal) => ({ user: "Person", member_role: "Level", role: "Role", team: "Team" } as const)[p.kind];
+  const kindWord = (k: Principal["kind"]) => ({ user: "Person", member_role: "Level", role: "Role", team: "Team" } as const)[k];
+  const dashboardish = kind === "board" || kind === "report";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/30 p-4 sm:p-10" onClick={onClose}>
-      <section role="dialog" aria-modal="true" aria-label={`Share ${name}`} onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl space-y-5 rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Share “{name}”</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-4 w-4" /></button>
-        </div>
-        <div className="relative">
-          <label htmlFor="share-find" className="sr-only">Add people, roles or teams</label>
-          <input id="share-find" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Add people, roles or teams"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950" />
-          {matches.length > 0 && (
-            <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900">
-              {matches.map((p) => (
-                <li key={`${p.kind}:${p.id}`}>
-                  <button type="button" className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
-                    onClick={() => { setShares([...list, { principal_kind: p.kind, principal_id: p.id, level: "viewer" }]); setFind(""); }}>
-                    <span>{p.name}{p.email ? <span className="ml-2 text-xs text-slate-500">{p.email}</span> : null}</span>
-                    <span className="text-xs text-slate-500">{kindWord(p)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-          <li className="flex items-center justify-between py-2 text-sm"><span>The owner</span><span className="text-slate-500">Owner</span></li>
-          {list.map((s, i) => (
-            <li key={`${s.principal_kind}:${s.principal_id}`} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <span className="truncate">{nameOf(s)}</span>
-              <span className="flex items-center gap-2">
-                <select value={s.level} aria-label={`What ${nameOf(s)} can do`}
-                  onChange={(e) => setShares(list.map((x, k) => (k === i ? { ...x, level: e.target.value as Share["level"] } : x)))}
-                  className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950">
-                  <option value="viewer">Can view</option><option value="editor">Can edit</option>
-                </select>
-                <button type="button" aria-label={`Stop sharing with ${nameOf(s)}`} onClick={() => setShares(list.filter((_, k) => k !== i))}><X className="h-3.5 w-3.5" /></button>
-              </span>
-            </li>
-          ))}
-        </ul>
-        {(kind === "board" || kind === "report") && (
-          <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-semibold text-slate-900 dark:text-white">Which rows do they see?</legend>
-            <label className="flex gap-2 text-sm"><input type="radio" name="rows" checked={rowMode === "own"} onChange={() => setRows("own")} className="mt-1" />
-              <span><b>Each person sees their own slice</b><br /><span className="text-slate-500">Only what their role in each app lets them see.</span></span></label>
-            <label className="flex gap-2 text-sm"><input type="radio" name="rows" checked={rowMode === "same"} onChange={() => setRows("same")} className="mt-1" />
-              <span><b>Everyone sees the same numbers</b><br /><span className="text-slate-500">They see what the owner can see.</span></span></label>
-            {rowMode === "same" && <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">People you share with will see totals from data they can’t open themselves. Every view is logged.</p>}
-          </fieldset>
+    <Dialog title={`Share “${name}”`} onClose={onClose} width="max-w-xl"
+      footer={<>
+        {save.isError && <span className="mr-auto text-sm text-ds-bad">{save.error instanceof ApiError ? save.error.message : "Sharing could not be saved."}</span>}
+        <button type="button" onClick={onClose} className={btn("quiet")}>Cancel</button>
+        <button type="button" onClick={() => save.mutate()} disabled={save.isPending} className={btn("primary")}><Busy on={save.isPending} />Save sharing</button>
+      </>}>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-ink-3" aria-hidden="true" />
+        <label htmlFor="share-find" className="sr-only">Add people, roles or teams</label>
+        <input id="share-find" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Add people, roles or teams" autoComplete="off"
+          className={`${field} h-11 pl-9`} />
+        {matches.length > 0 && (
+          <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-xl border border-ds-line bg-ds-paper shadow-lg">
+            {matches.map((p) => (
+              <li key={`${p.kind}:${p.id}`}>
+                <button type="button" className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm hover:bg-ds-wash"
+                  onClick={() => { setShares([...list, { principal_kind: p.kind, principal_id: p.id, level: "viewer" }]); setFind(""); }}>
+                  <span className="min-w-0 truncate text-ds-ink">{p.name}{p.email ? <span className="ml-2 text-xs text-ds-ink-3">{p.email}</span> : null}</span>
+                  <Badge>{kindWord(p.kind)}</Badge>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
-        {save.isError && <p className="text-sm text-red-700">{save.error instanceof ApiError ? save.error.message : "Could not save."}</p>}
-        {(kind === "board" || kind === "report") && (linksAllowed
-          ? <Links orgId={orgId} itemId={itemId} filterOptions={filterOptions} />
-          : <p className="text-xs text-slate-500">Sharing by link is turned off for your organisation.</p>)}
-        <div className="flex justify-end">
-          <button type="button" onClick={() => save.mutate()} disabled={save.isPending}
-            className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
-            {save.isPending ? "Saving…" : "Done"}
-          </button>
-        </div>
-      </section>
-    </div>
+      </div>
+      <ul className="divide-y divide-ds-line rounded-xl border border-ds-line">
+        <li className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+          <span className="flex items-center gap-2.5 text-ds-ink"><UserRound className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />The owner</span>
+          <span className="text-[13px] text-ds-ink-2">Owner</span>
+        </li>
+        {list.map((s, i) => (
+          <li key={`${s.principal_kind}:${s.principal_id}`} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
+            <span className="flex min-w-0 items-center gap-2.5 text-ds-ink">
+              {s.principal_kind === "user" ? <UserRound className="h-4 w-4 shrink-0 text-ds-ink-3" aria-hidden="true" /> : <Users className="h-4 w-4 shrink-0 text-ds-ink-3" aria-hidden="true" />}
+              <span className="truncate">{nameOf(s)}</span>
+              {s.principal_kind !== "user" && <Badge>{kindWord(s.principal_kind)}</Badge>}
+            </span>
+            <span className="flex items-center gap-1">
+              <select value={s.level} aria-label={`What ${nameOf(s)} can do`}
+                onChange={(e) => setShares(list.map((x, k) => (k === i ? { ...x, level: e.target.value as Share["level"] } : x)))} className={`${pick} py-1 text-[13px]`}>
+                <option value="viewer">Can view</option><option value="editor">Can edit</option>
+              </select>
+              <button type="button" aria-label={`Stop sharing with ${nameOf(s)}`} onClick={() => setShares(list.filter((_, k) => k !== i))}
+                className="rounded-md p-1.5 text-ds-ink-3 hover:bg-ds-bad-soft hover:text-ds-bad"><X className="h-3.5 w-3.5" /></button>
+            </span>
+          </li>
+        ))}
+        {!list.length && <li className="px-4 py-3 text-[13px] text-ds-ink-3">Not shared with anyone yet. Only you can see it.</li>}
+      </ul>
+      {dashboardish && (
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-semibold text-ds-ink">Which rows do they see?</legend>
+          {([["own", "Each person sees their own", "Only the rows their role in each app lets them see."],
+             ["same", "Everyone sees the same numbers", "They see what the owner can see."]] as const).map(([v, t, about]) => (
+            <label key={v} className={`flex cursor-pointer gap-3 rounded-xl border p-3.5 text-sm transition-colors ${rowMode === v ? "border-ds-act bg-ds-act-soft/60" : "border-ds-line hover:border-ds-ink-3"}`}>
+              <input type="radio" name="rows" checked={rowMode === v} onChange={() => setRows(v)} className="mt-0.5 accent-[var(--ds-act)]" />
+              <span><span className="block font-medium text-ds-ink">{t}</span><span className="block text-[13px] text-ds-ink-2">{about}</span></span>
+            </label>
+          ))}
+          {rowMode === "same" && <Notice tone="warn">People you share with will see totals from rows they can’t open themselves. Every view is logged.</Notice>}
+        </fieldset>
+      )}
+      {dashboardish && (linksAllowed
+        ? <Links orgId={orgId} itemId={itemId} filterOptions={filterOptions} />
+        : <p className="text-[13px] text-ds-ink-3">Sharing by link is turned off for your organisation.</p>)}
+    </Dialog>
   );
 }
 
@@ -119,7 +124,7 @@ function Links({ orgId, itemId, filterOptions }: { orgId: string; itemId: string
       mode, expires_in_days: days === "never" ? null : Number(days), password: password || null,
       email_domain: domain || null, allow_export: allowExport,
     }),
-    onSuccess: (l) => { setMade(l); setOpen(false); qc.invalidateQueries({ queryKey: ["studio-links", orgId, itemId] }); },
+    onSuccess: (l) => { setMade(l); setCopied(false); setOpen(false); qc.invalidateQueries({ queryKey: ["studio-links", orgId, itemId] }); },
   });
   const revoke = useMutation({
     mutationFn: (id: string) => studio2.revokeLink(orgId, itemId, id),
@@ -130,73 +135,80 @@ function Links({ orgId, itemId, filterOptions }: { orgId: string; itemId: string
   const choices = filterOptions.find((f) => f.label === cutLabel)?.choices ?? [];
 
   return (
-    <div className="space-y-3 rounded-xl bg-slate-50 p-4 dark:bg-slate-950">
+    <div className="space-y-4 rounded-xl bg-ds-wash p-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-2 text-sm font-semibold"><Link2 className="h-4 w-4" />Anyone with the link</span>
-        {!open && <button type="button" onClick={() => setOpen(true)} className="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300">Make a link</button>}
+        <span className="flex items-center gap-2 text-sm font-semibold text-ds-ink"><Link2 className="h-4 w-4 text-ds-act" aria-hidden="true" />Anyone with the link</span>
+        {!open && <button type="button" onClick={() => setOpen(true)} className={btn("secondary", "sm")}>Make a link</button>}
       </div>
       {made?.token && (
-        <div className="space-y-1">
+        <div className="ds-rise space-y-1.5">
           <div className="flex gap-2">
-            <input readOnly value={url} aria-label="The new link" className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900" />
-            <button type="button" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs dark:border-slate-700">
+            <input readOnly value={url} aria-label="The new link" onFocus={(e) => e.target.select()} className={`${field} h-9 py-1 text-xs`} />
+            <button type="button" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); }} className={btn(copied ? "secondary" : "primary", "sm")}>
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? "Copied" : "Copy"}
             </button>
           </div>
-          <p className="text-xs text-slate-500">Copy it now — for safety it is shown only this once.</p>
+          <p className="text-xs text-ds-warn">Copy it now. For safety it is shown only this once.</p>
         </div>
       )}
       {open && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs text-slate-500">Shows only rows where
-            <select value={cutLabel} onChange={(e) => { setCutLabel(e.target.value); setCutValue(""); }} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900">
-              <option value="">— all of it —</option>{filterOptions.map((f) => <option key={f.label} value={f.label}>{f.label}</option>)}
+        <div className="ds-rise grid gap-4 sm:grid-cols-2">
+          <Label text="Show only rows where">
+            <select value={cutLabel} onChange={(e) => { setCutLabel(e.target.value); setCutValue(""); }} className={field}>
+              <option value="">All of it</option>{filterOptions.map((f) => <option key={f.label} value={f.label}>{f.label}</option>)}
             </select>
-          </label>
-          <label className="text-xs text-slate-500">is
-            <select value={cutValue} disabled={!cutLabel} onChange={(e) => setCutValue(e.target.value)} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900">
-              <option value="">—</option>{choices.map((c) => <option key={c} value={c}>{c}</option>)}
+          </Label>
+          <Label text="is">
+            <select value={cutValue} disabled={!cutLabel} onChange={(e) => setCutValue(e.target.value)} className={field}>
+              <option value="">Pick one</option>{choices.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
-          </label>
-          <label className="text-xs text-slate-500">They can
-            <select value={mode} onChange={(e) => setMode(e.target.value as "view" | "edit")} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900">
-              <option value="view">View</option><option value="edit">Change the filters</option>
+          </Label>
+          <Label text="They can">
+            <select value={mode} onChange={(e) => setMode(e.target.value as "view" | "edit")} className={field}>
+              <option value="view">Look</option><option value="edit">Look and change the filters</option>
             </select>
-          </label>
-          <label className="text-xs text-slate-500">Ends
-            <select value={days} onChange={(e) => setDays(e.target.value)} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900">
+          </Label>
+          <Label text="The link stops working">
+            <select value={days} onChange={(e) => setDays(e.target.value)} className={field}>
               <option value="7">in 7 days</option><option value="30">in 30 days</option><option value="90">in 90 days</option><option value="never">never</option>
             </select>
+          </Label>
+          <Label text="Password" hint="Optional">
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={field} autoComplete="new-password" />
+          </Label>
+          <Label text="Only email addresses at" hint="Optional. They get a code by email.">
+            <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="example.com" className={field} />
+          </Label>
+          <label className="flex items-center gap-2 text-sm text-ds-ink sm:col-span-2">
+            <input type="checkbox" checked={allowExport} onChange={(e) => setAllowExport(e.target.checked)} className="accent-[var(--ds-act)]" />They can download it as a file
           </label>
-          <label className="text-xs text-slate-500">Password (optional)
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900" />
-          </label>
-          <label className="text-xs text-slate-500">Only addresses at (optional)
-            <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="example.com" className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900" />
-          </label>
-          <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={allowExport} onChange={(e) => setAllowExport(e.target.checked)} />Allow export</label>
-          <p className="text-xs text-slate-500 sm:col-span-2">Sensitive fields are never shown on a link. You can turn a link off at any time.</p>
+          <p className="text-[13px] text-ds-ink-2 sm:col-span-2">Sensitive fields are never shown on a link. You can turn a link off at any time.</p>
           <div className="flex gap-2 sm:col-span-2">
-            <button type="button" onClick={() => make.mutate()} disabled={make.isPending}
-              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60">
-              {make.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Make the link
-            </button>
-            <button type="button" onClick={() => setOpen(false)} className="rounded-md px-3 py-1.5 text-sm">Cancel</button>
+            <button type="button" onClick={() => make.mutate()} disabled={make.isPending || (!!cutLabel && !cutValue)} className={btn("primary", "sm")}><Busy on={make.isPending} />Make the link</button>
+            <button type="button" onClick={() => setOpen(false)} className={btn("quiet", "sm")}>Cancel</button>
           </div>
-          {make.isError && <p className="text-sm text-red-700 sm:col-span-2">{make.error instanceof ApiError ? make.error.message : "Could not make the link."}</p>}
+          {make.isError && <div className="sm:col-span-2"><Notice tone="bad">{make.error instanceof ApiError ? make.error.message : "The link could not be made."}</Notice></div>}
         </div>
       )}
       {live.length > 0 && (
-        <ul className="space-y-1 text-xs">
+        <ul className="space-y-1.5">
           {live.map((l) => (
-            <li key={l.id} className="flex items-center justify-between gap-2">
-              <span>…{l.last4} · {l.cut_label} · {l.mode === "edit" ? "can change filters" : "view"}{l.password ? " · password" : ""}{l.email_domain ? ` · @${l.email_domain}` : ""} · opened {l.opens}×{l.expires_at ? ` · ends ${new Date(l.expires_at).toLocaleDateString()}` : ""}</span>
-              <button type="button" onClick={() => revoke.mutate(l.id)} className="font-medium text-red-700 hover:underline">Turn off</button>
+            <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-ds-paper px-3 py-2 text-[13px] ring-1 ring-ds-line">
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-ds-ink">
+                <span className="font-medium">Link ending {l.last4}</span>
+                <Badge>{l.cut_label}</Badge>
+                {l.mode === "edit" && <Badge>Can change filters</Badge>}
+                {l.password && <Badge>Password</Badge>}
+                {l.email_domain && <Badge>@{l.email_domain}</Badge>}
+                <span className="text-ds-ink-3">opened {l.opens} {l.opens === 1 ? "time" : "times"}{l.expires_at ? `, stops ${new Date(l.expires_at).toLocaleDateString()}` : ""}</span>
+              </span>
+              <button type="button" onClick={() => revoke.mutate(l.id)} className={btn("danger", "sm")}>Turn off</button>
             </li>
           ))}
         </ul>
       )}
+      {!live.length && !open && !made && <p className="text-[13px] text-ds-ink-2">No links yet. A link can show just part of it, end on a date, and need a password.</p>}
     </div>
   );
 }
+

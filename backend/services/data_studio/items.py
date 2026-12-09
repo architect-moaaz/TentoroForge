@@ -114,7 +114,35 @@ async def listing(db: AsyncSession, org_id: uuid.UUID, who: A.Who, kind: str | N
 def summary(item: StudioItem, have: str) -> dict[str, Any]:
     return {"id": str(item.id), "kind": item.kind, "name": item.name, "folder_id": str(item.folder_id) if item.folder_id else None,
             "owner_id": str(item.owner_id), "trusted": item.trusted, "version": item.version, "level": have,
-            "updated_at": item.updated_at.isoformat() if item.updated_at else None}
+            "updated_at": item.updated_at.isoformat() if item.updated_at else None, "glance": glance(item)}
+
+
+def glance(item: StudioItem) -> dict[str, Any]:
+    """What a list card draws without opening the item: a report's chart kind and
+    record, a board's tile layout, a feed's route, a source's kind and tables.
+    Shapes only — never a value from the data."""
+    body = item.body or {}
+    try:
+        if item.kind == "report":
+            q = body.get("query") or {}
+            dims = q.get("dimensions") or []
+            shown = q.get("show") if q.get("show") not in (None, "", "auto") else None
+            chart = shown or ("line" if dims and dims[0].get("bucket") else "bar" if dims else "number")
+            return {"chart": chart, "record": (q.get("from") or {}).get("record")}
+        if item.kind == "board":
+            return {"tiles": [[int(t.get("w") or 2), int(t.get("h") or 1), t.get("kind") or "report"]
+                              for t in (body.get("tiles") or [])[:16]]}
+        if item.kind == "feed":
+            to = body.get("to") or {}
+            return {"from": (body.get("from") or {}).get("record"),
+                    "to": to.get("name") if to.get("kind") == "dataset" else to.get("record"),
+                    "to_kind": to.get("kind"), "side": to.get("side"), "paused": bool(body.get("paused"))}
+        if item.kind == "source":
+            tables = body.get("tables") or []
+            return {"source_kind": body.get("kind"), "tables": sum(1 for t in tables if t.get("use", True))}
+    except (AttributeError, TypeError, ValueError):
+        return {}
+    return {}
 
 
 def full(item: StudioItem, have: str) -> dict[str, Any]:

@@ -3,46 +3,50 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Loader2, X } from "lucide-react";
+import { CalendarClock, FileImage, FileSpreadsheet, FileText, Presentation, Sheet } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { download, FORMATS, studio2 } from "@/lib/data-studio";
+import { btn, Busy, Dialog, field, Notice, pick } from "@/components/data-studio/kit";
+
+const ICON: Record<string, typeof FileText> = { pdf: FileText, xlsx: FileSpreadsheet, csv: Sheet, png: FileImage, pptx: Presentation };
 
 export function ExportMenu({ orgId, itemId, name, filters, period, canSchedule, onClose }: {
   orgId: string; itemId: string; name: string; filters?: { label: string; value: unknown }[] | null; period?: string | null;
   canSchedule: boolean; onClose: () => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const go = async (format: string) => {
-    setBusy(format); setError(null);
+    setBusy(format); setError(null); setDone(null);
     try {
       await download(`/api/orgs/${orgId}/studio/items/${itemId}/export`, { format, filters, period }, `${name}.${format}`);
+      setDone(format);
     } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/30 p-4 sm:p-10" onClick={onClose}>
-      <section role="dialog" aria-modal="true" aria-label={`Export ${name}`} onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Export “{name}”</h2>
-          <button type="button" aria-label="Close" onClick={onClose}><X className="h-4 w-4" /></button>
-        </div>
-        <ul className="space-y-1">
-          {FORMATS.map((f) => (
-            <li key={f.id}>
-              <button type="button" onClick={() => go(f.id)} disabled={!!busy}
-                className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50 disabled:opacity-60 dark:hover:bg-slate-800">
-                {busy === f.id ? <Loader2 className="mt-0.5 h-4 w-4 animate-spin" /> : <Download className="mt-0.5 h-4 w-4 text-slate-500" />}
-                <span><b className="text-sm">{f.name}</b><br /><span className="text-xs text-slate-500">{f.about}</span></span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {error && <p className="text-sm text-red-700">{error}</p>}
-        <p className="text-xs text-slate-500">Every file says who exported it, when, and how fresh the data was.</p>
-        {canSchedule && <Schedules orgId={orgId} itemId={itemId} />}
-      </section>
-    </div>
+    <Dialog title={`Export “${name}”`} onClose={onClose} width="max-w-xl">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {FORMATS.map((f) => {
+          const Icon = ICON[f.id] ?? FileText;
+          return (
+            <button key={f.id} type="button" onClick={() => go(f.id)} disabled={!!busy}
+              className="flex items-start gap-3 rounded-xl border border-ds-line p-3.5 text-left transition-colors hover:border-ds-act disabled:opacity-60">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ds-act-soft text-ds-act">
+                <Busy on={busy === f.id}><Icon className="h-4 w-4" aria-hidden="true" /></Busy>
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-ds-ink">{f.name}{done === f.id && <span className="ml-2 text-xs font-medium text-ds-good">Downloaded</span>}</span>
+                <span className="block text-[13px] leading-snug text-ds-ink-2">{f.about}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {error && <Notice tone="bad">{error}</Notice>}
+      <p className="text-[13px] text-ds-ink-3">Every file says who exported it, when, and how fresh the data was.</p>
+      {canSchedule && <Schedules orgId={orgId} itemId={itemId} />}
+    </Dialog>
   );
 }
 
@@ -67,41 +71,48 @@ function Schedules({ orgId, itemId }: { orgId: string; itemId: string }) {
         share_with: group ? [{ principal_kind: k, principal_id: id }] : [],
       });
     },
-    onSuccess: () => { setEmails(""); qc.invalidateQueries({ queryKey: ["studio-schedules", orgId, itemId] }); },
+    onSuccess: () => { setEmails(""); setGroup(""); qc.invalidateQueries({ queryKey: ["studio-schedules", orgId, itemId] }); },
   });
   const remove = useMutation({
     mutationFn: (id: string) => studio2.removeSchedule(orgId, itemId, id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["studio-schedules", orgId, itemId] }),
   });
   const groups = [...(people?.levels ?? []), ...(people?.roles ?? []), ...(people?.teams ?? [])];
-  const sel = "rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900";
   return (
-    <div className="space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-      <h3 className="text-sm font-semibold">Send it on a schedule</h3>
-      {(data ?? []).map((s) => (
-        <div key={s.id} className="flex items-center justify-between gap-2 text-sm">
-          <span>{s.words} · {s.format.toUpperCase()}{s.last_result ? <span className="ml-2 text-xs text-slate-500">({s.last_result})</span> : null}</span>
-          <button type="button" onClick={() => remove.mutate(s.id)} className="text-xs font-medium text-red-700 hover:underline">Stop</button>
-        </div>
-      ))}
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <select aria-label="How often" value={kind} onChange={(e) => setKind(e.target.value)} className={sel}>
+    <div className="space-y-4 rounded-xl bg-ds-wash p-4">
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-ds-ink"><CalendarClock className="h-4 w-4 text-ds-act" aria-hidden="true" />Send it by email on a schedule</h3>
+      {(data ?? []).length > 0 && (
+        <ul className="space-y-1.5">
+          {(data ?? []).map((s) => (
+            <li key={s.id} className="flex items-center justify-between gap-3 rounded-lg bg-ds-paper px-3 py-2 text-sm ring-1 ring-ds-line">
+              <span className="min-w-0">
+                <span className="text-ds-ink">{s.words}, as {s.format.toUpperCase()}</span>
+                {s.last_result && <span className="block text-xs text-ds-ink-3">Last time: {s.last_result}</span>}
+              </span>
+              <button type="button" onClick={() => remove.mutate(s.id)} className={btn("danger", "sm")}>Stop</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="flex flex-wrap items-center gap-2 text-sm text-ds-ink-2">
+        <select aria-label="How often" value={kind} onChange={(e) => setKind(e.target.value)} className={pick}>
           <option value="daily">Every day</option><option value="weekly">Every week</option><option value="monthly">Every month</option>
         </select>
-        {kind === "weekly" && <select aria-label="Day" value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} className={sel}>{DAYS.map((d, i) => <option key={d} value={i}>on {d}</option>)}</select>}
-        <select aria-label="Time" value={hour} onChange={(e) => setHour(Number(e.target.value))} className={sel}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>at {String(h).padStart(2, "0")}:00</option>)}</select>
-        <select aria-label="Format" value={format} onChange={(e) => setFormat(e.target.value)} className={sel}>{FORMATS.map((f) => <option key={f.id} value={f.id}>as {f.name}</option>)}</select>
-      </div>
+        {kind === "weekly" && <select aria-label="Day" value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} className={pick}>{DAYS.map((d, i) => <option key={d} value={i}>on {d}</option>)}</select>}
+        <select aria-label="Time" value={hour} onChange={(e) => setHour(Number(e.target.value))} className={pick}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>at {String(h).padStart(2, "0")}:00</option>)}</select>
+        <select aria-label="Format" value={format} onChange={(e) => setFormat(e.target.value)} className={pick}>{FORMATS.map((f) => <option key={f.id} value={f.id}>as {f.name}</option>)}</select>
+      </p>
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="To a group" value={group} onChange={(e) => setGroup(e.target.value)} className={sel}>
-          <option value="">to…</option>{groups.map((g) => <option key={`${g.kind}:${g.id}`} value={`${g.kind}:${g.id}`}>{g.name}</option>)}
+        <select aria-label="Send to a group" value={group} onChange={(e) => setGroup(e.target.value)} className={pick}>
+          <option value="">To a group…</option>{groups.map((g) => <option key={`${g.kind}:${g.id}`} value={`${g.kind}:${g.id}`}>{g.name}</option>)}
         </select>
         <input aria-label="Email addresses" value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="and/or email addresses"
-          className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900" />
-        <button type="button" onClick={() => add.mutate()} disabled={add.isPending || (!group && !emails.includes("@"))}
-          className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">Schedule</button>
+          className={`${field} h-[34px] min-w-0 flex-1 py-1`} />
+        <button type="button" onClick={() => add.mutate()} disabled={add.isPending || (!group && !emails.includes("@"))} className={btn("primary", "sm")}>
+          <Busy on={add.isPending} />Schedule it
+        </button>
       </div>
-      {add.isError && <p className="text-sm text-red-700">{add.error instanceof ApiError ? add.error.message : "Could not schedule it."}</p>}
+      {add.isError && <Notice tone="bad">{add.error instanceof ApiError ? add.error.message : "The schedule could not be saved."}</Notice>}
     </div>
   );
 }

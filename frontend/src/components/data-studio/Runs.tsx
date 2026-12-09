@@ -3,8 +3,17 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, CircleAlert, FlaskConical, RotateCcw, XCircle } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { studio2 } from "@/lib/data-studio";
+import { ago, studio2, type RunRow } from "@/lib/data-studio";
+import { Badge, btn, Busy, Notice, Panel } from "@/components/data-studio/kit";
+
+function Mark({ r }: { r: RunRow }) {
+  if (r.dry_run) return <FlaskConical className="h-4 w-4 text-ds-ink-3" aria-label="Tried" />;
+  if (r.status === "done" && !r.rows_set_aside) return <CheckCircle2 className="h-4 w-4 text-ds-good" aria-label="Done" />;
+  if (r.status === "done") return <CircleAlert className="h-4 w-4 text-ds-warn" aria-label="Done, with rows set aside" />;
+  return <XCircle className="h-4 w-4 text-ds-bad" aria-label={r.status} />;
+}
 
 export function Runs({ orgId, itemId, canUndo }: { orgId: string; itemId: string; canUndo: boolean }) {
   const qc = useQueryClient();
@@ -17,32 +26,42 @@ export function Runs({ orgId, itemId, canUndo }: { orgId: string; itemId: string
   });
   if (!data?.length) return null;
   return (
-    <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-      <h2 className="text-base font-semibold">Runs</h2>
-      {undo.data && <p className="text-sm text-emerald-800">{undo.data.message}</p>}
-      {undo.isError && <p className="text-sm text-red-700">{undo.error instanceof ApiError ? undo.error.message : "Could not undo."}</p>}
-      <ul className="divide-y divide-slate-100 text-sm dark:divide-slate-800">
+    <Panel title="Runs">
+      {undo.data && <div className="mb-3"><Notice tone="good">{undo.data.message}</Notice></div>}
+      {undo.isError && <div className="mb-3"><Notice tone="bad">{undo.error instanceof ApiError ? undo.error.message : "The run could not be undone."}</Notice></div>}
+      <ul className="divide-y divide-ds-line">
         {data.map((r) => (
-          <li key={r.id} className="space-y-1 py-2">
+          <li key={r.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="w-36 shrink-0 text-xs text-slate-500">{r.started_at ? new Date(r.started_at).toLocaleString() : ""}</span>
-              <span className="min-w-[200px] flex-1">
-                {r.dry_run ? <b className="mr-1">Tried:</b> : r.kind === "feed" && r.side && r.side !== "store" ? <b className="mr-1 capitalize">{r.side}:</b> : null}
-                {r.message}{r.undone ? " — undone" : ""}
+              <Mark r={r} />
+              <span className="min-w-[220px] flex-1 text-sm text-ds-ink">
+                {r.dry_run && <Badge>Tried</Badge>}{" "}
+                {!r.dry_run && r.kind === "feed" && r.side && r.side !== "store" && <Badge tone={r.side === "production" ? "bad" : "info"}>{r.side === "production" ? "Production" : r.side === "preview" ? "Preview" : "Test"}</Badge>}{" "}
+                {r.message}
+                {r.undone && <span className="ml-1 text-ds-ink-3">Undone.</span>}
               </span>
-              {r.rows_set_aside > 0 && <button type="button" onClick={() => setOpenRun(openRun === r.id ? null : r.id)} className="text-xs font-medium text-amber-800 underline">{r.rows_set_aside} need a look</button>}
+              <span className="text-xs text-ds-ink-3" title={r.started_at ? new Date(r.started_at).toLocaleString() : undefined}>{ago(r.started_at)}</span>
+              {r.rows_set_aside > 0 && (
+                <button type="button" aria-expanded={openRun === r.id} onClick={() => setOpenRun(openRun === r.id ? null : r.id)}
+                  className="rounded-full bg-ds-warn-soft px-2.5 py-0.5 text-xs font-medium text-ds-warn hover:underline">
+                  {r.rows_set_aside} {r.rows_set_aside === 1 ? "row needs" : "rows need"} a look
+                </button>
+              )}
               {canUndo && !r.dry_run && r.kind === "feed" && r.status === "done" && !r.undone && (r.rows_new + r.rows_changed + r.rows_removed) > 0 && (
-                <button type="button" onClick={() => { if (confirm("Put back what this run changed?")) undo.mutate(r.id); }} className="rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700">Undo this run</button>
+                <button type="button" disabled={undo.isPending} onClick={() => { if (confirm("Put back everything this run changed? Rows someone has changed since are left alone.")) undo.mutate(r.id); }}
+                  className={btn("secondary", "sm")}>
+                  <Busy on={undo.isPending && undo.variables === r.id}><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /></Busy>Undo this run
+                </button>
               )}
             </div>
             {openRun === r.id && (
-              <ul className="ml-36 space-y-1 rounded-md bg-amber-50 p-2 text-xs text-amber-950">
-                {(aside ?? []).map((a) => <li key={a.id}><b>{a.reason}</b> <span className="text-amber-800">{JSON.stringify(a.row).slice(0, 200)}</span></li>)}
+              <ul className="ds-rise ml-7 space-y-1 rounded-xl bg-ds-warn-soft p-3 text-xs text-ds-warn">
+                {(aside ?? []).map((a) => <li key={a.id}><b>{a.reason}</b> <span className="opacity-80">{JSON.stringify(a.row).slice(0, 200)}</span></li>)}
               </ul>
             )}
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   );
 }

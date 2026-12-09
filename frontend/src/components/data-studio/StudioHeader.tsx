@@ -1,12 +1,14 @@
 "use client";
-// Data Studio's own tabs, the copy's state, "Refresh data", and the organisation's Studio settings.
+// Data Studio's own bar: where you are, how fresh the copy is, "Refresh data",
+// and the organisation's Studio settings.
 
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, BarChart3, Database, Home, LayoutGrid, Loader2, Plug, RefreshCw, Settings, X } from "lucide-react";
-import { studio, studio2, type Overview } from "@/lib/data-studio";
+import { RefreshCw, Settings2 } from "lucide-react";
+import { ago, studio, studio2, type Overview } from "@/lib/data-studio";
+import { btn, Dialog } from "@/components/data-studio/kit";
 
 export function useOverview(orgId: string) {
   return useQuery({
@@ -17,53 +19,67 @@ export function useOverview(orgId: string) {
   });
 }
 
-export function StudioHeader({ orgId }: { orgId: string }) {
-  const pathname = usePathname();
+/** Refresh the organisation's copy of its apps' data. */
+export function useRefresh(orgId: string) {
   const qc = useQueryClient();
-  const { data } = useOverview(orgId);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const refresh = useMutation({
+  return useMutation({
     mutationFn: () => studio.refresh(orgId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["studio", orgId] }),
   });
+}
+
+export function StudioHeader({ orgId }: { orgId: string }) {
+  const pathname = usePathname();
+  const { data } = useOverview(orgId);
+  const refresh = useRefresh(orgId);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const copying = data?.state === "copying" || refresh.isPending;
   const root = `/org/${orgId}/data-studio`;
   const tabs = [
-    { href: root, label: "Home", icon: Home, exact: true },
-    { href: `${root}/data`, label: "Your data", icon: Database },
-    { href: `${root}/reports`, label: "Reports", icon: BarChart3 },
-    { href: `${root}/boards`, label: "Boards", icon: LayoutGrid },
-    { href: `${root}/feeds`, label: "Feeds", icon: ArrowLeftRight },
-    { href: `${root}/sources`, label: "Sources", icon: Plug },
+    { href: root, label: "Ask", exact: true },
+    { href: `${root}/data`, label: "Your data" },
+    { href: `${root}/reports`, label: "Reports" },
+    { href: `${root}/boards`, label: "Boards" },
+    { href: `${root}/sources`, label: "Sources" },
+    { href: `${root}/feeds`, label: "Feeds" },
   ];
-  const updated = data?.updated_at ? new Date(data.updated_at * 1000).toLocaleString() : null;
+  const stale = data?.updated_at ? Date.now() / 1000 - data.updated_at > 6 * 3600 : true;
+  const state = copying ? "Copying your apps’ data" : data?.updated_at ? `Data from ${ago(data.updated_at)}` : "Not copied yet";
+
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-800 dark:bg-slate-900">
-      <nav aria-label="Data Studio" className="flex flex-wrap items-center gap-1">
-        {tabs.map(({ href, label, icon: Icon, exact }) => {
-          const on = exact ? pathname === href : pathname.startsWith(href);
-          return (
-            <Link key={href} href={href} aria-current={on ? "page" : undefined}
-              className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${on ? "bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
-              <Icon className="h-4 w-4" />{label}
-            </Link>
-          );
-        })}
-      </nav>
-      <div className="flex items-center gap-3 text-xs text-slate-500">
-        <span>{copying ? "Copying your apps’ data…" : updated ? `Data copied ${updated}` : "Your apps’ data has not been copied yet"}</span>
-        {data?.me?.is_admin && (
-          <>
-            <button type="button" onClick={() => refresh.mutate()} disabled={copying}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
-              {copying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Refresh data
-            </button>
-            <button type="button" aria-label="Data Studio settings" onClick={() => setSettingsOpen(true)}
-              className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300">
-              <Settings className="h-4 w-4" />
-            </button>
-          </>
-        )}
+    <header className="sticky top-0 z-30 border-b border-ds-line bg-ds-paper/95 backdrop-blur supports-[backdrop-filter]:bg-ds-paper/85">
+      <div className="flex flex-wrap items-center gap-x-8 gap-y-1 px-5 lg:px-10">
+        <Link href={root} className="whitespace-nowrap py-3 text-[15px] font-semibold tracking-[-0.01em] text-ds-ink">Data Studio</Link>
+        <nav aria-label="Data Studio" className="-mb-px flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto">
+          {tabs.map(({ href, label, exact }) => {
+            const on = exact ? pathname === href : pathname.startsWith(href);
+            return (
+              <Link key={href} href={href} aria-current={on ? "page" : undefined}
+                className={`whitespace-nowrap border-b-2 px-3 py-3.5 text-sm font-medium transition-colors ${on
+                  ? "border-ds-act text-ds-ink"
+                  : "border-transparent text-ds-ink-2 hover:border-ds-line hover:text-ds-ink"}`}>
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="flex items-center gap-3 py-2">
+          <span className="flex items-center gap-2 text-[13px] text-ds-ink-2" title={data?.updated_at ? new Date(data.updated_at * 1000).toLocaleString() : state}>
+            <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${copying ? "animate-pulse bg-ds-act" : stale ? "bg-ds-warn" : "bg-ds-good"}`} />
+            <span className="hidden whitespace-nowrap md:inline">{state}</span>
+          </span>
+          {data?.me?.is_admin && (
+            <>
+              <button type="button" onClick={() => refresh.mutate()} disabled={copying} className={btn("secondary", "sm")}>
+                <RefreshCw className={`h-3.5 w-3.5 ${copying ? "animate-spin" : ""}`} aria-hidden="true" /><span className="hidden sm:inline">Refresh data</span><span className="sr-only sm:hidden">Refresh data</span>
+              </button>
+              <button type="button" aria-label="Data Studio settings" onClick={() => setSettingsOpen(true)}
+                className="rounded-lg p-2 text-ds-ink-2 hover:bg-ds-wash hover:text-ds-ink">
+                <Settings2 className="h-4 w-4" />
+              </button>
+            </>
+          )}
+        </div>
       </div>
       {settingsOpen && <SettingsPanel orgId={orgId} onClose={() => setSettingsOpen(false)} />}
     </header>
@@ -77,35 +93,38 @@ function SettingsPanel({ orgId, onClose }: { orgId: string; onClose: () => void 
     mutationFn: (body: Record<string, unknown>) => studio2.setSettings(orgId, body),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["studio-settings", orgId] }); qc.invalidateQueries({ queryKey: ["studio", orgId] }); },
   });
-  const row = (key: string, label: string) => (
-    <label className="flex items-center justify-between gap-4 py-2 text-sm">
-      <span className="text-slate-700 dark:text-slate-200">{label}</span>
-      <select value={data?.[key] ?? "admins"} onChange={(e) => save.mutate({ [key]: e.target.value })}
-        className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900">
-        <option value="admins">Owners and admins</option>
-        <option value="everyone">Everyone in the organisation</option>
-      </select>
-    </label>
+  const who = (key: string, label: string, about: string) => (
+    <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-ds-ink">{label}</p>
+        <p className="text-[13px] text-ds-ink-2">{about}</p>
+      </div>
+      <div role="radiogroup" aria-label={label} className="flex rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
+        {[["admins", "Owners and admins"], ["everyone", "Everyone"]].map(([v, w]) => {
+          const on = (data?.[key] ?? "admins") === v;
+          return (
+            <button key={v} type="button" role="radio" aria-checked={on} onClick={() => save.mutate({ [key]: v })}
+              className={`rounded-md px-3 py-1.5 text-[13px] font-medium ${on ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>{w}</button>
+          );
+        })}
+      </div>
+    </div>
   );
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 p-6" onClick={onClose}>
-      <section role="dialog" aria-modal="true" aria-label="Data Studio settings" onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg space-y-3 rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Data Studio settings</h2>
-          <button type="button" aria-label="Close" onClick={onClose}><X className="h-4 w-4" /></button>
-        </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {row("creators", "Who may make reports, boards and feeds")}
-          {row("connectors", "Who may connect outside sources")}
-          {row("writers", "Who may change apps’ records from Data Studio")}
-          <label className="flex items-center justify-between gap-4 py-2 text-sm">
-            <span className="text-slate-700 dark:text-slate-200">Allow sharing by link (“anyone with the link”)</span>
-            <input type="checkbox" checked={!!data?.links} onChange={(e) => save.mutate({ links: e.target.checked })} />
-          </label>
-        </div>
-        <p className="text-xs text-slate-500">Everyone in the organisation can open Data Studio. What each person sees follows their access in each app.</p>
-      </section>
-    </div>
+    <Dialog title="Who can do what in Data Studio" onClose={onClose} width="max-w-xl">
+      <div className="divide-y divide-ds-line">
+        {who("creators", "Make reports, boards and feeds", "Anyone can look at what is shared with them.")}
+        {who("connectors", "Connect outside sources", "Files, databases, buckets, spreadsheets and web APIs.")}
+        {who("writers", "Change apps’ records", "Edits and feeds still go through each app’s own rules.")}
+        <label className="flex cursor-pointer items-center justify-between gap-3 py-3.5">
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium text-ds-ink">Share by link</span>
+            <span className="block text-[13px] text-ds-ink-2">Anyone with the link can open a board or report, with the limits you set on it.</span>
+          </span>
+          <input type="checkbox" className="h-4 w-4 accent-[var(--ds-act)]" checked={!!data?.links} onChange={(e) => save.mutate({ links: e.target.checked })} />
+        </label>
+      </div>
+      <p className="text-[13px] text-ds-ink-2">Everyone in the organisation can open Data Studio. The rows each person sees follow their access in each app.</p>
+    </Dialog>
   );
 }

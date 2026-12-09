@@ -1,13 +1,15 @@
 "use client";
-// Connect a source (spec §8.2): pick the kind → paste what IT gave you → test → look around → choose what to use.
+// Connect a source (spec §8.2): pick the kind → paste what IT gave you → test → choose what to use.
 
 import { use, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Check, ChevronLeft, ClipboardPaste, Copy, Lock, Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { studio2, type SourceKind, type SourceTable } from "@/lib/data-studio";
-import { StudioHeader } from "@/components/data-studio/StudioHeader";
+import { SourceIcon } from "@/components/data-studio/ItemList";
+import { btn, Busy, field, Label, Notice, Spinner, StudioPage } from "@/components/data-studio/kit";
 
 const STEPS = ["Pick the kind", "Paste what IT gave you", "Test it", "Choose what to use"];
 
@@ -20,6 +22,7 @@ function Connect({ orgId }: { orgId: string }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [tested, setTested] = useState<{ ok: boolean; message: string; addresses?: string[] } | null>(null);
   const [tables, setTables] = useState<(SourceTable & { use: boolean })[] | null>(null);
+  const [copied, setCopied] = useState(false);
   const step = !kind ? 0 : tables ? 3 : tested?.ok ? 2 : 1;
   const split = () => {
     const settings: Record<string, string> = {}, secrets: Record<string, string> = {};
@@ -48,119 +51,154 @@ function Connect({ orgId }: { orgId: string }) {
     }),
     onSuccess: (s) => router.replace(`/org/${orgId}/data-studio/sources/${s.id}`),
   });
+  const upload = useMutation({
+    mutationFn: () => studio2.makeSource(orgId, { name: "Uploaded files", kind: "file" }),
+    onSuccess: (s) => router.replace(`/org/${orgId}/data-studio/sources/${s.id}`),
+  });
   const groups = Array.from(new Set((data?.kinds ?? []).map((k) => k.group)));
-  const inp = "mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950";
+  // files first: the one kind that needs nothing from IT
+  groups.sort((a, b) => Number(b === "Files") - Number(a === "Files"));
 
   return (
-    <div className="flex min-h-full flex-col">
-      <StudioHeader orgId={orgId} />
-      <div className="mx-auto w-full max-w-4xl space-y-6 px-6 py-8">
-        <h1 className="text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Connect a source</h1>
-        <ol className="flex flex-wrap gap-2">
-          {STEPS.map((s, i) => (
-            <li key={s} className={`rounded-full px-3 py-1.5 text-xs font-medium ${i === step ? "bg-blue-600 text-white" : i < step ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>{i + 1} {s}</li>
-          ))}
-        </ol>
-        {!kind && groups.map((g) => (
-          <section key={g} className="space-y-2">
-            <h2 className="text-sm font-semibold">{g}</h2>
-            <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(160px,1fr))]">
-              {(data?.kinds ?? []).filter((k) => k.group === g).map((k) => (
-                <button key={k.kind} type="button" onClick={() => {
-                  if (k.kind === "file") {   // a file has nothing to connect: make it, then upload on its page
-                    studio2.makeSource(orgId, { name: "Uploaded files", kind: "file" })
-                      .then((s) => router.replace(`/org/${orgId}/data-studio/sources/${s.id}`));
-                    return;
-                  }
-                  setKind(k); setName(k.title);
-                }}
-                  className="rounded-xl border border-slate-200 bg-white p-3 text-left text-sm hover:border-blue-500 dark:border-slate-800 dark:bg-slate-900">
-                  <b>{k.title}</b>{!k.ready && <span className="mt-1 block text-[11px] text-amber-700">Needs a connector on the server</span>}
-                </button>
-              ))}
+    <StudioPage orgId={orgId}>
+      <div className="space-y-3">
+        <Link href={`/org/${orgId}/data-studio/sources`} className="inline-flex items-center gap-1 text-[13px] font-medium text-ds-ink-2 hover:text-ds-ink">
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />Sources
+        </Link>
+        <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ds-ink">{kind ? `Connect ${kind.title}` : "Connect a source"}</h1>
+      </div>
+      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Steps">
+        {STEPS.map((s, i) => (
+          <li key={s} aria-current={i === step ? "step" : undefined}
+            className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-[13px] font-medium ${i === step ? "bg-ds-paper text-ds-ink ring-2 ring-ds-act" : i < step ? "bg-ds-paper text-ds-ink-2 ring-1 ring-ds-line" : "border border-dashed border-ds-line text-ds-ink-3"}`}>
+            <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i < step ? "bg-ds-good text-white" : i === step ? "bg-ds-act text-white" : "bg-ds-wash text-ds-ink-3"}`}>
+              {i < step ? <Check className="h-3 w-3" aria-hidden="true" /> : i + 1}
+            </span>
+            {s}
+          </li>
+        ))}
+      </ol>
+
+      {!kind && !data && <Spinner />}
+      {!kind && groups.map((g) => (
+        <section key={g} className="space-y-3">
+          <h2 className="text-base font-semibold text-ds-ink">{g}</h2>
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(190px,1fr))]">
+            {(data?.kinds ?? []).filter((k) => k.group === g).map((k) => (
+              <button key={k.kind} type="button" disabled={upload.isPending}
+                onClick={() => { if (k.kind === "file") { upload.mutate(); return; } setKind(k); setName(k.title); }}
+                className="flex items-start gap-3 rounded-xl border border-ds-line bg-ds-paper p-3.5 text-left transition-colors hover:border-ds-act">
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${k.ready ? "bg-ds-act-soft text-ds-act" : "bg-ds-wash text-ds-ink-3"}`}>
+                  {upload.isPending && k.kind === "file" ? <Busy on /> : <SourceIcon kind={k.kind} className="h-4 w-4" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-ds-ink">{k.title}</span>
+                  <span className={`block text-xs ${k.ready ? "text-ds-ink-2" : "text-ds-warn"}`}>
+                    {!k.ready ? "Needs a connector on the server first" : k.kind === "file" ? "Nothing to set up" : k.live ? "Read live or copy in" : "Copied in"}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+      {upload.isError && <Notice tone="bad">{upload.error instanceof ApiError ? upload.error.message : "The file source could not be made."}</Notice>}
+
+      {kind && kind.kind !== "file" && !tables && (
+        <div className="space-y-5">
+          <section className="space-y-3 rounded-2xl border border-ds-line bg-ds-paper p-6">
+            <label htmlFor="pasted" className="flex items-center gap-2 text-[15px] font-semibold text-ds-ink">
+              <ClipboardPaste className="h-4 w-4 text-ds-act" aria-hidden="true" />Paste what IT sent you
+            </label>
+            <p className="text-[13px] text-ds-ink-2">An email, a connection string, or notes from a screenshot. I’ll fill in the form below from it.</p>
+            <textarea id="pasted" rows={4} value={pasted} onChange={(e) => setPasted(e.target.value)} className={field} />
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" onClick={() => fill.mutate()} disabled={!pasted.trim() || fill.isPending} className={btn("secondary", "sm")}>
+                <Busy on={fill.isPending}><Sparkles className="h-3.5 w-3.5" aria-hidden="true" /></Busy>Fill in the form
+              </button>
+              {fill.data && (fill.data.missing.length > 0
+                ? <span className="text-[13px] text-ds-warn">Still needed: {fill.data.missing.join(", ")}.</span>
+                : <span className="text-[13px] text-ds-good">Everything’s filled in. Check it, then test.</span>)}
             </div>
           </section>
-        ))}
-        {kind && kind.kind !== "file" && !tables && (
-          <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <label className="block text-xs text-slate-500">Call it<input className={inp} value={name} onChange={(e) => setName(e.target.value)} /></label>
-            <div className="space-y-2">
-              <label htmlFor="pasted" className="text-sm font-medium">Paste what IT gave you — an email, a connection string, notes from a screenshot</label>
-              <textarea id="pasted" rows={4} value={pasted} onChange={(e) => setPasted(e.target.value)} className={inp} />
-              <button type="button" onClick={() => fill.mutate()} disabled={!pasted.trim() || fill.isPending}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700">
-                {fill.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Fill in from this
-              </button>
-              {fill.data && fill.data.missing.length > 0 && <p className="text-xs text-slate-500">Still needed: {fill.data.missing.join(", ")}.</p>}
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+          <section className="space-y-5 rounded-2xl border border-ds-line bg-ds-paper p-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Label text="Call it" className="sm:col-span-2"><input className={field} value={name} onChange={(e) => setName(e.target.value)} /></Label>
               {kind.fields.map((f) => (
-                <label key={f.key} className={`text-xs text-slate-500 ${f.multiline ? "sm:col-span-2" : ""}`}>{f.label}
+                <Label key={f.key} text={f.label} className={f.multiline ? "sm:col-span-2" : ""}>
                   {f.choices ? (
-                    <select className={inp} value={values[f.key] ?? f.default ?? ""} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}>
+                    <select className={field} value={values[f.key] ?? f.default ?? ""} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}>
                       {f.choices.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   ) : f.multiline ? (
-                    <textarea rows={4} className={inp} value={values[f.key] ?? ""} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
+                    <textarea rows={4} className={field} value={values[f.key] ?? ""} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
                   ) : (
-                    <input type={f.secret ? "password" : "text"} className={inp} placeholder={f.default} value={values[f.key] ?? ""}
+                    <input type={f.secret ? "password" : "text"} className={field} placeholder={f.default} value={values[f.key] ?? ""} autoComplete={f.secret ? "new-password" : "off"}
                       onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
                   )}
-                </label>
+                </Label>
               ))}
             </div>
-            <p className="text-xs text-slate-500">Passwords and keys are sealed when you save and never shown again.</p>
+            <p className="flex items-center gap-1.5 text-[13px] text-ds-ink-2"><Lock className="h-3.5 w-3.5" aria-hidden="true" />Passwords and keys are sealed when you save, and never shown again.</p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => test.mutate()} disabled={test.isPending}
-                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60">
-                {test.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Test the connection
+              <button type="button" onClick={() => test.mutate()} disabled={test.isPending} className={btn(tested?.ok ? "secondary" : "primary")}>
+                <Busy on={test.isPending} />Test the connection
               </button>
               {tested?.ok && (
-                <button type="button" onClick={() => look.mutate()} disabled={look.isPending}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700">
-                  {look.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Look around
+                <button type="button" onClick={() => look.mutate()} disabled={look.isPending} className={btn("primary")}>
+                  <Busy on={look.isPending} />See what’s in it
                 </button>
               )}
             </div>
             {tested && (
-              <div className={`rounded-lg px-4 py-3 text-sm ${tested.ok ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>
+              <Notice tone={tested.ok ? "good" : "bad"}>
                 {tested.message}
                 {!tested.ok && tested.addresses && tested.addresses.length > 0 && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {tested.addresses.map((a) => <code key={a} className="rounded bg-white px-2 py-1">{a}</code>)}
-                    <button type="button" className="text-xs font-medium underline" onClick={() => navigator.clipboard?.writeText(tested.addresses!.join("\n"))}>Copy for IT</button>
-                  </div>
+                  <span className="mt-2 flex flex-wrap items-center gap-2">
+                    {tested.addresses.map((a) => <code key={a} className="rounded-md bg-ds-paper px-2 py-0.5 text-xs text-ds-ink">{a}</code>)}
+                    <button type="button" className={btn("secondary", "sm")} onClick={() => { navigator.clipboard?.writeText(tested.addresses!.join("\n")); setCopied(true); }}>
+                      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? "Copied" : "Copy for IT"}
+                    </button>
+                  </span>
                 )}
-              </div>
+              </Notice>
             )}
-            {look.isError && <p className="text-sm text-red-700">{look.error instanceof ApiError ? look.error.message : "Could not look around."}</p>}
+            {(test.isError || look.isError) && <Notice tone="bad">{((test.error ?? look.error) instanceof ApiError) ? (test.error ?? look.error)!.message : "That didn’t work. Check the details with IT."}</Notice>}
           </section>
-        )}
-        {tables && (
-          <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <p className="rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-900">Connected. Here’s what I found — tick what your organisation may use.</p>
+        </div>
+      )}
+      {tables && (
+        <section className="ds-rise space-y-4 rounded-2xl border border-ds-line bg-ds-paper p-6">
+          <Notice tone="good">Connected. Here’s what I found. Tick what your organisation may use.</Notice>
+          <ul className="divide-y divide-ds-line">
             {tables.map((t, i) => (
-              <div key={t.name} className="flex flex-wrap items-center gap-3 border-b border-slate-100 py-2 dark:border-slate-800">
-                <input type="checkbox" aria-label={`Use ${t.name}`} checked={t.use} onChange={(e) => setTables(tables.map((x, k) => (k === i ? { ...x, use: e.target.checked } : x)))} />
-                <span className="min-w-[200px] flex-1 text-sm"><b>{t.name}</b><br /><span className="text-slate-600 dark:text-slate-400">{t.description || (t.rows != null ? `${t.rows.toLocaleString()} rows` : "")}</span></span>
-                <div role="group" aria-label={`How to use ${t.name}`} className="flex gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+              <li key={t.name} className="flex flex-wrap items-center gap-3 py-3">
+                <input type="checkbox" aria-label={`Use ${t.name}`} checked={t.use} className="h-4 w-4 accent-[var(--ds-act)]"
+                  onChange={(e) => setTables(tables.map((x, k) => (k === i ? { ...x, use: e.target.checked } : x)))} />
+                <span className="min-w-[200px] flex-1">
+                  <span className="block text-sm font-semibold text-ds-ink">{t.name}</span>
+                  <span className="block text-[13px] text-ds-ink-2">{t.description || (t.rows != null ? `${t.rows.toLocaleString()} rows` : "")}</span>
+                  {t.why && <span className="block text-xs text-ds-ink-3">{t.why}</span>}
+                </span>
+                <div role="radiogroup" aria-label={`How to use ${t.name}`} className="flex rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
                   {(["live", "copy"] as const).map((m) => (
-                    <button key={m} type="button" disabled={m === "live" && !t.live_ok} onClick={() => setTables(tables.map((x, k) => (k === i ? { ...x, mode: m } : x)))}
-                      className={`rounded-md px-2.5 py-1 text-xs disabled:opacity-40 ${t.mode === m ? "bg-white shadow-sm dark:bg-slate-900" : ""}`}>{m === "live" ? "Read live" : "Bring in a copy"}</button>
+                    <button key={m} type="button" role="radio" aria-checked={t.mode === m} disabled={m === "live" && !t.live_ok}
+                      onClick={() => setTables(tables.map((x, k) => (k === i ? { ...x, mode: m } : x)))}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-40 ${t.mode === m ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2"}`}>
+                      {m === "live" ? "Read live" : "Bring in a copy"}
+                    </button>
                   ))}
                 </div>
-                {t.why && <span className="w-full pl-7 text-xs text-slate-500">{t.why}</span>}
-              </div>
+              </li>
             ))}
-            <button type="button" onClick={() => create.mutate()} disabled={create.isPending || !tables.some((t) => t.use)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-              {create.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Add to Your data
-            </button>
-          </section>
-        )}
-        {create.isError && <p className="text-sm text-red-700">{create.error instanceof ApiError ? create.error.message : "Could not save the source."}</p>}
-      </div>
-    </div>
+          </ul>
+          <button type="button" onClick={() => create.mutate()} disabled={create.isPending || !tables.some((t) => t.use)} className={btn("primary")}>
+            <Busy on={create.isPending} />Add to Your data
+          </button>
+          {create.isError && <Notice tone="bad">{create.error instanceof ApiError ? create.error.message : "The source could not be saved."}</Notice>}
+        </section>
+      )}
+    </StudioPage>
   );
 }
 

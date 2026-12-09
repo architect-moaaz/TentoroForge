@@ -1,32 +1,41 @@
 "use client";
-// Data Studio — Home: "What do you want to know?" (docs/plans/2026-12-09-data-studio.md §3.1–3.2).
+// Data Studio — Ask: "What do you want to know?" (docs/plans/2026-12-09-data-studio.md §3.1–3.2).
+// The answer leads with one sentence worked out from its rows; the chart backs it up.
 
 import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowRight, Loader2 } from "lucide-react";
+import { BarChart3, ChevronDown, Download, LayoutGrid, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { download, FORMATS, freshness, studio, studio2, suggestions, type Answer, type Cannot, type Clarify } from "@/lib/data-studio";
+import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify } from "@/lib/data-studio";
 import { ItemList } from "@/components/data-studio/ItemList";
-import { StudioHeader, useOverview } from "@/components/data-studio/StudioHeader";
-import { AnswerChart } from "@/components/data-studio/AnswerChart";
+import { useOverview, useRefresh } from "@/components/data-studio/StudioHeader";
+import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
+import { Badge, btn, Busy, Empty, Notice, StudioPage } from "@/components/data-studio/kit";
 
 type Reply = Answer | Clarify | Cannot;
+type Turn = { question: string; answer: string };
 
-function Home({ orgId }: { orgId: string }) {
+function Ask({ orgId }: { orgId: string }) {
   const { data: overview } = useOverview(orgId);
+  const refresh = useRefresh(orgId);
   const [text, setText] = useState("");
-  const [history, setHistory] = useState<{ question: string; answer: string }[]>([]);
+  const [history, setHistory] = useState<Turn[]>([]);
   const [asked, setAsked] = useState("");
+  const [answers, setAnswers] = useState<Answer[]>([]);
+  const [shown, setShown] = useState(0);
   const ask = useMutation({
-    mutationFn: ({ q, h }: { q: string; h: { question: string; answer: string }[] }) => studio.ask(orgId, q, h),
+    mutationFn: ({ q, h }: { q: string; h: Turn[] }) => studio.ask(orgId, q, h),
+    onSuccess: (r) => { if (r.kind === "answer") { setAnswers((a) => [r, ...a].slice(0, 8)); setShown(0); } },
   });
   const reply = ask.data as Reply | undefined;
   const ready = (overview?.apps ?? []).some((a) => a.records.some((r) => r.rows));
+  const copying = overview?.state === "copying" || refresh.isPending;
   const hints = suggestions(overview);
+  const current = answers[shown];
 
-  const go = (q: string, h: { question: string; answer: string }[] = []) => {
+  const go = (q: string, h: Turn[] = []) => {
     if (!q.trim() || ask.isPending) return;
     setAsked(q);
     setHistory(h);
@@ -34,104 +43,151 @@ function Home({ orgId }: { orgId: string }) {
   };
 
   return (
-    <div className="flex min-h-full flex-col">
-      <StudioHeader orgId={orgId} />
-      <div className="mx-auto w-full max-w-4xl flex-1 space-y-8 px-6 py-10">
-        <section className="space-y-4">
-          <h1 className="text-4xl font-semibold tracking-tight text-slate-900 dark:text-white">What do you want to know?</h1>
-          <p className="text-slate-600 dark:text-slate-400">
-            Ask in your own words. I’ll answer from your apps’ data and show how I got it.
-          </p>
-          <form className="flex flex-wrap gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-sm dark:border-slate-700 dark:bg-slate-900"
-            onSubmit={(e) => { e.preventDefault(); go(text); }}>
-            <label htmlFor="studio-ask" className="sr-only">Your question</label>
-            <input id="studio-ask" value={text} onChange={(e) => setText(e.target.value)} maxLength={600}
-              placeholder={hints[0] ? `e.g. ${hints[0]}` : "Ask about your data"}
-              className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-base text-slate-900 outline-none placeholder:text-slate-400 dark:text-white" />
-            <button type="submit" disabled={!text.trim() || ask.isPending || !ready}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-              {ask.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}Ask
-            </button>
-          </form>
-          {!ready && (
-            <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-              Your apps’ data hasn’t been copied yet. Press <b>Refresh data</b> above — it takes a moment.
-            </p>
-          )}
-          {ready && hints.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {hints.map((h) => (
-                <button key={h} type="button" onClick={() => { setText(h); go(h); }}
-                  className="rounded-full border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-700 hover:border-blue-500 hover:text-blue-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                  {h}
+    <StudioPage orgId={orgId}>
+      <section className="space-y-5">
+        <div className="space-y-2">
+          <h1 className="text-[34px] font-semibold leading-[1.1] tracking-[-0.025em] text-ds-ink sm:text-[40px]">What do you want to know?</h1>
+          <p className="max-w-xl text-[15px] leading-relaxed text-ds-ink-2">Ask in your own words. I answer from your apps’ data and show you how I worked it out.</p>
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); go(text); }}
+          className="flex items-center gap-2 rounded-2xl border border-ds-line bg-ds-paper p-2 pl-4 shadow-[0_10px_30px_-18px_rgba(27,42,64,0.35)] focus-within:border-ds-act focus-within:ring-4 focus-within:ring-ds-act/15">
+          <Sparkles className="h-5 w-5 shrink-0 text-ds-act" aria-hidden="true" />
+          <label htmlFor="studio-ask" className="sr-only">Your question</label>
+          <input id="studio-ask" value={text} onChange={(e) => setText(e.target.value)} maxLength={600} autoComplete="off"
+            placeholder={hints[0] ? `For example: ${hints[0]}` : "Ask about your data"}
+            className="h-12 min-w-0 flex-1 bg-transparent text-[17px] text-ds-ink outline-none placeholder:text-ds-ink-3" />
+          <button type="submit" disabled={!text.trim() || ask.isPending || !ready} className={`${btn("primary")} h-11 px-5`}>
+            <Busy on={ask.isPending}>Ask</Busy>{ask.isPending && "Asking"}
+          </button>
+        </form>
+        {!ready && (
+          <Notice tone="warn" action={overview?.me?.is_admin ? (
+            <button type="button" onClick={() => refresh.mutate()} disabled={copying} className={btn("secondary", "sm")}>
+              <RefreshCw className={`h-3.5 w-3.5 ${copying ? "animate-spin" : ""}`} aria-hidden="true" />{copying ? "Copying…" : "Copy my apps’ data"}
+            </button>) : undefined}>
+            {copying ? "Copying your apps’ data now. Questions open up as soon as it’s done." : overview?.me?.is_admin
+              ? "Your apps’ data hasn’t been copied into Data Studio yet. It takes a moment."
+              : "Your organisation’s data hasn’t been copied into Data Studio yet. Ask an owner or admin to press Refresh data."}
+          </Notice>
+        )}
+        {ready && hints.length > 0 && !ask.isPending && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-[13px] text-ds-ink-3">Try</span>
+            {hints.map((h) => (
+              <button key={h} type="button" onClick={() => { setText(h); go(h); }}
+                className="rounded-full border border-ds-line bg-ds-paper px-3.5 py-1.5 text-[13px] text-ds-ink-2 transition-colors hover:border-ds-act hover:text-ds-ink">
+                {h}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {ask.isPending && (
+        <article aria-busy="true" className="space-y-4 rounded-2xl border border-ds-line bg-ds-paper p-7">
+          <p className="text-[15px] text-ds-ink-2">{asked}</p>
+          <div className="h-7 w-2/3 animate-pulse rounded-md bg-ds-wash" />
+          <div className="space-y-2.5 pt-2">{[88, 64, 40].map((w) => <div key={w} style={{ width: `${w}%` }} className="h-6 animate-pulse rounded-md bg-ds-wash" />)}</div>
+        </article>
+      )}
+      {ask.isError && <Notice tone="bad">{ask.error instanceof ApiError ? ask.error.message : "That question could not be answered. Try asking it another way."}</Notice>}
+
+      {reply?.kind === "clarify" && !ask.isPending && (
+        <article className="ds-rise space-y-4 rounded-2xl border border-ds-line bg-ds-paper p-7">
+          <p className="text-[15px] text-ds-ink-2">{reply.question}</p>
+          <p className="text-xl font-semibold text-ds-ink">{reply.clarify.question}</p>
+          <div className="flex flex-wrap gap-2">
+            {reply.clarify.choices.map((c) => (
+              <button key={c} type="button" onClick={() => go(reply.question, [...history, { question: reply.clarify.question, answer: c }])}
+                className={btn("secondary")}>{c}</button>
+            ))}
+          </div>
+        </article>
+      )}
+      {reply?.kind === "cannot" && !ask.isPending && (
+        <article className="ds-rise space-y-2 rounded-2xl border border-ds-line bg-ds-paper p-7">
+          <p className="text-[15px] text-ds-ink-2">{reply.question}</p>
+          <p className="text-lg text-ds-ink">{reply.cannot}</p>
+        </article>
+      )}
+
+      {current && !ask.isPending && (
+        <AnswerCard key={`${shown}-${answers.length}`} orgId={orgId} answer={current} canCreate={!!overview?.me?.can_create} />
+      )}
+
+      {answers.length > 1 && !ask.isPending && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold text-ds-ink-2">Earlier</h2>
+          <ul className="divide-y divide-ds-line overflow-hidden rounded-xl border border-ds-line bg-ds-paper">
+            {answers.map((a, k) => k === shown ? null : (
+              <li key={k}>
+                <button type="button" onClick={() => setShown(k)} className="flex w-full flex-col gap-0.5 px-4 py-3 text-left hover:bg-ds-wash">
+                  <span className="text-[13px] text-ds-ink-2">{a.question}</span>
+                  <span className="text-sm font-medium text-ds-ink">{sayText(a)}</span>
                 </button>
-              ))}
-            </div>
-          )}
+              </li>
+            ))}
+          </ul>
         </section>
+      )}
 
-        {ask.isPending && (
-          <div className="flex items-center gap-3 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Working out “{asked}”…</div>
-        )}
-        {ask.isError && (
-          <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-            {ask.error instanceof ApiError ? ask.error.message : "Something went wrong asking that."}
-          </p>
-        )}
+      {!answers.length && !ask.isPending && (
+        <div className="space-y-10 pt-2">
+          <Shelf title="Boards" href={`/org/${orgId}/data-studio/boards`}>
+            <ItemList orgId={orgId} kind="board" limit={3} hrefOf={(i) => `/org/${orgId}/data-studio/boards/${i.id}`}
+              empty={<Empty icon={<LayoutGrid className="h-5 w-5" />} title="No boards yet"
+                body="A board keeps the numbers you check often on one page. Ask a question, then add the answer to a board." />} />
+          </Shelf>
+          <Shelf title="Reports" href={`/org/${orgId}/data-studio/reports`}>
+            <ItemList orgId={orgId} kind="report" limit={3} hrefOf={(i) => `/org/${orgId}/data-studio/reports/${i.id}`}
+              empty={<Empty icon={<BarChart3 className="h-5 w-5" />} title="No reports yet"
+                body="Ask a question above and press Save as report to keep the answer up to date." />} />
+          </Shelf>
+        </div>
+      )}
+    </StudioPage>
+  );
+}
 
-        {reply?.kind === "clarify" && !ask.isPending && (
-          <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950">
-            <p className="text-sm text-slate-900 dark:text-amber-100"><b>One thing to check.</b> {reply.clarify.question}</p>
-            <div className="flex flex-wrap gap-2">
-              {reply.clarify.choices.map((c) => (
-                <button key={c} type="button" onClick={() => go(reply.question, [...history, { question: reply.clarify.question, answer: c }])}
-                  className="rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:border-amber-500 dark:bg-slate-900 dark:text-slate-100">
-                  {c}
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {reply?.kind === "cannot" && !ask.isPending && (
-          <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-300">{reply.cannot}</p>
-        )}
-
-        {reply?.kind === "answer" && !ask.isPending && (
-          <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
-            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{reply.question}</h2>
-                <span className="text-xs text-slate-500">{freshness(reply)}</span>
-              </div>
-              <AnswerChart chart={reply.chart} columns={reply.columns} rows={reply.rows} />
-            </div>
-            <aside className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="font-semibold text-slate-900 dark:text-white">How I got this</h3>
-              <p className="leading-relaxed text-slate-700 dark:text-slate-300">{reply.how}</p>
-              {reply.source === "preview" && (
-                <p className="text-xs text-amber-800 dark:text-amber-300">This app isn’t published yet, so these are its preview (demo) rows.</p>
-              )}
-              <Link href={`/org/${orgId}/data-studio/data`} className="inline-block text-blue-700 hover:underline dark:text-blue-300">See the rows in Your data</Link>
-            </aside>
-            <AnswerActions orgId={orgId} answer={reply} canCreate={!!overview?.me?.can_create} />
-          </section>
-        )}
-
-        {!reply && (
-          <section className="grid gap-8 md:grid-cols-2">
-            <div className="space-y-2">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Boards</h2>
-              <ItemList orgId={orgId} kind="board" hrefOf={(i) => `/org/${orgId}/data-studio/boards/${i.id}`} empty="No boards shared with you yet." />
-            </div>
-            <div className="space-y-2">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Reports</h2>
-              <ItemList orgId={orgId} kind="report" hrefOf={(i) => `/org/${orgId}/data-studio/reports/${i.id}`} empty="No reports yet." />
-            </div>
-          </section>
-        )}
+function Shelf({ title, href, children }: { title: string; href: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-lg font-semibold text-ds-ink">{title}</h2>
+        <Link href={href} className="text-sm font-medium text-ds-act hover:underline">See all {title.toLowerCase()}</Link>
       </div>
-    </div>
+      {children}
+    </section>
+  );
+}
+
+function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answer; canCreate: boolean }) {
+  return (
+    <article className="ds-rise overflow-hidden rounded-2xl border border-ds-line bg-ds-paper">
+      <div className="space-y-6 p-7">
+        <div className="space-y-2">
+          <p className="text-[15px] text-ds-ink-2">{answer.question}</p>
+          <Sentence answer={answer} />
+        </div>
+        <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} />
+      </div>
+      <div className="space-y-4 border-t border-ds-line bg-ds-wash/50 px-7 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-ds-ink-2">
+            {answer.source === "production" ? <Badge tone="good">Live data</Badge> : <Badge tone="warn" title="This app isn’t published yet, so these are its preview rows.">Preview data</Badge>}
+            {answer.synced_at ? <span>copied {ago(answer.synced_at)}</span> : null}
+          </div>
+          <AnswerActions orgId={orgId} answer={answer} canCreate={canCreate} />
+        </div>
+        <details className="group text-sm">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium text-ds-ink-2 hover:text-ds-ink">
+            How I got this<ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <p className="mt-2 max-w-2xl leading-relaxed text-ds-ink-2">{answer.how}</p>
+          <Link href={`/org/${orgId}/data-studio/data`} className="mt-1 inline-block text-[13px] font-medium text-ds-act hover:underline">See the rows in Your data</Link>
+        </details>
+      </div>
+    </article>
   );
 }
 
@@ -139,45 +195,68 @@ function AnswerActions({ orgId, answer, canCreate }: { orgId: string; answer: An
   const router = useRouter();
   const [panel, setPanel] = useState<"board" | "export" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const { data: boards } = useQuery({ queryKey: ["studio-items", orgId, "board"], queryFn: () => studio2.items(orgId, "board"), enabled: panel === "board" });
+  const tile = () => ({ id: `t${Date.now().toString(36)}`, kind: "report", title: answer.question, query: answer.query, w: 2, h: 1 });
   const add = useMutation({
-    mutationFn: async (boardId: string) => {
+    mutationFn: async (boardId: string | null) => {
+      if (!boardId) return studio2.create(orgId, { kind: "board", name: answer.question.slice(0, 80), body: { tiles: [tile()] } });
       const b = await studio2.item(orgId, boardId);
-      const tiles = [...((b.body.tiles as unknown[]) ?? []), { id: `t${Date.now().toString(36)}`, kind: "report", title: answer.question, query: answer.query, w: 2, h: 1 }];
-      return studio2.save(orgId, boardId, { body: { ...b.body, tiles } });
+      return studio2.save(orgId, boardId, { body: { ...b.body, tiles: [...((b.body.tiles as unknown[]) ?? []), tile()] } });
     },
     onSuccess: (b) => router.push(`/org/${orgId}/data-studio/boards/${b.id}`),
   });
-  const btn = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800";
   const q = typeof window !== "undefined" ? btoa(unescape(encodeURIComponent(JSON.stringify(answer.query)))) : "";
+  const mine = (boards ?? []).filter((b) => b.level !== "viewer");
   return (
-    <div className="flex flex-wrap items-center gap-2 lg:col-span-2">
-      {canCreate && <Link className="inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
-        href={`/org/${orgId}/data-studio/reports/new?q=${encodeURIComponent(q)}&name=${encodeURIComponent(answer.question)}`}>Save as report</Link>}
-      <button type="button" className={btn} onClick={() => setPanel(panel === "board" ? null : "board")}>Add to a board</button>
-      <button type="button" className={btn} onClick={() => setPanel(panel === "export" ? null : "export")}>Export</button>
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <button type="button" aria-expanded={panel === "export"} className={btn("quiet", "sm")} onClick={() => setPanel(panel === "export" ? null : "export")}>
+        <Download className="h-3.5 w-3.5" aria-hidden="true" />Export
+      </button>
+      {canCreate && (
+        <button type="button" aria-expanded={panel === "board"} className={btn("secondary", "sm")} onClick={() => setPanel(panel === "board" ? null : "board")}>
+          <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />Add to a board
+        </button>
+      )}
+      {canCreate && (
+        <Link className={btn("primary", "sm")} href={`/org/${orgId}/data-studio/reports/new?q=${encodeURIComponent(q)}&name=${encodeURIComponent(answer.question)}`}>
+          Save as report
+        </Link>
+      )}
       {panel === "board" && (
-        <div className="flex w-full flex-wrap gap-2">
-          {(boards ?? []).filter((b) => b.level !== "viewer").map((b) => (
-            <button key={b.id} type="button" onClick={() => add.mutate(b.id)} className="rounded-full border border-slate-300 px-3 py-1.5 text-sm hover:border-blue-500 dark:border-slate-700">{b.name}</button>
+        <div className="ds-rise flex w-full flex-wrap items-center justify-end gap-2 pt-1">
+          <span className="text-[13px] text-ds-ink-2">Add it to</span>
+          {mine.map((b) => (
+            <button key={b.id} type="button" disabled={add.isPending} onClick={() => add.mutate(b.id)}
+              className="rounded-full border border-ds-line bg-ds-paper px-3 py-1 text-[13px] text-ds-ink hover:border-ds-act">{b.name}</button>
           ))}
-          {boards && !boards.some((b) => b.level !== "viewer") && <span className="text-sm text-slate-500">No board you can change yet — make one under Boards.</span>}
+          <button type="button" disabled={add.isPending} onClick={() => add.mutate(null)} className="inline-flex items-center gap-1 rounded-full bg-ds-act-soft px-3 py-1 text-[13px] font-medium text-ds-act">
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />A new board
+          </button>
         </div>
       )}
       {panel === "export" && (
-        <div className="flex w-full flex-wrap gap-2">
+        <div className="ds-rise flex w-full flex-wrap items-center justify-end gap-2 pt-1">
+          <span className="text-[13px] text-ds-ink-2">Download as</span>
           {FORMATS.map((f) => (
-            <button key={f.id} type="button" className="rounded-full border border-slate-300 px-3 py-1.5 text-sm hover:border-blue-500 dark:border-slate-700"
-              onClick={() => download(`/api/orgs/${orgId}/studio/export`, { query: answer.query, format: f.id, title: answer.question.slice(0, 100) }, `answer.${f.id}`).catch((e) => setError((e as Error).message))}>{f.name}</button>
+            <button key={f.id} type="button" title={f.about} disabled={!!busy}
+              className="inline-flex items-center gap-1.5 rounded-full border border-ds-line bg-ds-paper px-3 py-1 text-[13px] text-ds-ink hover:border-ds-act disabled:opacity-60"
+              onClick={() => {
+                setBusy(f.id); setError(null);
+                download(`/api/orgs/${orgId}/studio/export`, { query: answer.query, format: f.id, title: answer.question.slice(0, 100) }, `answer.${f.id}`)
+                  .catch((e) => setError((e as Error).message)).finally(() => setBusy(null));
+              }}>
+              <Busy on={busy === f.id} />{f.name}
+            </button>
           ))}
         </div>
       )}
-      {error && <p className="w-full text-sm text-red-700">{error}</p>}
+      {(error || add.isError) && <p className="w-full text-right text-sm text-ds-bad">{error ?? (add.error instanceof ApiError ? add.error.message : "Could not add it.")}</p>}
     </div>
   );
 }
 
 export default function DataStudioHome({ params }: { params: Promise<{ orgId: string }> }) {
   const { orgId } = use(params);
-  return <Home orgId={orgId} />;
+  return <Ask orgId={orgId} />;
 }
