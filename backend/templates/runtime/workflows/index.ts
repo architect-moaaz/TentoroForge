@@ -209,7 +209,9 @@ export async function triggerWorkflow(
       refused: true,
       log: [],
       output: {},
-      error: `${workflow.name} needs ${missing.join(", ")} — nothing was changed.`,
+      // In words the person reads in a toast: "Fill in what changed, reason first"
+      // — it read "Draft Legal Text Version needs whatChanged" (DITANS r21).
+      error: `Fill in ${missing.map((m) => m.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase()).join(", ")} first — nothing was changed.`,
     };
   }
 
