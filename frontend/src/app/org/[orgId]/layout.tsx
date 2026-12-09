@@ -1,6 +1,6 @@
 "use client";
 
-import { use } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -22,6 +22,8 @@ import {
   PencilRuler,
   ShieldCheck,
   Database,
+  Menu,
+  X,
 } from "lucide-react";
 import { NotificationBell } from "@/components/NotificationBell";
 import { AuthGuard } from "@/components/auth-guard";
@@ -117,6 +119,22 @@ function OrgLayout({
     ? user.email.charAt(0).toUpperCase()
     : "?";
 
+  // ON A PHONE THE SIDEBAR IS A DRAWER. Open, it took ~220px of a 375px screen and
+  // left every org page a strip (2026-12-09). Below `md` it slides in from a menu
+  // button and closes on a page change, Escape, a tap outside or its own button.
+  const [navOpen, setNavOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const drawer = useRef<HTMLElement>(null);
+  useEffect(() => { setNavOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!navOpen) return;
+    // a frame later: until then the drawer is still hidden and cannot take focus
+    const frame = requestAnimationFrame(() => drawer.current?.querySelector<HTMLElement>("nav a, nav button")?.focus());
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setNavOpen(false); };
+    window.addEventListener("keydown", key);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("keydown", key); menuButton.current?.focus(); };
+  }, [navOpen]);
+
   return (
     // THE FRAME IS THE WINDOW, AND IT NEVER SCROLLS. It was `h-screen` with
     // nothing clipped, so anything inside that reached past the window — an
@@ -125,9 +143,37 @@ function OrgLayout({
     // left white below it (forge-v3, 2026-10-09). Pinned to the viewport and
     // clipped (`clip`, not `hidden`: a hidden box can still be scrolled by
     // focus or scrollIntoView), every page scrolls inside `main` instead.
-    <div className="fixed inset-0 flex overflow-clip bg-slate-50 dark:bg-slate-950">
-      {/* Sidebar */}
-      <aside className="flex w-[220px] flex-col bg-white border-r border-slate-200/80 dark:bg-slate-900 dark:border-slate-800">
+    <div className="fixed inset-0 flex flex-col overflow-clip bg-slate-50 md:flex-row dark:bg-slate-950">
+      {/* On a phone: a slim bar with the menu */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white px-3 py-2 md:hidden dark:border-slate-800 dark:bg-slate-900">
+        <button
+          ref={menuButton}
+          type="button"
+          onClick={() => setNavOpen(true)}
+          aria-expanded={navOpen}
+          aria-controls="org-sidebar"
+          aria-label="Open the menu"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+        <p className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900 dark:text-white">{org?.name || "..."}</p>
+      </div>
+      {navOpen && (
+        <div aria-hidden="true" onClick={() => setNavOpen(false)} className="fixed inset-0 z-40 bg-slate-900/40 md:hidden" />
+      )}
+      {/* Sidebar: always there from md up; a drawer below it */}
+      <aside
+        id="org-sidebar"
+        ref={drawer}
+        aria-label="Organisation menu"
+        className={`flex flex-col bg-white border-r border-slate-200/80 dark:bg-slate-900 dark:border-slate-800
+          max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-[min(280px,85vw)]
+          md:w-[220px] md:shrink-0 ${navOpen
+            // shown at once (so it can take focus), hidden only once it has slid away
+            ? "max-md:translate-x-0 max-md:shadow-2xl max-md:[transition:transform_200ms_ease-out,visibility_0s]"
+            : "max-md:invisible max-md:-translate-x-full max-md:[transition:transform_200ms_ease-in,visibility_0s_200ms]"}`}
+      >
         {/* Org header */}
         <div className="flex items-center gap-2.5 px-4 py-4 border-b border-slate-100 dark:border-slate-800">
           <Link
@@ -144,6 +190,14 @@ function OrgLayout({
               /{org?.slug}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setNavOpen(false)}
+            aria-label="Close the menu"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 md:hidden dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Navigation */}
@@ -235,7 +289,7 @@ function OrgLayout({
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 overflow-y-auto">{lockedHere ? <LockedPanel name={features.nameOf(lockedHere.feature!)} /> : children}</main>
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">{lockedHere ? <LockedPanel name={features.nameOf(lockedHere.feature!)} /> : children}</main>
     </div>
   );
 }
