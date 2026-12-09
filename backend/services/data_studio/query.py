@@ -394,14 +394,36 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
         register(con, tables)
         raw = con.execute(sql, params).fetchall()
     except duckdb.Error as exc:
-        if "not found" in str(exc).lower() or "binder" in str(exc).lower():
-            raise QueryProblem("Something this report uses is not in the copy yet — press “Refresh data”.") from exc
-        raise
+        raise QueryProblem(said_plainly(exc, checked, cat)) from exc
     finally:
         con.close()
     rows = [[_json(v) for v in row] for row in raw]
     return {"query": checked.q, "columns": cols, "rows": rows,
             "chart": pick_chart(checked.q, cols, rows), "how": how(checked)}
+
+
+_MISSING_COLUMN = re.compile(r'column (?:named )?"([^"]+)"|Referenced column "?([^"\s]+)"? not found', re.I)
+
+
+def said_plainly(exc: Exception, checked: Checked, cat: Catalogue | None = None) -> str:
+    """A database error as something a person can act on. "Press Refresh" only
+    when a refresh can help: a column the copy lacks is a field the app's
+    database never had, and refreshing cannot add it (forge-v3, 2026-12-09)."""
+    text = str(exc)
+    m = _MISSING_COLUMN.search(text)
+    if m:
+        name = m.group(1) or m.group(2)
+        records = [checked.record] + [cat.record(f.links_to) for f in checked.record.fields if f.links_to and cat] \
+            if cat else [checked.record]
+        hit = next(((r, x) for r in records if r for x in r.fields if x.name == name), None)
+        what = f"“{hit[1].label}” of {hit[0].label}" if hit else "a field"
+        return (f"This report needs {what}, which the app’s design lists but its database doesn’t have, "
+                "so there is nothing to read for it. Use another field.")
+    if "catalog" in text.lower() or "no files found" in text.lower() or "does not exist" in text.lower():
+        return "Something this report reads has not been copied yet — press “Refresh data”."
+    if "conversion" in text.lower() or "could not convert" in text.lower():
+        return "Some values in a field this report uses aren’t the kind it expects (text where a number or date should be)."
+    return "This report could not be worked out from the copy. Try changing what it groups or adds up."
 
 
 def _json(v: Any) -> Any:

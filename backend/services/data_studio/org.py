@@ -34,9 +34,12 @@ async def projects(db: AsyncSession, org_id: uuid.UUID) -> list[Any]:
     return [p for p in rows if p.output_dir]
 
 
-async def catalogue_for(db: AsyncSession, org_id: uuid.UUID) -> tuple[C.Catalogue, list[Any]]:
+async def catalogue_for(db: AsyncSession, org_id: uuid.UUID, *, as_copied: bool = True) -> tuple[C.Catalogue, list[Any]]:
     """The organisation's catalogue: every app that has a Blueprint, and every
-    outside source's ticked tables."""
+    outside source's ticked tables — by default only the fields its copy holds
+    (`as_copied`), since a report can only read what was copied. The copy itself
+    plans from the whole design (`as_copied=False`), so a column added later is
+    picked up by the next refresh."""
     cat, found = await apps_catalogue(db, org_id)
     from models.data_studio import StudioItem
     from services.data_studio import datasets
@@ -62,7 +65,38 @@ async def catalogue_for(db: AsyncSession, org_id: uuid.UUID) -> tuple[C.Catalogu
                 table=slug, description=f"Made by the feed “{f.name}”.", label_field="",
                 fields=[C.Field(name=x["name"], column=x["name"], label=x.get("label") or C.words(x["name"]), kind=x.get("kind", "text"))
                         for x in b["output_fields"]])]))
+    if as_copied:
+        from services.data_studio import store
+        only_what_was_copied(cat, store.manifest(org_id))
     return cat, found
+
+
+def only_what_was_copied(cat: C.Catalogue, manifest: dict[str, Any]) -> C.Catalogue:
+    """Drop the fields a record type's copy does not hold.
+
+    An app's design can name a field its database never got (a label field, a
+    column renamed since). Offered in the builder, or joined to as a link's
+    label, it failed with "not in the copy yet" — and a refresh could not help,
+    because the database has no such column (forge-v3, 2026-12-09). Sensitive
+    fields stay: they are never copied, and are shown locked. A record type
+    not copied yet keeps its whole design."""
+    gone: set[tuple[str, str]] = set()
+    for a in cat.apps:
+        tables = (((manifest.get("apps") or {}).get(a.short_id) or {}).get("tables") or {})
+        for r in a.records:
+            copied = (tables.get(r.table) or {}).get("fields")
+            if not isinstance(copied, list):
+                continue
+            keep = set(copied)
+            for f in r.fields:
+                if not f.sensitive and f.name not in keep:
+                    gone.add((r.key, f.name))
+            r.fields = [f for f in r.fields if f.sensitive or f.name in keep]
+            if r.label_field and r.label_field not in keep:
+                r.label_field = ""
+    if gone:
+        cat.links = [l for l in cat.links if (l.source, l.field) not in gone]
+    return cat
 
 
 async def apps_catalogue(db: AsyncSession, org_id: uuid.UUID) -> tuple[C.Catalogue, list[Any]]:

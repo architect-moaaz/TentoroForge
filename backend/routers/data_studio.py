@@ -132,7 +132,7 @@ async def _copy(org_id: uuid.UUID) -> None:
 
     try:
         async with async_session() as db:
-            cat, found = await O.catalogue_for(db, org_id)
+            cat, found = await O.catalogue_for(db, org_id, as_copied=False)
             where = await O.where_to_copy_from(db, found)
         await asyncio.to_thread(sync.copy_all, org_id, cat, where)
         # each outside source's copied tables come along (live ones need nothing)

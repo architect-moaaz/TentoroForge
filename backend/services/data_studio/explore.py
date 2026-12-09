@@ -58,6 +58,8 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
         total = con.execute(f"SELECT count(*) {base}", s.params).fetchone()[0]
         data = con.execute(f"SELECT {', '.join(select)}, CAST(t.\"id\" AS VARCHAR) AS __id {base}{order} "
                            f"LIMIT {limit} OFFSET {max(0, int(offset))}", s.params).fetchall()
+    except duckdb.Error as exc:   # said in words, never a 500
+        raise Q.QueryProblem(Q.said_plainly(exc, checked, cat)) from exc
     finally:
         con.close()
     return {"record": record_key, "name": record.label, "app": record.app_name, "columns": cols,
