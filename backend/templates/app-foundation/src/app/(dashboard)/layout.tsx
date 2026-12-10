@@ -35,6 +35,8 @@ import { AppNavigator } from "@/components/AppNavigator";
 import { BrandMark, BRAND_LOGO } from "@/components/BrandMark";
 import DrawnShell, { DRAWN_SHELL } from "@/components/DrawnShell";
 import { loadShell } from "@/components/DrawnShellLoad";
+import { PhoneFirst } from "@/components/DrawnResponsive";
+import { cookies, headers } from "next/headers";
 import { schemas } from "@/schemas/registry";
 
 // The app shell renders the generated SideNav: a collapsible rail that expands on
@@ -1120,10 +1122,21 @@ export default async function DashboardLayout({
     // WHO IS SIGNED IN, as each shell's own read finds them: the drawing's
     // sample person and organisation stood in every sidebar (wzml1sa6).
     const shellData = await loadShell();
+    // A PHONE IS DRAWN AS A PHONE FROM THE FIRST PAINT: the width this browser
+    // last measured (`forge-phone`, written by useIsPhone), else a phone's user
+    // agent. Guessed after mount, the shell swapped its frame for the phone
+    // page and remounted the page — a redirecting page then threw React #310
+    // (DITANS, 2026-12-10). See DrawnResponsive.
+    const measured = (await cookies()).get("forge-phone")?.value;
+    const asked = await headers();
+    const phone = measured === "1" || measured === "0" ? measured === "1"
+      : asked.get("sec-ch-ua-mobile") === "?1" || /Mobi|iPhone|iPod/i.test(asked.get("user-agent") ?? "");
     return (
       <ShellStateProvider>
         {trackerTag}
+        <PhoneFirst phone={phone}>
         <DrawnShell controls={cluster} role={role} data={shellData}>{children}</DrawnShell>
+        </PhoneFirst>
       </ShellStateProvider>
     );
   }
