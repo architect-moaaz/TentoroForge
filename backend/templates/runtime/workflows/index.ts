@@ -609,6 +609,18 @@ function _firstRowFallback(path: string, vars: Record<string, unknown>): unknown
   return _walkPath(base.rows[0], m[2]);
 }
 
+/** `a ?? "b" ?? c` whose every side is a name or a literal — what
+ *  `_firstPresent` reads side by side. Anything else around a `??` is a
+ *  formula: `{{(find_msg.version ?? 1) + 1}}` was split into the "sides"
+ *  `(find_msg.version ` and ` 1) + 1`, neither of which names anything, so a
+ *  version counter was written as NULL (DITANS FLOW-652, r25, 2026-12-10). */
+export function _isFallbackChain(inner: string): boolean {
+  return inner.split("??").every((raw) => {
+    const part = raw.trim();
+    return /^"[^"]*"$|^'[^']*'$/.test(part) || /^-?\d+(\.\d+)?$/.test(part) || /^[\w$.[\]-]+$/.test(part);
+  });
+}
+
 /** The first side of `a ?? "b" ?? c` that holds something — a path walked in
  *  the workflow's variables, or a literal ("text", 'text', a number, true,
  *  false). Empty text and null count as nothing, as a missing value does. */
@@ -785,7 +797,17 @@ export function _resolveRef(ref: unknown, ctx: WorkflowExecutionContext): unknow
     // required column refused the row (2026-09-29). Each side is a path or a
     // literal ("text", a number, true/false); the first that is not empty wins.
     const soleOr = ref.match(/^\s*\{\{([^{}]*\?\?[^{}]*)\}\}\s*$/);
-    if (soleOr) return _firstPresent(soleOr[1], ctx);
+    if (soleOr) {
+      // A `??` INSIDE A FORMULA is worked out as one: `{{(x ?? 1) + 1}}`.
+      // One that does not parse is read side by side, as before.
+      if (!_isFallbackChain(soleOr[1])) {
+        try {
+          const v = evaluateExpression(soleOr[1], (ctx.variables ?? {}) as Record<string, unknown>);
+          return v === undefined ? null : v;
+        } catch { /* read side by side */ }
+      }
+      return _firstPresent(soleOr[1], ctx);
+    }
     // A FORMULA AS A VALUE: `{{severity = "Severe" or escalated}}`,
     // `{{if tier = "A" then "GM" else "Ops"}}`, `{{totalCents / 100}}`. Only a
     // path or `??` was worked out; any other template was kept as its own
@@ -806,6 +828,12 @@ export function _resolveRef(ref: unknown, ctx: WorkflowExecutionContext): unknow
     // it through the walker directly. Mirrors packages/renderer/src/runtime
     // BIND-FIX #211 which fixed the same class of failure in the UI layer.
     ref = ref.replace(/\{\{([^{}]*\?\?[^{}]*)\}\}/g, (_m, inner) => {
+      if (!_isFallbackChain(inner as string)) {
+        try {
+          const f = evaluateExpression(inner as string, (ctx.variables ?? {}) as Record<string, unknown>);
+          return f == null ? "" : String(f);
+        } catch { /* read side by side */ }
+      }
       const v = _firstPresent(inner as string, ctx);
       return v == null ? "" : String(v);
     });

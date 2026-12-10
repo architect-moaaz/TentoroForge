@@ -345,8 +345,19 @@ export function interpolateValue(value: unknown, variables: Record<string, unkno
     if (m[3] !== undefined) return Number(m[3]);
     return m[4] === "true" ? true : m[4] === "false" ? false : null;
   };
+  // `a ?? "b"` whose every side is a name or a literal is read side by side;
+  // anything else around a `??` is a formula — `{{(x.version ?? 1) + 1}}`
+  // split into `(x.version ` and ` 1) + 1`, read nothing, and stored null.
+  const isFallbackChain = (expr: string): boolean =>
+    expr.split("??").every((raw) => {
+      const part = raw.trim();
+      return /^"[^"]*"$|^'[^']*'$/.test(part) || /^-?\d+(\.\d+)?$/.test(part) || /^[\w$.[\]-]+$/.test(part);
+    });
   const evaluate = (expr: string): unknown => {
     if (!expr.includes("??")) return read(expr);
+    if (!isFallbackChain(expr)) {
+      try { return evaluateExpression(expr, variables) ?? null; } catch { /* read side by side */ }
+    }
     const sides = expr.split("??");
     for (const side of sides) {
       const v = term(side);
