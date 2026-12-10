@@ -93,4 +93,24 @@ eqJson(mod._resolveRef("Done {{node-3.output}}", { ...ctx, variables: vars }), "
 eqJson(interpolateValue("INC-{{string(count(count_year.rows) + 1)}}", tctx.variables), "INC-4", "the engine works a formula inside text out");
 eqJson(interpolateValue("Done {{node-3.output}}", vars), "Done kept", "the engine still reads a hyphenated name inside text");
 
+// A `??` inside a formula is part of the formula. `{{(find_msg.version ?? 1) + 1}}`
+// was split at the `??` into "(find_msg.version " and " 1) + 1", neither of
+// which names anything, and the version counter was written as NULL (DITANS
+// FLOW-652, r25, 2026-12-10). A lookup step's output carries its first row's
+// fields (queryResult), so `find_msg.version` is the row's version.
+const cctx: any = { ...ctx, variables: { ...ctx.variables,
+  find_msg: { version: 4, rows: [{ version: 4 }], count: 1 },
+  fresh: { version: null, rows: [{ version: null }], count: 1 }, label: "" } };
+eqJson(mod._resolveRef("{{(find_msg.version ?? 1) + 1}}", cctx), 5, "(a ?? 1) + 1 counts on from a");
+eqJson(mod._resolveRef("{{(fresh.version ?? 1) + 1}}", cctx), 2, "(a ?? 1) + 1 counts on from 1 when a is empty");
+eqJson(mod._resolveRef("{{(nothing ?? 0) * 2 + totalCents}}", cctx), 1250, "?? in a longer sum");
+eqJson(mod._resolveValueMap({ version: "{{(find_msg.version ?? 1) + 1}}" }, cctx), { version: 5 }, "a write stores the counted value, not null");
+eqJson(mod._resolveRef("v{{(fresh.version ?? 1) + 1}} of {{tier}}", cctx), "v2 of A", "inside text too");
+eqJson(interpolateValue("{{(find_msg.version ?? 1) + 1}}", cctx.variables), 5, "the engine counts on too");
+eqJson(interpolateValue("v{{(fresh.version ?? 1) + 1}}", cctx.variables), "v2", "the engine, inside text");
+// A fallback chain of names and literals is read side by side as before.
+eqJson(mod._resolveRef('{{label ?? "Untitled"}}', cctx), "Untitled", "a chain still falls through empty text");
+eqJson(mod._resolveRef("{{node-3.output ?? tier}}", { ...ctx, variables: vars }), "A", "a hyphenated name in a chain is still a name");
+eqJson(interpolateValue('{{missing ?? find_msg.version}}', cctx.variables), 4, "the engine's chain as before");
+
 done("write-value formula");
