@@ -637,6 +637,8 @@ FRAME_FILES: tuple[str, ...] = (
     # them, but were not listed here, so a turn wrote the import and not the
     # file (pcn4owv7, forge-v3, 2026-10-15).
     "src/app/(dashboard)/OrgSwitcher.tsx", "src/app/(dashboard)/OutsideOrganisation.tsx",
+    # What the application says in its shell (`app-hooks/shell.ts`), which the layout imports.
+    "src/app/(dashboard)/AppSay.tsx",
     "src/components/PublicPageFrame.tsx", "src/components/PublicNavLinks.tsx",
     "src/components/AppNavigator.tsx",
     # Every coded page's `loading.tsx` imports it (`app_sdk.loading_module`). It

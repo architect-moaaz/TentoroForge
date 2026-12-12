@@ -173,8 +173,12 @@ export const stripeAdapter: PaymentAdapter = {
     }
     if (type === "checkout.session.completed" || type === "checkout.session.async_payment_succeeded") {
       if (String(obj.payment_status) !== "paid") return null;
+      // THE INTENT IS KEPT, as the payer's return keeps it: a refund names it
+      // at the gateway, and a session read later is one more call that can fail.
+      const intent = obj.payment_intent ? String(typeof obj.payment_intent === "object" ? obj.payment_intent.id : obj.payment_intent) : "";
       return { type: "payment.succeeded" as NormalizedEvent, providerRef: String(obj.id), amountMinor: Number(obj.amount_total ?? 0),
-        currency: String(obj.currency ?? "").toUpperCase(), ...common, paymentId: meta.paymentId ?? (obj.client_reference_id ? String(obj.client_reference_id) : undefined) };
+        currency: String(obj.currency ?? "").toUpperCase(), ...common, metadata: intent ? { ...meta, paymentIntent: intent } : meta,
+        paymentId: meta.paymentId ?? (obj.client_reference_id ? String(obj.client_reference_id) : undefined) };
     }
     if (type === "checkout.session.async_payment_failed" || type === "checkout.session.expired") {
       return { type: "payment.failed" as NormalizedEvent, providerRef: String(obj.id), ...common };

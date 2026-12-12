@@ -50,6 +50,8 @@ import { EVENT_CHAIN_VAR, eventChainAfter, recordEventSlug, recordEventType } fr
 import { evaluateExpression } from "../feel-lite";
 // The application's say over the messages its processes send (`src/lib/app-hooks/messages.ts`).
 import { askTuneMessage, messageStepOf, TURNED_OFF_NOTICE, wordsOf } from "./message-tuning";
+// The application's say over how its email looks (`src/lib/app-hooks/email.ts`).
+import { askLayoutEmail, plainHtml, type EmailKind } from "./email-layout";
 import type {
   WorkflowDefinition,
   WorkflowExecutionResult,
@@ -2487,7 +2489,7 @@ export function registerDefaultActions(): void {
       if (!addresses.length) emailed.notice = "nobody to email: no login with an address for this notification";
       for (const to of addresses) {
         const out: any = mail ? await mail({ actionType: "send_email", to, subject: title,
-          body: `${message}${href ? `</p><p><a href="${href}">Open it</a>` : ""}`, __private: true } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
+          body: `${message}${href ? `</p><p><a href="${href}">Open it</a>` : ""}`, __private: true, __notification: true, __notificationStep: step, __recipientUserId: nearIds ? null : userId ?? null } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
         if (out?.sent) emailed.sent += 1;
         else { emailed.held += 1; emailed.notice = out?.notice ?? emailed.notice; }
       }
@@ -2642,6 +2644,25 @@ export function registerDefaultActions(): void {
       ? undefined
       : `sent from ${from} — set FORGE_EMAIL_FROM to the address you want people to see`;
     const sentNotice = [fromNotice, attachNotice, testDropped].filter(Boolean).join("; ") || undefined;
+    // THE APPLICATION'S LAYOUT (`src/lib/app-hooks/email.ts`): its name,
+    // colours and footer around the words, asked once the words and the
+    // recipients are settled. Nothing is laid out for a message held back.
+    let html = plainHtml(body);
+    let text: string | undefined;
+    if (sendTo) {
+      const kind: EmailKind = step ? "step" : (config as any).__notification ? "notification" : "platform";
+      // the email a notification carries is laid out as that notification's step
+      const fromStep = step ?? ((config as any).__notification ? (config as any).__notificationStep ?? null : null);
+      const whoRef = (config as any).userId ?? (config as any).recipientId ?? (config as any).recipientUserId ?? (config as any).__recipientUserId ?? null;
+      const who = whoRef == null ? null : _resolveRef(whoRef, ctx);
+      const laid = await askLayoutEmail({ to: sendTo, subject, body, kind, step: fromStep,
+        recipientUserId: who != null && String(who).trim() !== "" && !Array.isArray(who) ? String(who) : null });
+      if (laid) {
+        if (wordsOf(laid.html)) html = String(laid.html);
+        if (wordsOf(laid.text)) text = String(laid.text);
+        if (wordsOf(laid.subject)) subject = String(laid.subject);
+      }
+    }
 
     // 1. SMTP: the declared provider, or an SMTP_HOST in the environment when
     //    nothing is declared. A DECLARED provider is never overridden by the
@@ -2666,7 +2687,7 @@ export function registerDefaultActions(): void {
           secure: port === 465, // 465 = SSL, 587/25 = STARTTLS (nodemailer negotiates)
           auth: user && pass ? { user, pass } : undefined,
         });
-        const info: any = await transporter.sendMail({ from, to: sendTo, subject, html: `<p>${body}</p>`,
+        const info: any = await transporter.sendMail({ from, to: sendTo, subject, html, ...(text ? { text } : {}),
                                                        ...(attached.length ? { attachments: attached } : {}) });
         // Contract-declared `messageId`. nodemailer surfaces it as info.messageId.
         return { sent: true, channel: "smtp", messageId: info?.messageId ?? null, attached: attached.length, notice: sentNotice };
@@ -2687,7 +2708,7 @@ export function registerDefaultActions(): void {
           const res = await fetch("https://api.resend.com/emails", {
             method: "POST",
             headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ from, to: sendTo, subject, html: `<p>${body}</p>`,
+            body: JSON.stringify({ from, to: sendTo, subject, html, ...(text ? { text } : {}),
                                    ...(attached.length ? { attachments: attached.map((f) => ({ filename: f.filename, content: f.content.toString("base64") })) } : {}) }),
           });
           if (res.ok) {

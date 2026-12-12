@@ -5,7 +5,7 @@
 # a real SDK or key. Exits non-zero on assertion failure.
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
-BIN="$(cd "$DIR/../../../.." && pwd)/node_modules/.bin"
+BIN="${ESBUILD_BIN:-$(cd "$DIR/../../../.." && pwd)/node_modules/.bin}"
 "$BIN/esbuild" "$DIR/ai-extract-many.test.mts" \
   --bundle --platform=node --format=esm \
   --alias:@/lib/integrations/resolver="$DIR/ai-stub-resolver.mts" \
