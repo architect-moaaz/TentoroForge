@@ -1572,7 +1572,10 @@ def data_api_route_text(output_path: Path) -> str | None:
 #: platform's default (send as written; let through) is written only where the
 #: app has none, and never over the app's own — by a build, a refresh or a
 #: publish (`sync_app.APP_HOOK_FILES`, `assembly.SCAFFOLD_DEFAULTS`).
-APP_HOOK_FILES: tuple[str, ...] = ("src/lib/app-hooks/messages.ts", "src/lib/app-hooks/access.ts")
+APP_HOOK_FILES: tuple[str, ...] = ("src/lib/app-hooks/messages.ts", "src/lib/app-hooks/access.ts",
+                                   # how its email looks, its AI steps, and what its shell says (2026-12-12)
+                                   "src/lib/app-hooks/email.ts", "src/lib/app-hooks/ai.ts",
+                                   "src/lib/app-hooks/shell.ts")
 
 
 def place_app_hooks(output_path: Path) -> list[str]:

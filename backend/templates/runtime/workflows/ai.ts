@@ -170,7 +170,7 @@ function asDocuments(val: unknown): { docs: Doc[]; text: string } {
 
 // ── the LLM call (with mock fallback) ─────────────────────────────────────
 
-async function aiModel(config: Cfg): Promise<string> {
+async function configuredModel(config: Cfg): Promise<string> {
   // Priority: workflow node's own config > DB-configured (integrations)
   // > env > default. getSecret handles the DB→env→default chain internally.
   if (typeof config.aiModel === "string" && config.aiModel) {
@@ -179,6 +179,56 @@ async function aiModel(config: Cfg): Promise<string> {
   const { getSecret } = await import("@/lib/integrations/resolver");
   const dbOrEnv = await getSecret("anthropic", "FORGE_AI_MODEL");
   return dbOrEnv || process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
+}
+
+type AiAction = "ai_generate" | "ai_classify" | "ai_extract" | "ai_decide" | "ai_identify_product";
+
+let _aiHookUnreachable = false;
+
+/** THE APPLICATION'S SAY OVER ITS AI STEPS (`src/lib/app-hooks/ai.ts`).
+ *  Staff paused an AI feature and rolled a new model out to some of the
+ *  people, and every step went on calling the configured model (DITANS,
+ *  2026-12-12). The step asks the application before it calls the model:
+ *  `{ off }` stops it — thrown, so the run fails with the application's own
+ *  words, as a missing key does — and `{ model }` runs it on another model.
+ *  A hook that throws, or none, runs the step as configured. */
+async function aiModel(config: Cfg, ctx: WorkflowExecutionContext, action: AiAction): Promise<string> {
+  const model = await configuredModel(config);
+  let hooks: any;
+  try {
+    hooks = await import("@/lib/app-hooks/ai");
+  } catch (err) {
+    if (!_aiHookUnreachable) {
+      _aiHookUnreachable = true;
+      console.warn("[app-hooks] src/lib/app-hooks/ai.ts could not be loaded; AI steps run as configured:", err);
+    }
+    return model;
+  }
+  const tune = hooks?.tuneAi;
+  if (typeof tune !== "function") return model;
+  // which workflow and step this is, as `tuneMessage` is told (message-tuning.ts)
+  const x = ctx as any;
+  const c = config as Record<string, unknown>;
+  const flow = x?.workflowFlowId == null ? "" : String(x.workflowFlowId).trim();
+  const step = { workflowId: String(c.__workflowId ?? x?.workflowId ?? x?.workflow?.id ?? "").trim(),
+                 flowId: flow || null, stepKey: String(c.__nodeId ?? "").trim() };
+  const who = (x?.variables ?? {}).user;
+  const actor = who && typeof who === "object" && who.id != null && String(who.id).trim() !== ""
+    ? { id: String(who.id), role: who.role == null ? null : String(who.role) }
+    : null;
+  let out: any = null;
+  try {
+    out = await tune({ ...step, action, actor, model });
+  } catch (err) {
+    console.warn(`[app-hooks] tuneAi threw for ${action}; the step runs as configured:`, err);
+    return model;
+  }
+  if (out && typeof out === "object") {
+    if (typeof out.off === "string" && out.off.trim() !== "") throw new Error(out.off.trim());
+    if (out.off === true) throw new Error("This AI feature is switched off.");
+    if (typeof out.model === "string" && out.model.trim() !== "") return out.model.trim();
+  }
+  return model;
 }
 
 interface LLMOpts {
@@ -289,7 +339,7 @@ export async function aiGenerate(config: NodeConfig, ctx: WorkflowExecutionConte
   const raw = await callLLM({
     system,
     user,
-    model: await aiModel(c),
+    model: await aiModel(c, ctx, "ai_generate"),
     maxTokens: num(c.aiMaxTokens, 1024),
     temperature: c.aiTemperature != null ? num(c.aiTemperature, 1) : undefined,
   });
@@ -323,7 +373,7 @@ export async function aiClassify(config: NodeConfig, ctx: WorkflowExecutionConte
   const extra = resolveString(c.aiPrompt ?? "", vars);
   const system = `You are a classification assistant. Classify the input into EXACTLY one of these labels: [${labelList.join(", ")}]. Respond with JSON: {"label": "<one label>", "confidence": <0..1>}.`;
   const user = [extra, `Input:\n${input}`].filter(Boolean).join("\n\n");
-  const raw = await callLLM({ system, user, model: await aiModel(c), maxTokens: num(c.aiMaxTokens, 256) });
+  const raw = await callLLM({ system, user, model: await aiModel(c, ctx, "ai_classify"), maxTokens: num(c.aiMaxTokens, 256) });
   const parsed = raw ? parseJson(raw) : null;
   const label = (parsed?.label ?? (raw ? String(raw).trim() : labelList[0])) as string;
   const confidence = num(parsed?.confidence, raw ? 0.5 : 0.85);
@@ -379,7 +429,7 @@ export async function aiExtract(config: NodeConfig, ctx: WorkflowExecutionContex
   const raw = await callLLM({
     system,
     user,
-    model: await aiModel(c),
+    model: await aiModel(c, ctx, "ai_extract"),
     maxTokens: num(c.aiMaxTokens, many ? 16000 : 2048),
     documents: docs,
   });
@@ -418,7 +468,7 @@ export async function aiDecide(config: NodeConfig, ctx: WorkflowExecutionContext
   const prompt = resolveString(c.aiPrompt ?? "", vars);
   const system = `You are a decision-making assistant. Choose the single best option from: [${optList.join(", ")}]. Respond with JSON: {"decision": true|false, "option": "<one option>", "confidence": <0..1>, "reasoning": "<short>"}. decision=true selects the first/primary option.`;
   const user = [context && `Context:\n${context}`, rules && `Rules:\n${rules}`, prompt].filter(Boolean).join("\n\n") || "Make the decision.";
-  const raw = await callLLM({ system, user, model: await aiModel(c), maxTokens: num(c.aiMaxTokens, 512) });
+  const raw = await callLLM({ system, user, model: await aiModel(c, ctx, "ai_decide"), maxTokens: num(c.aiMaxTokens, 512) });
   const parsed = raw ? parseJson(raw) : null;
   const decision = parsed ? !!parsed.decision : true;
   const option = (parsed?.option as string) ?? optList[decision ? 0 : 1] ?? optList[0];
@@ -538,7 +588,7 @@ export async function aiIdentifyProduct(
   const raw = await callLLM({
     system,
     user: prompt,
-    model: await aiModel(c),
+    model: await aiModel(c, ctx, "ai_identify_product"),
     maxTokens: num(c.aiMaxTokens, 1024),
     documents: images,
   });

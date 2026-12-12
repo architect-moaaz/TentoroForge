@@ -137,6 +137,7 @@ SCAFFOLD_DEFAULTS: tuple[str, ...] = (
     # the routes call them, the application writes them. The template's
     # default fills a hole and is never copied over the app's own.
     "src/lib/app-hooks/messages.ts", "src/lib/app-hooks/access.ts",
+    "src/lib/app-hooks/email.ts", "src/lib/app-hooks/ai.ts", "src/lib/app-hooks/shell.ts",
     # The account files, when the projection did not run; and the sign-in
     # pages, which an `auth` page's code replaces — the template only fills
     # the hole, never overwrites the designed page (`app_sdk._AUTH_FLOORS`).

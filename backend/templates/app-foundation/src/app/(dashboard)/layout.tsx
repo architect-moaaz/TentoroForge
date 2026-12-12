@@ -25,6 +25,7 @@ import { MobileNav } from "./MobileNav";
 import { NotificationBell } from "./NotificationBell";
 import { OrgSwitcher } from "./OrgSwitcher";
 import { OutsideOrganisation } from "./OutsideOrganisation";
+import { AppSay, type SayClosed, type SayNotice } from "./AppSay";
 import { LanguageSwitch } from "@/sdk/i18n";
 import { AccountMenu } from "./AccountMenu";
 import { PlanPrompt } from "./PlanPrompt";
@@ -1006,6 +1007,32 @@ function DockNav({ props, appName }: { props: NavProps; appName: string }) {
   );
 }
 
+/** WHAT THE APPLICATION SAYS IN ITS SHELL (`src/lib/app-hooks/shell.ts`):
+ *  the parts of it closed to this person and the notices it has for them.
+ *  Its flags, its maintenance and its release notes are the application's;
+ *  the shell only shows them. A hook that throws, or none, says nothing. */
+async function appSay(user: { id?: string; email?: string | null; role?: string } | undefined):
+    Promise<{ closed: SayClosed[]; notices: SayNotice[] }> {
+  const none = { closed: [] as SayClosed[], notices: [] as SayNotice[] };
+  if (!user?.id) return none;
+  try {
+    const hooks: any = await import("@/lib/app-hooks/shell");
+    if (typeof hooks?.shellFor !== "function") return none;
+    const lang = (await cookies()).get("forge-lang")?.value ?? "";
+    const out: any = await hooks.shellFor({ id: String(user.id), email: user.email ?? null, role: user.role ?? null }, { lang });
+    const text = (v: unknown) => typeof v === "string" || (v != null && typeof v === "object");
+    return {
+      closed: (Array.isArray(out?.closed) ? out.closed : [])
+        .filter((c: any) => c && typeof c.path === "string" && c.path.startsWith("/") && text(c.title)),
+      notices: (Array.isArray(out?.notices) ? out.notices : [])
+        .filter((n: any) => n && n.id != null && text(n.title)).map((n: any) => ({ ...n, id: String(n.id) })),
+    };
+  } catch (err) {
+    console.warn("[app-hooks] shellFor could not answer; the shell says nothing of its own:", err);
+    return none;
+  }
+}
+
 export default async function DashboardLayout({
   children,
 }: {
@@ -1058,6 +1085,8 @@ export default async function DashboardLayout({
   // Every frame below renders `body` rather than `children` directly, so
   // the crumb lands above page content in all four shell shapes without
   // four copies of the same JSX.
+  const say = await appSay(session.user as { id?: string; email?: string | null; role?: string } | undefined);
+  const page = <AppSay closed={say.closed} notices={say.notices}>{children}</AppSay>;
   const mobileTabs = (await readMobileTabs()).filter(
     (t) => !t.roles?.length || t.roles.includes(String((session.user as { role?: string } | undefined)?.role ?? "")));
   const body = (
@@ -1074,7 +1103,7 @@ export default async function DashboardLayout({
           <div className="flex shrink-0 items-center gap-2">{cluster}</div>
         )}
       </div>
-      {children}
+      {page}
       {mobileTabs.length > 0 && (
         <>
           {/* Room under the last row for the bar, on a phone only. */}
@@ -1135,7 +1164,7 @@ export default async function DashboardLayout({
       <ShellStateProvider>
         {trackerTag}
         <PhoneFirst phone={phone}>
-        <DrawnShell controls={cluster} role={role} data={shellData}>{children}</DrawnShell>
+        <DrawnShell controls={cluster} role={role} data={shellData}>{page}</DrawnShell>
         </PhoneFirst>
       </ShellStateProvider>
     );
