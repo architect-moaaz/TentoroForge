@@ -38,6 +38,11 @@ const sign = (secret: string, t = Math.floor(Date.now() / 1000)) =>
          "refund.succeeded", "a refund");
   eqJson(stripeAdapter.normalizeEvent({ type: "customer.created", data: { object: {} } }), null, "an event the app has no word for is ignored");
   eqJson(stripeAdapter.normalizeEvent({ type: "checkout.session.completed", data: { object: { id: "cs_2", payment_status: "unpaid", metadata: {} } } }), null, "completed but unpaid is not paid");
+  // The intent a refund names is kept from the event, as the payer's return keeps it.
+  const withIntent = stripeAdapter.normalizeEvent({ type: "checkout.session.completed", data: { object: { id: "cs_3", payment_status: "paid",
+    amount_total: 100, currency: "aed", payment_intent: "pi_3", metadata: { paymentId: "p-3" } } } });
+  eqJson(withIntent.metadata, { paymentId: "p-3", paymentIntent: "pi_3" }, "a paid checkout's intent is kept for its refund");
+  eqJson(stripeAdapter.normalizeEvent(JSON.parse(raw)).metadata.paymentIntent, undefined, "no intent named, none is made up");
 }
 {
   eqJson(pay.toMinor(12.5, "AED"), 1250, "major to minor");

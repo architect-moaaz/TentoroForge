@@ -2489,7 +2489,7 @@ export function registerDefaultActions(): void {
       if (!addresses.length) emailed.notice = "nobody to email: no login with an address for this notification";
       for (const to of addresses) {
         const out: any = mail ? await mail({ actionType: "send_email", to, subject: title,
-          body: `${message}${href ? `</p><p><a href="${href}">Open it</a>` : ""}`, __private: true, __notification: true } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
+          body: `${message}${href ? `</p><p><a href="${href}">Open it</a>` : ""}`, __private: true, __notification: true, __notificationStep: step, __recipientUserId: nearIds ? null : userId ?? null } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
         if (out?.sent) emailed.sent += 1;
         else { emailed.held += 1; emailed.notice = out?.notice ?? emailed.notice; }
       }
@@ -2651,9 +2651,11 @@ export function registerDefaultActions(): void {
     let text: string | undefined;
     if (sendTo) {
       const kind: EmailKind = step ? "step" : (config as any).__notification ? "notification" : "platform";
-      const whoRef = (config as any).userId ?? (config as any).recipientId ?? (config as any).recipientUserId ?? null;
+      // the email a notification carries is laid out as that notification's step
+      const fromStep = step ?? ((config as any).__notification ? (config as any).__notificationStep ?? null : null);
+      const whoRef = (config as any).userId ?? (config as any).recipientId ?? (config as any).recipientUserId ?? (config as any).__recipientUserId ?? null;
       const who = whoRef == null ? null : _resolveRef(whoRef, ctx);
-      const laid = await askLayoutEmail({ to: sendTo, subject, body, kind, step,
+      const laid = await askLayoutEmail({ to: sendTo, subject, body, kind, step: fromStep,
         recipientUserId: who != null && String(who).trim() !== "" && !Array.isArray(who) ? String(who) : null });
       if (laid) {
         if (wordsOf(laid.html)) html = String(laid.html);

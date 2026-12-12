@@ -95,6 +95,7 @@ g.__layout = (a: any) => ({ html: `<div>${a.kind}</div>` });
 await notify({ actionType: "send_notification", __nodeId: "ping", channels: ["in_app", "email"], title: "T", message: "M", to: "u-1" }, ctx);
 await mail({ actionType: "send_email", to: "two@app.test", subject: "Your code", body: "123456", __private: true, toTheirOwnAddress: true }, { input: {}, variables: {}, log: [] });
 eqJson(g.__laid.map((a: any) => a.kind), ["notification", "platform"], "each says what kind of message it is");
+eqJson(g.__laid.map((a: any) => [a.step?.stepKey ?? null, a.recipientUserId]), [["ping", "u-1"], [null, null]], "a notification's email is laid out as its step, for its person");
 eqJson(g.__mailed.map((m: any) => m.html), ["<div>notification</div>", "<div>platform</div>"], "and each is laid out");
 
 console.log("a layout that throws, or answers nothing usable");

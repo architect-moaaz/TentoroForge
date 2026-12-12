@@ -14,7 +14,8 @@
  *   ask.kind             "step"         — a process's own send_email step
  *                        "notification" — the email a notification carries
  *                        "platform"     — one the platform sends itself (a code, an invitation)
- *   ask.step             for "step": which workflow and step (as `tuneMessage` is told), else null
+ *   ask.step             which workflow and step (as `tuneMessage` is told): the step itself, or
+ *                        the notification step an email was carried by; null for the platform's own
  *   ask.recipientUserId  the login it goes to, when that is known
  *
  * Answer null to send it as written (the body inside one paragraph). `html`
