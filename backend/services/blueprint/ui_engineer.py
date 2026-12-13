@@ -2246,6 +2246,18 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
     #: The page as it was before this change, to hold the rewrite to it — an
     #: edit's current code, or the page a whole re-layout replaces.
     original_view = str((current or relayout_of or {}).get("view") or "")
+    # THE WHOLE SCREEN, PARTS AND ALL. Held to `view.tsx` alone, a screen in
+    # parts lost nothing when a duplicated form left the view and its copy in
+    # `parts/drafts.tsx` stayed — and was refused as "took away" seven rounds
+    # running, fifty minutes of a redesign (forge-v3, 6syqqixq, 2026-12-13).
+    _before = current or relayout_of or {}
+    original_whole = "\n".join([original_view, *[str(v) for v in (_before.get("parts") or {}).values()]])
+    #: The refusal of the last round that had one, and how many rounds in a row
+    #: it came back the same — a writer told the same thing twice is told to
+    #: take another way, and a third time the rounds stop rather than repeat.
+    last_refusal: tuple[str, ...] | None = None
+    repeats = 0
+    stopped = ""
     #: What the reviewer is told was asked of the page, when it is changed.
     change = (brief or feedback or "").strip() if changing else ""
     #: The best version seen by the reviewer: (rank, body). Returned when a
@@ -2274,6 +2286,9 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
     rounds = COMPILE_ROUNDS + (looks - 1 if looks_left else 0)
     for round_ in range(1, rounds + 1):
         t0 = time.monotonic()
+        #: What this round was asked to change: the page to go back to when the
+        #: round's rewrite lost something the page had.
+        started_from = current
         editing = current is not None
         reply = writer(system=system, user=user_prompt(doc, page, feedback=note, brief=brief,
                                                        current=current, plan=plan,
@@ -2335,7 +2350,7 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
         if original_view:
             judged = _judgement(body)
             errors += _page_kit_colours(view, doc, judged.get("needsColours") or [])
-            dropped = _dropped_controls(original_view, view, change or brief,
+            dropped = _dropped_controls(original_whole, whole, change or brief,
                                         judged.get("removed"))
             if dropped:
                 errors.append("view.tsx: the rewrite took away what the page had and the ask did not "
@@ -2437,16 +2452,39 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
                         page.get("id"), round_, emitted, len(body["load"]), len(body["view"]))
             return body, spent
         last_errors = errors
-        current = {"load": load, "view": view, "parts": parts}
-        note = ("The TypeScript compiler (strict) and the page rules refused it:\n"
-                + "\n".join(f"- {e}" for e in errors[:40]))
+        refusal = tuple(sorted(errors))
+        repeats = repeats + 1 if refusal == last_refusal else 0
+        last_refusal = refusal
         logger.warning("[ui_engineer] %s round %d: %d error(s): %s", page.get("id"), round_,
                        len(errors), "; ".join(errors[:3])[:400])
+        if repeats >= 2:
+            # THE SAME REFUSAL THREE TIMES IS NOT GOING TO CHANGE ON THE FOURTH.
+            # The rounds stop here and say so; the caller hears why, in words.
+            stopped = f"the same refusal came back {repeats + 1} rounds running, so the writer stopped rather than try it again"
+            logger.warning("[ui_engineer] %s stopped at round %d: %s", page.get("id"), round_, stopped)
+            break
+        # A ROUND THAT LOST SOMETHING IS NOT THE PAGE TO GO ON FROM. Each round
+        # edits the page it is handed; handed the rewrite that dropped the
+        # buttons, the next round had to put back what it could no longer see.
+        lost = any("took away what the page had" in e for e in errors)
+        current = started_from if lost and started_from is not None else {"load": load, "view": view, "parts": parts}
+        note = ("The TypeScript compiler (strict) and the page rules refused it:\n"
+                + "\n".join(f"- {e}" for e in errors[:40]))
+        if lost and started_from is not None:
+            note += ("\nThat rewrite was set aside: you are given the page as it was before it, every "
+                     "control still there. Make the change on this page and keep each of those controls.")
+        if repeats == 1:
+            note += ("\nThis is the SAME refusal as the round before — what you changed did not reach it. "
+                     "Take another way: make the smallest edits that remove exactly these faults, keep "
+                     "every control the screen has (move one if it must move, never drop it), and if "
+                     "something cannot be done as asked, keep it and say so in `needs`.")
     if best is not None:
         # The rewrite the reviewer asked for did not compile; the version it
         # judged did. A look never loses a page.
         logger.info("[ui_engineer] %s keeps the version the reviewer saw", page.get("id"))
         return best[1], spent
+    if stopped:
+        raise CompileError(f"{page.get('id')}: {stopped} — " + "; ".join(last_errors[:12]))
     raise CompileError(f"{page.get('id')}: still does not compile after {COMPILE_ROUNDS} rounds — "
                        + "; ".join(last_errors[:12]))
 

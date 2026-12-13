@@ -142,8 +142,11 @@ WRITES = WRITES + (
      "direction for the whole app. `routes`: the screens, or [\"all\"] for every "
      "screen written as code. Each keeps everything it does; all of them land "
      "as one change. Do the frame first (`write_section designSystem` for the "
-     "shell and the look, `navigation` for the menu), then this, so the screens "
-     "are laid out inside the new frame. Several minutes for a whole app.",
+     "shell and the look, `navigation` for the menu), then open a screen or two "
+     "(`open_page` with `look`) against what was asked, and only when the look is "
+     "settled lay the screens out with this — once. Each screen takes minutes; a "
+     "whole app, tens of minutes. After that, a change of look is `write_section "
+     "designSystem` alone: the screens take it through their tokens.",
      {"routes": "array", "brief": "string"}),
 )
 
@@ -364,10 +367,17 @@ def write_section(output_dir: str, section: str, brief: str, *, subject: str = "
                                 "as it was, so the definition and the database agree; then try the screens "
                                 "that use it."),
                     "said": ""}
+    # A NEW LOOK REACHES EVERY SCREEN BY ITSELF. Told only "Changed how it looks",
+    # a redesign re-decided the look after laying every screen out, then laid them
+    # all out a second time — half an hour for what the tokens had already done
+    # (forge-v3, 6syqqixq, 2026-12-13).
+    look_note = (" Every screen picks this up through its design tokens — colours, type, corners and "
+                 "depth — with no need to lay it out again; open a screen to see it. Lay screens out "
+                 "again only for a new arrangement." if section == "designSystem" else "")
     return {"applied": True, "finding": "", "touched": touched, "version": after,
             "said": (f"Changed {SECTION_WORDS.get(section, section)} (version {after})"
                      + (f": {changed}" if changed else "") + "." + field_note
-                     + (f" Updated: {', '.join(touched[:6])}." if touched else ""))}
+                     + (f" Updated: {', '.join(touched[:6])}." if touched else "") + look_note)}
 
 
 def _tables_by_entity(doc: dict) -> dict[str, str]:
