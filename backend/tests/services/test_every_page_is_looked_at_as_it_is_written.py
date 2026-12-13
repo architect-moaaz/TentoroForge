@@ -372,18 +372,30 @@ def test_a_page_the_browser_proved_broken_keeps_its_looks(monkeypatch, tmp_path)
         "a high score does not excuse a page that does not render"
     assert page_look.worth_another_look(dict(REVISE, score=1), 1) is False, \
         "and a page that merely stalls still stops"
-    seen, _ = _trail_broken(monkeypatch, tmp_path)
+    # A crash that CHANGES between looks is being worked on, and keeps its looks.
+    seen, _ = _trail_broken(monkeypatch, tmp_path, changing=True)
     assert seen == page_look.LOOKS, seen
 
 
-def _trail_broken(monkeypatch, tmp_path):
+def test_the_same_crash_after_a_rewrite_ends_the_looks(monkeypatch, tmp_path):
+    """…BUT THE SAME FAULT, WORD FOR WORD, AFTER A REWRITE IS NOT BEING FIXED.
+    The customer portal was "409px wide on a 390px screen" at all five of its
+    looks and shipped at 4/10 after eighteen minutes (forge-v3, 2026-12-13).
+    A fault gets one rewrite to go; the same fault after it ends the looks."""
+    seen, _ = _trail_broken(monkeypatch, tmp_path)
+    assert seen == 2, seen
+
+
+def _trail_broken(monkeypatch, tmp_path, changing=False):
     """`broken` is the BROWSER's word, not the critic's: `look_at` fills it
     from the render's own console errors (`body["broken"] = look["errors"]`),
     so a crash is staged on the render, not on the verdict."""
     critic = _Critic([dict(REVISE, score=1)] * (page_look.LOOKS + 1))
+    renders = iter(range(1, 100))
     monkeypatch.setattr(page_look, "render", lambda *a, **k: {
         "shots": {"desktop": "d.png", "mobile": "m.png"},
-        "errors": ["view.tsx: Cannot read properties of undefined (reading 'tone')"]})
+        "errors": [f"view.tsx: Cannot read properties of undefined (reading 'tone')"
+                   + (f" at line {next(renders)}" if changing else "")]})
     writer = _Writer([{"rationale": "", "load": GOOD_LOAD, "view": GOOD_VIEW}] * 12)
     body, _ = compose_page(_doc(), _doc()["pages"][0], tmp_path, writer, critic=critic)
     return len(critic.seen), body

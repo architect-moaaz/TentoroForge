@@ -970,7 +970,8 @@ def native_follow(svc: Any, doc: dict, page: dict, *, brief: str, reasoning: Any
     except CompileError as exc:
         return None, f"the phone screen of {route} did not compile, so it was left as it was: {str(exc)[:200]}"
     except Exception as exc:  # noqa: BLE001 - the web change stands; what is left is said
-        logger.warning("[smith] native screen of %s not written: %s", route, exc)
+        logger.warning("[smith] native screen of %s not written: %s: %s", route, type(exc).__name__, exc,
+                       exc_info=True)
         return None, f"the phone screen of {route} could not be written ({type(exc).__name__}: {str(exc)[:160]})"
     if usage is not None:
         for u, elapsed, *who in spent:
@@ -1041,17 +1042,20 @@ def recode_page(svc: Any, route: str, *, app_root: str, request: str,
         critic = router.for_task("page_look", "page_reviewer")
         if not getattr(critic, "accepts_images", False):
             critic = None
+        #: The reviewer's last look, so what the browser still proves wrong is said.
+        looks: list[dict] = []
         try:
             # `whole`: laid out again from the start, its actions held — not
             # edited inside the layout it has.
             if row is not None and row.get("parts") and not whole:
                 # A SPLIT SCREEN WHOSE SECTIONS CHANGED may gain or lose a
                 # part; an edit alone can only change the files it has.
-                body, spent = reshape_screen(doc, page, root, llm, row, brief=brief, critic=critic)
+                body, spent = reshape_screen(doc, page, root, llm, row, brief=brief, critic=critic,
+                                             on_look=looks.append)
             else:
                 body, spent = compose_page(doc, page, root, llm, brief=brief,
                                            current=None if whole else row, relayout_of=row if whole else None,
-                                           node="page_code", critic=critic)
+                                           node="page_code", critic=critic, on_look=looks.append)
         except NeedsWorkflow as exc:
             raise NeedsWorkflowError(route, exc.needs) from exc
         except CompileError as exc:
@@ -1145,10 +1149,17 @@ def recode_page(svc: Any, route: str, *, app_root: str, request: str,
         name = fields.get(norm(w))
         if name and name not in view:
             missing.append(w)
+    # WHAT THE BROWSER STILL SHOWS IS SAID. The portal shipped 409px wide on a
+    # phone after five looks, and the report was "Rewrote /portal: fixed the
+    # two TS2686 errors" (forge-v3, 2026-12-13).
+    from services.blueprint import page_look
+    last = looks[-1] if looks else {}
+    still = list(page_look.faults(last)) if last.get("verdict") != "pass" else []
     return {"applied": True, "committed": committed, "version": version,
             "reason": "", "missing": missing, "widgets": sorted(declared),
             "rationale": str(body.get("rationale") or "").strip(),
-            "native": "updated" if native_done else native_note}
+            "native": "updated" if native_done else native_note,
+            "still": still[:3]}
 
 
 #: How many pages are laid out at once — the build's own fan-out width.

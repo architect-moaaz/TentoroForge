@@ -593,6 +593,9 @@ def write_page_code(output_dir: str, route: str, brief: str, *,
     # button away (Test 5); the writer's own account of the change is said.
     what = str(out.get("rationale") or "").strip()
     said = f"Rewrote **{route}** (version {version})" + (f": {what}" if what else ".")
+    still = [str(x) for x in out.get("still") or []]
+    if still:
+        said += " The browser still shows, at the last look: " + "; ".join(still) + "."
     phone = str(out.get("native") or "")
     if phone == "updated":
         said += " The phone screen was changed to match."

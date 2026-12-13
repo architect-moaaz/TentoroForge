@@ -68,7 +68,14 @@ def looks_for(reference: dict | None) -> int:
     return EXACT_LOOKS if (reference or {}).get("exact") and (reference or {}).get("images") else LOOKS
 
 
-def worth_another_look(verdict: dict, best_score: int | None) -> bool:
+def faults(verdict: dict | None) -> tuple[str, ...]:
+    """What the browser proved wrong in a look — broken and measured — as one
+    comparable set."""
+    v = verdict or {}
+    return tuple(sorted({str(x) for x in list(v.get("broken") or []) + list(v.get("measured") or [])}))
+
+
+def worth_another_look(verdict: dict, best_score: int | None, before: dict | None = None) -> bool:
     """Is this page still climbing?
 
     True while the look just taken beat every look before it — the page is
@@ -84,6 +91,14 @@ def worth_another_look(verdict: dict, best_score: int | None) -> bool:
     # properties of undefined (reading 'tone')` and was let go as stalled
     # (2026-11-04). What the browser proved broken keeps its looks.
     if verdict.get("broken") or verdict.get("measured"):
+        # ...BUT A FAULT THAT COMES BACK UNCHANGED IS NOT BEING FIXED. The
+        # customer portal was 409px wide on a 390px phone at every one of its
+        # five looks, word for word; each kept the looks, and eighteen minutes
+        # of rewrites ended at a lower score than the first (forge-v3,
+        # 6syqqixq, 2026-12-13). A fault gets one rewrite to go; the same fault
+        # after it is the writer showing it cannot reach it this way.
+        if before is not None and faults(before) == faults(verdict):
+            return False
         return True
     score = verdict.get("score")
     if not isinstance(score, (int, float)):

@@ -2237,6 +2237,9 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
     #: while the page is still getting better (`page_look.worth_another_look`).
     best_score: int | None = None
     looks_taken = 0
+    #: The look before this one: a fault it proved that comes back unchanged is
+    #: not being fixed, and ends the looks (`page_look.worth_another_look`).
+    last_verdict: dict | None = None
     #: A page that already existed is being CHANGED: the reviewer checks the
     #: change did not break it, and sends it back only for that. Its taste
     #: notes are about the page as it was — sent back for a 7/10 the first
@@ -2393,7 +2396,8 @@ def compose_page(doc: dict, page: dict, app_root: Path, client: Any, *,
                             pass
                     seen = (page_look.rank(verdict), body)
                     climbing = page_look.worth_another_look(
-                        verdict, None if best is None else best_score)
+                        verdict, None if best is None else best_score, before=last_verdict)
+                    last_verdict = verdict
                     if best is None or seen[0] > best[0]:
                         best = seen
                     if isinstance(verdict.get("score"), (int, float)):
@@ -2928,6 +2932,7 @@ def compose_screen(doc: dict, page: dict, app_root: Path, client: Any, parts: li
     drawing = shown if (shown or {}).get("exact") else None
     if critic is not None:
         best: tuple[tuple[int, int], dict] | None = None
+        previous: dict | None = None
         for attempt in range(1, page_look.looks_for(drawing) + 1):
             try:
                 verdict, cost = page_look.look_at(doc, page, Path(app_root), body["load"], body["view"], critic,
@@ -2948,6 +2953,10 @@ def compose_screen(doc: dict, page: dict, app_root: Path, client: Any, parts: li
                 best = (page_look.rank(verdict), body)
             if drawing is None or verdict.get("verdict") == "pass" or attempt == page_look.looks_for(drawing):
                 break
+            if attempt > 1 and page_look.faults(verdict) and page_look.faults(verdict) == page_look.faults(previous):
+                logger.info("[ui_engineer] %s: the same fault came back after a rewrite; looks end here", pid)
+                break
+            previous = verdict
             try:
                 body, more = compose_page(doc, page, app_root, client, feedback=page_look.look_brief(verdict),
                                           current={"load": body["load"], "view": body["view"],
