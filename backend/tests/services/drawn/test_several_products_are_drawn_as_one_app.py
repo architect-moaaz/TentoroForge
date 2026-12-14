@@ -371,7 +371,8 @@ def test_the_layout_hands_each_shell_what_its_read_found():
     root = Path(__file__).resolve().parents[3] / "templates/app-foundation/src"
     layout = (root / "app/(dashboard)/layout.tsx").read_text()
     assert 'import { loadShell } from "@/components/DrawnShellLoad";' in layout
-    assert "<DrawnShell controls={cluster} role={role} data={shellData}>" in layout
+    # The account chip's cluster carries the person's photo the read found (PR #55).
+    assert "<DrawnShell controls={clusterFor(accountPhoto(shellData))} role={role} data={shellData}>" in layout
     assert (root / "components/DrawnShellLoad.ts").read_text() == DEFAULT_SHELL_LOAD
     assert (root / "components/DrawnShell.tsx").read_text() == DEFAULT_WRAPPER
 

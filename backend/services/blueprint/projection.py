@@ -5677,7 +5677,17 @@ def project_pwa(doc: dict, app_root: str | Path, output_dir: str | Path | None =
     if sw_src.is_file():
         import hashlib
         shell = ["/offline", "/manifest.webmanifest"] + [f"/{i['src']}" for i in icons]
-        version = hashlib.sha1(json.dumps([manifest, shell], sort_keys=True).encode()).hexdigest()[:10]
+        # The worker keeps the shell cache-first under this name, so the name
+        # must change whenever anything it keeps changes — the icons' PICTURES
+        # too, not only their paths: a redrawn logo under the same file names
+        # kept the old mark in every browser that had opened the app (DITANS
+        # QA 57B6: the old monogram in the tab for weeks after the redraw).
+        digest = hashlib.sha1(json.dumps([manifest, shell], sort_keys=True).encode())
+        for _size, rel, _maskable in MOBILE_ICONS:
+            if (public / rel).is_file():
+                digest.update(rel.encode())
+                digest.update((public / rel).read_bytes())
+        version = digest.hexdigest()[:10]
         (public / "sw.js").write_text(sw_src.read_text("utf-8").replace("__BASE__", "").replace("__VERSION__", version)
                                       .replace("__SHELL__", json.dumps(shell)), "utf-8")
         files.append("public/sw.js")
