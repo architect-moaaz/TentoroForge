@@ -27,6 +27,6 @@ def test_the_layout_gives_the_drawn_shell_its_first_answer():
     assert '(await cookies()).get("forge-phone")' in layout
     assert 'asked.get("sec-ch-ua-mobile") === "?1"' in layout
     start = layout.index("<PhoneFirst phone={phone}>")
-    shell = layout.index("<DrawnShell controls={cluster} role={role} data={shellData}>{children}</DrawnShell>")
+    shell = layout.index("<DrawnShell controls={clusterFor(accountPhoto(shellData))} role={role} data={shellData}>{page}</DrawnShell>")
     end = layout.index("</PhoneFirst>")
     assert start < shell < end, "the drawn shell sits inside the first answer"

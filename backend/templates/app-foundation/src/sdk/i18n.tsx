@@ -234,6 +234,11 @@ export function LanguageSwitch({ className }: { className?: string }) {
           type="button"
           lang={l.tag}
           dir={l.dir}
+          // Each language says its own name in its own script ("English",
+          // "العربية"): the page's word table translates every other text,
+          // and "English" read in Arabic left the person no way to find their
+          // own language (DITANS QA 4F70).
+          translate="no"
           aria-pressed={l.tag === lang}
           onClick={() => setLang(l.tag)}
           className={
