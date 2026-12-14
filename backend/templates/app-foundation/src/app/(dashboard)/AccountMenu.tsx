@@ -9,7 +9,7 @@
 // every frame carries it.
 
 import * as React from "react";
-import { Bot, CreditCard, Crown, Hotel, LogOut, User } from "lucide-react";
+import { Bot, Camera, CreditCard, Crown, Hotel, LogOut, User } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { AnchoredPanel } from "./AnchoredPanel";
 import { MemberCrown, planLine, usePlanStatus } from "./PlanPrompt";
@@ -20,8 +20,15 @@ function initials(name: string): string {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-export function AccountMenu({ name, email, role, compact = false, extras, plans: sellsPlans = false }: {
+/** The person's photo for the chip (`src`, a URL), and the app's place to add or change it (`href`). */
+export type AccountPhoto = { src?: string | null; href?: string | null };
+
+export function AccountMenu({ name, email, role, compact = false, extras, plans: sellsPlans = false, photo }: {
   name?: string | null; email?: string | null; role?: string | null;
+  /** THE PERSON'S PHOTO: shown on the chip instead of initials; where the app has a
+   *  place to add or change it, the menu offers that place first (DITANS 958B: every
+   *  spot that shows a person had to offer to add their photo). */
+  photo?: AccountPhoto;
   /** The app sells plans (the layout knows): the person's plan is asked once and shown. */
   plans?: boolean;
   /** The avatar alone, for a rail with no room for a name. */
@@ -86,6 +93,11 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
         <span className={"relative inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium "
           + (member ? "bg-gradient-to-br from-amber-200 via-amber-300 to-amber-500 text-amber-950" : "bg-muted")}>
           {who ? initials(who) : <User size={14} aria-hidden />}
+          {photo?.src && <img src={photo.src} alt="" data-account-photo="" className="absolute inset-0 h-full w-full rounded-full object-cover" />}
+          {!photo?.src && photo?.href && (
+            <span aria-hidden data-account-photo-add=""
+              className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-background bg-primary text-[10px] font-bold leading-none text-primary-foreground">+</span>
+          )}
           {member && <MemberCrown size={compact ? 8 : 9} />}
         </span>
         {!compact && (
@@ -114,6 +126,13 @@ export function AccountMenu({ name, email, role, compact = false, extras, plans:
               </p>
             )}
           </div>
+          {photo?.href && (
+            <a role="menuitem" data-account-photo-link=""
+              href={`${(process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/+$/, "")}${photo.href}`}
+              className="flex w-full items-center gap-2 border-b border-border/60 px-3 py-2 text-left text-sm text-foreground hover:bg-muted/50">
+              <Camera size={14} aria-hidden /> {photo.src ? "Change your photo" : "Add a photo"}
+            </a>
+          )}
           {extras && (
             <div data-account-extras="" className="flex flex-col gap-2 border-b border-border/60 px-3 py-2">
               {extras}
