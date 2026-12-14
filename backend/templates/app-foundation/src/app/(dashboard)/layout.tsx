@@ -27,7 +27,8 @@ import { OrgSwitcher } from "./OrgSwitcher";
 import { OutsideOrganisation } from "./OutsideOrganisation";
 import { AppSay, type SayClosed, type SayNotice } from "./AppSay";
 import { LanguageSwitch } from "@/sdk/i18n";
-import { AccountMenu } from "./AccountMenu";
+import { AccountMenu, type AccountPhoto } from "./AccountMenu";
+import { fileUrl } from "@/sdk/files";
 import { PlanPrompt } from "./PlanPrompt";
 import { MobileTabBar } from "./MobileTabBar";
 import { PersonaChrome } from "./PersonaChrome";
@@ -39,6 +40,21 @@ import { loadShell } from "@/components/DrawnShellLoad";
 import { PhoneFirst } from "@/components/DrawnResponsive";
 import { cookies, headers } from "next/headers";
 import { schemas } from "@/schemas/registry";
+
+// THE PERSON'S PHOTO ON THE ACCOUNT CHIP: a drawn shell's own read may say who is
+// signed in with `user.photoUrl` (a stored file or a URL) and, where the app has a
+// place to add or change it, `user.photoHref`. The chip shows the photo and its menu
+// offers that place (DITANS 958B: a photo spot with no way to add a photo).
+function accountPhoto(data: Record<string, Record<string, unknown>> | undefined): AccountPhoto | undefined {
+  for (const d of Object.values(data ?? {})) {
+    const u = d?.user as { photoUrl?: unknown; photoHref?: unknown } | undefined;
+    const href = typeof u?.photoHref === "string" && /^\/(?!\/)/.test(u.photoHref) ? u.photoHref : null;   // a path inside the app, never "//elsewhere"
+    const src = typeof u?.photoUrl === "string" ? fileUrl(u.photoUrl) : null;
+    if (href || src) return { src, href };
+  }
+  return undefined;
+}
+
 
 // The app shell renders the generated SideNav: a collapsible rail that expands on
 // hover (desktop) and becomes an off-canvas drawer with a hamburger (mobile, via
@@ -1068,15 +1084,16 @@ export default async function DashboardLayout({
     </>
   );
   const plansOnSale = await sellsPlans();
-  const cluster = session?.user ? (
+  const clusterFor = (photo?: AccountPhoto) => session?.user ? (
     <>
       {!compact && extras}
       <NotificationBell />
-      <AccountMenu name={session.user.name} email={session.user.email}
+      <AccountMenu name={session.user.name} email={session.user.email} photo={photo}
                    role={(session.user as { role?: string }).role}
                    compact={compact} extras={compact ? extras : undefined} plans={plansOnSale} />
     </>
   ) : null;
+  const cluster = clusterFor();
   const clusterInRail = ["wide-rail", "icon-rail", "right-rail", "floating-rail"].includes(chromeName);
   const clusterInBar = chromeName === "topbar" || identity.frame === "topbar";
   const caption = scoped && role ? role : undefined;
@@ -1164,7 +1181,7 @@ export default async function DashboardLayout({
       <ShellStateProvider>
         {trackerTag}
         <PhoneFirst phone={phone}>
-        <DrawnShell controls={cluster} role={role} data={shellData}>{page}</DrawnShell>
+        <DrawnShell controls={clusterFor(accountPhoto(shellData))} role={role} data={shellData}>{page}</DrawnShell>
         </PhoneFirst>
       </ShellStateProvider>
     );
