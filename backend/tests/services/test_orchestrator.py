@@ -58,9 +58,11 @@ def test_dag_is_acyclic_and_layered():
     # converted first and its journey is what the requirements read
     # (`drawn_flow`, after its phone and desktop drawings are paired,
     # `drawn_pairs`); with no such design it has no subjects.
-    assert set(lv[0]) == {"drawn_views", "figma_intelligence", "install"}
-    assert "drawn_pairs" in lv[1] and "drawn_flow" in lv[2]
-    assert "requirements" in lv[3]
+    # `design_actions` comes before them all: what each thing on the design
+    # does is decided for the whole design before any frame is converted.
+    assert set(lv[0]) == {"design_actions", "figma_intelligence", "install"}
+    assert "drawn_views" in lv[1] and "drawn_pairs" in lv[2] and "drawn_flow" in lv[3]
+    assert "requirements" in lv[4]
     flat = [k for level in lv for k in level]
     assert sorted(flat) == sorted(DAG)
 

@@ -56,7 +56,7 @@ WRITABLE_SECTIONS: frozenset[str] = frozenset(
        "navigation", "designSystem", "security",
        "runtime", "database", "deployment", "product", "codeMap",
        "pageLayouts", "pageCode", "nativeCode", "composition", "componentKit",
-       "completeness", "drawnViews", "drawnPairs",
+       "completeness", "drawnViews", "drawnPairs", "designSources",
        "domainReference", "mobile"}
 )
 
@@ -314,7 +314,9 @@ AGENT_REGISTRY: dict[str, AgentCapability] = {
         # …and the design's screens as React views (`drawn_views`): the same
         # engineer, converting a drawing rather than writing a page.
         # …and which phone and desktop drawings are one screen (`drawn_pairs`).
-        {"pageCode", "drawnViews", "drawnPairs"},
+        # …and what each thing on the design does, kept on its frames
+        # (`design_actions`).
+        {"pageCode", "drawnViews", "drawnPairs", "designSources"},
         tools={"blueprint:read", "page_contract:read", "design_system:read",
                "sdk:read", "tsc:check"},
     ),
@@ -3260,8 +3262,10 @@ def apply_agent_result(
         for p in result.proposals:
             art = svc.upsert(p.section, p.body, natural_key=p.natural_key)
             # Singleton sections (database, security, …) carry no id — there is
-            # nothing to reference, so there is nothing to collect.
-            if art.get("id"):
+            # nothing to reference, so there is nothing to collect. A design
+            # source's id (`FIGMA-001`, written by `design_actions`) names the
+            # connected file, not an artifact the history may cite.
+            if art.get("id") and p.section != "designSources":
                 ids.append(art["id"])
         result.artifacts = ids
 

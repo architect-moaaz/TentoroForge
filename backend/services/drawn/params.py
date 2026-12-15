@@ -181,7 +181,11 @@ destinations are the list `nav` (fields `label`, `icon` (the drawn picture's src
 the look of the screen you are on) and `section` (the heading it sits under, "" for none)), pressed for one
 action `onNav`; group headings stay as drawn. `controls`: the numbers of the drawn bell and account avatar —
 the application puts its own there. The top bar's search is a `form` `search` (field `query`, a placeholder);
-its main button is an action."""
+its main button is an action.
+EVERY ENTRY THAT GOES TO A SCREEN MUST GO. The sidebar's entries and where each goes are listed with the markup. An
+entry in a row of the menu's own level is a row of `nav`. An entry that sits INSIDE another (a submenu under a
+group) cannot be a row of that list: make it its own action, kind `navigate`, labelled with exactly its words, its
+`nodes` that one entry's element. Leave an entry out only when the list says it goes nowhere."""
 
 
 @dataclass
@@ -1259,10 +1263,64 @@ def _sample(plan: _Plan, contract: dict) -> dict[str, Any]:
     return out
 
 
+def _same(words: str) -> str:
+    return re.sub(r"\s+", " ", words.strip()).lower()
+
+
+def _words_under(node: M.Node) -> list[str]:
+    """Every plain text under an element, as the person reads it (a literal ``{"…"}`` too)."""
+    out: list[str] = []
+    for n in node.walk():
+        if n.is_component:      # a shared component says its words in its string props
+            for _k, v in n.attrs:
+                lit = M._LITERAL.match(v)
+                if lit:
+                    out.append(_same(json.loads(lit.group(1))))
+        elif n.body is not None and not n.children and "{" not in n.body:
+            out.append(_same(n.body))
+    return [w for w in out if w]
+
+
+def _menu_unbound(root: M.Node, reply: dict, required: list[str]) -> list[str]:
+    """The sidebar entries that go to a screen the design draws but that nothing in the reply makes go.
+
+    AN ENTRY IS MADE TO GO in one of two ways: it is a row of the list `nav` (the menu's own level), or it is pressed
+    by a `navigate` action labelled with exactly its words. An element that holds the words of two entries (a submenu
+    answered as one row) makes neither go, and is not counted for either. The Ditans menu had eight entries listed and
+    its five submenu entries left as drawn: every link of it was `#` (2026-12-08)."""
+    if not required:
+        return []
+    nodes = M.index(root)
+    want = {_same(label): label for label in required}
+
+    def entries_in(ids: Any) -> set[str]:
+        got: set[str] = set()
+        for i in ids or []:
+            node = nodes.get(str(i))
+            if node is None:
+                continue
+            inside = [w for w in want if w in set(_words_under(node))]
+            if len(inside) == 1:
+                got.add(inside[0])
+        return got
+
+    bound: set[str] = set()
+    for entry in reply.get("lists") or []:
+        if isinstance(entry, dict) and str(entry.get("prop") or "") == "nav":
+            bound |= entries_in(entry.get("rows"))
+    for action in (reply.get("contract") or {}).get("actions") or []:
+        if isinstance(action, dict) and action.get("kind") == "navigate":
+            bound |= {w for w in entries_in(action.get("nodes")) if w == _same(str(action.get("label") or ""))}
+    return [f"the sidebar entry “{want[w]}” goes to a screen the design draws, but nothing makes it go: make it a row "
+            f"of the list `nav`, or its own action of kind `navigate`, labelled exactly “{want[w]}”, whose `nodes` is "
+            f"that entry's element alone" for w in want if w not in bound]
+
+
 def apply(static: str, reply: dict, name: str, *, components: dict[str, list[str]] | None = None,
-          children: bool = False) -> tuple[dict[str, Any] | None, list[str]]:
+          children: bool = False, required: list[str] | None = None) -> tuple[dict[str, Any] | None, list[str]]:
     """``({"code", "contract", "sample"}, [])`` for a reply that binds the
-    drawing, else ``(None, problems)`` in words the model can act on."""
+    drawing, else ``(None, problems)`` in words the model can act on. ``required``: the shell's sidebar entries
+    that must be made to go."""
     root = M.parse(static)
     contract = json.loads(json.dumps(reply.get("contract") or {"data": [], "actions": []}))
     contract.setdefault("data", [])
@@ -1270,6 +1328,10 @@ def apply(static: str, reply: dict, name: str, *, components: dict[str, list[str
     plan, problems = _resolve(root, {**reply, "contract": contract}, children=children)
     if problems:
         return None, problems
+    if children and required:
+        unbound = _menu_unbound(root, {**reply, "contract": contract}, required)
+        if unbound:
+            return None, unbound
     _shown_as_words(plan)
     _guard_records(plan)
     writer = _Writer(plan)
@@ -1303,7 +1365,7 @@ def apply(static: str, reply: dict, name: str, *, components: dict[str, list[str
 
 
 def user_prompt(name: str, static: str, *, heading: str, links: list[dict], components: dict[str, list[str]],
-                feedback: str = "") -> str:
+                feedback: str = "", decided: list[str] | None = None, menu: list[str] | None = None) -> str:
     shared = "\n".join(f"- `{n}` — its words: {', '.join(keys)}" for n, keys in components.items())
     leads = "\n".join(f"- “{l.get('via') or '?'}” → {l.get('to_name') or l.get('to')} "
                       f"(frame {l.get('to')}, {l.get('kind')})" for l in links)
@@ -1314,6 +1376,19 @@ def user_prompt(name: str, static: str, *, heading: str, links: list[dict], comp
         out.append("Shared components the markup uses (their words are props — bind one with `prop`):\n" + shared)
     if leads:
         out.append("Where its prototype links lead (the words pressed → the screen):\n" + leads)
+    if decided:
+        # Decided for the whole design before this screen (`drawn.actions`): a
+        # button whose process does not exist yet is still an action, so the page
+        # asks for the workflow behind it rather than leaving it unwired.
+        out.append("What each thing on this screen does, decided for the whole design (record each that goes, "
+                   "opens, closes, changes or sends as an action — `navigate` with `target` the frame, `open` for a "
+                   "dialog, `run` for a change to a record, `submit` for what a form sends, even when no process "
+                   "exists yet; a filter or search is a field of a form; leave \"later\" and \"only shows\" "
+                   "things as drawn):\n" + "\n".join(f"- {line}" for line in decided))
+    if menu:
+        # Decided for the whole design (`drawn.actions`): the sidebar's entries and where each goes.
+        out.append("Where each entry of the sidebar goes, decided for the whole design (an entry that goes to a "
+                   "screen must be made to go; the others stay as drawn):\n" + "\n".join(f"- {line}" for line in menu))
     if feedback:
         out.append("Your previous answer was refused. Fix every one of these and keep what was right:\n" + feedback)
     return "\n\n".join(out)
@@ -1321,7 +1396,9 @@ def user_prompt(name: str, static: str, *, heading: str, links: list[dict], comp
 
 def parameterise(client: Any, name: str, static: str, *, heading: str, image: str | None,
                  links: list[dict], components: dict[str, list[str]],
-                 usage: list | None = None, children: bool = False, retry: Any = None) -> dict[str, Any]:
+                 usage: list | None = None, children: bool = False, retry: Any = None,
+                 decided: list[str] | None = None, menu: list[str] | None = None,
+                 required: list[str] | None = None) -> dict[str, Any]:
     """``{"code", "contract", "sample", "rounds"}`` for one screen. Raises
     ValueError with the last findings when no round comes back right; every
     round's spend is in ``usage`` either way. A round after a refusal is asked
@@ -1331,7 +1408,8 @@ def parameterise(client: Any, name: str, static: str, *, heading: str, image: st
     feedback = ""
     system = SYSTEM + (_SHELL if children else "")
     for round_ in range(1, ROUNDS + 1):
-        user = user_prompt(name, static, heading=heading, links=links, components=components, feedback=feedback)
+        user = user_prompt(name, static, heading=heading, links=links, components=components, feedback=feedback,
+                           decided=decided or [], menu=menu if children else None)
         t0 = time.monotonic()
         kwargs: dict[str, Any] = {"system": system, "user": user, "schema": _schema(children)}
         if image and getattr(client, "accepts_images", False):
@@ -1345,7 +1423,7 @@ def parameterise(client: Any, name: str, static: str, *, heading: str, image: st
             feedback = f"- the reply was not valid JSON ({exc})"
             continue
         out, problems = apply(static, body if isinstance(body, dict) else {}, name,
-                              components=components, children=children)
+                              components=components, children=children, required=required)
         if out is not None:
             return {**out, "rounds": round_}
         feedback = "\n".join(f"- {p}" for p in problems[:20])

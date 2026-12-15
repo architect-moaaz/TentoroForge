@@ -116,6 +116,15 @@ def document(doc: dict, output_dir: str | Path) -> str:
                 lines.append(f"- “{action.get('label') or action.get('name')}” {verb}"
                              + (f" {where}" if where else (f" it to {action.get('on')}" if action.get("on") else ""))
                              + ".")
+            # WHAT EACH THING DOES, as decided for the whole design (`drawn.actions`):
+            # also what the contract has no action for yet (a filter, "later", an
+            # open question), so the requirements hear of it.
+            decided = (frames.get(ref) or {}).get("actions") or []
+            if decided:
+                from services.drawn.actions import lines_for
+                node_names = {str(f.get("nodeId")): name_of.get(r, "") for r, f in frames.items()}
+                lines.append("- What each thing on it does:")
+                lines += [f"  - {line}" for line in lines_for({"actions": decided}, node_names)]
             statements = _statements(doc, output_dir, ref)
             if statements:
                 lines.append("- It says: " + " · ".join(f"“{s}”" for s in statements))

@@ -2934,6 +2934,52 @@ export const DesignSourceFrame = z.object({
       }),
     )
     .optional(),
+  /**
+   * WHAT EACH THING ON THE FRAME DOES, decided before the frame is built.
+   * `links` says only where a designer wired the prototype, and most files wire
+   * nothing (both files of the Ditans candidate flow: 0 links). The `design_actions`
+   * step finds what a person can touch by shape (a button, a tick box, a text
+   * box) and decides, for the whole design at once, what each one does:
+   *
+   *   navigate  goes to another frame (`to`)
+   *   open      opens a dialog or drawer frame over this one (`to`)
+   *   close     closes the dialog it is in
+   *   run       changes records: "creates an Application for this job" (`does`, `entity`)
+   *   submit    sends what the frame's boxes hold (`does`, `entity`)
+   *   filter    narrows a list to `entity.field` = `value`
+   *   search    narrows a list by typed words over `entity.field` (comma-separated)
+   *   later     should do something the app has nothing for yet (`does`)
+   *   none      only shows something: a tag, a status, a dot
+   *   ask       could not be decided: the question for the person (`ask`)
+   *
+   * The frame's labeller reads them with the links, so a button with no
+   * process yet is still recorded as an action, and the page asks for the
+   * workflow that does it. A field a filter needs and the data lacks is
+   * named `new:<field>`.
+   */
+  actions: z
+    .array(
+      z.object({
+        /** The words on it, as drawn. */
+        label: z.string(),
+        /** The Figma layer pressed. */
+        nodeId: z.string().optional(),
+        kind: z.enum(["navigate", "open", "close", "run", "submit", "filter", "search", "later", "none", "ask"]),
+        /** The frame it leads to or opens, by node id. */
+        to: z.string().optional(),
+        /** Pressed in a repeated row or card: it acts on that row's record. */
+        each: z.boolean().optional(),
+        /** The heading it sits under ("SHIFT" for a "Rotating" tick). */
+        group: z.string().optional(),
+        entity: z.string().optional(),
+        field: z.string().optional(),
+        value: z.string().optional(),
+        /** What it does or would do, in plain words. */
+        does: z.string().optional(),
+        ask: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 export const DesignSource = z.object({

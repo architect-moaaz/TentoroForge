@@ -4349,6 +4349,8 @@ EFFORT_BY_NODE: dict[str, str] = {
     "drawn_views": "medium",
     # Matching drawings by what they show is reading, not deliberating.
     "drawn_pairs": "medium",
+    # One short line per thing on the design: reading what a button says.
+    "design_actions": "medium",
     # THE LARGEST SINGLE ANSWER IN THE BUILD: a dozen component files in one
     # reply, re-sent whole every compile round. At `high` it spent the cap on
     # deliberation and was cut off mid-answer — Stay's kit came back as 12,885
@@ -5162,6 +5164,37 @@ def make_executor(
                            proposals=[ArtifactProposal(section="drawnViews", natural_key=row["key"], body=row)
                                       for row in rows])
 
+    def _decide_design_actions(spec: TaskSpec) -> AgentResult:
+        """What each thing a person can touch on the design does, for every
+        frame at once (`drawn.actions`): one call, checked by code, kept on the
+        frames. None when the design has nothing to touch."""
+        import copy as _copy
+
+        from services.drawn import actions as drawn_actions
+        from services.llm_client import tell
+
+        with svc.lock:
+            doc = _copy.deepcopy(svc.doc)
+        client = model.for_task(spec.node, spec.agent) if isinstance(model, ModelRouter) else model
+        client = after_no_answer(client, str(getattr(spec, "feedback", "") or ""))
+        spent: list = []
+        project = str((svc.doc.get("application") or {}).get("id", ""))
+        try:
+            decided, left = drawn_actions.decide(client, doc, svc.output_dir,
+                                                 brief=str(getattr(spec, "brief", "") or ""), usage=spent)
+        finally:
+            for u, elapsed in spent:
+                if usage is not None and u is not None:
+                    usage.record(node=spec.node, agent=spec.agent, usage=u, elapsed_s=elapsed, project=project)
+        rows = drawn_actions.with_actions(doc, decided)
+        count = sum(len(v) for v in decided.values())
+        tell(reasoning, (f"Decided what {count} things on {len(decided)} screens do." if count
+                         else "Nothing on the design to decide.")
+             + (f" Still unsettled: {'; '.join(left[:5])}." if left else ""), "step", spec.node)
+        return AgentResult(task_id=spec.task_id, agent=spec.agent, confidence=0.9,
+                           proposals=[ArtifactProposal(section="designSources", natural_key=r["id"], body=r)
+                                      for r in rows])
+
     def _pair_drawn(spec: TaskSpec) -> AgentResult:
         """Which phone and desktop drawings are one screen (`drawn.pairs`):
         one call, none when the design draws only one size."""
@@ -5306,6 +5339,8 @@ def make_executor(
             return _convert_drawn(spec)
         if spec.node == "drawn_pairs":
             return _pair_drawn(spec)
+        if spec.node == "design_actions":
+            return _decide_design_actions(spec)
         if spec.agent in ("ui_director", "ui_engineer", "kit_engineer"):
             return _compose_ui(spec)
         if spec.agent == "native_engineer":

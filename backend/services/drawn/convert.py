@@ -90,6 +90,12 @@ class Prepared:
     headings: dict[str, str] = field(default_factory=dict)       # frame ref -> what it shows
     images: dict[str, str] = field(default_factory=dict)         # frame ref -> picture path
     links: dict[str, list[dict]] = field(default_factory=dict)   # frame ref -> links
+    #: frame ref -> what each thing on it does, in words (`drawn.actions`, decided for the whole design)
+    decided: dict[str, list[str]] = field(default_factory=dict)
+    #: portal -> what each entry of its side bar does, in words (decided with the screens' things, told to the shell
+    #: only), and the entries that go to a screen the design draws: each of those must be made to go (`params.apply`)
+    menu: dict[str, list[str]] = field(default_factory=dict)
+    menu_required: dict[str, list[str]] = field(default_factory=dict)
     dropped: dict[str, list[str]] = field(default_factory=dict)  # frame ref -> furniture left out
     framed: dict[str, bool] = field(default_factory=dict)        # frame ref -> drawn inside the shell
     #: The shell of a design of one product…
@@ -177,8 +183,16 @@ def _prepare(doc: dict, output_dir: str | Path) -> Prepared:
         out.links[ref] = [{**link, "to": store.frame_ref(str(source.get("id") or ""), str(link.get("to") or "")),
                            "to_name": frame_names.get(str(link.get("to") or ""), "")}
                           for link in frame.get("links") or [] if isinstance(link, dict)]
+        if frame.get("actions"):
+            from services.drawn.actions import lines_for
+            out.decided[ref] = lines_for(frame, frame_names)
         out.dropped[ref] = list(screen_read.dropped)
         out.framed[ref] = screen_read.sidebar is not None
+    from services.drawn.actions import lines_for, menu_entries
+    for portal in read_by:
+        entries = menu_entries(doc, portal if many else "")
+        out.menu[portal] = lines_for({"actions": [{**e, "menu": True} for e in entries]}, frame_names, menu=True)
+        out.menu_required[portal] = [str(e["label"]) for e in entries if e.get("kind") == "navigate"]
     for portal, portal_read in read_by.items():
         chosen = _shell.the_shell(portal_read)
         if chosen is None:
@@ -255,7 +269,7 @@ def screen_row(client: Any, prepared: Prepared, ref: str, *, usage: list | None 
     used = {n: prepared.component_keys.get(n, []) for n in prepared.components if f"<{n} " in static}
     out = parameterise(client, name, static, heading=prepared.headings.get(ref, ""),
                        image=prepared.images.get(ref), links=prepared.links.get(ref, []),
-                       components=used, usage=usage, retry=retry)
+                       components=used, usage=usage, retry=retry, decided=prepared.decided.get(ref, []))
     return {"key": ref, "kind": "screen", "name": name, "frame": ref, "code": out["code"],
             "contract": out["contract"], "sample": out["sample"],
             "source": hashlib.sha1(static.encode()).hexdigest()[:16],
@@ -279,7 +293,8 @@ def shell_row(client: Any, prepared: Prepared, key: str = SHELL_KEY, *, usage: l
     used = {n: prepared.component_keys.get(n, []) for n in prepared.components if f"<{n} " in static}
     out = parameterise(client, name, static, heading=SHELL_BRIEF, image=shell.get("image") or None,
                        links=prepared.links.get(str(shell["frame"]), []), components=used, usage=usage,
-                       children=True, retry=retry)
+                       children=True, retry=retry, menu=prepared.menu.get(str(shell.get("portal") or ""), []),
+                       required=prepared.menu_required.get(str(shell.get("portal") or ""), []))
     return {"key": key, "kind": "shell", "name": name, "frame": shell["frame"],
             "code": out["code"], "contract": out["contract"], "sample": out["sample"],
             "source": hashlib.sha1(static.encode()).hexdigest()[:16],

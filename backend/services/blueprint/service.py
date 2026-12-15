@@ -126,6 +126,9 @@ KEYED_LIST_SECTIONS: dict[str, tuple[str, ...]] = {
     "drawnViews": ("key",),
     # One pair per phone drawing (its desktop twin beside it).
     "drawnPairs": ("phone",),
+    # One record per connected design; `design_actions` proposes it again with
+    # its frames' decided actions.
+    "designSources": ("id",),
     "data.relationships": ("from", "to", "kind"),
     "data.constraints": ("entity", "kind", "expression"),
 }

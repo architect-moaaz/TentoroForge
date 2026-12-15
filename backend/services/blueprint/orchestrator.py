@@ -251,7 +251,17 @@ DAG: dict[str, DagNode] = {n.key: n for n in (
     # then generated to back. One subject per frame, the shell and the shared
     # components; an application with no such design has none, and the node
     # completes without a call.
-    _n("drawn_views", "ui_engineer", (), ("drawnViews",), fanout="drawn_frames",
+    # WHAT EACH THING ON THE DESIGN DOES, DECIDED FOR THE WHOLE DESIGN FIRST.
+    # A labeller sees one frame and records only what that frame proves; a file
+    # with no prototype links (the Ditans candidate flow: five screens, no link)
+    # then lost "Apply now", "Accept offer" and "Send request", and no page ever
+    # asked for the process behind them. Code finds what can be touched, one
+    # call says what each does, code checks it (`drawn.actions`); the labeller
+    # and the flow document read it from the frames. OPTIONAL: without it the
+    # frames are converted as before.
+    _n("design_actions", "ui_engineer", (), ("designSources",), optional=True,
+       note="what each thing a person can touch on the design does"),
+    _n("drawn_views", "ui_engineer", ("design_actions",), ("drawnViews",), fanout="drawn_frames",
        note="the design's frames as React views with contracts"),
     # The journey the design draws, as a document the requirements are read
     # from: screens, what each action does and where it leads, what each
@@ -995,6 +1005,9 @@ INCREMENTAL_SECTIONS: frozenset[str] = frozenset({
     "pageCode", "nativeCode",
     # A drawn view is one frame's, converted again when that frame changes.
     "drawnViews", "drawnPairs",
+    # What each thing on the design does (`design_actions`): decided again when
+    # the design changes, and the views that read it follow.
+    "designSources",
     "data.entities", "data.relationships",
     "data.constraints", "apis", "workflows", "businessRules", "tests",
     # The paths between the screens follow the screens and the processes.
@@ -1245,6 +1258,13 @@ def completed_nodes(
             continue
         if not all(_section(doc, path) for path in node.sections if path not in node.defaulted):
             continue
+        # A SECTION SOMETHING ELSE FILLED IS NOT THIS NODE'S WORK. `designSources`
+        # is written when a design is connected; read as "design_actions ran",
+        # the first build from the chat skipped deciding what the design's
+        # buttons do (Ditans chat test, 2026-12-08).
+        done_when = _DONE_WHEN.get(key)
+        if done_when is not None and not done_when(doc):
+            continue
         # SHARED SECTION, RESUMED RUN: content is not proof THIS node ran (D-07).
         # A ledger-gated node is done only if the ledger recorded it — except a
         # fan-out with no subjects, which has nothing to author and so is
@@ -1348,6 +1368,22 @@ _SUBJECT_AUTHORED: dict[str, Callable[[Mapping[str, Any], str], bool]] = {
     "entities": _fields_present,
     "page_set": _page_set_present,
     "drawn_frames": _drawn_present,
+}
+
+
+def _design_actions_decided(doc: Mapping[str, Any]) -> bool:
+    """Whether what the design's frames hold has been decided: a frame of a design built as drawn carries its
+    actions. A design with nothing to touch is decided again each build — a scan, no model call."""
+    return any(isinstance(frame, dict) and frame.get("actions")
+               for source in doc.get("designSources") or [] if isinstance(source, dict)
+               and str(source.get("treatAs") or "") == "specification"
+               for frame in source.get("frames") or [])
+
+
+#: A node whose section another step also fills (connecting a design writes `designSources`), done only when its
+#: own part of it is there.
+_DONE_WHEN: dict[str, Callable[[Mapping[str, Any]], bool]] = {
+    "design_actions": _design_actions_decided,
 }
 
 
@@ -2895,6 +2931,8 @@ OBSERVER_ROUNDS_BY_NODE: dict[str, int] = {
     "drawn_views": 0,
     # Its answer can only name drawings that exist, each once (`drawn.pairs`).
     "drawn_pairs": 0,
+    # Checked by code: every thing answered once, every frame it names exists.
+    "design_actions": 0,
 }
 
 

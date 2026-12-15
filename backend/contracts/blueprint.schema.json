@@ -3595,6 +3595,64 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "nodeId": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "navigate",
+                          "open",
+                          "close",
+                          "run",
+                          "submit",
+                          "filter",
+                          "search",
+                          "later",
+                          "none",
+                          "ask"
+                        ]
+                      },
+                      "to": {
+                        "type": "string"
+                      },
+                      "each": {
+                        "type": "boolean"
+                      },
+                      "group": {
+                        "type": "string"
+                      },
+                      "entity": {
+                        "type": "string"
+                      },
+                      "field": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      },
+                      "does": {
+                        "type": "string"
+                      },
+                      "ask": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [

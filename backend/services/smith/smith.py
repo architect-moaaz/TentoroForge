@@ -137,7 +137,8 @@ GATES: frozenset[str] = frozenset({"BLUEPRINT_REVIEW", "PLAN_REVIEW"})
 #: back. Without `drawn_pairs` here, `drawn_flow` (which waits on it) ran in
 #: the run's first second, before one screen was converted, and the
 #: requirements were written with no drawn flow (DITANS wzml1sa6, 2026-10-29).
-DOMAIN_NODES: tuple[str, ...] = ("drawn_views", "drawn_pairs", "drawn_flow", "requirements", "domain_reference")
+DOMAIN_NODES: tuple[str, ...] = ("design_actions", "drawn_views", "drawn_pairs", "drawn_flow", "requirements",
+                                 "domain_reference")
 
 #: The product model — the second gate. What the application is MADE of,
 #: named and described, and nothing written in detail: the product frame, the
