@@ -31,18 +31,22 @@ REPORT is:
 {"from": {"record": "<record key>"},
  "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share (optional: show as % of the total)"}],
  "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}],
- "where": [{"field": "<field name>", "op": "is|is_not|in|gt|gte|lt|lte|between|contains|empty|not_empty", "value": ...}],
+ "where": [{"field": "<field name>", "op": "is|is_not|in|gt|gte|lt|lte|between|contains|empty|not_empty", "value": ...}, {"term": "<an agreed term's exact name>"}],
  "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|this_year|last_year|all"},
+ "compare": "previous_period|last_year" or {"target": <number>}   (optional),
  "sort": {"by": "<measure key or dimension field>", "order": "asc|desc"},
  "limit": <number>,
- "show": "auto|number|bar|line|table"}
+ "show": "auto|number|bar|line|donut|table"}
 
 Rules:
 - One record type per report. Group "by" a field that points at another record type to show that record's names.
 - sum and avg only on money or number fields. Dates group with a bucket.
 - For a choice field, a value in "where" must be one of its allowed values.
 - "Most", "top", "highest" mean sort descending with a sensible limit; "over time" or "by month" means a date dimension with a bucket.
+- When the question uses an agreed term (listed under "Terms"), write {"term": "<its name>"} in "where" instead of copying its conditions; for a term that is a measure, write {"key": "<k>", "term": "<its name>"} as a measure. A term works only on the record type it names.
 - Never use a field marked sensitive.
+- "compared with last month", "vs last year", "how are we doing against the previous period" mean "compare": "previous_period" or "last_year", and the report must have a "period". A "target" is for one number with no "dimensions". Never invent a target the person did not give.
+- Use "show": "donut" only when the person asks for a pie or donut, or for the share of a whole across a few (up to 6) categories.
 - Prefer the simplest report that answers the question.
 - A report on screen may carry "calcs" (calculations: {"key", "label", "expression"}) and "columns" (a list of records instead of totals). Keep them exactly as they are unless asked to change them; a calc's key can be used wherever a field name can.
 """

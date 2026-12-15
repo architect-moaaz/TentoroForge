@@ -5,7 +5,7 @@
 // draws the same here, on a board, on a link and in every export.
 
 import { useState } from "react";
-import { sayAnswer, show, type Answer, type Column } from "@/lib/data-studio";
+import { comparison, sayAnswer, show, type Answer, type Column } from "@/lib/data-studio";
 
 const MAX_BARS = 12;
 
@@ -30,18 +30,34 @@ export function AnswerChart({ chart, columns, rows, compact = false }: { chart: 
   }
   if (chart === "number" && measures.length) {
     const [m, i] = measures[0];
+    const moved = comparison(columns, rows[0], m.key);
     return (
       <div className={compact ? "py-1" : "py-3"}>
         <div className={`font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums ${compact ? "text-4xl" : "text-6xl"}`}>{show(rows[0][i], m.kind)}</div>
         <div className="mt-3 text-sm text-ds-ink-2">{m.label}</div>
+        {moved && (
+          <div className="mt-2 flex flex-wrap items-baseline gap-x-2 text-sm text-ds-ink-2" data-testid="compare">
+            <span className={`font-semibold tabular-nums ${moved.pct === null ? "text-ds-ink-2" : "text-ds-act"}`}>
+              {moved.pct !== null && (moved.pct > 0 ? "▲ " : moved.pct < 0 ? "▼ " : "")}{moved.change}
+            </span>
+            <span>{moved.against}{moved.before !== null && moved.before !== undefined ? ` (${show(moved.before, moved.kind)})` : ""}</span>
+          </div>
+        )}
       </div>
     );
   }
-  if ((chart === "bar" || chart === "line") && dims.length && measures.length) {
+  if ((chart === "bar" || chart === "line" || chart === "donut") && dims.length && measures.length) {
     const [d, di] = dims[0];
     const [m, mi] = measures[0];
-    if (chart === "bar") return <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />;
-    return <Line d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />;
+    const before = columns.findIndex((c) => c.role === "compare" && c.key === `${m.key}__prev`);
+    if (chart === "donut") return rows.length <= 6 && rows.length >= 2
+      ? <Donut d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />
+      : <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />;      // too many parts for a ring: bars say it better
+    if (chart === "bar") {
+      const chg = columns.findIndex((c) => c.role === "compare" && c.key === `${m.key}__change`);
+      return <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} change={chg >= 0 ? chg : undefined} />;
+    }
+    return <Line d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} />;
   }
   if (dims.length === 2 && measures.length === 1 && chart === "table") {
     return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} />;
@@ -108,10 +124,11 @@ function Pivot({ columns, rows, di, mi }: { columns: Column[]; rows: unknown[][]
   );
 }
 
-function Bars({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean }) {
+function Bars({ d, di, m, mi, rows, compact, before, change }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean; before?: number; change?: number }) {
   const [all, setAll] = useState(false);
   const vals = rows.map((r) => Number(r[mi]) || 0);
-  const max = Math.max(1, ...vals);
+  const earlier = before === undefined ? [] : rows.map((r) => (typeof r[before] === "number" ? (r[before] as number) : null));
+  const max = Math.max(1, ...vals, ...earlier.map((v) => v ?? 0));
   // the leaders are lit; when every bar is level, all of them are
   const best = Math.max(...vals);
   const level = vals.every((v) => v === best);
@@ -121,20 +138,34 @@ function Bars({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Colum
       <div className={compact ? "space-y-1.5" : "space-y-2"}>
         {shown.map((r, k) => {
           const lead = vals[k] === best && !level;
+          const was = earlier[k];
+          const pct = change !== undefined && typeof r[change] === "number" ? (r[change] as number) : null;
           return (
-            <div key={k} className={`grid items-center gap-3 text-sm ${compact ? "grid-cols-[minmax(0,110px)_minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,180px)_minmax(0,1fr)_auto]"}`}>
+            <div key={k} className={`grid items-center gap-3 text-sm ${before === undefined
+              ? (compact ? "grid-cols-[minmax(0,110px)_minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,180px)_minmax(0,1fr)_auto]")
+              : (compact ? "grid-cols-[minmax(0,110px)_minmax(0,1fr)_auto_auto]" : "grid-cols-[minmax(0,180px)_minmax(0,1fr)_auto_auto]")}`}>
               <span className={`truncate ${lead ? "font-medium text-ds-ink" : "text-ds-ink-2"}`} title={String(r[di] ?? "")}>{show(r[di], d.kind)}</span>
-              <div className={`${compact ? "h-4" : "h-6"} overflow-hidden rounded-md bg-ds-wash`}>
+              <div className={`relative ${compact ? "h-4" : "h-6"} overflow-hidden rounded-md bg-ds-wash`}>
                 <div className={`ds-grow h-full rounded-md ${lead || level ? "bg-ds-act" : "bg-ds-rest"}`}
                   style={{ width: `${Math.max(1.5, (vals[k] / max) * 100)}%`, animationDelay: `${Math.min(k, 10) * 35}ms` }} />
+                {was !== null && was !== undefined && (
+                  <span aria-hidden="true" data-testid="earlier-mark" title={`Before: ${show(was, m.kind)}`}
+                    className="absolute inset-y-0 w-0.5 bg-ds-ink" style={{ left: `calc(${Math.min(100, (was / max) * 100)}% - 1px)` }} />
+                )}
               </div>
               <span className={`tabular-nums ${lead ? "font-semibold text-ds-ink" : "text-ds-ink-2"}`}>{show(r[mi], m.kind)}</span>
+              {before !== undefined && (
+                <span className="min-w-[7.5rem] text-right text-xs tabular-nums text-ds-ink-2" data-testid="compare-row">
+                  {pct === null ? "no earlier figure" : <><span className="font-medium text-ds-ink">{pct > 0 ? "▲ +" : pct < 0 ? "▼ " : ""}{pct.toLocaleString(undefined, { maximumFractionDigits: 1 })}%</span> was {show(was, m.kind)}</>}
+                </span>
+              )}
             </div>
           );
         })}
       </div>
       <figcaption className="flex flex-wrap items-center gap-3 pt-1 text-xs text-ds-ink-3">
         <span>{m.label} by {d.label.toLowerCase()}</span>
+        {before !== undefined && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-3 w-0.5 bg-ds-ink" />the earlier period</span>}
         {rows.length > MAX_BARS && (
           <button type="button" onClick={() => setAll(!all)} className="font-medium text-ds-act hover:underline">
             {all ? "Show the top 12" : `Show all ${rows.length}`}
@@ -145,14 +176,56 @@ function Bars({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Colum
   );
 }
 
-function Line({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean }) {
+const DONUT = ["var(--ds-act)", "var(--ds-rest)", "var(--ds-ink-3)", "var(--ds-warn)", "var(--ds-good)", "var(--ds-line)"];
+
+/** Parts of a whole: up to six slices of one ring, each named with its figure. */
+function Donut({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean }) {
+  const vals = rows.map((r) => Math.max(0, Number(r[mi]) || 0));
+  const total = vals.reduce((a, b) => a + b, 0);
+  if (!total) return <AnswerTable columns={[d, m]} rows={rows.map((r) => [r[di], r[mi]])} />;
+  const R = 15.9155;           // a circle whose circumference is 100, so a slice's length is its percentage
+  let at = 0;
+  return (
+    <figure aria-label={`${m.label} by ${d.label}`} className={`flex flex-wrap items-center ${compact ? "gap-4" : "gap-8"}`}>
+      <svg viewBox="0 0 42 42" role="img" aria-label={rows.map((r, k) => `${show(r[di], d.kind)} ${Math.round((vals[k] / total) * 100)}%`).join(", ")}
+        className={compact ? "h-28 w-28" : "h-44 w-44"}>
+        <circle cx="21" cy="21" r={R} fill="none" stroke="var(--ds-wash)" strokeWidth="6" />
+        {vals.map((v, k) => {
+          const len = (v / total) * 100;
+          const el = (
+            <circle key={k} cx="21" cy="21" r={R} fill="none" stroke={DONUT[k % DONUT.length]} strokeWidth="6"
+              strokeDasharray={`${Math.max(0, len - (vals.length > 1 ? 0.6 : 0))} ${100 - len + (vals.length > 1 ? 0.6 : 0)}`} strokeDashoffset={25 - at}>
+              <title>{`${show(rows[k][di], d.kind)}: ${show(rows[k][mi], m.kind)}`}</title>
+            </circle>
+          );
+          at += len;
+          return el;
+        })}
+      </svg>
+      <ul className="min-w-0 flex-1 space-y-1.5 text-sm">
+        {rows.map((r, k) => (
+          <li key={k} className="flex items-center gap-2.5">
+            <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: DONUT[k % DONUT.length] }} />
+            <span className="min-w-0 flex-1 truncate text-ds-ink-2">{show(r[di], d.kind)}</span>
+            <span className="tabular-nums text-ds-ink">{show(r[mi], m.kind)}</span>
+            <span className="w-10 text-right tabular-nums text-ds-ink-3">{Math.round((vals[k] / total) * 100)}%</span>
+          </li>
+        ))}
+      </ul>
+    </figure>
+  );
+}
+
+function Line({ d, di, m, mi, rows, compact, before }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean; before?: number }) {
   const vals = rows.map((r) => Number(r[mi]) || 0);
+  const earlier = before === undefined ? [] : rows.map((r) => (typeof r[before] === "number" ? (r[before] as number) : null));
   const w = 640, h = compact ? 160 : 240, padX = 6, padY = 14;
-  const max = Math.max(1, ...vals) * 1.15;   // headroom, so a flat run reads as a line, not a wall
+  const max = Math.max(1, ...vals, ...earlier.map((v) => v ?? 0)) * 1.15;   // headroom, so a flat run reads as a line, not a wall
   const step = vals.length > 1 ? (w - padX * 2) / (vals.length - 1) : 0;
   const x = (k: number) => padX + k * step;
   const y = (v: number) => h - padY - (v / max) * (h - padY * 2);
   const pts = vals.map((v, k) => `${x(k)},${y(v)}`).join(" ");
+  const earlierPts = earlier.map((v, k) => (v === null ? null : `${x(k)},${y(v)}`)).filter(Boolean).join(" ");
   const area = `${x(0)},${h - padY} ${pts} ${x(vals.length - 1)},${h - padY}`;
   const last = vals.length - 1;
   const mid = Math.floor(last / 2);
@@ -164,6 +237,7 @@ function Line({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Colum
           <line key={f} x1={0} x2={w} y1={y(max * f)} y2={y(max * f)} className="stroke-ds-line" strokeWidth={1} vectorEffect="non-scaling-stroke" />
         ))}
         <polygon points={area} className="fill-ds-act/10" />
+        {earlierPts && <polyline points={earlierPts} fill="none" className="stroke-ds-ink-3" strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" vectorEffect="non-scaling-stroke" data-testid="earlier-line" />}
         <polyline points={pts} fill="none" className="stroke-ds-act" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         {vals.map((v, k) => (
           <circle key={k} cx={x(k)} cy={y(v)} r={k === last ? 4.5 : 2.5} className={k === last ? "fill-ds-act" : "fill-ds-paper stroke-ds-act"} strokeWidth={1.5} vectorEffect="non-scaling-stroke">
@@ -176,7 +250,10 @@ function Line({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Colum
         {last > 1 && <span>{show(rows[mid][di], d.kind)}</span>}
         <span className="font-medium text-ds-ink">{show(rows[last][di], d.kind)}: {show(rows[last][mi], m.kind)}</span>
       </div>
-      <figcaption className="pt-1 text-xs text-ds-ink-3">{m.label} by {d.bucket ?? ""} of {d.label.toLowerCase()}</figcaption>
+      <figcaption className="flex flex-wrap items-center gap-x-4 pt-1 text-xs text-ds-ink-3">
+        <span>{m.label} by {d.bucket ?? ""} of {d.label.toLowerCase()}</span>
+        {earlierPts && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block w-5 border-t-2 border-dashed border-ds-ink-3" />the earlier period</span>}
+      </figcaption>
     </figure>
   );
 }

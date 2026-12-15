@@ -96,6 +96,15 @@ export function ChartGlyph({ chart }: { chart: string }) {
       </svg>
     );
   }
+  if (chart === "donut") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 42 42" className="h-14 w-14 -rotate-90">
+        <circle cx="21" cy="21" r="15.9" fill="none" className="stroke-ds-rest" strokeWidth="6" />
+        <circle cx="21" cy="21" r="15.9" fill="none" className="stroke-ds-act" strokeWidth="6" strokeDasharray="55 45" />
+        <circle cx="21" cy="21" r="15.9" fill="none" className="stroke-ds-ink-3" strokeWidth="6" strokeDasharray="18 82" strokeDashoffset="-55" />
+      </svg>
+    );
+  }
   if (chart === "table") {
     return (
       <div aria-hidden="true" className="w-28 space-y-1.5">

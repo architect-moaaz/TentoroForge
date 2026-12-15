@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   BarChart3, Calendar, CheckSquare, ChevronDown, Coins, FunctionSquare, GripVertical, Hash, Link2, List, ListChecks,
-  Pencil, Play, Plus, Rows3, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, X,
+  Pencil, PieChart, Play, Plus, Rows3, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, X,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, studio2, WINDOWS, type Answer, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
@@ -23,6 +23,8 @@ export type Query = {
   dimensions?: { field: string; bucket?: string | null }[];
   where?: { field: string; op: string; value?: unknown }[];
   period?: { field: string; window?: string | null } | null;
+  /** Beside an earlier period, or a target (one number only): the engine adds the columns. */
+  compare?: "previous_period" | "last_year" | { target: number } | null;
   calcs?: Calc[];
   columns?: string[];
   sort?: { by: string; order: "asc" | "desc" } | null;
@@ -44,11 +46,23 @@ const KIND_ICON: Record<string, typeof Hash> = {
 };
 const SHOWS = [
   { id: "auto", label: "Best fit", Icon: Sparkles }, { id: "bar", label: "Bars", Icon: BarChart3 }, { id: "line", label: "Line", Icon: TrendingUp },
+  { id: "donut", label: "Donut", Icon: PieChart },
   { id: "number", label: "Number", Icon: Hash }, { id: "table", label: "Table", Icon: Table2 },
 ];
 const isNum = (k: string) => k === "money" || k === "number";
 const isDate = (k: string) => k === "date" || k === "time";
 const LIMITS = { rows: 2, values: 6, columns: 25 } as const;
+
+/** A comparison that no longer fits what the report became is dropped, so the report never asks for what the engine
+ *  would refuse: an earlier period needs a period, a target needs one number with nothing grouped. */
+export function consistent(q: Query): Query {
+  const c = q.compare;
+  if (!c) return q;
+  const listLike = !!q.columns?.length || q.measures.length === 0;
+  const hasPeriod = !!q.period && !!q.period.window && q.period.window !== "all";
+  const keep = !listLike && (typeof c === "string" ? hasPeriod : !(q.dimensions ?? []).length && q.measures.length === 1);
+  return keep ? q : { ...q, compare: null };
+}
 
 export function firstQuery(r: StudioRecord): Query {
   return { from: { record: r.key }, measures: [{ key: "m1", aggregation: "count" }], dimensions: [], where: [], period: null };
@@ -73,7 +87,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   ], [record, calcs]);
   const byName = (n?: string | null) => fields.find((f) => f.name === n);
   const listMode = !!query.columns?.length || (query.measures.length === 0 && !query.dimensions?.length);
-  const set = (patch: Partial<Query>) => onQuery({ ...query, ...patch });
+  const set = (patch: Partial<Query>) => onQuery(consistent({ ...query, ...patch }));
 
   const [find, setFind] = useState("");
   const [over, setOver] = useState<Zone | null>(null);
@@ -320,7 +334,9 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
             {dateFields.length > 0 && (
               <span className="flex items-center gap-2 text-ds-ink-2">Period
                 <InlineSelect label="Period" value={query.period?.window ?? "all"} boxed
-                  onChange={(v) => set({ period: v === "all" ? null : { field: query.period?.field ?? dateFields[0].name, window: v } })}
+                  onChange={(v) => set({ period: v === "all" ? null : { field: query.period?.field ?? dateFields[0].name, window: v },
+                    // an earlier period needs a period to be earlier than; a target does not
+                    ...(v === "all" && typeof query.compare === "string" ? { compare: null } : {}) })}
                   options={WINDOWS.map((w) => ({ value: w.id, label: w.label }))} />
                 {query.period && dateFields.length > 1 && (
                   <InlineSelect label="By which date" value={query.period.field} boxed onChange={(v) => set({ period: { ...query.period!, field: v } })}
@@ -328,6 +344,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
                 )}
               </span>
             )}
+            {!listMode && <CompareWith query={query} onChange={(compare) => set({ compare })} />}
             <SortPicker query={query} byName={byName} onSort={(sort) => set({ sort })} listMode={listMode} />
             {!listMode && (
               <div role="group" aria-label="Show as" className="ml-auto flex rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
@@ -456,6 +473,32 @@ function Chip({ label, kind, index, zone, onMove, onRemove, lead, children }: {
       <span className="font-medium">{label}</span>
       {children}
       <button type="button" aria-label={`Remove ${label}`} onClick={onRemove} className="rounded-md p-0.5 text-ds-ink-3 hover:bg-ds-bad-soft hover:text-ds-bad"><X className="h-3.5 w-3.5" /></button>
+    </span>
+  );
+}
+
+/** "Compared with": nothing, the period before, the same period last year, or a target. The earlier
+ *  periods need a period to be earlier than; a target is for one number with nothing grouped. */
+function CompareWith({ query, onChange }: { query: Query; onChange: (c: Query["compare"]) => void }) {
+  const hasPeriod = !!query.period && !!query.period.window && query.period.window !== "all";
+  const oneNumber = !(query.dimensions ?? []).length && query.measures.length === 1;
+  const now = typeof query.compare === "string" ? query.compare : query.compare ? "target" : "none";
+  const options = [
+    { value: "none", label: "nothing" },
+    ...(hasPeriod ? [{ value: "previous_period", label: "the period before" }, { value: "last_year", label: "the same period last year" }] : []),
+    ...(oneNumber ? [{ value: "target", label: "a target" }] : []),
+  ];
+  if (options.length === 1) return null;        // nothing to compare with yet: the choice appears when it can be made
+  return (
+    <span className="flex items-center gap-2 text-ds-ink-2">Compare with
+      <InlineSelect label="Compare with" value={options.some((o) => o.value === now) ? now : "none"} boxed options={options}
+        onChange={(v) => onChange(v === "none" ? null : v === "target" ? { target: typeof query.compare === "object" && query.compare ? query.compare.target : 0 }
+          : (v as "previous_period" | "last_year"))} />
+      {typeof query.compare === "object" && query.compare && (
+        <input type="number" aria-label="Target" value={Number.isFinite(query.compare.target) ? query.compare.target : 0}
+          onChange={(e) => onChange({ target: Number(e.target.value) })}
+          className="h-8 w-28 rounded-md border border-ds-line bg-ds-paper px-2 text-sm tabular-nums text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act" />
+      )}
     </span>
   );
 }

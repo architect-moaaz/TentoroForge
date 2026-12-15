@@ -25,7 +25,10 @@ class DoorShut(RuntimeError):
 async def base_url(db: AsyncSession, project: Any, side: str) -> str:
     if side == "preview":
         if getattr(project, "preview_port", None):
-            return f"http://localhost:{project.preview_port}"
+            # The preview is started under a base path (`routers.projects.preview_serve_path`): every route of
+            # the app, this door included, lives beneath it. Called without it, the app answered its own
+            # 404 page and Studio said "no door" for an app whose door was there (2026-12-16).
+            return f"http://localhost:{project.preview_port}/api/projects/{project.short_id}/preview/serve"
         raise DoorShut(f"{project.name} is not running here — open its preview first.")
     from models.deployment import Deployment
 

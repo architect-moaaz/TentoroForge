@@ -167,3 +167,52 @@ def test_a_step_from_words(monkeypatch):
     assert got["step"]["kind"] == "split"
     asked = F.step_from_words("convert to dollars", ["amount"], complete=lambda **k: json.dumps({"ask": "At what rate?"}))
     assert asked == {"ask": "At what rate?"}
+
+
+@pytest.mark.asyncio
+async def test_rows_added_in_explore_show_in_the_copy_at_once_like_a_changed_cell(studio, app_door):
+    """Found in the browser: a changed cell showed at once, an added row only after the next refresh."""
+    o, b = studio.owner, studio.base
+    before = (await o.post(f"{b}/explore", json={"record": "ab12.claims"})).json()["total"]
+    r = (await o.post(f"{b}/explore/rows", json={"record": "ab12.claims", "rows": [
+        {"claimNumber": "CL-NEW-1", "status": "Open", "approvedPayoutAmount": "125.5", "dateFiled": "2026-12-01",
+         "claimantBankAccount": "must never be sent or copied"},
+        {"claimNumber": "CL-NEW-2", "status": "Settled"}]})).json()
+    assert r["added"] == 2 and r["shown"] is True and r["note"] is None
+    sent = [c for c in app_door if c["op"] == "create"]
+    assert all("claimantBankAccount" not in c["data"] for c in sent)                 # a sensitive field is never sent
+    after = (await o.post(f"{b}/explore", json={"record": "ab12.claims"})).json()
+    assert after["total"] == before + 2
+    mine = (await o.post(f"{b}/explore", json={"record": "ab12.claims",
+                                               "where": [{"field": "claimNumber", "op": "is", "value": "CL-NEW-1"}]})).json()
+    assert mine["total"] == 1
+    # and a report counts it: the same copy answers questions
+    q = (await o.post(f"{b}/query", json={"query": {"from": {"record": "ab12.claims"},
+                                                   "measures": [{"key": "n", "aggregation": "count"}]}})).json()
+    assert q["rows"] == [[before + 2]]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_row_is_said_on_its_row_and_is_not_added_to_the_copy(studio, monkeypatch):
+    from services.data_studio import door
+
+    async def refuse(db, project, side, *, op, **k):
+        if op == "ids":
+            return {"ids": ["k1", "k2", "k3", "k4"], "complete": True}
+        return {"status": 422, "body": {"error": {"message": "Status must be Open or Settled."}}}
+
+    monkeypatch.setattr(door, "call", refuse)
+    o, b = studio.owner, studio.base
+    before = (await o.post(f"{b}/explore", json={"record": "ab12.claims"})).json()["total"]
+    r = (await o.post(f"{b}/explore/rows", json={"record": "ab12.claims", "rows": [{"claimNumber": "X", "status": "Nope"}]})).json()
+    assert r["added"] == 0 and r["results"][0]["ok"] is False and "Status must be" in r["results"][0]["message"]
+    assert (await o.post(f"{b}/explore", json={"record": "ab12.claims"})).json()["total"] == before
+
+
+@pytest.mark.asyncio
+async def test_an_answer_the_copy_cannot_hold_is_said_honestly(studio, app_door, monkeypatch):
+    from routers import data_studio_feeds as F
+
+    monkeypatch.setattr(F, "_append_copy", lambda *a, **k: False)
+    r = (await studio.owner.post(f"{studio.base}/explore/rows", json={"record": "ab12.claims", "rows": [{"claimNumber": "Z"}]})).json()
+    assert r["added"] == 1 and r["shown"] is False and "next “Refresh data”" in r["note"]

@@ -107,6 +107,16 @@ RUN adduser --disabled-password --gecos '' appuser && \
     chown -R appuser:appuser /app
 USER appuser
 
+# DATA STUDIO'S LIVE SOURCES NEED DUCKDB'S EXTENSIONS, AND A RUNNING CONTAINER SHOULD NOT DOWNLOAD THEM.
+# Reading a bucket, or a Postgres/MySQL database in place, runs `INSTALL httpfs / postgres / mysql`, which fetches
+# from extensions.duckdb.org the first time. A production container with no outbound route there (or a flaky one)
+# would answer "a live source could not be opened" the first time anyone asked. Installed here, as the user that
+# runs the app (extensions live under that user's home), at the DuckDB version pinned in requirements.txt, so
+# the runtime `INSTALL` finds them and does nothing. Not fatal: live sources are optional, and a build must not
+# stop for a host that is down; the warning says what to do.
+RUN python -c "import duckdb; c = duckdb.connect(); [(c.execute('INSTALL ' + e), c.execute('LOAD ' + e)) for e in ('httpfs', 'postgres', 'mysql')]; print('duckdb extensions ready')" \
+    || echo "WARNING: DuckDB extensions were not installed into the image; Data Studio's live sources will download them on first use."
+
 EXPOSE 6500
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

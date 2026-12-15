@@ -24,6 +24,7 @@ from database import get_db
 from models.auth import PlatformUser
 from routers.data_studio import _ctx
 from services.data_studio import access as A
+from services.data_studio.aiguard import ai_thread
 from services.data_studio import door
 from services.data_studio import feeds as F
 from services.data_studio import items as I
@@ -82,7 +83,7 @@ async def step_from_words(org_id: uuid.UUID, body: StepWordsIn, user: PlatformUs
     await credits.gate(db, org_id=org_id, user_email=user.email, estimate=0.02, turn=True)
     with acting(user=user.email, org=str(org_id)), \
             usage_scope(agent="data_studio_feed", project=f"studio-{org_id}", phase="change", kind="generation"):
-        return await asyncio.to_thread(F.step_from_words, body.words, body.columns[:200])
+        return await ai_thread(F.step_from_words, body.words, body.columns[:200])
 
 
 class PreviewIn(BaseModel):
@@ -111,7 +112,7 @@ async def preview(org_id: uuid.UUID, body: PreviewIn, user: PlatformUser = Depen
         dest = ctx.cat.record(b["to"].get("record") or "")
         if dest is not None:
             if body.suggest:
-                sugg = await asyncio.to_thread(F.suggest_mapping, out.column_names, dest, llm_client.complete, F._sample(out))
+                sugg = await ai_thread(F.suggest_mapping, out.column_names, dest, llm_client.complete, F._sample(out))
                 result["suggested"] = sugg
                 b["mapping"] = {**sugg["mapping"], **b["mapping"]}
             result["mapping"] = b["mapping"]
@@ -422,6 +423,40 @@ def _patch_copy(org_id: uuid.UUID, r: Any, row_id: str, changes: dict[str, Any])
     store.write_table(org_id, r.app, r.table, pa.Table.from_pylist(rows, schema=t.schema) if rows else t)
 
 
+def _coerce(value: Any, kind: Any) -> Any:
+    """One value from the app's answer, as the copy's column holds it (text → date, number → money…); nothing
+    when it cannot be, never a wrong value."""
+    import json
+
+    import pyarrow as pa
+
+    if value is None:
+        return None
+    try:
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value)
+        return pa.array([value]).cast(kind)[0].as_py()
+    except (pa.ArrowException, ValueError, TypeError, OverflowError):
+        return None
+
+
+def _append_copy(org_id: uuid.UUID, r: Any, created: list[dict[str, Any]]) -> bool:
+    """Show rows the app has just made in the copy at once, as `_patch_copy` does for a changed cell. Only the
+    columns the copy keeps (never a sensitive one); False when it could not (the next refresh shows them)."""
+    import pyarrow as pa
+
+    if not created or not store.has_table(org_id, r.app, r.table):
+        return False
+    try:
+        t = store.read_table(org_id, r.app, r.table)
+        cols = {f.name: pa.array([_coerce(row.get(f.name), f.type) for row in created], type=f.type) for f in t.schema}
+        store.write_table(org_id, r.app, r.table, pa.concat_tables([t, pa.table(cols, schema=t.schema)]))
+        return True
+    except (pa.ArrowException, OSError, ValueError, KeyError):
+        logger.warning("[studio] could not add %d new row(s) of %s to the copy; the next refresh will", len(created), r.key)
+        return False
+
+
 class RowsIn(BaseModel):
     record: str
     rows: list[dict[str, Any]] = PField(max_length=500)
@@ -433,6 +468,7 @@ async def add_rows(org_id: uuid.UUID, body: RowsIn, user: PlatformUser = Depends
     """Add rows (typed or pasted), each through the app as the person; each refusal said on its row."""
     c, ctx, r, project, side = await _writer_for(org_id, user, db, body.record)
     results = []
+    made: list[dict[str, Any]] = []
     for i, row in enumerate(body.rows):
         data = {k: v for k, v in row.items() if r.field(k) and not r.field(k).sensitive and r.field(k).kind != "id"}
         try:
@@ -441,7 +477,12 @@ async def add_rows(org_id: uuid.UUID, body: RowsIn, user: PlatformUser = Depends
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         ok = got.get("error") is None and int(got.get("status") or 500) < 400
         results.append({"row": i + 1, "ok": ok, "message": "Added." if ok else (got.get("message") or _refusal(got))})
+        if ok and isinstance(got.get("body"), dict) and got["body"].get("id") is not None:
+            made.append(got["body"])
+    in_copy = await asyncio.to_thread(_append_copy, org_id, r, made) if made else False
     await I.event(db, org_id, None, c.who.email, "rows_added", {"record": r.key, "added": sum(x["ok"] for x in results)})
     await db.commit()
     slices.forget(r.app)
-    return {"results": results, "added": sum(x["ok"] for x in results)}
+    added = sum(x["ok"] for x in results)
+    return {"results": results, "added": added, "shown": in_copy or not added,
+            "note": None if (in_copy or not added) else "Added in the app. It shows in reports after the next “Refresh data”."}

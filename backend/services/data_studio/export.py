@@ -92,6 +92,18 @@ def _table(tile: dict[str, Any], limit: int = 30) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}"
 
 
+def _compare_line(t: dict[str, Any]) -> str:
+    """"+12.5% — the month before" under a number that was compared, in words; nothing when it was not."""
+    cols, row = t.get("columns") or [], (t.get("rows") or [[]])[0]
+    prev = next((i for i, c in enumerate(cols) if c.get("role") == "compare" and str(c.get("key", "")).endswith(("__prev", "__target"))), None)
+    chg = next((i for i, c in enumerate(cols) if c.get("role") == "compare" and str(c.get("key", "")).endswith("__change")), None)
+    if prev is None or chg is None:
+        return ""
+    pct = row[chg]
+    said = "no earlier figure to compare with" if pct is None else f"{'+' if pct > 0 else ''}{pct:g}%"
+    return f'<div class="sub">{html.escape(said)} — {html.escape(str(cols[prev]["label"]).split("(", 1)[-1].rstrip(")") if "(" in str(cols[prev]["label"]) else cols[prev]["label"])}: {html.escape(_value(row[prev], cols[prev].get("kind")))}</div>'
+
+
 def _tile_html(t: dict[str, Any]) -> str:
     title = html.escape(t.get("title") or "")
     if t.get("kind") == "text":
@@ -104,7 +116,8 @@ def _tile_html(t: dict[str, Any]) -> str:
     elif chart == "number":
         m = t["columns"][0]
         inner = f'<div class="big">{html.escape(_value(t["rows"][0][0], m.get("kind")))}</div><div class="sub">{html.escape(m["label"])}</div>'
-    elif chart == "bar":
+        inner += _compare_line(t)
+    elif chart in ("bar", "donut"):      # a still page draws the parts of a whole as bars
         inner = _svg_bars(t)
     elif chart == "line":
         inner = _svg_line(t)
@@ -160,7 +173,7 @@ def render(html_text: str, fmt: str) -> bytes:
 
 def to_xlsx(title: str, result: dict[str, Any], *, foot: str) -> bytes:
     from openpyxl import Workbook
-    from openpyxl.chart import BarChart, LineChart, Reference
+    from openpyxl.chart import BarChart, DoughnutChart, LineChart, Reference
     from openpyxl.styles import Font
 
     wb = Workbook()
@@ -188,8 +201,8 @@ def to_xlsx(title: str, result: dict[str, Any], *, foot: str) -> bytes:
         how.append([t.get("title") or name, t.get("how") or ""])
         dims = [i for i, c in enumerate(t["columns"]) if c.get("role") == "dimension"]
         meas = [i for i, c in enumerate(t["columns"]) if c.get("role") == "measure"]
-        if t.get("chart") in ("bar", "line") and dims and meas and len(t["rows"]) > 1:
-            chart = LineChart() if t["chart"] == "line" else BarChart()
+        if t.get("chart") in ("bar", "line", "donut") and dims and meas and len(t["rows"]) > 1:
+            chart = LineChart() if t["chart"] == "line" else DoughnutChart() if t["chart"] == "donut" else BarChart()
             if t["chart"] == "bar":
                 chart.type = "bar"
             chart.title = t.get("title") or name
@@ -274,12 +287,13 @@ def to_pptx(title: str, result: dict[str, Any], *, foot: str, lines: dict[str, s
         meas = [i for i, c in enumerate(cols) if c.get("role") == "measure"]
         if t.get("error") or not rows:
             continue
-        if t.get("chart") in ("bar", "line") and dims and meas:
+        if t.get("chart") in ("bar", "line", "donut") and dims and meas:
             data = CategoryChartData()
             data.categories = [str(_value(r[dims[0]], cols[dims[0]].get("kind"))) for r in rows[:40]]
             for mi in meas:
                 data.add_series(cols[mi]["label"], [float(r[mi] or 0) for r in rows[:40]])
-            kind = XL_CHART_TYPE.LINE_MARKERS if t["chart"] == "line" else XL_CHART_TYPE.BAR_CLUSTERED
+            kind = (XL_CHART_TYPE.LINE_MARKERS if t["chart"] == "line"
+                    else XL_CHART_TYPE.DOUGHNUT if t["chart"] == "donut" else XL_CHART_TYPE.BAR_CLUSTERED)
             s.shapes.add_chart(kind, Inches(0.6), Inches(2.1), Inches(12), Inches(5), data)
         elif t.get("chart") == "number" and meas:
             tb = s.shapes.add_textbox(Inches(0.6), Inches(2.5), Inches(12), Inches(2)).text_frame

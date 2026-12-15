@@ -18,7 +18,9 @@ from services.data_studio import catalogue as C
 logger = logging.getLogger(__name__)
 
 
-def _blueprint(output_dir: str) -> dict | None:
+def _blueprint(output_dir: str | None) -> dict | None:
+    if not output_dir:
+        return None
     p = Path(output_dir) / ".forge" / "blueprint" / "current.json"
     try:
         return json.loads(p.read_text("utf-8"))
@@ -65,6 +67,9 @@ async def catalogue_for(db: AsyncSession, org_id: uuid.UUID, *, as_copied: bool 
                 table=slug, description=f"Made by the feed “{f.name}”.", label_field="",
                 fields=[C.Field(name=x["name"], column=x["name"], label=x.get("label") or C.words(x["name"]), kind=x.get("kind", "text"))
                         for x in b["output_fields"]])]))
+    terms = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "term",
+                                                       StudioItem.deleted_at.is_(None)))).scalars().all()
+    cat.terms = {t.name.strip().lower(): {"name": t.name.strip(), **(t.body or {})} for t in terms if t.name.strip()}
     if as_copied:
         from services.data_studio import store
         only_what_was_copied(cat, store.manifest(org_id))

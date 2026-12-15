@@ -32,7 +32,11 @@ export interface StudioApp {
   source: "production" | "preview" | "none";
   synced_at: number | null;
   error: string | null;
+  /** Owners and admins only: whether this app can act for each person (its key and its door file). */
+  door?: Door;
 }
+
+export interface Door { key: boolean; file: boolean; ready: boolean; say: string }
 
 export interface Overview {
   apps: StudioApp[];
@@ -52,7 +56,7 @@ export interface Column {
   key: string;
   label: string;
   kind: FieldKind;
-  role?: "dimension" | "measure" | "column";
+  role?: "dimension" | "measure" | "column" | "compare";
   bucket?: string | null;
   sensitive?: boolean;
   why?: string;
@@ -70,7 +74,7 @@ export interface Answer extends Freshness {
   query: Record<string, unknown>;
   columns: Column[];
   rows: unknown[][];
-  chart: "number" | "bar" | "line" | "table";
+  chart: "number" | "bar" | "line" | "donut" | "table";
   how: string;
 }
 
@@ -102,6 +106,7 @@ const base = (orgId: string) => `/api/orgs/${orgId}/studio`;
 export const studio = {
   overview: (orgId: string) => api.get<Overview>(base(orgId)),
   refresh: (orgId: string) => api.post<{ state: string }>(`${base(orgId)}/refresh`),
+  prepare: (orgId: string, shortId: string) => api.post<{ changed: string[]; state: Door; note: string }>(`${base(orgId)}/apps/${shortId}/prepare`),
   explore: (orgId: string, body: { record: string; where?: Condition[]; sort?: { by: string; order: "asc" | "desc" } | null; offset?: number }) =>
     api.post<ExploreRows>(`${base(orgId)}/explore`, body),
   ask: (orgId: string, question: string, history: { question: string; answer: string }[] = []) =>
@@ -169,10 +174,12 @@ export interface ItemSummary {
   owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
-    chart?: "number" | "bar" | "line" | "table"; record?: string | null;
+    chart?: "number" | "bar" | "line" | "donut" | "table"; record?: string | null;
     tiles?: [number, number, string][];
     from?: string | null; to?: string | null; to_kind?: string; side?: string | null; paused?: boolean;
     source_kind?: string; tables?: number;
+    /** A term: what it is about, in its author's words, and whether it works out a number. */
+    means?: string; number?: boolean;
   };
 }
 export interface Item extends ItemSummary { body: Record<string, any> }
@@ -325,6 +332,21 @@ export function ago(when: string | number | null | undefined): string {
 /** A piece of an answer's sentence: words, or a figure drawn as a figure. */
 export type Said = string | { n: string };
 
+/** How a value moved against what it was compared with, from the columns the engine added beside it
+ *  (`<key>__prev` and `<key>__change`, or `<key>__target`), in words; null when it was not compared. */
+export function comparison(columns: Column[], row: unknown[], key: string): { change: string; against: string; pct: number | null; before: unknown; kind: FieldKind } | null {
+  const at = (suffix: string) => columns.findIndex((c) => c.role === "compare" && c.key === `${key}__${suffix}`);
+  const chg = at("change");
+  const before = at("prev") >= 0 ? at("prev") : at("target");
+  if (chg < 0 || before < 0) return null;
+  const pct = typeof row[chg] === "number" ? (row[chg] as number) : null;
+  const target = at("target") >= 0;
+  const label = columns[before].label;
+  const against = target ? "against the target" : `against ${(/\(([^)]*)\)/.exec(label)?.[1] ?? "the period before").replace(/ \(.*$/, "")}`;
+  const change = pct === null ? "no earlier figure" : `${pct > 0 ? "+" : ""}${pct.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
+  return { change, against, pct, before: row[before], kind: columns[before].kind };
+}
+
 /** The answer in one plain sentence, worked out from its rows — never by a model,
  *  so it can only say what the rows say. */
 export function sayAnswer(a: Pick<Answer, "chart" | "columns" | "rows" | "query">): Said[] {
@@ -336,7 +358,10 @@ export function sayAnswer(a: Pick<Answer, "chart" | "columns" | "rows" | "query"
   if (!mea) return [`Here ${a.rows.length === 1 ? "is the 1 row" : `are the ${a.rows.length.toLocaleString()} rows`} that match.`];
   const [m, mi] = mea;
   const fig = (v: unknown) => ({ n: show(v, m.kind) });
-  if (!dim || a.chart === "number") return [`${m.label}: `, fig(a.rows[0][mi]), "."];
+  if (!dim || a.chart === "number") {
+    const moved = comparison(a.columns, a.rows[0], m.key);
+    return [`${m.label}: `, fig(a.rows[0][mi]), ...(moved ? [", ", { n: moved.change }, ` ${moved.against}`] : []), "."];
+  }
   const [d, di] = dim;
   const label = (r: unknown[]) => show(r[di], d.kind);
   const vals = a.rows.map((r) => Number(r[mi]) || 0);
