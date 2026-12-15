@@ -178,7 +178,13 @@ export function ReviewWindow({ review }: { review: ReviewState | null }) {
             aria-expanded={!minimized}
             className="rounded-md px-1.5 py-0.5 text-[13px] leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
           >
-            {minimized ? "▢" : "—"}
+            {minimized ? (
+              // An arrow pointing up and out: "open it again". (A plain square read as "stop".)
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6"
+                   strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 10l5-5 5 5" />
+              </svg>
+            ) : "—"}
           </button>
           {done && (
             <button
