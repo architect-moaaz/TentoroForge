@@ -2696,6 +2696,91 @@ def reference_hold(doc: dict, node: str) -> str:
     )
 
 
+def drawn_design_hold(doc: dict, node: str, output_dir: Any = None) -> str:
+    """For an application built from a drawn design: the look the design already
+    decided, stated to the design agent as fixed. Without it the agent saw only
+    the description and pages, chose a palette and a frame by its own recipe
+    (Ditans: "warm terracotta", a top bar), and the Figma colours laid over it
+    afterwards left its words, its borders and its frame contradicting the design.
+    Empty for every other node, for an application with no design, and whenever
+    the design cannot be read — the prompt is then exactly as before."""
+    if node != "design_system" or output_dir is None:
+        return ""
+    sources = [s for s in doc.get("designSources") or [] if str(s.get("treatAs") or "") == "specification"]
+    if not sources:
+        return ""
+    try:
+        from services.figma import store
+        from services.figma.projection import design_system_from
+
+        facts: dict[str, Any] = {}
+        for source in sources:
+            ref = store.load(str(source.get("id") or ""), output_dir)
+            if ref is not None:
+                facts = {**facts, **design_system_from(ref)}
+        menu = _drawn_menu(doc, output_dir)
+    except Exception as exc:  # noqa: BLE001 — a design that cannot be read leaves the prompt as it was
+        logger.warning("[design_system] the drawn design was not read for the prompt: %s", exc)
+        return ""
+    colors = facts.get("colors") or {}
+    if not colors and not menu:
+        return ""
+    lines = ["\n\nTHIS APPLICATION IS BUILT FROM A DRAWN DESIGN. Its look is already decided by the design "
+             "and is set by the platform after you answer. Do not choose it again; describe it."]
+    if colors:
+        lines.append("- Colours (counted from the frames): " + ", ".join(f"{k} {v}" for k, v in colors.items()) + ".")
+    # THE BUTTONS' OWN PAINT. The task text says a gradient paints panels and a hero band, "never the
+    # accent" — so with only its two stops in the palette, Ditans' gradient buttons were written solid.
+    if colors.get("gradientStart") and colors.get("gradientEnd"):
+        lines.append(f"- The main buttons (the calls to action) are drawn in the gradient {colors['gradientStart']} "
+                     f"→ {colors['gradientEnd']}, not a solid colour. Write them so, whatever is said above about "
+                     "where a gradient goes.")
+    typo = facts.get("typography") or {}
+    if typo.get("fontFamilyBase"):
+        lines.append(f"- Type: {typo['fontFamilyBase']}" + (f", body {typo['baseSize']}" if typo.get("baseSize") else "") + ".")
+    if facts.get("radius"):
+        lines.append("- Corners: " + ", ".join(f"{k} {v}" for k, v in facts["radius"].items()) + ".")
+    if menu:
+        lines.append(f"- Navigation: a sidebar is drawn on the screens, and the application uses it as drawn: {menu}.")
+    lines += [
+        "So:",
+        "- Skip the colour recipe above (the harmony, the tinted neutrals, choosing a hue): the design chose.",
+        "- In `visualPersonality`, `interactionConventions` and `borders`, use only the colours above. "
+        "Never name a colour the design does not use.",
+        # THE LOOK IS CODE'S, THE WORDS ARE YOURS. What is listed above is written by the platform
+        # from the drawing; what the model added beside it was either thrown away or fought it.
+        "- Do not write the colours, type, corners or spacing listed above: the platform writes them "
+        "from the drawing. Add only the look the list lacks — the status colours it does not name (of "
+        "`success`, `warning`, `danger` and their subtle tints), `typography.headingWeight` and `typography.titleSize`, the "
+        "`card`, `control` and `pill` corners — each kept to the design's own palette and scale.",
+    ]
+    if menu:
+        lines += ["- `navigationApproach` describes the drawn sidebar above.",
+                  "- Set `shell.chrome` to `wide-rail`; the platform replaces it with the drawn sidebar."]
+    lines.append("- Still write what the design cannot say: accessibility rules, responsive rules, interaction "
+                 "conventions, sign-in copy — all of it agreeing with the look above.")
+    return "\n".join(lines)
+
+
+def _drawn_menu(doc: dict, output_dir: Any) -> str:
+    """The drawn sidebar's entries, in order, as one line; "" when the design draws
+    none, or draws more than one product (each has its own)."""
+    from services.drawn.convert import prepare
+
+    rails = prepare(doc, output_dir).rails
+    if len(rails) != 1:
+        return ""
+    parts: list[str] = []
+    for item in next(iter(rails.values())).items:
+        if item["kind"] == "heading":
+            parts.append(f"{item['label']}:")
+        elif item["children"]:
+            parts.append(f"{item['label']} ({', '.join(c['label'] for c in item['children'])})")
+        else:
+            parts.append(item["label"])
+    return " ".join(p if p.endswith(":") else p + "," for p in parts).rstrip(",")
+
+
 #: The steps that generate what drawn views need, shown every view's contract
 #: (`services.drawn.contract.digest`).
 DRAWN_READERS = frozenset({"data_model", "entity_fields", "workflows", "workflow_steps", "security",
@@ -2760,7 +2845,8 @@ def _build_prompt(
         reply_rules=(DATA_MODEL_REPLY_RULES if node in SCHEMA_BY_NODE
                      else ENVELOPE_RULES),
         task=NODE_TASKS.get(node, f"Produce the {node} artifacts this stage owns.")
-             + reference_hold(doc, node) + integration_adapters(node) + payments_hold(doc, node),
+             + reference_hold(doc, node) + integration_adapters(node) + payments_hold(doc, node)
+             + drawn_design_hold(doc, node, output_dir),
     )
     if inline_shapes:
         shapes = {k: v for k, v in writable_shapes(agent).items() if k in writes}

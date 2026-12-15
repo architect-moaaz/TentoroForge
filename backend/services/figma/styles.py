@@ -17,7 +17,7 @@ import re
 from collections import Counter
 from typing import Any, Iterable
 
-from services.figma.react_reference import _fill, _walk
+from services.figma.react_reference import _fill, _hex, _walk
 
 #: A value must recur this often to be part of a scale rather than a one-off.
 MIN_USES = 3
@@ -188,6 +188,11 @@ def action_colours(documents: list[dict]) -> Counter:
             if not (node.get("interactions") or _PRESSABLE.search(str(node.get("name") or ""))):
                 continue
             colour = _fill(node)
+            if colour == "gradient":
+                # A BUTTON PAINTED IN A GRADIENT is painted in its first stop: Ditans' "Apply now",
+                # "Accept offer" and "Send request" are blue-to-blue gradients, and counting solid
+                # fills alone never saw them (2026-12-11).
+                colour = (gradient_stops(node) or ("",))[0]
             if not colour.startswith("#") or "/" in colour:
                 whole = _area(node)
                 child = next((c for c in node.get("children") or []
@@ -198,3 +203,110 @@ def action_colours(documents: list[dict]) -> Counter:
             if colour.startswith("#") and "/" not in colour and _action_coloured(colour):
                 seen[colour] += 1
     return seen
+
+
+def gradient_stops(node: dict) -> tuple[str, str] | None:
+    """The first and last stop of ``node``'s first visible gradient fill, as `#rrggbb`."""
+    for fill in node.get("fills") or []:
+        if not isinstance(fill, dict) or fill.get("visible") is False:
+            continue
+        if not str(fill.get("type") or "").startswith("GRADIENT"):
+            return None
+        stops = [_hex(s.get("color")) for s in fill.get("gradientStops") or [] if isinstance(s, dict)]
+        stops = [s for s in stops if s]
+        return (stops[0], stops[-1]) if stops else None
+    return None
+
+
+def action_gradient(documents: list[dict]) -> tuple[str, str] | None:
+    """The gradient the design's buttons are painted in, when they agree on one
+    (used at least `MIN_USES` times): the brand gradient, as drawn."""
+    seen: Counter = Counter()
+    for document in documents:
+        for node in _walk(document):
+            if not (node.get("interactions") or _PRESSABLE.search(str(node.get("name") or ""))):
+                continue
+            stops = gradient_stops(node) if _fill(node) == "gradient" else None
+            if stops and stops[0] != stops[1]:
+                seen[stops] += 1
+    if not seen:
+        return None
+    stops, n = seen.most_common(1)[0]
+    return stops if n >= MIN_USES else None
+
+
+#: A divider is a line: this thin (px) across, at least this long.
+_LINE_THIN, _LINE_LONG = 2, 16
+
+
+def divider_colour(documents: list[dict]) -> str:
+    """The colour of the lines drawn INSIDE things — a table's row rules, a card's
+    divider — when they agree on one: thin, long shapes and line strokes, not
+    saturated (a thin blue bar is a progress bar, not a rule). "" when they do not."""
+    from services.figma.palette import _saturation
+    seen: Counter = Counter()
+    for document in documents:
+        for node in _walk(document):
+            kind = str(node.get("type") or "")
+            if kind == "TEXT":
+                continue
+            if kind == "LINE":
+                for stroke in node.get("strokes") or []:
+                    if isinstance(stroke, dict) and stroke.get("type") == "SOLID" and stroke.get("visible") is not False:
+                        seen[_hex(stroke.get("color"))] += 1
+                        break
+                continue
+            box = node.get("absoluteBoundingBox") or {}
+            w, h = float(box.get("width") or 0), float(box.get("height") or 0)
+            if not (w and h and min(w, h) <= _LINE_THIN and max(w, h) >= _LINE_LONG):
+                continue
+            colour = _fill(node)
+            if colour.startswith("#") and "/" not in colour:
+                seen[colour] += 1
+    for colour, n in seen.most_common():
+        if colour and n >= MIN_USES and _saturation(colour) < 0.35:
+            return colour
+    return ""
+
+
+#: What a chip, a badge or a tag is called; and how tall one can be (px).
+_CHIPPISH = re.compile(r"(chip|badge|tag|pill|status)", re.I)
+_CHIP_MAX_H = 40
+#: A status is named by its hue, as people read it: red is wrong, amber needs
+#: you, green is done, blue tells you something. Hue ranges, degrees.
+_STATUS_HUES = (("danger", 345, 15), ("warning", 20, 55), ("success", 90, 170), ("info", 185, 235))
+
+
+def status_colours(documents: list[dict]) -> dict[str, str]:
+    """The status colours the drawing's chips are painted in: `success`, `warning`,
+    `danger`, `info` (the chip's words) and `<status>Subtle` (its light fill), by
+    the hue of the words. A status no chip is drawn in is left out — the design
+    did not say it. A grey chip is no status; a hue outside the four (Ditans'
+    purple "Approve") is a category, not a status."""
+    from services.figma.palette import _hue, _luminance, _saturation
+    seen: dict[str, Counter] = {}
+    for document in documents:
+        for node in _walk(document):
+            if str(node.get("type") or "") == "TEXT" or not _CHIPPISH.search(str(node.get("name") or "")):
+                continue
+            box = node.get("absoluteBoundingBox") or {}
+            if float(box.get("height") or 0) > _CHIP_MAX_H:
+                continue
+            fill = _fill(node)
+            words = next((n for n in _walk(node) if str(n.get("type") or "") == "TEXT"), None)
+            ink = _fill(words) if words else ""
+            if not (fill.startswith("#") and "/" not in fill and ink.startswith("#") and "/" not in ink):
+                continue
+            if _luminance(fill) < 0.75 or _saturation(ink) < 0.35:
+                continue
+            hue = _hue(ink)
+            for role, lo, hi in _STATUS_HUES:
+                if (lo <= hue <= hi) if lo < hi else (hue >= lo or hue <= hi):
+                    seen.setdefault(role, Counter())[(ink, fill)] += 1
+                    break
+    out: dict[str, str] = {}
+    for role, pairs in seen.items():
+        (ink, fill), n = pairs.most_common(1)[0]
+        if sum(pairs.values()) >= MIN_USES:
+            out[role], out[role + "Subtle"] = ink, fill
+    return out

@@ -125,6 +125,31 @@ def design_system_from(ref: DesignReference) -> dict[str, Any]:
                 out["colors"] = colors
                 # Evidence is a count (the contract's type): pressable elements filled with it.
                 out.setdefault("paletteEvidence", {})["primary"] = actions[primary]
+    # THE BRAND GRADIENT AND THE HAIRLINE, AS DRAWN. The design agent is asked for both, and with
+    # neither in the drawing's facts it invented them (Ditans: a hairline #eef2f4 the design never
+    # uses). Published colours still win: only when the file published none.
+    if "colors" in out and not ref.tokens.colors:
+        documents = _styles._documents(ref.screens)
+        colors = dict(out["colors"])
+        # AN ACCENT NO BUTTON IS PAINTED IN IS NOT THE ACCENT. Its job is "the one thing to act on";
+        # Ditans' coral was a badge and a few words, never a button, while every call to action is
+        # blue — and the agent was told to paint "Apply now" coral. Only when the buttons were found.
+        pressed = _styles.action_colours(documents)
+        if pressed and colors.get("accent") and colors.get("accent") not in pressed \
+                and sum(pressed.values()) >= _styles.MIN_USES:
+            colors["accent"] = colors.get("primary") or pressed.most_common(1)[0][0]
+        gradient = _styles.action_gradient(documents)
+        if gradient:
+            colors.setdefault("gradientStart", gradient[0])
+            colors.setdefault("gradientEnd", gradient[1])
+        # THE STATUSES AS DRAWN: what the chips are painted in (Ditans: a green "EV2 Verified", an
+        # amber "Needs DOH licence"). The agent chose its own beside them.
+        for role, colour in _styles.status_colours(documents).items():
+            colors.setdefault(role, colour)
+        hairline = _styles.divider_colour(documents)
+        if hairline:
+            colors.setdefault("hairline", hairline)
+        out["colors"] = colors
     drawn = _styles.drawn_system(ref.screens)
     for key in ("radius", "spacing"):
         if drawn.get(key) and key not in out:
@@ -162,6 +187,14 @@ def apply_design_reference(svc: Any) -> dict[str, Any]:
         design_system = design_system_from(ref)
         if len(design_system) > 1:  # more than derivedFromFigma alone
             current = svc.doc.get("designSystem") or {}
+            if str(source.get("treatAs") or "") == "specification":
+                # A DESIGN BUILT AS DRAWN: the drawing's values win key by key, and what the agent
+                # added that the drawing does not state (status colours, a title's weight, a card's
+                # corner) stays. Replacing whole groups dropped Ditans' danger, success and warning
+                # colours and every page's title style (2026-12-11). Only for a drawn design; any
+                # other source is laid over as before.
+                design_system = {k: ({**current[k], **v} if isinstance(v, dict) and isinstance(current.get(k), dict)
+                                     else v) for k, v in design_system.items()}
             svc.doc["designSystem"] = {**current, **design_system}
             written["designSystem"] = sorted(
                 k for k in design_system if k != "derivedFromFigma"
