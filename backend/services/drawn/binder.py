@@ -189,12 +189,29 @@ def user_prompt(doc: dict, page: dict, *, feedback: str = "") -> str:
         "- Each action: `navigate` goes to its page with `router.push(href(pages.x))`; `open` shows that view; "
         "`submit` and `run` run the process from the brief that does it, the way the SDK runs workflows, and "
         "show the main view again when it is done. A form's change handler updates the form's state.\n"
+        # WHAT WRITING THE DITANS CANDIDATE PAGES TAUGHT (2026-12-07): each of
+        # these was a bug a page shipped with until a person or a browser test
+        # found it.
+        "- A filter or search the person sets lives in the PAGE ADDRESS: each change pushes it "
+        "(`router.push(href(pages.x) + \"?\" + params, { scroll: false })`) and load.ts reads it from "
+        "`ctx.searchParams` to narrow what it returns — so a refresh, the back button and a shared link keep "
+        "it — and the form starts from what load.ts returns, not from empty state.\n"
+        "- A field that holds several (a tick among ticks, a chip among chips) sends its whole new list, "
+        "already toggled: store it as it is sent. Toggling it again let a tick be set and never cleared.\n"
+        "- A date the person typed is sent as that same calendar day: build `YYYY-MM-DD` from the Date's own "
+        "`getFullYear()`, `getMonth()`, `getDate()`. `toISOString()` moves it to UTC, a day early east of it.\n"
+        "- A process's own end says what follows: `useWorkflow` shows its success, follows the redirect its end "
+        "declares and shows a refusal in the process's own words. Never navigate again after `run`, and do not "
+        "run it again while `pending`.\n"
         "- What a view shows that no record holds: name it in `needs_fields` (entity, field, type, label). An "
         "action no process does: say what it should do in `needs_workflows`. Then leave load.ts and view.tsx "
         "empty — they are written again once those exist. Never feed a prop a made-up constant.\n"
         "- `seed`: the drawing's example content (the samples above) as records of the entities, as JSON — "
         "the rows the app first opens with. Give every row an `id` of your own (\"tenant-2\"); a reference "
-        "field holds the `id` — or the name — of the row it points at, and that row is in the seed too.")
+        "field holds the `id` — or the name — of the row it points at, and that row is in the seed too. The person "
+        "the screens are drawn for (\"my applications\", \"your offer\") is ONE row of the account entity — the "
+        "record each login is — and every row that is theirs points at it: it becomes the record of whoever "
+        "signs in with the app's seeded login.")
     if feedback:
         out.append("Your previous version was refused. Fix every one of these:\n" + feedback)
     return "\n\n".join(out)

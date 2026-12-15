@@ -95,7 +95,14 @@ def props_type(name: str, contract: dict, *, children: bool = False, code: str =
             lines.append(f"  {slot['name']}: {row}{' | null' if slot['name'] in absent else ''};")
         elif kind == "form":
             lines.append(f"  {slot['name']}: {_ts_object(slot.get('fields') or [], with_id=False)};")
-            lines.append(f"  {change_handler(slot['name'])}(field: string, value: string | boolean): void;")
+            # A FIELD THAT HOLDS SEVERAL IS SENT WHOLE. A pressed option of a `many` field (a tick among
+            # ticks, a chip among chips) sends the field's new list, already toggled; typed `string |
+            # boolean`, the page toggled it again — a tick could be set and never cleared (Ditans Jobs
+            # filters, 2026-12-07).
+            many = any(isinstance(f, dict) and f.get("many") for f in slot.get("fields") or [])
+            if many:
+                lines.append("  /** A field that holds several gets its whole new list, already toggled: store it as it is. */")
+            lines.append(f"  {change_handler(slot['name'])}(field: string, value: {'string | boolean | string[]' if many else 'string | boolean'}): void;")
         else:
             lines.append(f"  {slot['name']}?: {_ts_field({'type': slot.get('type') or 'string', 'options': slot.get('options')})};")
     for action in contract.get("actions") or []:

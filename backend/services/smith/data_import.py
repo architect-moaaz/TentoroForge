@@ -767,6 +767,35 @@ def payload_path(app_root: str | Path, import_id: str) -> Path:
     return Path(app_root) / "src" / "db" / "imports" / f"{import_id}.json"
 
 
+def stored_path(app_root: str | Path, import_id: str) -> Path:
+    """Where an import's rows are kept beside the Blueprint (`<project>/.forge/imports/`), outside the app folder."""
+    return Path(app_root).resolve().parent / ".forge" / "imports" / f"{import_id}.json"
+
+
+def restore(doc: dict, app_root: str | Path) -> list[str]:
+    """Put back every declared import whose rows the app folder does not hold.
+
+    THE BLUEPRINT RECORDS THE IMPORT, NEVER THE DATA — and the rows lived only in
+    the app folder, so an app built again from the Blueprint had the record and
+    no rows: the Ditans candidate app came back with no jobs (2026-12-07). The
+    rows are kept beside the Blueprint as well (`apply`), and every projection of
+    the data layer puts back what is missing. Rows the folder already holds are
+    left as they are; an import the Blueprint no longer declares is `reconcile`'s.
+    """
+    restored = []
+    for item in imports_of(doc):
+        iid = str(item.get("id") or "")
+        if not iid:
+            continue
+        here, kept = payload_path(app_root, iid), stored_path(app_root, iid)
+        if here.exists() or not kept.exists():
+            continue
+        here.parent.mkdir(parents=True, exist_ok=True)
+        here.write_text(kept.read_text("utf-8"), "utf-8")
+        restored.append(str(here.relative_to(app_root)))
+    return restored
+
+
 def reconcile(doc: dict, app_root: str | Path) -> list[str]:
     """Remove payload files the Blueprint no longer declares.
 
@@ -834,11 +863,17 @@ def apply(svc: Any, report: dict, *, app_root: str | None = None,
     if root is not None:
         path = payload_path(root, report["import_id"])
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(
+        body = json.dumps(
             {"import": report["import_id"], "table": report["table"],
              "source": report["source"], "rows": report["rows"]},
-            indent=2) + "\n", "utf-8")
+            indent=2) + "\n"
+        path.write_text(body, "utf-8")
         written.append(str(path.relative_to(root)))
+        # …AND KEPT BESIDE THE BLUEPRINT, outside the app folder, so an app
+        # built again from the Blueprint gets its rows back (`restore`).
+        kept = stored_path(root, report["import_id"])
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text(body, "utf-8")
     svc.commit(
         user_request=f"load {report['source']} into {report['entity_name']}",
         smith_interpretation=(f"import {len(report['rows'])} row(s) from "

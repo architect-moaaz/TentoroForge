@@ -576,6 +576,12 @@ def project_data_layer(doc: dict, app_root: str | Path) -> dict[str, Any]:
         _generate_data_init_module(Path(app_root))
         written += ["src/lib/data-init.ts", "src/app/api/data/[...path]/route.ts"]
 
+    # THE ROWS AN IMPORT DECLARED COME BACK WITH THE TABLES. Kept beside the
+    # Blueprint (`data_import.restore`): an app built again from it opens with
+    # its imported and drawn rows, not empty.
+    from services.smith.data_import import restore
+    written += restore(doc, app_root)
+
     return {"files": written, "entities": len(entities), "codeMap": code_map}
 
 
@@ -2307,6 +2313,16 @@ def project_design_tokens(doc: dict, app_root: str | Path) -> dict[str, Any]:
     families = [_first_family(str(v)) for k, v in (typography or {}).items()
                 if k in ("fontFamilyBase", "fontFamilyHeading", "fontFamilyNumeric") and v]
     families = [f for f in families if f and f.lower() not in _SYSTEM_FAMILIES]
+    # THE FAMILIES THE DRAWN VIEWS ARE SET IN. A view converted from a design
+    # names its face in its classes (`font-['Inter']`); only a drawn shell's
+    # own markup loaded it, so with Forge's shell instead the drawn pages fell
+    # back to the browser's serif (Ditans CW.W1, 2026-12-07).
+    for view in doc.get("drawnViews") or []:
+        if isinstance(view, dict):
+            for face in re.findall(r"font-\['([^'\]]+)'\]", str(view.get("code") or "")):
+                face = face.replace("_", " ").strip()
+                if face and face.lower() not in _SYSTEM_FAMILIES and face not in families:
+                    families.append(face)
     # A FACE FOR EACH SCRIPT THE LANGUAGES NEED. Test2's हिं rendered broken:
     # nothing loaded a font that draws Devanagari. Text in a language is set
     # in its script's face wherever it appears — the whole page once <html

@@ -97,6 +97,47 @@ def _identity(row: dict, entity: dict) -> str:
     return json.dumps(row, sort_keys=True, default=str)
 
 
+def identities(doc: dict, entity: dict, rows: list) -> list[str]:
+    """What makes each row of one batch the row it is (its uuid is made from it).
+
+    ITS NAME, UNDER ITS PARENT, AND NOT ANOTHER'S. Named by its label alone, two
+    "Annual flight" benefits of two jobs were one row and only the first job got
+    it; two jobs both titled "ICU Nurse — Cardiac" were one job (Ditans CW.W1,
+    2026-12-07). A row is named by its label and the rows it points at; two rows
+    of one batch still sharing a name are told apart by everything they hold. A
+    row that never shared its name keeps the identity it always had."""
+    refs = sorted(parents(doc, str(entity.get("id"))))
+    out = [_identity(row, entity) if isinstance(row, dict) else "" for row in rows]
+    first = list(out)
+    # Shared names only: under its parent first, then by everything it holds.
+    for i, ident in enumerate(first):
+        if ident and first.count(ident) > 1:
+            out[i] = "|".join([ident, *[f"{k}={_norm(rows[i][k])}" for k in refs if rows[i].get(k) not in (None, "")]])
+    second = list(out)
+    for i, ident in enumerate(second):
+        if ident and second.count(ident) > 1:
+            whole = {k: v for k, v in rows[i].items() if k != "id"}
+            out[i] = ident + "|" + json.dumps(whole, sort_keys=True, default=str)
+    return out
+
+
+#: The seeded login every generated app has (`templates/runtime/seed.ts` ADMIN_UUID, `seed_backstop`).
+SIGNED_IN = "a0000000-0000-4000-8000-0000000000ad"
+
+
+def row_id(entity: dict, rows: list, ident: str) -> str:
+    """A drawn row's uuid: made from what it is — except the person the design is drawn FOR.
+
+    THE ONE ACCOUNT ROW IS WHOEVER SIGNS IN. The Ditans candidate screens show one nurse — her applications, her
+    checks, her offer — and her row got an id of its own, so nothing she owned belonged to the person signed in and
+    every "my …" page opened empty; her rows were added by a script (2026-12-07). When the drawing holds exactly one
+    row of the account entity (the record each login is), it is the seeded login's own record, and every row that
+    points at her points at whoever signs in with it. Several people drawn: none of them is "you"."""
+    if entity.get("account") and sum(isinstance(r, dict) for r in rows) == 1:
+        return SIGNED_IN
+    return str(uuid.uuid5(NAMESPACE, f"{entity.get('id')}:{ident}"))
+
+
 def resolve(value: Any, parent: dict, known: dict[str, str]) -> str | None:
     """The uuid of the parent row a reference names, or None.
 
@@ -150,11 +191,12 @@ def record(svc: Any, seed: dict, *, page_id: str, app_root: str | None) -> list[
     batches.sort(key=lambda b: depth(doc, str(b[0].get("id"))))
 
     # Every row's uuid first, so a reference to a row later in the seed resolves.
+    named = {str(entity.get("id")): identities(doc, entity, rows) for entity, rows in batches}
     for entity, rows in batches:
         mine = known.setdefault(str(entity.get("id")), {})
-        for row in rows:
+        for row, ident in zip(rows, named[str(entity.get("id"))]):
             if isinstance(row, dict):
-                rid = str(uuid.uuid5(NAMESPACE, f"{entity.get('id')}:{_identity(row, entity)}"))
+                rid = row_id(entity, rows, ident)
                 mine[_norm(rid)] = rid
                 for a in _aliases(row, entity):
                     mine.setdefault(a, rid)
@@ -168,10 +210,10 @@ def record(svc: Any, seed: dict, *, page_id: str, app_root: str | None) -> list[
                   if str(item.get("entity")) == eid and str(item.get("id", "")).startswith("drawn-")
                   for r in _loaded_ids(app_root, str(item["id"]))}
         accepted, rejects, used, aliases, seen = [], [], set(), {}, set()
-        for i, row in enumerate(rows, 1):
+        for i, (row, ident) in enumerate(zip(rows, named[eid]), 1):
             if not isinstance(row, dict):
                 continue
-            rid = str(uuid.uuid5(NAMESPACE, f"{eid}:{_identity(row, entity)}"))
+            rid = row_id(entity, rows, ident)
             if rid in loaded or rid in seen:
                 continue                      # another page, or this one, already drew it
             out: dict[str, Any] = {"id": rid}

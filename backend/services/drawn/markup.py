@@ -239,6 +239,11 @@ def relook(content: Node, look_of: Node, valued: set[str], *, own_pictures: bool
     return out
 
 
+def _decoration(n: Node) -> bool:
+    """A text that is a mark, not words: "✓", "•", "×", "›"."""
+    return n.body is not None and not n.children and not re.search(r"[^\W_]", n.body) and "{" not in n.body
+
+
 def same_kind(a: Node, b: Node) -> bool:
     return a.is_component == b.is_component and (a.is_component or a.tag == b.tag) \
         and (a.body is None) == (b.body is None) and (a.unit() is a) == (b.unit() is b)
@@ -266,7 +271,13 @@ def _relook(content: Node, look_of: Node, valued: set[str], own_pictures: bool) 
             out.attrs = list(attrs.items())
         kids, at = [], 0
         for c in look_of.children:
-            k = next((i for i in range(at, len(content.children)) if same_kind(content.children[i], c)), None)
+            # A TICK IS NOT A WORD. A selected chip drawn as "✓ Notice period" is two texts; paired by kind alone, the
+            # tick took the place of an unselected chip's words ("Competing offer" read "Notice period" when picked),
+            # and "Notice period" unselected kept its tick and lost its words (Ditans CW-05a, 2026-12-07). A text
+            # with no letter or digit pairs only with another such text.
+            k = next((i for i in range(at, len(content.children))
+                      if same_kind(content.children[i], c) and _decoration(content.children[i]) == _decoration(c)),
+                     None)
             if k is None:
                 kids.append(_relook(c, c, valued, own_pictures))
             else:
@@ -278,7 +289,47 @@ def _relook(content: Node, look_of: Node, valued: set[str], own_pictures: bool) 
     out.children = kids
     for c in out.children:
         c.parent = out
+    if content is not look_of and not same_kind(content, look_of):
+        _keep_words(out, content)
     return out
+
+
+_LITERAL = re.compile(r'^\{("(?:[^"\\]|\\.)*")\}$')
+
+
+def _words_of(n: Node) -> list[str]:
+    """The words an element says: a shared component's string props, or the texts it holds (a tick is not a word)."""
+    u = n.unit()
+    if u.is_component:
+        found = []
+        for _k, v in u.attrs:
+            m = _LITERAL.match(v)
+            if m:
+                found.append(json.loads(m.group(1)))
+        return found
+    return [t.body for t in n.walk() if t.body is not None and not t.children and not _decoration(t)
+            and "{" not in t.body]
+
+
+def _keep_words(out: Node, content: Node) -> None:
+    """``out`` is ``content`` drawn in a look of another structure (a shared component in place of inline markup, or the
+    other way): it keeps the look and SAYS ITS OWN WORDS.
+
+    A chip drawn selected inline ("✓ Notice period") beside three drawn as a shared component, taken in the other's
+    look whole, read "Notice period" on every picked chip and "Competing offer" on the unpicked one (Ditans CW-05a,
+    Forge's own conversion, 2026-12-08). One word on each side is the same word, set where the look says it."""
+    mine, theirs = _words_of(content), _words_of(out)
+    if len(mine) != 1 or len(theirs) != 1 or mine[0] == theirs[0]:
+        return
+    word = mine[0]
+    u = out.unit()
+    if u.is_component:
+        u.attrs = [(k, "{" + json.dumps(word, ensure_ascii=False) + "}" if _LITERAL.match(v) else v) for k, v in u.attrs]
+        return
+    for t in out.walk():
+        if t.body is not None and not t.children and not _decoration(t) and "{" not in t.body:
+            t.body = word
+            return
 
 
 def numbered(root: Node) -> str:

@@ -814,6 +814,16 @@ def _face(node: M.Node) -> tuple:
             tuple(_face(c) for c in node.children))
 
 
+def _tick_and_box(a: M.Node, b: M.Node) -> bool:
+    """One is a drawn picture (a tick) and the other an empty box with nothing inside: the two looks a
+    tick box is drawn in."""
+    tags = {a.tag, b.tag}
+    if tags != {"img", "div"}:
+        return False
+    box = a if a.tag == "div" else b
+    return not box.children and box.body is None
+
+
 def _px(node: M.Node, dim: str) -> float | None:
     m = re.search(rf"(?:^|\s){dim}-\[(\d+(?:\.\d+)?)px\]", node.classes())
     return float(m.group(1)) if m else None
@@ -957,10 +967,13 @@ class _Writer:
         if on is not None and off is not None and _face(on) != _face(off):
             return on, off
         drawn_on = bool(inp["on"]) if "on" in inp else (on is not None and _face(n) == _face(on))
-        # ANOTHER SWITCH OF THE SAME KIND ON THE SCREEN, DRAWN THE OTHER WAY.
+        # ANOTHER SWITCH OF THE SAME KIND ON THE SCREEN, DRAWN THE OTHER WAY. A tick box drawn ticked is often a
+        # picture (an exported check icon) and one drawn empty a box: of one size, they are the two looks of one
+        # switch. Paired by element kind alone they never met — the empty box got a made-up grey tick and the
+        # drawn tick could not be cleared (Ditans CW-02 filters, 2026-12-11).
         for i, o in plan.inputs.items():
             m = plan.nodes.get(i)
-            if m is None or m is n or o.get("kind") != "toggle" or not M.same_kind(m, n) \
+            if m is None or m is n or o.get("kind") != "toggle" or not (M.same_kind(m, n) or _tick_and_box(m, n)) \
                     or (_px(m, "w"), _px(m, "h")) != (_px(n, "w"), _px(n, "h")) or _face(m) == _face(n):
                 continue
             if "on" in o and bool(o["on"]) == drawn_on:

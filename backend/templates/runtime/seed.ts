@@ -845,9 +845,23 @@ async function applyImports(): Promise<Set<string>> {
     }
     let applied = 0;
     let firstErr: string | null = null;
+    // A DRAWN ROW FILLS IN THE RECORD IT IS. The person a design is drawn for is
+    // the seeded login (`drawn.seed`: the one account row takes ADMIN_UUID), whose
+    // record the login already made; inserted plainly, the drawn row failed on
+    // its key and the import was never marked done. Only the design's example
+    // rows (`drawn-…`): an owner's own import still never overwrites a record.
+    const drawn = importId.startsWith("drawn-");
     for (let i = 0; i < rows.length; i++) {
       try {
-        await db.insert(table).values(prepRow(table, rows[i], {}, i)).returning();
+        const values = prepRow(table, rows[i], {}, i);
+        const idCol = (table as any).id;
+        if (drawn && idCol && values.id !== undefined) {
+          const { id: _id, ...rest } = values as Record<string, unknown>;
+          await db.insert(table).values(values as any)
+            .onConflictDoUpdate({ target: idCol, set: rest as any }).returning();
+        } else {
+          await db.insert(table).values(values as any).returning();
+        }
         applied++;
       } catch (e: any) {
         if (firstErr === null) firstErr = String(e?.message || e).slice(0, 500);
