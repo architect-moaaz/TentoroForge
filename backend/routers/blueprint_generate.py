@@ -902,7 +902,10 @@ def _build_complete_message(doc: dict | None) -> str | None:
 #: "Verify on my computer": the same journeys, but Chrome opens on the PERSON's computer (a small runner they start)
 #: and only the app copy stays here. See `services.remote_verify`.
 REMOTE_VERIFY_OPTION = "Verify on my computer"
-_VERIFY_OFFER_OPTIONS = ("Verify & fix", REMOTE_VERIFY_OPTION, "Not now")
+#: "Pick what to verify" opens a picker in the chat (the frontend never sends it as words); the picker then sends
+#: "Verify only the paths: …" / "Verify only the screens: …".
+VERIFY_PICK_OPTION = "Pick what to verify"
+_VERIFY_OFFER_OPTIONS = ("Verify & fix", REMOTE_VERIFY_OPTION, VERIFY_PICK_OPTION, "Not now")
 
 _VERIFY_OFFER_TEXT = (
     "Want me to check that it works? I'll use your app the way a person would: on a computer, then on a "
@@ -1465,6 +1468,38 @@ async def read_flows(
     # what is missing — the App Map view draws both on one canvas.
     from services.blueprint.app_map import app_map
     return {**graph(svc.doc), "findings": flow_findings(svc.doc), "map": app_map(svc.doc)}
+
+
+@router.get("/api/projects/{project_id}/verify-choices")
+async def verify_choices_route(
+    project_id: uuid.UUID,
+    user: PlatformUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What Verify & fix can be narrowed to: the paths and the screens of this app."""
+    project = await get_project_with_auth(project_id, user, db)
+    from services.blueprint import verify_choices
+    from services.blueprint.service import BlueprintService
+
+    try:
+        svc = BlueprintService.load(output_dir=str(_output_dir(project)))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="no Blueprint for this project") from None
+    return verify_choices.choices(svc.doc)
+
+
+@router.get("/api/projects/{project_id}/verify-failures")
+async def verify_failures_route(
+    project_id: uuid.UUID,
+    user: PlatformUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What the last Verify & fix found broken, for the "Fix these" list: each with its key, name and problem, and the
+    estimated cost of fixing one."""
+    project = await get_project_with_auth(project_id, user, db)
+    from services.blueprint import journey_fix
+
+    return journey_fix.choices(journey_fix.load(str(_output_dir(project))))
 
 
 @router.get("/api/projects/{project_id}/blueprint/history")
@@ -2438,13 +2473,42 @@ async def smith_chat(
 
             if svc is not None and _is_built(output_dir) and _is_fix_consent(req.message):
                 _run_fix_review(str(output_dir), app_root, emit=emit,
-                                app_name=getattr(project, "name", "") or "")
+                                app_name=getattr(project, "name", "") or "", message=req.message)
                 return {"status": "verified"}
 
             if svc is not None and _is_built(output_dir) and _is_remote_verify_consent(req.message):
                 _run_remote_review(str(output_dir), app_root, emit=emit,
                                    app_name=getattr(project, "name", "") or "")
                 return {"status": "verified"}
+
+            # JUST SOME OF IT: "Verify only the paths: Move a task" / "Verify only the screens: /boards".
+            if svc is not None and _is_built(output_dir):
+                from services.blueprint import verify_choices
+                if verify_choices.wants_list(req.message):
+                    # "verify only" and nothing named: the answer is the list to pick from (the chip opens it).
+                    emit("message", {"text": "Which part do you want me to try? Press the button to pick a path or a screen.",
+                                     "options": [VERIFY_PICK_OPTION], "status": "asked"})
+                    return {"status": "asked"}
+            if svc is not None and _is_built(output_dir) and _is_verify_consent(req.message):
+                from services.blueprint import verify_choices
+                part = verify_choices.parse(req.message, svc.doc)
+                if part is not None:
+                    if part.unknown:
+                        # A typo is offered back as the closest names to press, and the list; nothing is run or guessed.
+                        close = bool(part.suggest)
+                        emit("message", {"text": ("I don't know " + ", ".join(f"“{u}”" for u in part.unknown)
+                                                  + " in this app, so I ran nothing. "
+                                                  + ("Did you mean one of these? Press it to run it, or pick from the list."
+                                                     if close else "Pick from the list, or say `verify` to try everything.")),
+                                         "options": part.suggest[:3] + [VERIFY_PICK_OPTION], "status": "asked"})
+                        return {"status": "asked"}
+                    named = part.paths + part.screens
+                    _run_smith_review(str(output_dir), app_root, emit=emit,
+                                      app_name=getattr(project, "name", "") or "",
+                                      routes=part.routes or None, only=part.only or None, pages=part.pages,
+                                      said=("I'll try only " + ", ".join(named) + " — on a computer and on a phone-sized screen, "
+                                            "on a copy of your data, so nothing real is touched."))
+                    return {"status": "verified"}
 
             if svc is not None and _is_built(output_dir) \
                     and _is_verify_consent(req.message):
@@ -3931,7 +3995,7 @@ def _review_coded(output_dir: str, app_root: str, *, emit, routes: list[str] | N
 
 #: Taking the offer to have each page's LOOK rated by the reviewer model. The whole message,
 #: like the other consents: a message that merely mentions "how it looks" is not it.
-_LOOK_OPTIONS = ("Rate how it looks", "Not now")
+_LOOK_OPTIONS = ("Rate how it looks", VERIFY_PICK_OPTION, "Not now")
 _LOOK_CONSENTS = frozenset({"rate how it looks", "rate the look", "yes rate how it looks",
                             "review how it looks", "rate how the pages look", "yes, rate how it looks"})
 
@@ -3943,7 +4007,8 @@ def _is_look_consent(message: str) -> bool:
 
 def _run_smith_review(output_dir: str, app_root: str, *, emit,
                       app_name: str = "", routes: list[str] | None = None,
-                      journeys: bool = True) -> None:
+                      journeys: bool = True, only: list[str] | None = None,
+                      pages: bool = True, said: str = "") -> None:
     """Verify & fix: act out the Blueprint's journeys, then open every page in a browser.
 
     Free (no model) and quick, on a COPY of the data: see `services.blueprint.verify_run`.
@@ -3961,8 +4026,9 @@ def _run_smith_review(output_dir: str, app_root: str, *, emit,
         emit("message", {"text": ("I'll use your app the way a person would: on a computer first, then on a phone-sized "
                                   "screen, and I'll open every page. I work on a copy of your data, so nothing real is "
                                   "touched. This takes a few minutes.") if journeys else
-                         "I'll open that page in a browser and press everything on it. It works on a copy of your data."})
-        result = verify_app(svc, app_root, emit=emit, routes=routes, journeys=journeys)
+                         "I'll open that page in a browser and press everything on it. It works on a copy of your data."}
+                         if not said else {"text": said})
+        result = verify_app(svc, app_root, emit=emit, routes=routes, journeys=journeys, only=only, pages=pages)
     except ReviewUnavailable as exc:
         emit("review", {"phase": "done", "skipped": True})
         emit("message", {"text": f"I couldn't start the app to check it: {exc}. Nothing was changed."})
@@ -3984,7 +4050,9 @@ def _run_smith_review(output_dir: str, app_root: str, *, emit,
     emit("message", {"text": summarize(result)})
     # WHAT BROKE CAN BE FIXED, BUT ONLY IF THE PERSON SAYS SO: the fix is model calls, and it changes their app.
     from services.blueprint import journey_fix
-    failed = journey_fix.failures_of(result)
+    # A check of PART of the app keeps what the last check found in the rest: it did not look at that again.
+    failed = journey_fix.merge(journey_fix.load(output_dir), journey_fix.failures_of(result),
+                               journeys=journeys, only=only, pages=pages, routes=routes)
     try:
         journey_fix.save(output_dir, failed)
     except OSError:
@@ -4001,17 +4069,18 @@ def _run_smith_review(output_dir: str, app_root: str, *, emit,
 
 
 #: Taking the offer to fix what the journeys found broken. The whole message, like the other consents.
-_FIX_OPTIONS = ("Fix these", "Rate how it looks", "Not now")
+_FIX_OPTIONS = ("Fix these", "Rate how it looks", VERIFY_PICK_OPTION, "Not now")
 _FIX_CONSENTS = frozenset({"fix these", "fix them", "yes fix these", "yes, fix these", "fix the journeys",
                            "fix what is broken", "fix the broken journeys"})
 
 
 def _is_fix_consent(message: str) -> bool:
+    """"Fix these" (all), or "Fix only: web:move-a-task; page:/boards" (the ones ticked in the list)."""
     m = " ".join((message or "").strip().lower().rstrip(".!").split())
-    return m in _FIX_CONSENTS
+    return m in _FIX_CONSENTS or m.startswith("fix only:") or m.startswith("fix only -")
 
 
-def _run_fix_review(output_dir: str, app_root: str, *, emit, app_name: str = "") -> None:
+def _run_fix_review(output_dir: str, app_root: str, *, emit, app_name: str = "", message: str = "") -> None:
     """Fix the journeys the last Verify & fix found broken (`services.blueprint.journey_fix`): one at a time, then run
     only those journeys again on a copy of the data, up to three tries; what still fails is put back as it was."""
     from services.blueprint import journey_fix
@@ -4025,14 +4094,25 @@ def _run_fix_review(output_dir: str, app_root: str, *, emit, app_name: str = "")
     if not failed:
         emit("message", {"text": "There is nothing to fix from the last check. Say `verify` and I will look again."})
         return
+    skipped: list[dict[str, Any]] = []          # broken, but not ticked: they stay on the list for later
+    picked = journey_fix.parse_choice(message, failed)
+    if picked is not None:
+        chosen, unknown = picked
+        if unknown or not chosen:
+            emit("message", {"text": ("I don't know " + ", ".join(f"“{u}”" for u in unknown) + " in the last check, so I fixed nothing. "
+                                      if unknown else "You did not pick anything, so I fixed nothing. ")
+                             + "Press “Fix these” to pick from the list.", "status": "reported"})
+            return
+        skipped = [f for f in failed if f not in chosen]
+        failed = chosen
     try:
         with journey_fix.single_flight(output_dir):
-            _run_fix_review_locked(output_dir, app_root, failed, emit=emit)
+            _run_fix_review_locked(output_dir, app_root, failed, emit=emit, skipped=skipped)
     except journey_fix.AlreadyRunning:
         emit("message", {"text": "I'm already fixing things for this app. I'll tell you here when that is done."})
 
 
-def _run_fix_review_locked(output_dir: str, app_root: str, failed: list, *, emit) -> None:
+def _run_fix_review_locked(output_dir: str, app_root: str, failed: list, *, emit, skipped: list | None = None) -> None:
     from services.blueprint import journey_fix
     from services.blueprint.executors import RunUsage, tiered_router
     from services.blueprint.page_review import ReviewUnavailable, RunningApp
@@ -4108,7 +4188,7 @@ def _run_fix_review_locked(output_dir: str, app_root: str, failed: list, *, emit
     emit("review", {"phase": "done", "skipped": False, "converged": not outcome["left"],
                     "recomposed": [f["name"] for f in outcome["fixed"]],
                     "remaining": [f["name"] for f in outcome["left"]], "refused": [], "unrepaired": []})
-    journey_fix.save(output_dir, outcome["left"])
+    journey_fix.save(output_dir, list(outcome["left"]) + list(skipped or []))      # what was not picked is still broken
     emit("message", {"text": journey_fix.said(outcome)})
 
 

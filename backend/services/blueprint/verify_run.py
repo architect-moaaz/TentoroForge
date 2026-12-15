@@ -40,11 +40,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 def verify_app(svc: Any, app_root: str | Path, *, emit: Callable[[str, dict], None] | None = None,
                routes: list[str] | None = None, journeys: bool = True, pages: bool = True,
-               viewports: str | None = None) -> dict[str, Any]:
+               viewports: str | None = None, only: list[str] | None = None) -> dict[str, Any]:
     """Run the journeys, then the browser's page checks, on a copy of the data.
 
     `routes` narrows the page checks to those routes; `journeys` / `pages` choose which
-    of the two run. Raises `ReviewUnavailable` when the application cannot be started
+    of the two run; `only` narrows the journeys to those slugs (one path of the App Map). Raises `ReviewUnavailable` when the application cannot be started
     (no Docker, no Playwright): the caller says so rather than reporting nothing found.
     """
     from services.blueprint.page_review import RunningApp
@@ -68,8 +68,8 @@ def verify_app(svc: Any, app_root: str | Path, *, emit: Callable[[str, dict], No
                 if phone_only:
                     result["journeys"] = {"ran": False, "skipped": PHONE_ONLY}
                 else:
-                    result["journeys"] = _walk_journeys(root, app, viewports, view.dir if view else None)
-                native = _walk_native_journeys(svc, root, app, view.dir if view else None)
+                    result["journeys"] = _walk_journeys(root, app, viewports, view.dir if view else None, only=only)
+                native = _walk_native_journeys(svc, root, app, view.dir if view else None, only=only)
                 if native is not None:
                     result["native"] = native
             if pages:

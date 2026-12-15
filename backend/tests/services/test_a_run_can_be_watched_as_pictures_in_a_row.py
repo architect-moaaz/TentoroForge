@@ -168,7 +168,7 @@ def _patch_run(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setattr(verify_run, "_walk_native_journeys", lambda *a, **k: None)
 
-    def walk(root, app, viewports, frames_dir=None):
+    def walk(root, app, viewports, frames_dir=None, only=None):
         seen["frames_dir"] = frames_dir
         seen["exists"] = frames_dir is not None and Path(frames_dir).is_dir()
         return {"ran": True, "results": []}

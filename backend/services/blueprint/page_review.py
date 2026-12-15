@@ -664,9 +664,12 @@ def admin_emails(app_root: Path) -> list[str]:
     try:
         note = json.loads((Path(app_root) / "journeys" / ".test-credentials.json").read_text(encoding="utf-8"))
         changed = note.get(ADMIN_EMAIL)
-        if changed:
-            out.insert(0, str(changed))
-    except (OSError, ValueError, TypeError):
+        # Every address the account has had (a form saved twice moves it twice, and the note may name one that did not take).
+        before = (note.get("__all__") or {}).get(ADMIN_EMAIL) or []
+        for e in [changed, *reversed(before)]:
+            if e and str(e) not in out:
+                out.insert(len(out) - 1, str(e))                # newest first, the original stays last
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
     return out
 

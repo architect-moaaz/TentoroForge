@@ -72,6 +72,62 @@ def load(output_dir: str | Path) -> list[dict[str, Any]]:
         return []
 
 
+# ── fixing only some ─────────────────────────────────────────────────────────
+
+def merge(previous: list[dict[str, Any]], now: list[dict[str, Any]], *, journeys: bool = True,
+          only: list[str] | None = None, pages: bool = True, routes: list[str] | None = None) -> list[dict[str, Any]]:
+    """The list to save after a check: what it found now, plus what was broken before and THIS check did not look at again.
+
+    A check of one path must not make the person forget the other things the last full check found. A failure is replaced
+    only when this check ran it again: a journey when journeys ran (and, if narrowed, its slug was chosen); a page when pages
+    ran (and, if narrowed, its route was chosen)."""
+    fresh = {key_of(f) for f in now}
+    kept = []
+    for f in previous:
+        if f.get("target") == "page":
+            ran = pages and (not routes or f.get("slug") in routes)
+        else:
+            ran = journeys and (not only or f.get("slug") in only)
+        if not ran and key_of(f) not in fresh:
+            kept.append(f)
+    return list(now) + kept
+
+
+def key_of(failure: dict[str, Any]) -> str:
+    """One failure's name in a message: `web:move-a-task`, `phone:move-a-task`, `page:/boards`."""
+    return f"{failure.get('target')}:{failure.get('slug')}"
+
+
+def choices(failures: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a person can pick to fix, and what it may cost (an estimate: each fix is tried up to MAX_TRIES times)."""
+    rows = [{"key": key_of(f), "target": f.get("target"), "name": f.get("name") or f.get("slug"),
+             "problem": plain(str(f.get("failure") or f.get("step") or ""))} for f in failures]
+    return {"failures": rows, "each_usd": FIRST_CALL_ESTIMATE_USD, "most_each_usd": round(FIRST_CALL_ESTIMATE_USD * MAX_TRIES, 2)}
+
+
+_FIX_ONLY = re.compile(r"^\s*fix\s+only\s*[:\-]\s*(.+)$", re.IGNORECASE | re.DOTALL)
+
+
+def parse_choice(message: str, failures: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]] | None:
+    """`Fix only: web:move-a-task; page:/boards` -> (the failures chosen, the names that matched nothing); None when the
+    message is not that form. Nothing is guessed: a key that is not in the last check's list is returned in the second part."""
+    m = _FIX_ONLY.match(message or "")
+    if not m:
+        return None
+    by_key = {key_of(f): f for f in failures}
+    chosen: list[dict[str, Any]] = []
+    unknown: list[str] = []
+    for name in (n.strip().strip(".").strip() for n in re.split(r";|\n", m.group(1))):
+        if not name:
+            continue
+        f = by_key.get(name)
+        if f is None:
+            unknown.append(name)
+        elif f not in chosen:
+            chosen.append(f)
+    return chosen, unknown
+
+
 def plain(failure: str) -> str:
     """The error in words a person reads: the first line, without the tool's own prefix."""
     line = (failure or "").strip().splitlines()[0] if (failure or "").strip() else ""

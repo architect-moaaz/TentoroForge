@@ -487,12 +487,27 @@ function readEmails(): Record<string, string> {
 function currentEmail(original: string): string {
   return readEmails()[original] || original;
 }
+// EVERY ADDRESS THE ACCOUNT HAS HAD IS KEPT, NOT ONLY THE LAST. A form saved twice (the website runs a journey at two sizes, and
+// a failed journey is tried again) moves the account from admin to A to B. If the second save did not take, the note says B and
+// the account is still A, and a sign-in that tries only the note's address and the original never tries A: every phone journey,
+// which all sign in as this account, then fails with "email and password do not match" (taskMate, 2026-12-02).
+// The history sits in the same file under "__all__"; the plain `original -> latest` entries are what other readers use.
+const HISTORY = "__all__";
+function knownEmails(original: string): string[] {
+  const all = ((readEmails() as unknown as Record<string, Record<string, string[]>>)[HISTORY] || {})[original];
+  const latest = currentEmail(original);
+  // The latest first, then the ones before it (newest to oldest), then the original.
+  return [...new Set([latest, ...(Array.isArray(all) ? [...all].reverse() : []), original])];
+}
 function rememberEmail(from: string, to: string) {
   if (!credsFile || !from || from === to) return;
   try {
-    const map = readEmails();
-    const original = Object.keys(map).find((k) => map[k] === from) || from;
+    const map = readEmails() as unknown as Record<string, any>;
+    const original = Object.keys(map).find((k) => k !== HISTORY && map[k] === from) || from;
     map[original] = to;
+    const all = (map[HISTORY] && typeof map[HISTORY] === "object" ? map[HISTORY] : {}) as Record<string, string[]>;
+    all[original] = [...new Set([...(all[original] || [original]), from, to])];
+    map[HISTORY] = all;
     fs.writeFileSync(credsFile, JSON.stringify(map));
   } catch { /* the sign-in falls back to the original address */ }
 }
@@ -815,8 +830,8 @@ async function runStep(page: Page, step: Step, ctx: Ctx) {
             // no such message, and is tried again.
             const refused = page.getByText(/do not match|does not match|invalid (email|password|credentials)|incorrect (email|password)|wrong (email|password)/i).first();
             if (await refused.isVisible().catch(() => false)) {
-              // The other address the account may have (the original, or the one a journey changed it to) is tried once.
-              const other = [step.email, currentEmail(step.email)].find((e) => !tried.has(e));
+              // Every other address the account may have (the original, and each one a journey changed it to) is tried once.
+              const other = knownEmails(step.email).find((e) => !tried.has(e));
               if (other) {
                 email = other;
                 tried.add(other);

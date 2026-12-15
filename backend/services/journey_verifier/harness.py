@@ -179,7 +179,7 @@ def run_journey_suite(
     # Open the pages first so the first journey does not pay for compiling them (see `warm_up`). FORGE_WARM_UP=0 turns it off.
     if os.environ.get("FORGE_WARM_UP", "1") != "0":
         try:
-            warm_up(base_url, journeys_dir, "journeys.native.json" if target == "native" else "journeys.json")
+            warm_up(base_url, journeys_dir, "journeys.native.json" if target == "native" else "journeys.json", only=only)
         except Exception:  # noqa: BLE001 — never a reason to stop the run
             pass
 
@@ -307,17 +307,23 @@ def _env() -> dict[str, str]:
 
 #: Pages a journey never reaches without an id in the address cannot be opened here (`/boards/...`, `/orders/[id]`).
 _NOT_WARMABLE = re.compile(r"[\[\]:*]|\.\.\.|/$")
-WARM_TOTAL_S = 120
+#: A cold page takes 10 to 60 seconds, and a busy computer more: 120 was used up before the last page (2026-12-02).
+WARM_TOTAL_S = 300
 
 
-def warm_up(base_url: str, journeys_dir: Path, journeys_file: str = "journeys.json") -> dict[str, Any]:
+def warm_up(base_url: str, journeys_dir: Path, journeys_file: str = "journeys.json",
+            only: list[str] | None = None) -> dict[str, Any]:
     """Open every page the journeys visit BEFORE they start, so the app has compiled them.
 
     A dev server compiles a page the first time it is asked for it (10 to 60 seconds), and a journey that is the first to ask
     waits through it: a click lands before the page is ready, a step times out, and the retry (and its own wait) pays for it.
     Here one sign-in over plain HTTP and one request per page pay that cost once, up front, where nothing is being timed.
     A phone app is the same with its bundle: the page names it and it is fetched. Nothing here can fail a run: a page that
-    does not open is simply left for the journey to meet, as it would have been."""
+    does not open is simply left for the journey to meet, as it would have been.
+
+    `only`: when just some journeys are to run, only THEIR pages are opened. Opening every journey's pages spent the whole budget on
+    pages nobody was about to use, and the one chosen (taskMate's /account, 2026-12-02) was met cold: its first try ran out of time
+    at 369 seconds, had already saved the change, and the retry then judged the app by data the first try had changed."""
     import urllib.parse
     import urllib.request
     from http.cookiejar import CookieJar
@@ -331,7 +337,10 @@ def warm_up(base_url: str, journeys_dir: Path, journeys_file: str = "journeys.js
         return out
     routes: list[str] = []
     login: dict[str, str] | None = None
+    chosen = {str(s) for s in only or []}
     for j in journeys:
+        if chosen and str(j.get("slug")) not in chosen:
+            continue
         for s in j.get("steps", []):
             if login is None and s.get("kind") == "login_as" and s.get("email") and s.get("password"):
                 login = {"email": s["email"], "password": s["password"]}

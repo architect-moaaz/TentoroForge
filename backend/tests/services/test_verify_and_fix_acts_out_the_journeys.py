@@ -210,7 +210,7 @@ def test_verify_says_what_it_found_changes_nothing_and_then_offers_the_paid_look
     assert "I haven't changed anything" in texts[1]
     offer = [p for k, p in events if k == "message"][-1]
     # Something broke, so the first offer is to fix it (the paid look stays one button away).
-    assert offer["options"] == ["Fix these", "Rate how it looks", "Not now"] and offer["status"] == "asked"
+    assert offer["options"] == ["Fix these", "Rate how it looks", "Pick what to verify", "Not now"] and offer["status"] == "asked"
     assert "uses the model" in offer["text"]
     done = next(p for k, p in events if k == "review" and p.get("phase") == "done")
     assert done["converged"] is False and done["remaining"] == ["/my-plans"]

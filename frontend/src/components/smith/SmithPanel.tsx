@@ -100,6 +100,8 @@ import { authFetch } from "@/lib/api";
 import { useSmithDraftStore } from "@/stores/smithDraft";
 import { SecretCard } from "./SecretCard";
 import { PaymentChoiceDialog, paymentsApi, PAYMENT_CHIP } from "@/components/payments/PaymentChoiceDialog";
+import { VerifyPickerDialog, VERIFY_PICK_CHIP } from "@/components/smith/VerifyPickerDialog";
+import { FixPickerDialog, FIX_PICK_CHIP } from "@/components/smith/FixPickerDialog";
 
 /** §107 step 1 — what Smith says before the user says anything. */
 type Greeting = {
@@ -971,6 +973,8 @@ export function SmithPanel({
   // chosen the gateways, the dialog opens and the build waits for it.
   // "edit": opened from Smith's chip after a change — saving does not start a build.
   const [paymentDialog, setPaymentDialog] = useState<{ modules: string[] | null; mode: "build" | "edit" } | null>(null);
+  const [verifyPicker, setVerifyPicker] = useState(false);
+  const [fixPicker, setFixPicker] = useState(false);
   const [checkingPayments, setCheckingPayments] = useState(false);
   const lastModules = useRef<string[] | null>(null);
   const buildApp = async (modules: string[] | null) => {
@@ -1299,7 +1303,9 @@ export function SmithPanel({
                         disabled={busy}
                         // Smith's "Choose payment gateways" OPENS the dialog: sent as
                         // words it was a turn that asked the same question again.
-                        onClick={() => (opt === PAYMENT_CHIP ? setPaymentDialog({ modules: null, mode: "edit" }) : answerQuestion(i, opt))}
+                        onClick={() => (opt === PAYMENT_CHIP ? setPaymentDialog({ modules: null, mode: "edit" })
+                          : opt === VERIFY_PICK_CHIP ? setVerifyPicker(true)
+                          : opt === FIX_PICK_CHIP ? setFixPicker(true) : answerQuestion(i, opt))}
                         className="rounded border border-current/25 px-2 py-0.5 text-xs hover:bg-current/10"
                       >
                         {opt}
@@ -1315,6 +1321,14 @@ export function SmithPanel({
         ))}
 
         <ThinkingTrail thoughts={run.thoughts} nodes={run.nodes} busy={busy} />
+
+        {verifyPicker && projectId && (
+          <VerifyPickerDialog projectId={projectId} onClose={() => setVerifyPicker(false)} onPick={(msg) => sendText(msg)} />
+        )}
+
+        {fixPicker && projectId && (
+          <FixPickerDialog projectId={projectId} onClose={() => setFixPicker(false)} onPick={(msg) => sendText(msg)} />
+        )}
 
         {paymentDialog && projectId && (
           <PaymentChoiceDialog
@@ -1441,6 +1455,20 @@ export function SmithPanel({
               )}
             >
               <Mic className="h-[18px] w-[18px]" />
+            </button>
+          )}
+          {alreadyBuilt && (
+            // Always there once the app is built: the list of paths and screens to verify, so a person never has to type a name.
+            <button
+              type="button"
+              onClick={() => setVerifyPicker(true)}
+              disabled={busy}
+              aria-label="Pick what to verify"
+              title="Pick what to verify: one path or one screen"
+              data-open-verify-picker=""
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-muted-foreground hover:bg-muted disabled:opacity-50"
+            >
+              <ListChecks className="h-[18px] w-[18px]" />
             </button>
           )}
           <textarea
