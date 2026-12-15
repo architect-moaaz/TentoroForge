@@ -228,14 +228,12 @@ def _chat_model(api_key: str | None, *, model: str, max_tokens: int,
     to = model_fallback.fallback()
     if to is None or not model_fallback.is_claude(model):
         return primary
-    import anthropic
-
     backup = ChatAnthropic(**{**kwargs, "model": to.model, "api_key": to.api_key,
                               "anthropic_api_url": to.base_url, "max_retries": 2})
-    # A 400 is caught too: the SDK says "no credit" with one. A request Kimi
-    # finds wrong as well fails there, with Kimi's words, and is reported.
+    # A 400 only when it says "no credit" (`NoCredit`): any other 400 is the
+    # request's fault, and is reported as Claude said it.
     return primary.with_fallbacks([backup], exceptions_to_handle=(
-        *model_fallback.unavailable_errors(), anthropic.BadRequestError))
+        *model_fallback.unavailable_errors(), model_fallback.NoCredit))
 
 
 # ── streaming (anthropic's `async with client.messages.stream(...)`) ─────

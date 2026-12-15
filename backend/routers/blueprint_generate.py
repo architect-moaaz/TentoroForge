@@ -2505,7 +2505,9 @@ async def smith_chat(
                     named = part.paths + part.screens
                     _run_smith_review(str(output_dir), app_root, emit=emit,
                                       app_name=getattr(project, "name", "") or "",
+                                      # A screen no path passes through walks no journey: `only=None` is "every journey".
                                       routes=part.routes or None, only=part.only or None, pages=part.pages,
+                                      journeys=bool(part.only),
                                       said=("I'll try only " + ", ".join(named) + " — on a computer and on a phone-sized screen, "
                                             "on a copy of your data, so nothing real is touched."))
                     return {"status": "verified"}

@@ -71,6 +71,19 @@ def should_fall_back(exc: BaseException) -> bool:
     return False
 
 
+class _NoCreditCheck(type):
+    def __instancecheck__(cls, exc: object) -> bool:
+        import anthropic
+
+        return isinstance(exc, getattr(anthropic, "BadRequestError", ())) and any(
+            w in str(exc).lower() for w in _NO_CREDIT)
+
+
+class NoCredit(Exception, metaclass=_NoCreditCheck):
+    """`isinstance(exc, NoCredit)`: a 400 that says the account cannot pay. For a fallback chain that takes exception
+    TYPES (langchain's `with_fallbacks`): any other 400 is the request's fault and must be seen, not sent to Kimi."""
+
+
 def note(exc: BaseException, to: Fallback) -> None:
     logger.warning("[model] Claude could not serve the call (%s: %s); asking %s instead",
                    type(exc).__name__, str(exc)[:200], to.model)

@@ -856,9 +856,19 @@ async function applyImports(): Promise<Set<string>> {
         const values = prepRow(table, rows[i], {}, i);
         const idCol = (table as any).id;
         if (drawn && idCol && values.id !== undefined) {
+          // THE LOGIN KEEPS ITS OWN ADDRESS. The drawn person's sample email ("sara@…") is the drawing's,
+          // not the seeded login's: on the login's record it stays the login's.
+          const own = table === accountTable && values.id === ADMIN_UUID && ACCOUNT
+            ? ACCOUNT.fields.filter((f) => f.kind === "email").map((f) => f.name) : [];
+          for (const name of own) if (name in (values as Record<string, unknown>)) (values as any)[name] = ADMIN_EMAIL;
           const { id: _id, ...rest } = values as Record<string, unknown>;
-          await db.insert(table).values(values as any)
-            .onConflictDoUpdate({ target: idCol, set: rest as any }).returning();
+          for (const name of own) delete rest[name];
+          if (Object.keys(rest).length) {
+            await db.insert(table).values(values as any)
+              .onConflictDoUpdate({ target: idCol, set: rest as any }).returning();
+          } else {
+            await db.insert(table).values(values as any).onConflictDoNothing().returning();
+          }
         } else {
           await db.insert(table).values(values as any).returning();
         }

@@ -122,3 +122,12 @@ def test_smith_s_chat_has_kimi_behind_claude(monkeypatch, kimi):
     monkeypatch.setenv("FORGE_MODEL_FALLBACK", "off")
     assert type(_chat_model("claude-key", model="claude-opus-5", max_tokens=100, temperature=None,
                             timeout=30)).__name__ == "ChatAnthropic"
+
+
+def test_smith_s_chat_hands_on_a_400_only_when_it_says_no_credit(monkeypatch, kimi):
+    """A wrong Smith request is reported as Claude said it, never re-sent to Kimi (code review, 2026-12-15)."""
+    from services.llm_client import _chat_model
+    chat = _chat_model("claude-key", model="claude-opus-5", max_tokens=100, temperature=None, timeout=30)
+    handled = chat.exceptions_to_handle
+    assert isinstance(NO_CREDIT(), handled)
+    assert not isinstance(BAD_REQUEST(), handled)

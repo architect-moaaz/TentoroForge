@@ -119,3 +119,13 @@ def test_the_chat_answers_with_the_list_button_and_the_close_names():
     from routers import blueprint_generate as bg
     src = inspect.getsource(bg)
     assert "verify_choices.wants_list(req.message)" in src and 'part.suggest[:3] + [VERIFY_PICK_OPTION]' in src
+
+
+def test_a_screen_no_path_passes_through_walks_no_journey():
+    """`only=None` means every journey: a screen with no path through it must say journeys=False (code review, 2026-12-15)."""
+    import inspect
+    from routers import blueprint_generate as bg
+    doc = {**DOC, "pages": DOC["pages"] + [{"id": "PAGE-009", "route": "/help", "name": "Help"}]}
+    part = parse("Verify only the screens: /help", doc)
+    assert part.routes == ["/help"] and part.only == [] and part.pages
+    assert "journeys=bool(part.only)" in inspect.getsource(bg)

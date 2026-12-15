@@ -78,9 +78,12 @@ def scan(doc: dict, output_dir: Any) -> list[dict]:
         # entries are read from the first screen that has them: asked on every screen they would be answered five
         # times over. They were left out altogether, and the Ditans menu was a picture: "My applications" went
         # nowhere (2026-12-08).
+        # Once PER PRODUCT: a design of several draws a side bar for each, and two portals' "Messages" are two
+        # entries (`menu_entries` reads them by portal).
+        portal = str(frame.get("portal") or "")
         menu = [{**i, "menu": True} for i in found["items"]
-                if i["region"] == "side bar" and i["kind"] == "menu item" and (i["label"], "") not in asked_menu]
-        asked_menu |= {(i["label"], "") for i in menu}
+                if i["region"] == "side bar" and i["kind"] == "menu item" and (i["label"], portal) not in asked_menu]
+        asked_menu |= {(i["label"], portal) for i in menu}
         out.append({"ref": store.frame_ref(sid, nid), "source": sid, "nodeId": nid,
                     "name": str(frame.get("shows") or frame.get("name") or nid),
                     "items": [i for i in found["items"] if i["region"] == "page"], "menu": menu})
