@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from services.drawn import rail as _rail
+from services.drawn import rail_parts as _rail_parts
 from services.drawn import shell as _shell
 from services.drawn.components import Library
 from services.drawn.tsx import Assets, Emitter, component_name
@@ -102,6 +104,9 @@ class Prepared:
     shell_markup: str = ""
     shell_frame: str = ""
     shell_image: str = ""
+    #: Each shell's sidebar cut into a working menu's drawn templates (`drawn.rail.build`), by the
+    #: shell's key. The links are found later, once the pages' routes are decided (`rail.source`).
+    rails: dict[str, Any] = field(default_factory=dict)
     #: …and every portal's, by subject: ``{key: {markup, frame, image, portal, name}}``.
     shells: dict[str, dict] = field(default_factory=dict)
     portal_of: dict[str, str] = field(default_factory=dict)      # frame ref -> portal
@@ -210,6 +215,12 @@ def _prepare(doc: dict, output_dir: str | Path) -> Prepared:
         key = SHELL_PREFIX + portal if many else SHELL_KEY
         out.shells[key] = {"markup": _shell.shell_markup(screen_read, own, name), "frame": ref,
                            "image": out.images.get(ref, ""), "portal": portal, "name": name}
+        # THE SIDEBAR AS A WORKING MENU, drawn from the same layers with no model. Its own emitter: the
+        # templates carry no shared components, so the rail file needs nothing but the pictures.
+        parts = _rail_parts.cut(screen_read.sidebar)
+        if parts is not None:
+            out.rails[key] = _rail.build(parts, Emitter(assets=out.assets, skip=furniture - shell_parts),
+                                         screen_read.document)
     if SHELL_KEY in out.shells:
         only = out.shells[SHELL_KEY]
         out.shell_markup, out.shell_frame, out.shell_image = only["markup"], only["frame"], only["image"]

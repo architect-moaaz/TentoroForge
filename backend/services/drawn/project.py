@@ -35,10 +35,15 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 WRAPPER = Path("src/components/DrawnShell.tsx")
 SHELL_LOAD = Path("src/components/DrawnShellLoad.ts")
+#: The design's sidebar written as a working menu (`drawn.rail`); the template's is a stub.
+RAIL = Path("src/components/DrawnRail.tsx")
 DRAWN_DIR = Path("src/components/drawn")
 #: The drawer and the narrow-screen rules every drawn frame is shown in, and
 #: the words in the chosen language (`DrawnFrame.tsx`). Platform files: written
@@ -182,7 +187,11 @@ def action_routes(doc: dict, shell: dict) -> dict[str, str]:
     """Each of a shell's own actions that leads somewhere -> its route: the
     screen bound by hand (`href`), else the page its prototype target became."""
     live = {str(p["route"]) for p in _live_pages(doc)}
+    from services.drawn.actions import menu_entries
+
     by_frame = _by_frame(doc)
+    menu_to = {str(e["label"]).strip().lower(): str(e["to"]) for e in menu_entries(doc, str(shell.get("portal") or ""))
+               if e.get("kind") == "navigate" and e.get("to")}
     out: dict[str, str] = {}
     for action in (shell.get("contract") or {}).get("actions") or []:
         if not isinstance(action, dict) or str(action.get("on") or "") == "nav" or not action.get("name"):
@@ -190,14 +199,22 @@ def action_routes(doc: dict, shell: dict) -> dict[str, str]:
         href = str(action.get("href") or "")
         target = str(action.get("target") or "")
         route = (href if href in live else "") or by_frame.get(target, "") or by_frame.get(target.split("/")[-1], "")
-        if route:
+        # A SIDEBAR ENTRY NAMED BY ITS WORDS goes where the design's decisions say it goes (`drawn.actions`): the
+        # labeller is not asked to know the app's routes, which are decided after it.
+        route = route or by_frame.get(menu_to.get(str(action.get("label") or "").strip().lower(), ""), "")
+        # A MENU CANNOT NAME A RECORD. "Offers" drawn on the offer screen led to `/offers/[id]` — an address
+        # with a hole in it, pushed as it was (Ditans by-hand build, 2026-12-11). No route is better.
+        if route and "[" not in route:
             out[str(action["name"])] = route
     return out
 
 
-def nav_routes(doc: dict, shell: dict) -> list[dict]:
-    """The drawn menu, each entry with the route of the page it leads to: by
-    the prototype's own link from that entry, else the page whose name it is."""
+def label_resolver(doc: dict, shell: dict, output_dir: str | Path | None = None):
+    """``resolve(label, bound="")`` -> the route of the page a sidebar entry so
+    named leads to, or "": by the page it was bound to by hand, else the prototype's
+    own link from that entry, else what the design's decisions say it does, else the
+    page whose screen lights it (with ``output_dir``), else the page whose name it
+    is — among this frame's own pages."""
     by_frame = _by_frame(doc)
     links: dict[str, str] = {}
     frame = str(shell.get("frame") or "")
@@ -207,6 +224,11 @@ def nav_routes(doc: dict, shell: dict) -> list[dict]:
                 for link in f.get("links") or []:
                     if link.get("via") and link.get("to"):
                         links.setdefault(str(link["via"]).strip().lower(), str(link["to"]))
+    # …and what the design's decisions say each entry does (`drawn.actions`), where the prototype says nothing.
+    from services.drawn.actions import menu_entries
+    for entry in menu_entries(doc, str(shell.get("portal") or "")):
+        if entry.get("kind") == "navigate" and entry.get("to"):
+            links.setdefault(str(entry["label"]).strip().lower(), str(entry["to"]))
     # A NAME IS MATCHED AMONG THIS FRAME'S OWN PAGES. Matched across the app,
     # the agency's, the enterprise's and the recruiter's "Home" and "Messages"
     # all opened the candidate's (wzml1sa6, 2026-10-30).
@@ -214,25 +236,67 @@ def nav_routes(doc: dict, shell: dict) -> list[dict]:
     by_name = {str(p.get("name") or "").strip().lower(): str(p.get("route")) for p in _live_pages(doc)
                if not own or str(p.get("route")) in own}
     live = {str(p["route"]) for p in _live_pages(doc)}
+    lit = _lit_routes(doc, by_frame, own, output_dir) if output_dir is not None else {}
+
+    def resolve(label: str, bound: str = "") -> str:
+        # An entry bound to a page by hand (`href`, a live route) keeps it — WITH
+        # ITS QUERY: "…/interviews-feedback?tab=feedback-due" is a tab of a live
+        # page, and was written "#", a menu entry that opened nothing (wzml1sa6,
+        # 2026-11-25).
+        target = links.get(label.strip().lower())
+        return (bound if _route_of(bound) in live else "") or by_frame.get(target or "", "") \
+            or lit.get(label.strip().lower(), "") or by_name.get(label.strip().lower(), "")
+
+    return resolve
+
+
+def _lit_routes(doc: dict, by_frame: dict[str, str], own: set[str], output_dir: str | Path) -> dict[str, str]:
+    """``{entry label: route}`` from what each screen lights: a drawn screen lights the
+    sidebar entry it is, so that entry leads to that screen's page. Ditans' Jobs screen
+    lights "Find jobs", which no name matched ("Find jobs" is not "Jobs") and which went
+    nowhere (2026-12-11). A page that needs a record (`/jobs/[id]`) is never the target:
+    a menu cannot say which record. Empty when the screens cannot be read."""
+    from services.drawn import rail_parts, shell as _shell
+    from services.figma import store
+
+    found: dict[str, str] = {}
+    for source in doc.get("designSources") or []:
+        if str(source.get("treatAs") or "") != "specification":
+            continue
+        for frame in source.get("frames") or []:
+            route = by_frame.get(str(frame.get("nodeId") or ""), "")
+            if not route or "[" in route or (own and route not in own):
+                continue
+            try:
+                screen = store.load_screen(str(source.get("id") or ""), str(frame["nodeId"]), output_dir)
+                document = ((getattr(screen, "structure", None) or {}).get("document")) if screen else None
+                side = _shell.read_screen(document).sidebar if isinstance(document, dict) else None
+                parts = rail_parts.cut(side) if side else None
+            except Exception:  # noqa: BLE001 — a screen that cannot be read lights nothing
+                continue
+            for entry in (parts.entries if parts else []):
+                if entry.lit:
+                    found.setdefault(entry.label.strip().lower(), route)
+    return found
+
+
+def nav_routes(doc: dict, shell: dict) -> list[dict]:
+    """The drawn menu, each entry with the route of the page it leads to: by
+    the prototype's own link from that entry, else the page whose name it is."""
+    resolve = label_resolver(doc, shell)
     # WHO MAY OPEN IT, as the app's own menu says: DITANS Operations was shown
     # Taxonomy, Identity and Moderation, whose pages are other staff roles', and
     # each sent it away (wzml1sa6, 2026-10-30).
     from services.blueprint.projection import restricted_roles
-    roles_of = {str(p["route"]): restricted_roles(doc, p) for p in _live_pages(doc)
+    live_pages = _live_pages(doc)
+    roles_of = {str(p["route"]): restricted_roles(doc, p) for p in live_pages
                 if str(p.get("access") or "") == "role_restricted"}
     out = []
     for row in (shell.get("sample") or {}).get("nav") or []:
         if not isinstance(row, dict):
             continue
         label = str(row.get("label") or "")
-        target = links.get(label.strip().lower())
-        # An entry bound to a page by hand (`href`, a live route) keeps it — WITH
-        # ITS QUERY: "…/interviews-feedback?tab=feedback-due" is a tab of a live
-        # page, and was written "#", a menu entry that opened nothing (wzml1sa6,
-        # 2026-11-25).
-        bound = str(row.get("href") or "")
-        href = (bound if _route_of(bound) in live else "") or by_frame.get(target or "", "") \
-            or by_name.get(label.strip().lower(), "")
+        href = resolve(label, str(row.get("href") or ""))
         entry = {**{k: v for k, v in row.items() if k not in ("id", "active", "roles")}, "href": href or "#"}
         if roles_of.get(_route_of(href)):
             entry["roles"] = roles_of[_route_of(href)]
@@ -267,9 +331,42 @@ def _props(shell: dict, routes: dict[str, str] | None = None) -> str:
     sample = shell.get("sample") or {}
     # WHAT THE SHELL'S OWN READ RETURNS, else the drawing's sample: the
     # candidate's sidebar said "Sara Ahmed" to every candidate (wzml1sa6).
-    rest = " ".join(f"{s['name']}={{live(props.data, {json.dumps(s['name'])}, {json.dumps(sample.get(s['name']))})}}"
-                    for s in others if sample.get(s["name"]) is not None)
+    def fed(slot: dict) -> str:
+        name, drawn = slot["name"], sample.get(slot["name"])
+        # WHERE YOU ARE IS NOT THE DRAWING'S PAGE. A trail drawn "My Jobs › Find jobs" read so on every page
+        # (Ditans by-hand build, 2026-12-11): it is the page's own place in the menu, the drawing's words
+        # only where the menu does not hold the page.
+        if _is_trail(drawn):
+            return f"{name}={{live(props.data, {json.dumps(name)}, railTrail(path) || {json.dumps(drawn)})}}"
+        return f"{name}={{live(props.data, {json.dumps(name)}, {json.dumps(drawn)})}}"
+    rest = " ".join(fed(s) for s in others if sample.get(s["name"]) is not None)
     return " ".join(x for x in (" ".join(handlers), " ".join(forms), rest) if x)
+
+
+#: The marks a drawn "you are here" trail is set with.
+_TRAIL = re.compile(r"\s[›>/»]\s")
+
+
+def _is_trail(value: Any) -> bool:
+    """A drawn breadcrumb: short words joined by "›" — "My Jobs › Find jobs"."""
+    return isinstance(value, str) and bool(_TRAIL.search(value)) and len(value) <= 120
+
+
+def _takes_nav(shell: dict) -> bool:
+    """Whether the drawn frame's own props have a `nav` (its menu as a list), so it may be given one."""
+    return any(str(s.get("name")) == "nav" for s in (shell.get("contract") or {}).get("data") or [])
+
+
+def frame_findings(wrapper: str) -> list[str]:
+    """What the written frame does wrong, found in its own text: a link to an address with a hole in it,
+    and a trail held to the drawing's words. Projected frames are checked with it (`project_drawn`)."""
+    found = []
+    for m in re.finditer(r'router\.push\("([^"]*\[[^"]*)"\)', wrapper):
+        found.append(f"a frame link goes to {m.group(1)}, an address that needs a record")
+    for m in re.finditer(r'live\(props\.data, "(\w+)", ("[^"]*")\)', wrapper):
+        if _is_trail(json.loads(m.group(2))):
+            found.append(f"the frame's {m.group(1)} is the drawing's words ({json.loads(m.group(2))}) on every page")
+    return found
 
 
 def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], roles: dict[str, str],
@@ -284,12 +381,15 @@ def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], rol
         frames.append(
             f"function Frame{i}(props: FrameProps) {{\n"
             "  const router = useRouter();\n"
+            "  const path = usePathname() || \"/\";\n"
             f"  const nav = useNav(NAV{i}, props.role);\n"
-            f"  return <ShellView{i} nav={{nav as any}} controls={{props.controls}} {_props(shell, (actions or [])[i] if i < len(actions or []) else None)}>"
+            f"  return <ShellView{i}{' nav={nav as any}' if _takes_nav(shell) else ''} controls={{props.controls}}"
+            + (" role={props.role}" if shell.get("railed") else "")
+            + f" {_props(shell, (actions or [])[i] if i < len(actions or []) else None)}>"
             "{props.children}</ShellView" + str(i) + ">;\n"
             "}\n")
         table.append(f"  {json.dumps(str(shell['key']))}: Frame{i},")
-        frames.insert(0, f"const NAV{i} = {json.dumps(nav, indent=2, ensure_ascii=False)};\n")
+        frames.insert(0, f"const NAV{i}: Entry[] = {json.dumps(nav, indent=2, ensure_ascii=False)};\n")
     return (
         '"use client";\n'
         "// The design's own frame, bound: its menu led to the pages, the page you are on lit —\n"
@@ -299,6 +399,7 @@ def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], rol
         'import { useIsPhone } from "@/components/DrawnResponsive";\n'
         'import { DrawnFrame } from "@/components/DrawnFrame";\n'
         'import { DrawnWords } from "@/sdk/i18n";\n'
+        'import { railTrail } from "@/components/DrawnRail";\n'
         + "\n".join(imports) + "\n\n"
         "export const DRAWN_SHELL = true;\n\n"
         "type Entry = { href: string; roles?: string[]; [key: string]: unknown };\n"
@@ -384,6 +485,59 @@ def settle_default_wrapper(app_root: str | Path) -> bool:
     return True
 
 
+def project_rail(doc: dict, output_dir: str | Path, root: Path, shells: list[dict]) -> dict[str, Any]:
+    """Write the design's sidebar as a working menu (`DrawnRail.tsx`), or the template's stub.
+
+    Only a design of ONE product has one: with several, which frame a page is shown in is the wrapper's
+    to say. Nothing here makes the layout use it — that is the "drawn-rail" chrome, which a design
+    states (`derive_shell`); until then the file is written and unused, so an application's frame is
+    what it was. Whether a rail was written, and what of the drawing was left out."""
+    target = root / RAIL
+    stub = (_FOUNDATION / RAIL).read_text("utf-8")
+
+    def put(text: str) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.is_file() or target.read_text("utf-8") != text:
+            target.write_text(text, encoding="utf-8")
+
+    if len(shells) > 1:
+        put(stub)
+        return {"rail": False}
+    try:
+        from services.drawn import rail as _rail
+        from services.drawn.convert import prepare
+
+        prepared = prepare(doc, output_dir)
+        if shells:
+            shell = shells[0]
+        else:
+            # A DRAWN SIDEBAR IN AN APP WHOSE FRAME IS FORGE'S OWN. Ditans' screens were converted
+            # without their drawn frame (no "shell" view), so this wrote the stub while the
+            # Blueprint — told by the same drawing (`orchestrator._project_drawn_rail`) — said
+            # "drawn-rail", and the layout fell back to the standard rail. The one frame the
+            # drawing was read in stands in for the view.
+            if len(prepared.rails) != 1:
+                put(stub)
+                return {"rail": False}
+            key = next(iter(prepared.rails))
+            read = prepared.shells.get(key) or {}
+            shell = {"key": key, "frame": read.get("frame", ""), "portal": read.get("portal", "")}
+        built = prepared.rails.get(str(shell.get("key") or ""))
+        if built is None:
+            put(stub)
+            return {"rail": False}
+        # WHO MAY OPEN EACH PAGE, as the application's own menu says (`nav_routes`).
+        from services.blueprint.projection import restricted_roles
+        roles = {str(p["route"]): restricted_roles(doc, p) for p in _live_pages(doc)
+                 if str(p.get("access") or "") == "role_restricted"}
+        put(_rail.source(built, label_resolver(doc, shell, output_dir),
+                         roles_of=lambda route: roles.get(_route_of(route), [])))
+    except Exception as exc:  # noqa: BLE001 — a rail that cannot be written leaves the app's own frame
+        put(stub)
+        return {"rail": False, "why": f"{type(exc).__name__}: {exc}"}
+    return {"rail": True, "left_out": built.left_out}
+
+
 def project_drawn(doc: dict, output_dir: str | Path, app_root: str | Path) -> dict[str, Any]:
     """Write the drawn shell and copy the drawn pictures. Idempotent."""
     from services.drawn.assets import copy_into
@@ -393,17 +547,28 @@ def project_drawn(doc: dict, output_dir: str | Path, app_root: str | Path) -> di
     shells = _shells(doc)
     wrapper = root / WRAPPER
     wrapper.parent.mkdir(parents=True, exist_ok=True)
+    rail = project_rail(doc, output_dir, root, shells)
     if not shells:
         settle_default_wrapper(root)
         (root / SHELL_LOAD).write_text(DEFAULT_SHELL_LOAD, encoding="utf-8")
-        return {"assets": copied, "shell": False}
+        return {"assets": copied, "shell": False, **rail}
     drawn = root / DRAWN_DIR
     drawn.mkdir(parents=True, exist_ok=True)
     components = {str(v.get("name")): str(v.get("code")) for v in doc.get("drawnViews") or []
                   if isinstance(v, dict) and v.get("kind") == "component"}
     bound = []
-    for shell in shells:
-        (drawn / f"{shell['name']}.tsx").write_text(str(shell["code"]), encoding="utf-8")
+    # THE WORKING MENU IN THE DRAWN FRAME. A design converted with its frame draws its sidebar as a
+    # picture with a few links; when the same sidebar was also written as a working menu (`project_rail`),
+    # that menu takes the sidebar's place and the drawn top bar stays (Ditans, 2026-12-11: groups did not
+    # open, "Find jobs" was lit on every page).
+    labels = _rail_labels(doc, output_dir) if rail.get("rail") and len(shells) == 1 else []
+    for i, shell in enumerate(shells):
+        code = str(shell["code"])
+        railed = rail_in_shell(code, labels) if labels else None
+        if railed is not None:
+            code, shells[i] = railed, {**shell, "railed": True}
+            shell = shells[i]
+        (drawn / f"{shell['name']}.tsx").write_text(code, encoding="utf-8")
         for name, code in components.items():
             if re.search(r'from "\./' + re.escape(name) + r'"', str(shell["code"])):
                 (drawn / f"{name}.tsx").write_text(code, encoding="utf-8")
@@ -412,14 +577,59 @@ def project_drawn(doc: dict, output_dir: str | Path, app_root: str | Path) -> di
         (root / rel).write_text((_FOUNDATION / rel).read_text("utf-8"), encoding="utf-8")
     routes = portal_routes(doc, shells)
     roles = role_portals(doc, routes)
-    wrapper.write_text(_wrapper(bound, routes, roles, phone_routes(doc),
-                                 str((doc.get("application") or {}).get("name") or ""),
-                                 [action_routes(doc, shell) for shell, _nav in bound],
-                                 bare_routes(doc, output_dir)), encoding="utf-8")
+    text = _wrapper(bound, routes, roles, phone_routes(doc), str((doc.get("application") or {}).get("name") or ""),
+                    [action_routes(doc, shell) for shell, _nav in bound], bare_routes(doc, output_dir))
+    wrapper.write_text(text, encoding="utf-8")
+    findings = frame_findings(text)
+    if findings:
+        logger.warning("[drawn] the frame has faults: %s", "; ".join(findings))
     reads = _shell_loads(shells, drawn)
     (root / SHELL_LOAD).write_text(_shell_loader(reads), encoding="utf-8")
     return {"assets": copied, "shell": True, "shells": len(shells), "nav": sum(len(n) for _s, n in bound),
-            "phone": len(phone_routes(doc)), "reads": len(reads)}
+            "frame_findings": findings,
+            "phone": len(phone_routes(doc)), "reads": len(reads), **rail}
+
+
+def _rail_labels(doc: dict, output_dir: str | Path) -> list[str]:
+    """The drawn menu's entry labels, as the working menu was cut from it; [] when there is none."""
+    try:
+        from services.drawn.convert import prepare
+        rails = prepare(doc, output_dir).rails
+        if len(rails) != 1:
+            return []
+        return [str(i["label"]) for i in next(iter(rails.values())).items if i.get("label")]
+    except Exception:  # noqa: BLE001 — no menu read leaves the frame as drawn
+        return []
+
+
+def rail_in_shell(code: str, labels: list[str]) -> str | None:
+    """The drawn frame with the working menu (`DrawnRail`) where its sidebar is drawn, or None when the
+    sidebar cannot be found for certain. The sidebar is the frame's first element (`shell_markup` draws
+    it first) and must hold the menu's own entries — anything else is left exactly as drawn."""
+    lines = code.split("\n")
+    root = next((i for i, l in enumerate(lines) if l.startswith("    <div ")), None)
+    if root is None or root + 1 >= len(lines) or not lines[root + 1].startswith("      <div "):
+        return None
+    start = root + 1
+    if lines[start].rstrip().endswith("/>"):
+        return None
+    end = next((j for j in range(start + 1, len(lines)) if lines[j] == "      </div>"), None)
+    if end is None:
+        return None
+    block = "\n".join(lines[start:end + 1])
+    if len(labels) < 2 or not all(f">{label}<" in block for label in labels[:3]):
+        return None
+    lines[start:end + 1] = ["      <DrawnRail role={props.role} footer={props.controls} />"]
+    out = "\n".join(lines)
+    first_import = next((i for i, l in enumerate(lines) if l.startswith("import ")), None)
+    if first_import is None:
+        return None
+    out_lines = out.split("\n")
+    out_lines.insert(first_import + 1, 'import DrawnRail from "@/components/DrawnRail";')
+    out = "\n".join(out_lines)
+    # Its props say who is signed in, so the menu offers what that role may open.
+    out, n = re.subn(r"(export type \w+Props = \{\n)", r"\1  role?: string;\n", out, count=1)
+    return out if n == 1 else None
 
 
 def _shell_loads(shells: list[dict], drawn: Path) -> list[tuple[str, str]]:

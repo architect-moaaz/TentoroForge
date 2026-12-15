@@ -4184,6 +4184,38 @@ def _settle_design_system(svc: BlueprintService) -> None:
     """
     _project_company_language(svc)
     _project_design_reference(svc)
+    _project_drawn_rail(svc)
+
+
+def _project_drawn_rail(svc: BlueprintService) -> None:
+    """THE DESIGN'S OWN SIDEBAR, WHEN IT DRAWS ONE. A drawn sidebar that code cut
+    into a working menu (`services/drawn/rail.py`) is the application's frame:
+    `shell.chrome` becomes `drawn-rail`. A fact the drawing states, so code sets
+    it — the agent can only pick from the frames it is described, and picked a
+    top bar for Ditans' fifteen-entry sidebar. And the other way: `drawn-rail`
+    with no drawn sidebar behind it is put back to `wide-rail`, so no other
+    application is left naming a frame it does not have."""
+    ds = svc.doc.get("designSystem")
+    if not isinstance(ds, dict) or not isinstance(ds.get("shell"), dict):
+        return
+    shell = dict(ds["shell"])
+    drawn = False
+    if any(str(s.get("treatAs") or "") == "specification" for s in svc.doc.get("designSources") or []):
+        try:
+            from services.drawn.convert import prepare
+            rails = prepare(svc.doc, svc.output_dir).rails
+            # One product drawn, one sidebar. Several side by side each have their own: not yet.
+            drawn = len(rails) == 1 and bool(next(iter(rails.values())).items)
+        except Exception as exc:  # noqa: BLE001 — an unreadable drawing leaves the agent's frame
+            logger.warning("[drawn-rail] the drawing was not read: %s", exc)
+    if drawn:
+        shell["chrome"] = "drawn-rail"
+    elif shell.get("chrome") == "drawn-rail":
+        shell["chrome"] = "wide-rail"
+    if shell != ds["shell"]:
+        svc.doc["designSystem"] = {**ds, "shell": shell}
+        svc.save()
+        logger.info("[drawn-rail] shell.chrome -> %s", shell["chrome"])
 
 
 #: What an agent node reads besides its agent's reply, laid over that reply

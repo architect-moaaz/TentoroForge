@@ -1939,7 +1939,10 @@ def _font_stack(value: str) -> str:
 #: to the same rail and the same sign-in (0 of 70 apps had one, 2026-09-24).
 SHELL_IDENTITY_PATH = "src/contracts/design-dna.json"
 
-CHROMES = ("standard-rail", "wide-rail", "icon-rail", "floating-rail", "right-rail", "topbar", "dock")
+#: `drawn-rail` is never chosen by `derive_shell` from words: it is the design's own
+#: sidebar, picked only when the drawing's sidebar was cut into a working menu.
+CHROMES = ("standard-rail", "wide-rail", "icon-rail", "floating-rail", "right-rail", "topbar", "dock",
+           "drawn-rail")
 AUTH_LAYOUTS = ("split-editorial", "split-reversed", "side-panel", "centered-minimal", "brand-wash", "top-anchored")
 TONES = ("dark", "brand", "light", "tinted")
 

@@ -165,7 +165,8 @@ def test_the_layout_scopes_the_rail_and_keeps_its_controls_in_the_frame():
     assert "ONE HEADING IS NO HEADING" in layout
     # The bell and the account: in the rail's footer or the bar's right end,
     # never floating over the page's own header.
-    assert layout.count("footer={cluster}") == 4 and "right={cluster}" in layout
+    # The drawn rail (chrome "drawn-rail") holds them too: the fifth.
+    assert layout.count("footer={cluster}") == 5 and "right={cluster}" in layout
     assert "!clusterInRail && !clusterInBar" in layout
     assert 'data-rail-footer=""' in layout and 'data-rail-caption=""' in layout
     assert '<span className="text-xs opacity-80">Account</span>' not in layout, "the static footer that did nothing"

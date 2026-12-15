@@ -30,7 +30,7 @@ FAULTS_FILE = "faults.jsonl"
 WRITERS: tuple[tuple[re.Pattern, str], ...] = (
     (re.compile(r"^src/components/drawn/"), "the drawing converter (services/drawn: convert, params, tsx), "
                                              "into `drawnViews`"),
-    (re.compile(r"^src/components/(DrawnShell|DrawnShellLoad|DrawnFrame)\."), "the drawn shell projector "
+    (re.compile(r"^src/components/(DrawnShell|DrawnShellLoad|DrawnFrame|DrawnRail)\."), "the drawn shell projector "
                                                                              "(services/drawn/project.py)"),
     (re.compile(r"^src/app/.*/(page|loading)\.tsx$"), "the page wrapper (services/blueprint/app_sdk.py `page_module`)"),
     (re.compile(r"^src/lib/account(-table)?\.ts$"), "the account model (services/blueprint/account_model.py)"),

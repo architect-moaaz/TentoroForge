@@ -10,7 +10,7 @@ import { WorkflowDispatchProvider } from "@/lib/WorkflowDispatchProvider";
 export function PageFrame({ entities, children }: { entities: string[]; children: ReactNode }) {
   return (
     <WorkflowDispatchProvider>
-      <main id="main" role="main" tabIndex={-1}>
+      <main id="main" role="main" tabIndex={-1} style={{ width: "100%" }}>
         {entities.length > 0 && <LiveRefresh entities={entities.map((e) => e.toLowerCase())} />}
         {children}
       </main>

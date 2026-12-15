@@ -3196,7 +3196,11 @@ export const DesignSystem = z.object({
    */
   shell: z
     .object({
-      chrome: z.enum(["standard-rail", "wide-rail", "icon-rail", "floating-rail", "right-rail", "topbar", "dock"]),
+      /**
+       * `drawn-rail` is the design's own sidebar, as drawn and working (services/drawn/rail.py).
+       * Set by code, never chosen: the orchestrator writes it when a drawn sidebar was cut into a menu.
+       */
+      chrome: z.enum(["standard-rail", "wide-rail", "icon-rail", "floating-rail", "right-rail", "topbar", "dock", "drawn-rail"]),
       auth: z.enum(["split-editorial", "split-reversed", "side-panel", "centered-minimal", "brand-wash", "top-anchored"]),
       /**
        * What the navigation is painted with: `dark` (the design's inverse

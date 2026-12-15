@@ -159,6 +159,10 @@ SCAFFOLD_DEFAULTS: tuple[str, ...] = (
     # it, and the template's says `DRAWN_SHELL = false`. Overwritten at
     # assembly, a design's own sidebar and top bar never showed (d6drawn).
     "src/components/DrawnShell.tsx",
+    # The drawn rail's stub, on the same terms: the layout imports it, and the
+    # template's says `DRAWN_RAIL = false`, so a tree built before it existed
+    # still compiles and draws the standard rail.
+    "src/components/DrawnRail.tsx",
     # THE KIT PARTS A SCREEN IS BUILT FROM (2026-10-07): a page that imports
     # one must find it, in an application built before it existed. Their
     # packages arrive when a page first imports them (`ui_engineer.SDK_PACKAGES`).

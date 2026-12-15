@@ -3936,7 +3936,8 @@
                 "floating-rail",
                 "right-rail",
                 "topbar",
-                "dock"
+                "dock",
+                "drawn-rail"
               ]
             },
             "auth": {

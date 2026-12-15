@@ -34,6 +34,7 @@ import { RouteBreadcrumb, type RouteNode } from "./RouteBreadcrumb";
 import { AppNavigator } from "@/components/AppNavigator";
 import { BrandMark, BRAND_LOGO } from "@/components/BrandMark";
 import DrawnShell, { DRAWN_SHELL } from "@/components/DrawnShell";
+import DrawnRail, { DRAWN_RAIL } from "@/components/DrawnRail";
 import { loadShell } from "@/components/DrawnShellLoad";
 import { schemas } from "@/schemas/registry";
 
@@ -304,7 +305,11 @@ const MAX_GLYPH_DESTINATIONS = 8;
  *  the pages the frame appends because the shell left them out. */
 async function menuDestinations(): Promise<number> {
   try {
-    const props = await loadNavProps();
+    // COUNTING NEEDS NO STYLE. With no curated menu, loadNavProps styles its
+    // fallback with shellIdentity(), which asks menuDestinations() again for an
+    // icon-rail design: the two called each other until the server ran out of
+    // memory (jzbb5n0n, 2026-12-04). Unstyled, the count ends.
+    const props = await loadNavProps({ styled: false });
     return flattenNav(props.groups).length;
   } catch {
     return 0;
@@ -699,7 +704,7 @@ async function readShellAppName(): Promise<string | undefined> {
   return undefined;
 }
 
-async function loadNavProps(): Promise<NavProps> {
+async function loadNavProps({ styled = true }: { styled?: boolean } = {}): Promise<NavProps> {
   // Prefer the generated shell — it already computed the frame, palette, and
   // curated groups. But that menu is FROZEN at generation time, so any page
   // added later (a refine pass, or the visual editor's addPage) is missing
@@ -729,7 +734,9 @@ async function loadNavProps(): Promise<NavProps> {
   }
   // Fallback: a flat menu from nav-flow (shell.json absent entirely), painted
   // with the app's OWN design identity instead of the hardcoded navy rail.
-  const { frame: _f, primary: _p, ...rail } = await shellIdentity();
+  const { frame: _f, primary: _p, ...rail } = styled
+    ? await shellIdentity()
+    : { frame: "sidebar" as const, primary: undefined, chrome: "standard-rail", mode: "dark" as const };
   let groups: Group[] = [];
   try {
     groups = navFlowShellItems(await readNavFlow(), new Set());
@@ -1000,6 +1007,58 @@ export default async function DashboardLayout({
   const outside = (session.user as { outsideOrg?: string } | undefined)?.outsideOrg;
   if (outside) return <OutsideOrganisation userId={String((session.user as { id?: string }).id ?? "")} slug={outside} />;
 
+  // Highlights the current destination in every rail/dock (server components
+  // can't know the URL; this tiny tracker follows soft navigations too).
+  // THE CURRENT PAGE IS LIT IN EVERY FRAME. The tracker ran once, as it was
+  // parsed — before the frame it sits in front of existed — so it found no
+  // item and nothing was ever lit; and it matched only the exact address, so
+  // a record page under a destination lit nothing either. F&B's admin clicked
+  // Menu Items and the rail stayed as it was (2026-10-02). Now: run when the
+  // page is ready and on every navigation; the destination whose address is
+  // the longest prefix of where you are is the one lit; the style is below.
+  // It sets `data-active` and `aria-current` before React hydrates, so every
+  // nav item says `suppressHydrationWarning`: without it each page logged a
+  // hydration mismatch, and every trial of every page read as broken
+  // (F&B live test, 2026-10-02).
+  const activeTracker = `(function(){function m(){var path=location.pathname,here=path+location.search;var items=Array.prototype.slice.call(document.querySelectorAll("[data-nav-item]"));var best="";items.forEach(function(a){var h=a.getAttribute("href")||"";if(!h||h.charAt(0)!=="/")return;var bare=h.split("?")[0];var hit=h===here||bare===path||(bare!=="/"&&path.indexOf(bare+"/")===0);if(hit&&(h===here||bare.length>best.length))best=h===here?here:bare;});items.forEach(function(a){var h=a.getAttribute("href")||"";var on=!!best&&(h===best||(h.split("?")[0]===best&&!items.some(function(b){return b.getAttribute("href")===here})));a.setAttribute("data-active",String(on));if(on)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});}function soon(){m();setTimeout(m,0);}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",soon);else soon();addEventListener("popstate",soon);var p=history.pushState;history.pushState=function(){p.apply(this,arguments);setTimeout(m,0)};var r=history.replaceState;history.replaceState=function(){r.apply(this,arguments);setTimeout(m,0)}})()`;
+  const trackerTag = (
+    <>
+      <style dangerouslySetInnerHTML={{ __html: `[data-nav-item][data-active="true"]{opacity:1!important;background:hsl(var(--primary) / .14)!important;color:hsl(var(--primary))!important;font-weight:600}` +
+        // ON A DARK RAIL THE LIT ENTRY IS LIGHT. Painted in the primary, it vanished
+        // into Criterion's deep-purple rail — indigo on purple (kkb5mzo3, 2026-11-03).
+        `[data-shell-nav][data-tone="dark"] [data-nav-item][data-active="true"]{background:rgba(255,255,255,.16)!important;color:#fff!important}` }} />
+      <script dangerouslySetInnerHTML={{ __html: activeTracker }} />
+    </>
+  );
+  // A FRAME DRAWN IN THE DESIGN COMES FIRST. When the design draws its own
+  // sidebar and top bar (`services/drawn`: `DRAWN_SHELL`), every page is shown in
+  // it and the application's own menu is never built — nothing below is needed,
+  // and building it anyway is where an empty menu looped until the server ran out
+  // of memory (jzbb5n0n, 2026-12-04). The application's own frame is the fallback.
+  if (DRAWN_SHELL) {
+    const role = String((session.user as { role?: string } | undefined)?.role ?? "");
+    const plansOnSale = await sellsPlans();
+    const cluster = session.user ? (
+      <>
+        <OrgSwitcher />
+        <LanguageSwitch />
+        <NotificationBell />
+        <AccountMenu name={session.user.name} email={session.user.email}
+                     role={(session.user as { role?: string }).role}
+                     compact={false} plans={plansOnSale} />
+      </>
+    ) : null;
+    // WHO IS SIGNED IN, as each shell's own read finds them: the drawing's
+    // sample person and organisation stood in every sidebar (wzml1sa6).
+    const shellData = await loadShell();
+    return (
+      <ShellStateProvider>
+        {trackerTag}
+        <DrawnShell controls={cluster} role={role} data={shellData}>{children}</DrawnShell>
+      </ShellStateProvider>
+    );
+  }
+
   const navProps = await loadNavProps();
   const role = String((session.user as { role?: string } | undefined)?.role ?? "");
   const scoped = hasAudience(navProps.groups);
@@ -1033,7 +1092,11 @@ export default async function DashboardLayout({
                    compact={compact} extras={compact ? extras : undefined} plans={plansOnSale} />
     </>
   ) : null;
-  const clusterInRail = ["wide-rail", "icon-rail", "right-rail", "floating-rail"].includes(chromeName);
+  // The drawn rail holds them too — but only when it is really drawn: named by a
+  // stale design-dna with no DRAWN_RAIL, the standard rail is what shows, and it
+  // has no foot for them.
+  const clusterInRail = ["wide-rail", "icon-rail", "right-rail", "floating-rail"].includes(chromeName)
+    || (chromeName === "drawn-rail" && DRAWN_RAIL);
   const clusterInBar = chromeName === "topbar" || identity.frame === "topbar";
   const caption = scoped && role ? role : undefined;
   const routeTree = await loadRouteTree();
@@ -1074,44 +1137,6 @@ export default async function DashboardLayout({
 
   // TOPBAR frame — chosen by the app's design identity (layout.navigation).
   // A structurally different shell, not just different paint.
-  // Highlights the current destination in every rail/dock (server components
-  // can't know the URL; this tiny tracker follows soft navigations too).
-  // THE CURRENT PAGE IS LIT IN EVERY FRAME. The tracker ran once, as it was
-  // parsed — before the frame it sits in front of existed — so it found no
-  // item and nothing was ever lit; and it matched only the exact address, so
-  // a record page under a destination lit nothing either. F&B's admin clicked
-  // Menu Items and the rail stayed as it was (2026-10-02). Now: run when the
-  // page is ready and on every navigation; the destination whose address is
-  // the longest prefix of where you are is the one lit; the style is below.
-  // It sets `data-active` and `aria-current` before React hydrates, so every
-  // nav item says `suppressHydrationWarning`: without it each page logged a
-  // hydration mismatch, and every trial of every page read as broken
-  // (F&B live test, 2026-10-02).
-  const activeTracker = `(function(){function m(){var path=location.pathname,here=path+location.search;var items=Array.prototype.slice.call(document.querySelectorAll("[data-nav-item]"));var best="";items.forEach(function(a){var h=a.getAttribute("href")||"";if(!h||h.charAt(0)!=="/")return;var bare=h.split("?")[0];var hit=h===here||bare===path||(bare!=="/"&&path.indexOf(bare+"/")===0);if(hit&&(h===here||bare.length>best.length))best=h===here?here:bare;});items.forEach(function(a){var h=a.getAttribute("href")||"";var on=!!best&&(h===best||(h.split("?")[0]===best&&!items.some(function(b){return b.getAttribute("href")===here})));a.setAttribute("data-active",String(on));if(on)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});}function soon(){m();setTimeout(m,0);}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",soon);else soon();addEventListener("popstate",soon);var p=history.pushState;history.pushState=function(){p.apply(this,arguments);setTimeout(m,0)};var r=history.replaceState;history.replaceState=function(){r.apply(this,arguments);setTimeout(m,0)}})()`;
-  const trackerTag = (
-    <>
-      <style dangerouslySetInnerHTML={{ __html: `[data-nav-item][data-active="true"]{opacity:1!important;background:hsl(var(--primary) / .14)!important;color:hsl(var(--primary))!important;font-weight:600}` +
-        // ON A DARK RAIL THE LIT ENTRY IS LIGHT. Painted in the primary, it vanished
-        // into Criterion's deep-purple rail — indigo on purple (kkb5mzo3, 2026-11-03).
-        `[data-shell-nav][data-tone="dark"] [data-nav-item][data-active="true"]{background:rgba(255,255,255,.16)!important;color:#fff!important}` }} />
-      <script dangerouslySetInnerHTML={{ __html: activeTracker }} />
-    </>
-  );
-  // THE DESIGN'S OWN FRAME. A design built as drawn draws its sidebar and top
-  // bar; they are converted once (`services/drawn`) and every page is shown in
-  // them, with the application's notifications and account menu where the
-  // drawing puts its bell. Without one, `DRAWN_SHELL` is false.
-  if (DRAWN_SHELL) {
-    // WHO IS SIGNED IN, as each shell's own read finds them: the drawing's
-    // sample person and organisation stood in every sidebar (wzml1sa6).
-    const shellData = await loadShell();
-    return (
-      <ShellStateProvider>
-        {trackerTag}
-        <DrawnShell controls={cluster} role={role} data={shellData}>{children}</DrawnShell>
-      </ShellStateProvider>
-    );
-  }
   // PB-6: persona-pills frame — the Claude-yoga-demo top-strip. When the
   // deterministic shell picker (services/shell_templates.select_frame) chose
   // "persona-pills" (i.e. 2-4 personas in nav-flow.personas, attached by
@@ -1236,6 +1261,19 @@ export default async function DashboardLayout({
         {mobileNav}
         <div className="flex min-h-0 flex-1 flex-row-reverse overflow-hidden">
           <WideRail props={navProps} appName={appName} caption={caption} footer={cluster} />{main}
+        </div>
+      </div>
+    );
+  } else if (chrome === "drawn-rail" && DRAWN_RAIL) {
+    // The design's own sidebar, looking as drawn and working as the menu does:
+    // the same groups, links and role filter every other rail is given. Only
+    // when the projector wrote one (DRAWN_RAIL); otherwise this chrome falls
+    // through to the standard rail below, never to an empty frame.
+    shell = (
+      <div className="flex h-screen flex-col overflow-hidden bg-background">
+        {mobileNav}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <DrawnRail groups={navProps.groups as never} appName={appName} caption={caption} role={role} footer={cluster} />{main}
         </div>
       </div>
     );
