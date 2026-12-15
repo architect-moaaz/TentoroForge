@@ -219,7 +219,23 @@ def _chat_model(api_key: str | None, *, model: str, max_tokens: int,
     if thinking is not None:
         # Anthropic extended thinking — ChatAnthropic forwards this verbatim.
         kwargs["thinking"] = thinking
-    return ChatAnthropic(**kwargs)
+    primary = ChatAnthropic(**kwargs)
+    # CLAUDE IS THE MODEL; KIMI ANSWERS ONLY WHEN CLAUDE CANNOT (`model_fallback`):
+    # no credit, a refused key, overloaded or down. The same messages, through
+    # Moonshot's Claude-compatible endpoint. Every caller here uses invoke /
+    # ainvoke / stream / astream, which a fallback chain answers the same way.
+    from services import model_fallback
+    to = model_fallback.fallback()
+    if to is None or not model_fallback.is_claude(model):
+        return primary
+    import anthropic
+
+    backup = ChatAnthropic(**{**kwargs, "model": to.model, "api_key": to.api_key,
+                              "anthropic_api_url": to.base_url, "max_retries": 2})
+    # A 400 is caught too: the SDK says "no credit" with one. A request Kimi
+    # finds wrong as well fails there, with Kimi's words, and is reported.
+    return primary.with_fallbacks([backup], exceptions_to_handle=(
+        *model_fallback.unavailable_errors(), anthropic.BadRequestError))
 
 
 # ── streaming (anthropic's `async with client.messages.stream(...)`) ─────

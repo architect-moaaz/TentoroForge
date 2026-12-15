@@ -637,6 +637,8 @@ class AnthropicModel:
     #: Gemini clients take (system, user, schema) and would reject the keyword.
     accepts_images: bool = True
     _client: Any = None
+    #: The client for Kimi, made the first time Claude cannot serve a call (`model_fallback`).
+    _fallback: Any = None
 
     #: Brotli is excluded deliberately. `anthropic` >= 1.x vendors `httpx2`,
     #: whose BrotliDecoder calls `brotli.Decompressor.process(data,
@@ -811,6 +813,7 @@ class AnthropicModel:
             },
         )
         client = self._anthropic()
+        used_model, enforced = self.model, self.enforces_schema
         # EVERY CALL STREAMS. The SDK refuses a non-streaming request it
         # estimates could exceed ~10 minutes (any large max_tokens), and a
         # fan-out's followers wait for the leader's FIRST streamed event to
@@ -818,8 +821,28 @@ class AnthropicModel:
         # with `create()` never sends that event, so a node under the old
         # threshold idled its followers for the whole wait bound. The
         # accumulated message is the same either way.
-        with client.messages.stream(**kwargs) as stream:
-            response = self._drain(stream)
+        try:
+            with client.messages.stream(**kwargs) as stream:
+                response = self._drain(stream)
+        except Exception as exc:
+            # CLAUDE IS THE MODEL; KIMI ANSWERS ONLY WHEN CLAUDE CANNOT — no
+            # credit, a refused key, overloaded or down (`model_fallback`). The
+            # same request, through Moonshot's Claude-compatible endpoint, which
+            # does not enforce the schema: it is sent aliased and read back.
+            from services import model_fallback
+            to = model_fallback.fallback()
+            if to is None or not model_fallback.is_claude(self.model) or not model_fallback.should_fall_back(exc):
+                raise
+            model_fallback.note(exc, to)
+            if self._fallback is None:
+                self._fallback = model_fallback.anthropic_client(
+                    to, default_headers={"accept-encoding": self.accept_encoding}, max_retries=2)
+            used_model, enforced = to.model, False
+            kwargs = {**kwargs, "model": to.model, "output_config": {
+                **kwargs["output_config"],
+                "format": {"type": "json_schema", "schema": _alias_keyword_properties(schema)}}}
+            with self._fallback.messages.stream(**kwargs) as stream:
+                response = self._drain(stream)
         # Check before reading content: a refusal returns HTTP 200 with an
         # empty or partial content list, and indexing it blindly raises.
         if response.stop_reason == "refusal":
@@ -830,7 +853,7 @@ class AnthropicModel:
             )
         u = response.usage
         spent = Usage(
-            model=self.model,
+            model=used_model,
             input_tokens=getattr(u, "input_tokens", 0) or 0,
             output_tokens=getattr(u, "output_tokens", 0) or 0,
             cache_read_tokens=getattr(u, "cache_read_input_tokens", 0) or 0,
@@ -854,7 +877,7 @@ class AnthropicModel:
                 why = (f"the model stopped ({stop or 'no stop reason'}) without "
                        f"writing an answer")
             raise NoAnswer(why, usage=spent, stop_reason=stop)
-        if not self.enforces_schema:
+        if not enforced:
             text = _unalias_keyword_properties(text)
         return ModelReply(text=text, usage=spent, stop_reason=stop)
 
