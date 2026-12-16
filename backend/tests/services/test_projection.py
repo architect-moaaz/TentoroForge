@@ -928,7 +928,7 @@ def test_launch_roles_come_from_the_pages_a_workflow_launches_from(tmp_path):
 
     from services import runtime_injector
     gate = inspect.getsource(runtime_injector)
-    assert 'allowed.includes("@signed-in") && Boolean(user?.id)' in gate, (
+    assert '|| allowed.includes("@signed-in")' in gate and 'const admitted = user?.id' in gate, (
         "the route has to read the same word the projection writes")
 
 

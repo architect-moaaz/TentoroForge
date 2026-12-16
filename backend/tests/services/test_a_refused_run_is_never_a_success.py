@@ -105,7 +105,9 @@ def test_a_public_page_admits_a_signed_in_person_too(tmp_path):
     assert "!su?.id))" not in route
     # And a page open to everyone signed in admits them — `users` says who a
     # page is FOR, and only `role_restricted` makes that a permission.
-    assert 'allowed.includes("@signed-in") && Boolean(user?.id)' in route
+    assert 'allowed.includes("@signed-in")' in route
+    # A signed-out caller is admitted by a public page ("*") alone (2026-12-16).
+    assert ': Boolean(allowed?.includes("*"));' in route
     data = (_TEMPLATES / "data-api-route.ts").read_text()
     assert '  if (roles.includes("*")) return false;' in data
     assert 'op === "read") return false' not in data

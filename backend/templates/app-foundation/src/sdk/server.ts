@@ -6,7 +6,7 @@
 // Server-only: imports the database. A `view.tsx` never imports this module;
 // it receives what `load` returned as props.
 
-import { auth } from "@/auth";
+import { actingUser } from "@/lib/api-keys";
 import * as engine from "@/lib/data-engine";
 import { actorCtx, resolveAggregate, resolveQuery, resolveSeries, resolveSimilar } from "@/lib/data-engine-bridge";
 import { ensureDataEngineInitialized } from "@/lib/data-init";
@@ -108,8 +108,8 @@ async function guestToken(): Promise<string | undefined> {
 async function actor() {
   const guest = await guestToken();
   try {
-    const session = await auth();
-    const ctx = actorCtx(session?.user as Record<string, unknown> | undefined) ?? {};
+    // The session's person — or, on an API call made with a platform key, the key (`lib/api-keys`).
+    const ctx = actorCtx(await actingUser()) ?? {};
     return guest ? { ...ctx, guest } : ctx;
   } catch {
     return guest ? { guest } : {};
@@ -165,7 +165,7 @@ function notThere(err: unknown): boolean {
 /** The signed-in user, or null. */
 export async function currentUser(): Promise<SessionUser | null> {
   try {
-    const u = (await auth())?.user as Record<string, unknown> | undefined;
+    const u = await actingUser();
     if (!u?.id) return null;
     const s = (v: unknown) => (v === undefined || v === null ? null : String(v));
     return { id: String(u.id), name: s(u.name), email: s(u.email), role: s(u.role) };

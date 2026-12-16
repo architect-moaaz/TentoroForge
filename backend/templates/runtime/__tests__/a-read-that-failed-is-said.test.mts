@@ -13,6 +13,8 @@ g.__reports = [];
 installHarness({
   stubs: {
     "@/auth": "export const auth = async () => ({ user: { id: 'u1', role: 'Parent' } });",
+    // Who is calling (the session's person here; a platform key on an API call).
+    "@/lib/api-keys": "export const actingUser = async () => ({ id: 'u1', role: 'Parent' });",
     "@/lib/data-engine": `
       export const query = async (e) => { if (e === 'Child') throw new Error('Unknown entity: Child'); return { data: [{ id: 'd1' }], total: 1 }; };
       export const findById = async (e, id) => {
