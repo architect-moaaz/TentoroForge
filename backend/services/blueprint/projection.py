@@ -4465,6 +4465,33 @@ def ownership_rules(doc: dict) -> dict[str, list[dict]]:
             for key in ("memberColumn", "memberEmailColumn", "memberUserColumn"):
                 if item.get(key):
                     rule[key] = str(item[key])
+        # A ROLE THE RULE EXEMPTS STILL READS ONLY SOME ROWS: per role, the rows in
+        # these states and the rows one of their own records points at. The
+        # pointing records are written as their TABLES, like `through`.
+        reads_for = item.get("readsFor")
+        if isinstance(reads_for, dict) and reads_for:
+            narrowed: dict[str, Any] = {}
+            for role_name, spec in reads_for.items():
+                if not isinstance(spec, dict):
+                    continue
+                one: dict[str, Any] = {}
+                where = spec.get("where")
+                if isinstance(where, dict) and where:
+                    one["where"] = {str(k): (list(v) if isinstance(v, list) else v) for k, v in where.items()}
+                refs = []
+                for ref in spec.get("referencedBy") or []:
+                    if not isinstance(ref, dict) or not ref.get("entity") or not ref.get("column"):
+                        continue
+                    target = by_key.get(_canonical_key(str(ref["entity"])))
+                    refs.append({"table": str((target.get("table") or to_snake(target.get("name") or ""))
+                                              if target else ref["entity"]),
+                                 "column": str(ref["column"])})
+                if refs:
+                    one["referencedBy"] = refs
+                # A role named with nothing it may read reads nothing: an empty entry still narrows.
+                narrowed[str(role_name)] = one
+            if narrowed:
+                rule["readsFor"] = narrowed
         # Key the rule under every spelling of the entity it actually resolves
         # to, so an SSR source asking for `rentPayments` and a route asking for
         # `rent-payments` both find it. An unresolved entity is still emitted
@@ -4548,6 +4575,10 @@ def render_ownership_rules_module(manifest: dict[str, list[dict]]) -> str:
         "  readsUnclaimed?: boolean;\n"
         "  /** With `readsUnclaimed`: only the unclaimed rows whose column is one of these values are read. */\n"
         "  unclaimedWhere?: Record<string, string | string[]>;\n"
+        "  /** Roles in `unscopedRoles` that still READ only some rows: the rows in these\n"
+        "   *  states, and the rows one of their own records (a table + its column) points at.\n"
+        "   *  Writes keep the exemption. */\n"
+        "  readsFor?: Record<string, { where?: Record<string, string | string[]>; referencedBy?: { table: string; column: string }[] }>;\n"
         "  roles?: string[];\n"
         "  /** For scope \"member\": the membership table, its organisation column, and\n"
         "   *  the column matching the actor (their email, or their user id). */\n"

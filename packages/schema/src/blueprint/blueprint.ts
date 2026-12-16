@@ -2713,6 +2713,37 @@ export const RecordScopeRule = z.object({
     .describe("With `readsUnclaimed`: only the rows nobody holds yet whose column has one of these values are readable, e.g. {\"status\": \"ready_for_pickup\"}: a driver sees an order only once it is ready, not while it is being placed or cooked.")
     .optional(),
   /**
+   * A ROLE THE RULE EXEMPTS MAY STILL READ ONLY SOME ROWS. DITANS's candidates
+   * were exempt from the organisation scope on jobs so they could browse the
+   * board, and so read every job: drafts, confidential ones, agency fees
+   * (2026-12-17). Per exempt role: the rows in these states, and the rows a
+   * record of theirs points at. Writes keep the exemption.
+   */
+  readsFor: z
+    .record(
+      z.string(),
+      z.object({
+        where: z
+          .record(z.string(), z.union([z.string(), z.array(z.string())]))
+          .describe("Rows whose column has one of these values, e.g. {\"status\": \"live\"}.")
+          .optional(),
+        referencedBy: z
+          .array(z.object({
+            entity: z.string().describe("A record that is this person's under its own scope rule."),
+            column: z.string().describe("Its column holding this entity's id."),
+          }))
+          .describe("Rows one of this person's own records points at, e.g. the jobs their applications are for.")
+          .optional(),
+      }),
+    )
+    .describe(
+      "For a role named in `unscopedRoles` that should still read only some rows: per role, the rows in the " +
+      "states `where` names, plus the rows one of their own records (`referencedBy`) points at. Writes keep the " +
+      "exemption. Use it where a role browses what is published (open listings) but must not read drafts or " +
+      "internal records, and still needs the ones it is involved in after they close.",
+    )
+    .optional(),
+  /**
    * WHERE THE ACTOR'S VALUE COMES FROM. A `scope: "workspace"` rule compares
    * the row's column to "the workspace id the session carries", and nothing
    * said which users column that is. On a hotel group whose GMs are scoped
