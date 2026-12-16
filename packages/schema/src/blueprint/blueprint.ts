@@ -2969,6 +2969,8 @@ export const DesignSourceFrame = z.object({
         to: z.string().optional(),
         /** Pressed in a repeated row or card: it acts on that row's record. */
         each: z.boolean().optional(),
+        /** A side bar entry (asked once for the whole design), not a thing on this frame. */
+        menu: z.boolean().optional(),
         /** The heading it sits under ("SHIFT" for a "Rotating" tick). */
         group: z.string().optional(),
         entity: z.string().optional(),

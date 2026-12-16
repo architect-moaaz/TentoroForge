@@ -2765,13 +2765,13 @@ def drawn_design_hold(doc: dict, node: str, output_dir: Any = None) -> str:
 def _drawn_menu(doc: dict, output_dir: Any) -> str:
     """The drawn sidebar's entries, in order, as one line; "" when the design draws
     none, or draws more than one product (each has its own)."""
-    from services.drawn.convert import prepare
+    from services.drawn.convert import single_rail
 
-    rails = prepare(doc, output_dir).rails
-    if len(rails) != 1:
+    rail = single_rail(doc, output_dir)
+    if rail is None:
         return ""
     parts: list[str] = []
-    for item in next(iter(rails.values())).items:
+    for item in rail.items:
         if item["kind"] == "heading":
             parts.append(f"{item['label']}:")
         elif item["children"]:

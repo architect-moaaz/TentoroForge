@@ -158,7 +158,7 @@ def _score(node: dict) -> int:
     return n
 
 
-def _find_nav(node: dict, depth: int = 0) -> dict | None:
+def _find_nav(node: dict) -> dict | None:
     """The layer holding the most menu entries: the menu."""
     best, best_score = None, 0
     stack = [(node, 0)]

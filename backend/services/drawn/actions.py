@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import json
+from collections import Counter
 import time
 from typing import Any
 
@@ -130,7 +131,7 @@ def numbered(screens: list[dict]) -> tuple[list[dict], dict[str, str]]:
     # shares with its page (`overlays` reads only the page's own things).
     for s in screens:
         for it in s.get("menu") or []:
-            items.append({"n": len(items) + 1, "ref": s["ref"], **it, "menu": True})
+            items.append({"n": len(items) + 1, "ref": s["ref"], **it})
     return items, over
 
 
@@ -139,7 +140,7 @@ def user_prompt(screens: list[dict], items: list[dict], over: dict[str, str], *,
     names = {s["ref"]: s["name"] for s in screens}
     lines = ["SCREENS (frame id: name)"]
     for s in screens:
-        lines.append(f"- {s['ref']}: {s['name']}" + (f" (drawn over {s['ref'] and over[s['ref']]}: "
+        lines.append(f"- {s['ref']}: {s['name']}" + (f" (drawn over {over[s['ref']]}: "
                                                       f"{names[over[s['ref']]]}, a dialog)" if s["ref"] in over else ""))
     if brief:
         lines += ["", "WHAT THE PERSON SAID ABOUT THE APP", brief]
@@ -183,7 +184,7 @@ def check(answers: list[dict], items: list[dict], screens: list[dict]) -> list[s
     got = [a.get("n") for a in answers if isinstance(a, dict)]
     for n in sorted(asked - set(got)):
         problems.append(f"{n}: not answered")
-    for n in sorted({n for n in got if got.count(n) > 1}):
+    for n in sorted(n for n, k in Counter(got).items() if k > 1):
         problems.append(f"{n}: answered more than once")
     for a in answers:
         if not isinstance(a, dict):

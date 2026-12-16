@@ -268,10 +268,8 @@ class Reader:
         boxes = [c for c in kids(n) if c["type"] != "TEXT" and surface(c) and box(c)[2] >= 120 and 28 <= box(c)[3] <= 220
                  and all(left_aligned(t, c) for t in texts(c))]
         if "text box" in named and boxes:
-            inner = boxes[0]
             self.add("text box", n, label, why="a box with left-aligned text, named as a field")
             self.items[-1].label = words(n)
-            del inner
             return True
 
         # tick box: a small square (or circle) beside one text
@@ -441,8 +439,9 @@ def links_of(n: dict) -> list[dict]:
     return out
 
 
-def headings(items: list[Item], frame: dict) -> None:
+def headings(items: list[Item], frame: dict, boxes: dict[str, tuple] | None = None) -> None:
     """Each tick box gets the heading it sits under: the nearest text above it in its group, not itself a tick."""
+    boxes = boxes if boxes is not None else box_index(frame)
     parents: dict[str, dict] = {}
     for n in walk(frame):
         for c in kids(n):
@@ -451,10 +450,11 @@ def headings(items: list[Item], frame: dict) -> None:
     labels = {it.label for it in ticks.values()}
     for nid, it in ticks.items():
         p = parents.get(nid)
+        y = boxes.get(nid, (0, 0, 0, 0))[1]
         for _ in range(3):
             if p is None:
                 break
-            above = [t for t in texts(p) if clean(t["characters"]) not in labels and box(t)[1] <= box_of(frame, nid)[1]
+            above = [t for t in texts(p) if clean(t["characters"]) not in labels and box(t)[1] <= y
                      and short(clean(t["characters"]), 40, 6)]
             if above:
                 it.group = clean(max(above, key=lambda t: box(t)[1])["characters"])
@@ -462,20 +462,23 @@ def headings(items: list[Item], frame: dict) -> None:
             p = parents.get(str(p.get("id")))
 
 
-def box_of(frame: dict, nid: str) -> tuple:
+def box_index(frame: dict) -> dict[str, tuple]:
+    """Every node's box by its id, read in one walk (looked up per item, not walked per item)."""
+    out: dict[str, tuple] = {}
     for n in walk(frame):
-        if str(n.get("id")) == nid:
-            return box(n)
-    return (0, 0, 0, 0)
+        out.setdefault(str(n.get("id")), box(n))
+    return out
 
 
 def read_frame(frame: dict) -> dict:
     """Everything touchable on one frame, as plain data."""
     r = Reader(frame)
     r.read(frame)
-    headings(r.items, frame)
-    r.items.sort(key=lambda it: (["top bar", "side bar", "page"].index(it.region), box_of(frame, it.node)[1],
-                                 box_of(frame, it.node)[0]))
+    boxes = box_index(frame)
+    headings(r.items, frame, boxes)
+    none = (0, 0, 0, 0)
+    r.items.sort(key=lambda it: (["top bar", "side bar", "page"].index(it.region), boxes.get(it.node, none)[1],
+                                 boxes.get(it.node, none)[0]))
     return {"frame": str(frame.get("id")), "name": clean(frame.get("name", "")), "prototypeLinks": r.links_total,
             "regions": [name for name, _ in r.regions], "items": [it.as_dict() for it in r.items]}
 

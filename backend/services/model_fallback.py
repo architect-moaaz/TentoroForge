@@ -59,16 +59,12 @@ def unavailable_errors() -> tuple[type[BaseException], ...]:
 
 def should_fall_back(exc: BaseException) -> bool:
     """Whether this failure means Claude cannot serve the call, so Kimi should try."""
-    import anthropic
-
     if isinstance(exc, unavailable_errors()):
         return True
     status = getattr(exc, "status_code", None)
     if isinstance(status, int) and status >= 500:
         return True
-    if isinstance(exc, getattr(anthropic, "BadRequestError", ())):
-        return any(w in str(exc).lower() for w in _NO_CREDIT)
-    return False
+    return isinstance(exc, NoCredit)
 
 
 class _NoCreditCheck(type):

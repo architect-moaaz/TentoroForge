@@ -3628,6 +3628,9 @@
                       "each": {
                         "type": "boolean"
                       },
+                      "menu": {
+                        "type": "boolean"
+                      },
                       "group": {
                         "type": "string"
                       },

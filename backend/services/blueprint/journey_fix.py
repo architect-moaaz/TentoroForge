@@ -117,9 +117,8 @@ def parse_choice(message: str, failures: list[dict[str, Any]]) -> tuple[list[dic
     by_key = {key_of(f): f for f in failures}
     chosen: list[dict[str, Any]] = []
     unknown: list[str] = []
-    for name in (n.strip().strip(".").strip() for n in re.split(r";|\n", m.group(1))):
-        if not name:
-            continue
+    from services.blueprint.verify_choices import _names
+    for name in _names(m.group(1)):
         f = by_key.get(name)
         if f is None:
             unknown.append(name)

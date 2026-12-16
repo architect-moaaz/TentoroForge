@@ -25,8 +25,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from services.drawn import rail_parts as R
-from services.drawn.shell import _box
-from services.drawn.tsx import Emitter, _indent, _px
+from services.drawn.tsx import Emitter, _indent
 
 #: A drawn layer with more words than this is not a brand mark.
 BRAND_WORDS = 4
@@ -168,7 +167,7 @@ def build(parts: R.RailParts, emitter: Emitter, parent: dict | None = None) -> B
     for e in parts.entries:
         if e.kind == R.SUBMENU:
             continue
-        item = {"kind": e.kind if e.kind != R.CHILD else R.CHILD, "label": e.label, "icon": "", "count": e.count,
+        item = {"kind": e.kind, "label": e.label, "icon": "", "count": e.count,
                 "children": []}
         if e.icon_node is not None:
             item["icon"] = emitter.assets.svg(e.icon_node)
@@ -181,7 +180,7 @@ def build(parts: R.RailParts, emitter: Emitter, parent: dict | None = None) -> B
     return built
 
 
-def source(built: Built, resolve: Callable[[str], str], *, app_name: str = "",
+def source(built: Built, resolve: Callable[[str], str], *,
            roles_of: Callable[[str], list[str]] | None = None) -> str:
     """The file the app renders. ``resolve(label)`` is the page an entry named so
     leads to, or "" where it leads nowhere (it is then drawn, but not a link).
@@ -236,7 +235,7 @@ def source(built: Built, resolve: Callable[[str], str], *, app_name: str = "",
         "}",
         f"const LIT_FILL = {fill};",
         "",
-        "// Where you are, in the menu's own words: \"My Jobs › My applications\" — the group an entry sits in,",
+        "// Where you are, in the menu's own words: \"<group> › <entry>\" — the group an entry sits in,",
         "// then the entry. \"\" where the menu does not hold the page. The drawn frame's trail reads it.",
         "export function railTrail(path: string): string {",
         "  const at = (href: string) => !!href && (path === href.split(\"?\")[0] || path.startsWith(href.split(\"?\")[0] + \"/\"));",
@@ -249,12 +248,12 @@ def source(built: Built, resolve: Callable[[str], str], *, app_name: str = "",
         "}",
         "",
         "// The page you are on: the entry whose address (its query left aside) is the longest start of the path —",
-        "// so a record under an entry (\"/offers/123\" under \"/offers\") lights that entry, as the trail names it.",
+        "// so a record under an entry (\"/things/123\" under \"/things\") lights that entry, as the trail names it.",
+        "const ADDRESSES = RAIL.flatMap((i) => [i.href, ...i.children.map((c) => c.href)]).map((h) => h.split(\"?\")[0]).filter(Boolean);",
         "function lit(path: string): string {",
         "  let best = \"\";",
-        "  for (const h of RAIL.flatMap((i) => [i.href, ...i.children.map((c) => c.href)])) {",
-        "    const bare = h.split(\"?\")[0];",
-        "    if (bare && (path === bare || (bare !== \"/\" && path.startsWith(bare + \"/\"))) && bare.length > best.length) best = bare;",
+        "  for (const bare of ADDRESSES) {",
+        "    if ((path === bare || (bare !== \"/\" && path.startsWith(bare + \"/\"))) && bare.length > best.length) best = bare;",
         "  }",
         "  return best;",
         "}",
@@ -321,8 +320,7 @@ def source(built: Built, resolve: Callable[[str], str], *, app_name: str = "",
            "[data-drawn-rail] [data-rail-footer] .absolute.z-50{top:auto;bottom:100%;margin-top:0;"
            "margin-bottom:.5rem;left:0;right:auto}")
     body += [
-        "export default function DrawnRail(props: { groups?: unknown; appName?: string; caption?: string; role?: string; "
-        "footer?: React.ReactNode }) {",
+        "export default function DrawnRail(props: { role?: string; footer?: React.ReactNode }) {",
         "  return (",
         f'    <nav data-shell-nav="" data-drawn-rail="" data-tone="{tone}" className="{built.root}">',
         f"      <style>{{{json.dumps(css)}}}</style>",
@@ -357,4 +355,4 @@ def source(built: Built, resolve: Callable[[str], str], *, app_name: str = "",
         "}",
         "",
     ]
-    return "\n".join(line for line in body if line is not None)
+    return "\n".join(body)

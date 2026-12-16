@@ -121,8 +121,16 @@ _LOCK = threading.Lock()
 
 
 def _signature(doc: dict, output_dir: str | Path) -> str:
-    frames = [(s.get("id"), s.get("extractedAt"), f.get("nodeId")) for s, f in _spec_frames(doc)]
+    # The decided actions are read too (`decided`, `menu`): a design decided again is read again.
+    frames = [(s.get("id"), s.get("extractedAt"), f.get("nodeId"), f.get("actions")) for s, f in _spec_frames(doc)]
     return hashlib.sha1(json.dumps([str(output_dir), frames], default=str).encode()).hexdigest()
+
+
+def single_rail(doc: dict, output_dir: str | Path) -> Any:
+    """The design's one drawn sidebar cut into a working menu (`rail.Built`), or None when it draws none, or
+    draws more than one product (each has its own: not yet)."""
+    rails = prepare(doc, output_dir).rails
+    return next(iter(rails.values())) if len(rails) == 1 else None
 
 
 def prepare(doc: dict, output_dir: str | Path) -> Prepared:

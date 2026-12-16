@@ -4202,10 +4202,9 @@ def _project_drawn_rail(svc: BlueprintService) -> None:
     drawn = False
     if any(str(s.get("treatAs") or "") == "specification" for s in svc.doc.get("designSources") or []):
         try:
-            from services.drawn.convert import prepare
-            rails = prepare(svc.doc, svc.output_dir).rails
-            # One product drawn, one sidebar. Several side by side each have their own: not yet.
-            drawn = len(rails) == 1 and bool(next(iter(rails.values())).items)
+            from services.drawn.convert import single_rail
+            rail = single_rail(svc.doc, svc.output_dir)
+            drawn = rail is not None and bool(rail.items)
         except Exception as exc:  # noqa: BLE001 — an unreadable drawing leaves the agent's frame
             logger.warning("[drawn-rail] the drawing was not read: %s", exc)
     if drawn:

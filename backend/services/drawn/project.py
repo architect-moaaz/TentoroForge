@@ -243,9 +243,12 @@ def label_resolver(doc: dict, shell: dict, output_dir: str | Path | None = None)
         # ITS QUERY: "…/interviews-feedback?tab=feedback-due" is a tab of a live
         # page, and was written "#", a menu entry that opened nothing (wzml1sa6,
         # 2026-11-25).
-        target = links.get(label.strip().lower())
-        return (bound if _route_of(bound) in live else "") or by_frame.get(target or "", "") \
-            or lit.get(label.strip().lower(), "") or by_name.get(label.strip().lower(), "")
+        key = label.strip().lower()
+        target = links.get(key)
+        route = (bound if _route_of(bound) in live else "") or by_frame.get(target or "", "") \
+            or lit.get(key, "") or by_name.get(key, "")
+        # A MENU CANNOT NAME A RECORD (as `action_routes`): `/offers/[id]` is no place to send anyone.
+        return "" if "[" in _route_of(route) else route
 
     return resolve
 
@@ -593,11 +596,9 @@ def project_drawn(doc: dict, output_dir: str | Path, app_root: str | Path) -> di
 def _rail_labels(doc: dict, output_dir: str | Path) -> list[str]:
     """The drawn menu's entry labels, as the working menu was cut from it; [] when there is none."""
     try:
-        from services.drawn.convert import prepare
-        rails = prepare(doc, output_dir).rails
-        if len(rails) != 1:
-            return []
-        return [str(i["label"]) for i in next(iter(rails.values())).items if i.get("label")]
+        from services.drawn.convert import single_rail
+        rail = single_rail(doc, output_dir)
+        return [str(i["label"]) for i in rail.items if i.get("label")] if rail is not None else []
     except Exception:  # noqa: BLE001 — no menu read leaves the frame as drawn
         return []
 
@@ -620,13 +621,11 @@ def rail_in_shell(code: str, labels: list[str]) -> str | None:
     if len(labels) < 2 or not all(f">{label}<" in block for label in labels[:3]):
         return None
     lines[start:end + 1] = ["      <DrawnRail role={props.role} footer={props.controls} />"]
-    out = "\n".join(lines)
     first_import = next((i for i, l in enumerate(lines) if l.startswith("import ")), None)
     if first_import is None:
         return None
-    out_lines = out.split("\n")
-    out_lines.insert(first_import + 1, 'import DrawnRail from "@/components/DrawnRail";')
-    out = "\n".join(out_lines)
+    lines.insert(first_import + 1, 'import DrawnRail from "@/components/DrawnRail";')
+    out = "\n".join(lines)
     # Its props say who is signed in, so the menu offers what that role may open.
     out, n = re.subn(r"(export type \w+Props = \{\n)", r"\1  role?: string;\n", out, count=1)
     return out if n == 1 else None

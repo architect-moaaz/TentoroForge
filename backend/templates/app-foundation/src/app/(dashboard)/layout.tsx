@@ -1273,7 +1273,7 @@ export default async function DashboardLayout({
       <div className="flex h-screen flex-col overflow-hidden bg-background">
         {mobileNav}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <DrawnRail groups={navProps.groups as never} appName={appName} caption={caption} role={role} footer={cluster} />{main}
+          <DrawnRail role={role} footer={cluster} />{main}
         </div>
       </div>
     );

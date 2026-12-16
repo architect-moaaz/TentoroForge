@@ -113,8 +113,10 @@ def design_system_from(ref: DesignReference) -> dict[str, Any]:
 
     # THE PRIMARY IS WHAT ACTIONS ARE PAINTED IN, when the frames' buttons
     # agree on one (`styles.action_colours`) and the file published no colours.
+    # The frames are read once for every count below; only when the file published no colours.
+    documents = _styles._documents(ref.screens) if "colors" in out and not ref.tokens.colors else []
+    actions = _styles.action_colours(documents) if documents else None
     if "colors" in out and not ref.tokens.colors:
-        actions = _styles.action_colours(_styles._documents(ref.screens))
         if actions and actions.most_common(1)[0][1] >= _styles.MIN_USES:
             primary = actions.most_common(1)[0][0]
             colors = dict(out["colors"])
@@ -129,12 +131,11 @@ def design_system_from(ref: DesignReference) -> dict[str, Any]:
     # neither in the drawing's facts it invented them (Ditans: a hairline #eef2f4 the design never
     # uses). Published colours still win: only when the file published none.
     if "colors" in out and not ref.tokens.colors:
-        documents = _styles._documents(ref.screens)
         colors = dict(out["colors"])
         # AN ACCENT NO BUTTON IS PAINTED IN IS NOT THE ACCENT. Its job is "the one thing to act on";
         # Ditans' coral was a badge and a few words, never a button, while every call to action is
         # blue — and the agent was told to paint "Apply now" coral. Only when the buttons were found.
-        pressed = _styles.action_colours(documents)
+        pressed = actions
         if pressed and colors.get("accent") and colors.get("accent") not in pressed \
                 and sum(pressed.values()) >= _styles.MIN_USES:
             colors["accent"] = colors.get("primary") or pressed.most_common(1)[0][0]

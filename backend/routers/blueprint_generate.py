@@ -2490,7 +2490,6 @@ async def smith_chat(
                                      "options": [VERIFY_PICK_OPTION], "status": "asked"})
                     return {"status": "asked"}
             if svc is not None and _is_built(output_dir) and _is_verify_consent(req.message):
-                from services.blueprint import verify_choices
                 part = verify_choices.parse(req.message, svc.doc)
                 if part is not None:
                     if part.unknown:
