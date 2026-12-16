@@ -51,6 +51,12 @@ installHarness({
       export const similar = rec("similar", { rows: [], error: null });
       export const near = rec("near", [{ id: "t1", distanceKm: 1.2 }]);
     `,
+    // Who is calling: here the SDK stand-in's person (a session), or nobody.
+    "@/lib/api-keys": `
+      import { currentUser } from "@/sdk/server";
+      export const callerOf = async () => { const user = await currentUser(); return user ? { user, via: "session" } : { user: null, via: "none" }; };
+      export const unauthorised = () => Response.json({ error: { code: "UNAUTHORIZED", message: "Sign in" } }, { status: 401 });
+      export const asCaller = async (_u, fn) => fn();`,
   },
   redirect: { "@/sdk/geo": geo },
 });
@@ -168,11 +174,12 @@ eqJson(r.status, 200, "and its widget");
 
 sdk.setUser(null);
 r = await post("list", { entity: "Order" });
-eqJson([r.status, r.json.error?.code], [401, "UNAUTHENTICATED"], "nobody signed in: an authenticated page's entity is a 401");
+eqJson([r.status, r.json.error?.code], [401, "UNAUTHORIZED"], "nobody signed in: an authenticated page's entity is a 401");
 r = await post("list", { entity: "Audit" });
 eqJson(r.status, 401, "and an Admin's");
 r = await post("list", { entity: "Tool" });
-eqJson(r.status, 200, "an entity a PUBLIC page reads is anyone's");
+// A PUBLIC page reads on the server; over HTTP nobody unidentified reads anything (2026-12-16).
+eqJson([r.status, r.calls.filter((c: unknown[]) => c[0] === "listPage").length], [401, 0], "nor an entity a PUBLIC page reads");
 r = await post("widget", { id: "WID-001" });
 eqJson(r.status, 401, "a widget on an authenticated page is not anonymous");
 sdk.setUser(admin);

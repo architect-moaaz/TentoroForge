@@ -1854,7 +1854,9 @@ import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
 import { initializeRuntime } from "@/lib/runtime-loader";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
-import { auth } from "@/auth";
+// THE CALLER IS A SIGNED-IN PERSON, A KEY THE PLATFORM ISSUED, OR — only for a
+// process a public page starts — a signed-out visitor (`lib/api-keys`).
+import { callerOf, unauthorised } from "@/lib/api-keys";
 
 export async function POST(
   request: Request,
@@ -1903,8 +1905,11 @@ export async function POST(
     // Acting user from the SERVER session (never trust a client-sent user). The
     // workflow runtime defaults owner FKs (ownerId/landlordId/userId/…) from
     // ctx.user.id; without this an authed create hits a NOT NULL FK error.
-    const session = await auth();
-    const su = session?.user as { id?: string; role?: string; email?: string | null; [k: string]: unknown } | undefined;
+    // A platform key acts as the role it was made for; a wrong or revoked key is
+    // refused outright, never taken for a signed-out visitor.
+    const caller = await callerOf(request);
+    if (caller.via === "bad-key") return unauthorised(caller) as NextResponse;
+    const su = caller.user as { id?: string; role?: string; email?: string | null; [k: string]: unknown } | null | undefined;
     // Every scalar column of the session user rides into the workflow — a
     // gate compares the case's property to the actor's home property.
     const user = su?.id
@@ -1955,12 +1960,19 @@ export async function POST(
     // be stricter than the app that offers the control. 0l133sp2's admin
     // filled in "List a Tool", uploaded a photo and got 403 from a page the
     // menu had just shown them.
+    // NOBODY UNIDENTIFIED RUNS A PROCESS NO PUBLIC PAGE STARTS. A process with
+    // no launching page admitted every caller, signed in or not, so anyone could
+    // start it through the API; a signed-out visitor now runs only what a public
+    // page ("*") offers them, and is told to sign in (or bring a key) otherwise.
     const allowed = LAUNCH_ROLES[id] ?? null;
-    const admitted = !allowed
-      || allowed.includes("*")
-      || (allowed.includes("@signed-in") && Boolean(user?.id))
-      || allowed.includes(String(user?.role ?? ""));
+    const admitted = user?.id
+      ? (!allowed
+        || allowed.includes("*")
+        || allowed.includes("@signed-in")
+        || allowed.includes(String(user?.role ?? "")))
+      : Boolean(allowed?.includes("*"));
     if (!admitted) {
+      if (!user?.id) return unauthorised(caller) as NextResponse;
       return NextResponse.json({ error: "This action is not available to your role" }, { status: 403 });
     }
     // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): after the
@@ -2214,7 +2226,9 @@ export async function POST(
 import { NextResponse } from "next/server";
 import { emitEventAndProcess } from "@/lib/events/bus";
 import { initializeRuntime } from "@/lib/runtime-loader";
-import { auth } from "@/auth";
+// AN EVENT IS SOMEBODY'S: a signed-in person, or a system with a key the
+// platform issued for this app (`lib/api-keys`). Nobody else puts one on the bus.
+import { callerOf, unauthorised } from "@/lib/api-keys";
 
 export async function POST(
   request: Request,
@@ -2235,8 +2249,9 @@ export async function POST(
       if (k.startsWith("__")) continue;
       input[k] = v;
     }
-    const session = await auth();
-    const su = session?.user as { id?: string; role?: string; email?: string | null; activeOrgId?: string | null } | undefined;
+    const caller = await callerOf(request);
+    if (!caller.user) return unauthorised(caller) as NextResponse;
+    const su = caller.user as { id?: string; role?: string; email?: string | null; activeOrgId?: string | null } | undefined;
     // The organisation they act in rides with them: a step that changes access
     // reads their role THERE (r19 review).
     const user = su?.id ? { id: su.id, role: su.role, email: su.email ?? undefined, activeOrgId: su.activeOrgId ?? null } : undefined;
@@ -2771,7 +2786,7 @@ import { NextResponse } from "next/server";
 import { triggerWorkflow, triggerWorkflowEvent, loadWorkflows, listWorkflows } from "@/lib/workflows";
 import { initializeRuntime } from "@/lib/runtime-loader";
 import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
-import { auth } from "@/auth";
+import { callerOf, unauthorised } from "@/lib/api-keys";
 
 export async function POST(request: Request) {
   await initializeRuntime();
@@ -2790,7 +2805,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const su = (await auth())?.user as { id?: string; role?: string; email?: string | null } | undefined;
+    const caller = await callerOf(request);
+    if (caller.via === "bad-key") return unauthorised(caller) as NextResponse;
+    const su = (caller.user ?? undefined) as { id?: string; role?: string; email?: string | null } | undefined;
     const user = su?.id ? { ...su, id: String(su.id), role: su.role, email: su.email ?? undefined } : undefined;
     if (!user) payload.__anonymousCaller = true;
 
@@ -2803,8 +2820,10 @@ export async function POST(request: Request) {
     for (const wf of starts) {
       const allowed = (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.id)]
         ?? (wf.blueprintId ? (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.blueprintId)] : null) ?? null;
-      const admitted = !allowed || allowed.includes("*")
-        || (allowed.includes("@signed-in") && Boolean(user?.id)) || allowed.includes(String(user?.role ?? ""));
+      // Nobody unidentified starts a process no public page ("*") offers them.
+      const admitted = user?.id
+        ? (!allowed || allowed.includes("*") || allowed.includes("@signed-in") || allowed.includes(String(user?.role ?? "")))
+        : Boolean(allowed?.includes("*"));
       if (!admitted) return NextResponse.json({ error: "This action is not available to your role" }, { status: user ? 403 : 401 });
       if (user) {
         let verdict: unknown = true;

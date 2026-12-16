@@ -207,6 +207,12 @@ ENGINE_FOUNDATION_FILES: tuple[str, ...] = (
     "src/auth.ts", "src/db/schema/user.ts", "src/sdk/auth.tsx", "src/lib/session-cookie.ts",
 )
 
+#: WHO MAY CALL THE DATA APIS (2026-12-16): a signed-in person or a key the
+#: platform issued (`services/app_keys`). The data, read and workflow routes
+#: import the check, so it is written into every app that has them — and the
+#: keys' table is declared so the schema push keeps it.
+API_KEY_FILES: tuple[str, ...] = ("src/lib/api-keys.ts", "src/db/schema/_forge_api_keys.ts")
+
 #: Files `src/auth.ts` imports that arrived after apps were built: written
 #: (not only refreshed) wherever the app has an `auth.ts`, or the refreshed
 #: one would import a file the app does not have. What stands between a right
@@ -313,6 +319,39 @@ AUTH_ROUTES_WHERE_PRESENT: tuple[tuple[str, str], ...] = (
     # It holds the invited person's role's own password rules (2026-12-08).
     ("api-auth-set-password/route.ts", "src/app/api/auth/set-password/route.ts"),
 )
+
+
+#: The middleware's door for a call that carries a platform key (the same lines
+#: `projection.project_middleware` writes): a key caller has no session, and the
+#: middleware answered every such API call 401 before the route could check it.
+_KEY_DOOR_DEFS = (
+    "// A SYSTEM CALLING WITH A KEY THE PLATFORM ISSUED has no session; the data,\n"
+    "// read, workflow and feed routes check the key against the app's own database\n"
+    "// (`lib/api-keys`), which the edge cannot read — so the call goes on to them.\n"
+    "const KEY_APIS = /^\\/api\\/(?:data|read|workflows|feeds)(?:\\/|$)/;\n"
+    "const carriesKey = (req: { headers: Headers }) =>\n"
+    '  /^Bearer\\s+fk_/i.test(req.headers.get("authorization") ?? "") || req.headers.has("x-forge-key");\n'
+)
+_KEY_DOOR_PASS = "    if (!token && KEY_APIS.test(path) && carriesKey(req)) return NextResponse.next();\n"
+_IS_API = 'const isApi = (path: string) => path === "/api" || path.startsWith("/api/");\n'
+_API_401 = '    if (!token && isApi(path)) return refuse(401, "UNAUTHORIZED", "Sign in to use this.");\n'
+
+
+def place_key_door(app_root: str | Path) -> list[str]:
+    """Open the middleware to a call that carries a platform key, in an app
+    whose middleware was projected before keys existed. Idempotent; a
+    middleware of another shape is left as it is (its next projection writes
+    the door)."""
+    mw = Path(app_root) / "src" / "middleware.ts"
+    try:
+        text = mw.read_text("utf-8")
+    except OSError:
+        return []
+    if "carriesKey(req)" in text or _IS_API not in text or _API_401 not in text:
+        return []
+    text = text.replace(_IS_API, _IS_API + _KEY_DOOR_DEFS, 1).replace(_API_401, _KEY_DOOR_PASS + _API_401, 1)
+    mw.write_text(text, "utf-8")
+    return ["src/middleware.ts"]
 
 
 def place_file_links(app_root: str | Path) -> list[str]:
@@ -453,6 +492,14 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
             continue
         shutil.copyfile(src, dst)
         changed.append(rel)
+    if (root / "src" / "auth.ts").is_file() or (root / DATA_ROUTE).is_file():
+        for rel in API_KEY_FILES:
+            src, dst = foundation / rel, root / rel
+            if not src.is_file() or (dst.is_file() and dst.read_bytes() == src.read_bytes()):
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            changed.append(rel)
     if (root / "src" / "auth.ts").is_file():
         for rel in AUTH_FOUNDATION_FILES:
             src, dst = foundation / rel, root / rel
@@ -596,6 +643,7 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     # its own, always.
     if (root / "src" / "lib" / "workflows").is_dir() or dst.is_file():
         changed += place_app_hooks(root)
+    changed += place_key_door(root)
     if doc is not None:
         from services.blueprint.ui_engineer import ensure_sdk
         before = _fingerprint(root)

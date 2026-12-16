@@ -43,6 +43,7 @@ from config import ALLOWED_ORIGINS, RATE_LIMIT_REQUESTS_PER_MINUTE, RATE_LIMIT_B
 # Routers
 from routers.auth import router as auth_router
 from routers.app_mcp import router as app_mcp_router
+from routers.app_keys import router as app_keys_router
 from routers.orgs import router as orgs_router
 from routers.project_events import router as project_events_router
 # Schema editor (Phase 5 port): output_projects must be registered BEFORE the
@@ -245,6 +246,7 @@ app.include_router(phone_preview_router)
 app.include_router(phone_live_router)
 app.include_router(deployments_router)
 app.include_router(app_mcp_router)
+app.include_router(app_keys_router)
 app.include_router(domains_router)
 app.include_router(verify_router)
 app.include_router(remote_verify_router)

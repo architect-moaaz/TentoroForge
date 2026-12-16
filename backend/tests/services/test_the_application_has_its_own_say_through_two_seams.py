@@ -312,7 +312,8 @@ def test_the_canonical_trigger_route_takes_the_actor_from_the_session(tmp_path):
     route.write_text('import { getWorkflowEngine } from "@/lib/workflows/engine";')
     assert _fix_hallucinated_workflow_routes(tmp_path) == ["src/app/api/workflows/trigger/route.ts"]
     text = route.read_text()
-    assert "body?.user" not in text and "(await auth())?.user" in text
+    # The actor is the session's person or a platform key (`lib/api-keys`), never the body's.
+    assert "body?.user" not in text and "const caller = await callerOf(request);" in text
     assert 'if (!k.startsWith("__")) payload[k] = v;' in text and "payload.__anonymousCaller = true" in text
     assert "LAUNCH_ROLES" in text and 'code: "APP_REFUSED"' in text
 

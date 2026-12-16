@@ -144,6 +144,10 @@ SCAFFOLD_DEFAULTS: tuple[str, ...] = (
     "src/lib/account.ts", "src/lib/account-table.ts",
     # Where a person lands once signed in; the SDK's sign-in imports it.
     "src/lib/landing.ts",
+    # Who is calling — a person or a platform key: the server SDK and the data
+    # routes import it (`sync_app.API_KEY_FILES` keeps it current), and its
+    # table is declared so the schema push keeps the keys.
+    "src/lib/api-keys.ts", "src/db/schema/_forge_api_keys.ts",
     # A role's sign-in rules (the password rules read them) and the QR code
     # the SDK draws an authenticator's address as (2026-12-08).
     "src/lib/sign-in-rules.ts", "src/lib/qr.ts",
