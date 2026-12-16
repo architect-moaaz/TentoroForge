@@ -114,11 +114,10 @@ RULES:
    step, or domain term, DO NOT invent one. Leave the field empty or
    the actor absent.
 2. VOCABULARY FIDELITY. Use the user's exact nouns. If they said
-   "Candidate", write "Candidate" — not "Applicant" or "User". If they
-   said "Drive", keep "Drive" — not "campaign".
+   "<word>", write "<word>" — not a synonym, and not "User".
 3. AMBIGUITY → open_questions. When the transcript is unclear on a
-   real decision the plan needs (e.g., "sometimes recruiter, sometimes
-   admin does X"), add an entry to `open_questions` rather than
+   real decision the plan needs (e.g., "sometimes <role A>, sometimes
+   <role B> does X"), add an entry to `open_questions` rather than
    picking one silently.
 4. ONBOARDING SOURCE must be exactly one of:
    {sorted(VALID_ONBOARDING_SOURCES)!r}
@@ -127,49 +126,49 @@ RULES:
                      (must set `invited_by` to that actor's name)
    - "platform_org": actor is pre-provisioned via the Forge organization
 5. JOURNEYS have STEPS. Each step is: {{actor, action, page, workflow?,
-   outcome}}. The `page` is a URL route like "/apply" or "/pipeline/[id]"
+   outcome}}. The `page` is a URL route like "/<things>" or "/<things>/[id]"
    — invent one only if the transcript makes it obvious what page hosts
    the action. `workflow` names a workflow the step fires (e.g.
-   "ShortlistCandidate") if the transcript describes a system action.
+   "<VerbRecord>") if the transcript describes a system action.
 6. OUTPUT: exactly one JSON object. No prose, no markdown fences, no
    commentary. First character `{{`, last character `}}`.
 
 OUTPUT SCHEMA:
 {{
   "overview":       "one-sentence description of the app",
-  "domain":         "domain slug like 'aviation.recruitment' or 'healthcare'",
+  "domain":         "domain slug like '<industry>.<area>'",
   "actors": [
     {{
-      "name": "Candidate",
-      "role": "candidate",
+      "name": "<Actor A>",
+      "role": "<actor_a>",
       "onboarding": {{ "source": "self_signup", "gate": "public" }},
-      "responsibilities": ["Apply for roles", "Upload CV"]
+      "responsibilities": ["<what they do>", "<what else they do>"]
     }}
   ],
   "user_journeys": [
     {{
-      "name": "Hire a cabin crew candidate",
-      "primary_actor": "Candidate",
-      "trigger": "New role opens on a Drive",
+      "name": "<what the journey gets done>",
+      "primary_actor": "<Actor A>",
+      "trigger": "<what starts it>",
       "steps": [
         {{
-          "actor": "Candidate",
-          "action": "Apply for a role",
-          "page": "/apply",
-          "outcome": "Application(status=pending) created"
+          "actor": "<Actor A>",
+          "action": "<what they do>",
+          "page": "/<things>/new",
+          "outcome": "<Record>(status=<first state>) created"
         }},
         {{
-          "actor": "Recruiter",
-          "action": "Review CV",
-          "page": "/pipeline/[id]",
-          "workflow": "ShortlistCandidate",
-          "outcome": "Application(status=shortlisted)"
+          "actor": "<Actor B>",
+          "action": "<what they do next>",
+          "page": "/<things>/[id]",
+          "workflow": "<VerbRecord>",
+          "outcome": "<Record>(status=<next state>)"
         }}
       ]
     }}
   ],
-  "domain_terms":   ["Drive", "CV", "Shortlist"],
-  "open_questions": ["Is there a screening stage between pending and shortlisted?"]
+  "domain_terms":   ["<the user's own words>"],
+  "open_questions": ["<a decision the transcript left open>"]
 }}
 """
 

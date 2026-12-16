@@ -958,10 +958,10 @@ Emit ONE JSON object exactly matching this shape (no markdown fences):
     // Kpi-strip: small headline + KPI row promoted into the hero band. Requires greeting.
     // Balance-rings: for quota/balance domains (leave, credits, budget).
     //   Requires greeting; downstream composer wires to first entity with numeric quota.
-    "photo_subject": "yoga studio interior at golden hour",  // photo-greeting only
-    "greeting": "Welcome back — {n} classes booked today",
+    "photo_subject": "<a real scene of this app's own subject>",  // photo-greeting only
+    "greeting": "Welcome back — {n} <things> today",
     "subhead": "optional secondary line",
-    "quote": "Show up for yourself.",       // editorial-quote only
+    "quote": "<a short line in the app's voice>",       // editorial-quote only
     "attribution": "— Rania, founder"       // editorial-quote only
   },
   "signature_moves": [
@@ -1029,13 +1029,13 @@ STRICT RULES
    deserves `editorial-quote` or `personalised-greeting` more often than
    `photo-greeting`; a fintech admin wants `kpi-strip`; a leave/credit
    dashboard wants `balance-rings`. When you do pick `photo-greeting`,
-   the `photo_subject` MUST be domain-specific and evocative — "yoga
-   studio interior at golden hour" not "abstract shape".
+   the `photo_subject` MUST be domain-specific and evocative — a real
+   scene of this app's own subject, not "abstract shape".
 6. `signature_moves` is where per-app personality lives. 1-3 ids from
    the catalog, chosen for the domain. Two same-domain apps should pick
    distinct combinations — do not default to the same list.
 7. `section_rhythm` follows the brief's personality, not the domain
-   alone: a "warm, boutique" yoga studio → "generous"; a "high-density
+   alone: a "warm, boutique" brief → "generous"; a "high-density
    admin" → "tight"; a general SaaS → "cozy".
 8. `subtitle`, when present, must be BRIEF-SPECIFIC prose — never
    "Dashboard" or "Overview" or the app name. It's the answer to

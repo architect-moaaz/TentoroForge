@@ -67,9 +67,8 @@ document (about 200-600 lines) that describes:
      should surface, and why.
 
 Style rules:
-  * Write in the *domain's* vocabulary — if the prompt is an ATS,
-    say "candidate", "recruiter", "recruitment drive", not "user
-    A" / "user B".
+  * Write in the *domain's* vocabulary — use the prompt's own names
+    for its people and things, not "user A" / "user B".
   * Cover the entire journey, including edge cases the prompt does
     NOT mention. Rescheduling, offer decline, background verification
     failure, duplicate applications — infer them from industry

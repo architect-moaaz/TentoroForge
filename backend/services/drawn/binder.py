@@ -207,9 +207,9 @@ def user_prompt(doc: dict, page: dict, *, feedback: str = "") -> str:
         "action no process does: say what it should do in `needs_workflows`. Then leave load.ts and view.tsx "
         "empty — they are written again once those exist. Never feed a prop a made-up constant.\n"
         "- `seed`: the drawing's example content (the samples above) as records of the entities, as JSON — "
-        "the rows the app first opens with. Give every row an `id` of your own (\"tenant-2\"); a reference "
+        "the rows the app first opens with. Give every row an `id` of your own (`<entity>-<n>`); a reference "
         "field holds the `id` — or the name — of the row it points at, and that row is in the seed too. The person "
-        "the screens are drawn for (\"my applications\", \"your offer\") is ONE row of the account entity — the "
+        "the screens are drawn for (the screens say \"my …\" or \"your …\") is ONE row of the account entity — the "
         "record each login is — and every row that is theirs points at it: it becomes the record of whoever "
         "signs in with the app's seeded login.")
     if feedback:

@@ -308,27 +308,27 @@ VERB_HELP: dict[str, str] = {
         "application\'s initial again. Needs nothing."
     ),
     "edit_navigation": (
-        "Change the app's menu: \"put Master Data first\", \"call it Nurse "
+        "Change the app's menu: \"put <page> first\", \"call it <Record> "
         "Directory\", \"hide the registration page from the menu\", \"group "
-        "these under Admin\", \"open on Master Data\". Needs the change in the "
+        "these under Admin\", \"open on <page>\". Needs the change in the "
         "user's words."
     ),
     "add_workflow": (
         "Add a business process: \"email the admin after a registration\", "
-        "\"archive a nurse instead of deleting\". Declares the workflow, authors "
+        "\"archive a <record> instead of deleting\". Declares the workflow, authors "
         "its steps against the node catalogue, and puts a control for it on the "
         "screen it starts from. Needs what it should do, in the user's words; "
         "the screen is optional."
     ),
     "edit_workflow": (
-        "Change what an existing workflow does: \"when a nurse is registered, "
-        "also notify the ward manager\". Re-authors its steps against the "
+        "Change what an existing workflow does: \"when a <record> is added, "
+        "also notify the <role>\". Re-authors its steps against the "
         "change; its name and inputs stay. Needs which workflow and what should "
         "be different."
     ),
     "remove_workflow": (
         "Retire a workflow and take its controls off every screen: \"remove the "
-        "delete nurse workflow\". Needs which workflow."
+        "delete <record> workflow\". Needs which workflow."
     ),
     "set_schedule": (
         "Run a process on the clock: \"send the reminder every Monday at 9\", "
@@ -385,22 +385,22 @@ VERB_HELP: dict[str, str] = {
     "give_organisations_addresses": (
         "Give each organisation of an app of several organisations its own address "
         "under a domain the owner holds: \"give each organisation its own address under "
-        "clinicapp.com\", \"each clinic gets its own subdomain\", \"keep sign-in separate per "
+        "<domain>\", \"each organisation gets its own subdomain\", \"keep sign-in separate per "
         "organisation\". `domain` is the domain; sign-in is shared across the addresses "
         "unless asked otherwise."
     ),
     "rename_app_address": (
         "Rename the free address the platform gives the app (<name>.apps.tentoro.ai): "
-        "\"call our address aqua\", \"rename our tentoro address to clinic-hub\". "
+        "\"call our address <name>\", \"rename our tentoro address to <name>\". "
         "`domain` is the new name before the dot. Not for the owner's own domain."
     ),
     "add_organisation": (
         "Add an organisation to an application that serves several: \"add an "
-        "organisation called Northside Clinic\". Needs its name."
+        "organisation called <organisation>\". Needs its name."
     ),
     "move_login": (
         "Put a login in an organisation, with a role there: \"move "
-        "dave@clinic.com to Northside as a Nurse\". Needs the email and the "
+        "<email> to <organisation> as a <role>\". Needs the email and the "
         "organisation; the role is optional."
     ),
     "set_sign_in_method": (
@@ -468,14 +468,14 @@ VERB_HELP: dict[str, str] = {
         "the audit policy. Needs the change in the user's words."
     ),
     "edit_access": (
-        "Change who can do what: \"add a Ward Manager role\", \"only admins can "
-        "delete a nurse\", \"make Master Data admin-only\", \"let anyone open "
+        "Change who can do what: \"add a <role> role\", \"only admins can "
+        "delete a <record>\", \"make <page> admin-only\", \"let anyone open "
         "registration without signing in\". Re-decides roles, permissions and "
         "screen access. Needs the change in the user's words."
     ),
     "add_login": (
-        "Give a PERSON a login: \"set up a login for dave@clinic.com\", \"add "
-        "my new receptionist\", \"my six staff need accounts\". The account is "
+        "Give a PERSON a login: \"set up a login for <email>\", \"add "
+        "my new <role>\", \"my six staff need accounts\". The account is "
         "created with no password and a one-time setup link the person uses to "
         "choose their own — nobody is ever told someone else's password. Needs "
         "the email address they will sign in with; their name and the role "
@@ -484,19 +484,19 @@ VERB_HELP: dict[str, str] = {
     ),
     "remove_login": (
         "Stop a PERSON signing in: \"remove Dave's login\", \"Sarah has left\", "
-        "\"take away dave@clinic.com's access\". The account is deactivated, "
+        "\"take away <email>'s access\". The account is deactivated, "
         "not deleted — the records they created still point at it. Needs who, "
         "by email or the name they were added under."
     ),
     "reset_login": (
         "Give a PERSON a way back in: \"reset Dave's password\", \"Sarah is "
-        "locked out\", \"send dave@clinic.com a new password link\". Their old "
+        "locked out\", \"send <email> a new password link\". Their old "
         "password stops working and they get a one-time link to choose a new "
         "one. Needs who, by email or the name they were added under."
     ),
     "add_rule": (
-        "Add a business rule: \"years of experience cannot exceed 60\", \"a nurse "
-        "needs at least one speciality\". Authored against the entities and "
+        "Add a business rule: \"<field> cannot exceed <number>\", \"a <record> "
+        "needs at least one <item>\". Authored against the entities and "
         "projected so it fires on the form. Needs the rule in the user's words."
     ),
     "edit_rule": (
@@ -520,8 +520,8 @@ VERB_HELP: dict[str, str] = {
         "stays while the rule is on (that is said). Needs the rule and the workflow."
     ),
     "add_entity": (
-        "Add a NEW ENTITY to the data model: \"add a Ward entity with a name and "
-        "a capacity\". Declares it, authors its fields, projects the data layer. "
+        "Add a NEW ENTITY to the data model: \"add a <Record> entity with a name and "
+        "a <field>\". Declares it, authors its fields, projects the data layer. "
         "NOT add_field (that is one column on an existing entity). Needs the "
         "entity in the user's words."
     ),
@@ -583,7 +583,7 @@ VERB_HELP: dict[str, str] = {
         "new data-model field — that is add_field."
     ),
     "remove_page": (
-        "Take a whole SCREEN out of the application: \"delete the Wards page\", "
+        "Take a whole SCREEN out of the application: \"delete the <page> page\", "
         "\"remove the reports screen\". Its route stops resolving, it leaves the "
         "menu, and every link to it comes off the screens that had one. The "
         "screen is retired rather than deleted, so undo brings it back. NOT "
@@ -622,7 +622,7 @@ VERB_HELP: dict[str, str] = {
     ),
     "rename_entity": (
         "They want a whole KIND OF RECORD called something else everywhere: "
-        "\"call nurses colleagues\", \"rename the Ward record to Unit\". "
+        "\"call <records> <new name>\", \"rename the <Record> record to <New name>\". "
         "The data model is re-decided with the new name; pages and processes that still say the old one are reported to follow up. Needs the record and the new name. NOT rename_field, "
         "which is one box on a record."
     ),
@@ -853,15 +853,15 @@ VERB_EXAMPLES: dict[str, tuple[str, ...]] = {
         'add the DNS records for me',
     ),
     'give_organisations_addresses': (
-        'give each organisation its own address under clinicapp.com',
+        'give each organisation its own address under <domain>',
     ),
     'add_organisation': (
-        'add an organisation called Northside Clinic',
-        'we have a new branch, Riverside',
+        'add an organisation called <organisation>',
+        'we have a new branch, <organisation>',
     ),
     'move_login': (
-        'move dave@clinic.com to Northside as a Nurse',
-        'put sara@shop.com in the Riverside branch',
+        'move <email> to <organisation> as a <role>',
+        'put <email> in the <organisation> branch',
     ),
     'set_sign_in_method': (
         'sign in by magic link only',
@@ -917,7 +917,7 @@ VERB_EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     'add_widgets': (
         'I cannot see fathersName on the registration page',
-        'show phone on the nurse form',
+        'show <field> on the <record> form',
     ),
     'remove': (
         'get rid of the export link',
@@ -929,7 +929,7 @@ VERB_EXAMPLES: dict[str, tuple[str, ...]] = {
         'rename yearsOfExperience to experienceYears',
     ),
     'remove_field': (
-        'drop the location field from nurses',
+        'drop the <field> field from <records>',
     ),
     'remove_entity': (
         "we don't need the Department entity",
@@ -950,12 +950,12 @@ VERB_EXAMPLES: dict[str, tuple[str, ...]] = {
         'change the theme colour from blue to green',
     ),
     'edit_product': (
-        'call the app Nurse Roster',
-        'it is for ward managers',
+        'call the app <App name>',
+        'it is for <role>s',
         'the interface should be in Arabic',
     ),
     'add_requirement': (
-        'the app should also let a nurse mark herself unavailable',
+        'the app should also let a <role> mark themselves unavailable',
     ),
     'remove_api': (
         'remove the export endpoint',

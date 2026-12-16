@@ -307,7 +307,7 @@ async function countRows(table: string): Promise<number> {
 
 // ── THE ROWS A STEP ACTS ON ───────────────────────────────────────────────
 // "Edit task" is pressed on a task, and a task lives on a board. A new app has no tasks, and the first board of a list
-// may be empty: the journey then looked for a button no page could show (taskMate, 2026-11-27). Two things are done
+// may be empty: the journey then looked for a button no page could show. Two things are done
 // here, from the database the run already reads: open a record that has rows (`prefer_rows_of`), and when the opened
 // one has none, add one through the page the way a person would (`ensure_rows`). When the column that joins the two
 // tables cannot be found, nothing is guessed and the journey goes on as it did.
@@ -490,7 +490,7 @@ function currentEmail(original: string): string {
 // EVERY ADDRESS THE ACCOUNT HAS HAD IS KEPT, NOT ONLY THE LAST. A form saved twice (the website runs a journey at two sizes, and
 // a failed journey is tried again) moves the account from admin to A to B. If the second save did not take, the note says B and
 // the account is still A, and a sign-in that tries only the note's address and the original never tries A: every phone journey,
-// which all sign in as this account, then fails with "email and password do not match" (taskMate, 2026-12-02).
+// which all sign in as this account, then fails with "email and password do not match".
 // The history sits in the same file under "__all__"; the plain `original -> latest` entries are what other readers use.
 const HISTORY = "__all__";
 function knownEmails(original: string): string[] {
@@ -552,7 +552,7 @@ async function keepSession(page: Page, who: string) {
 // complaint, which is what this step exists to surface.
 // A FORM THE PAGE DREW ITSELF. A page may write its own inline form (a Title box and an "Add task" button, no <form>, no
 // `data-forge-field`) and it works for a person; waiting for the marker failed the journey after 15 seconds
-// (taskMate board page, 2026-11-27). When no marked field shows up but plain boxes do, those are filled by what they
+// (seen on a board page). When no marked field shows up but plain boxes do, those are filled by what they
 // take, and the submit is the first real button after the last one (not a Cancel, a list or a Today button).
 const PLAIN_FIELDS = "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=submit]):not([type=button]):not([type=password]):not(header *):not(nav *):visible, textarea:visible:not(header *):not(nav *)";
 async function whichForm(page: Page, step: Step): Promise<"marked" | "plain"> {
