@@ -3507,6 +3507,55 @@
                     },
                     "description": "With `readsUnclaimed`: only the rows nobody holds yet whose column has one of these values are readable, e.g. {\"status\": \"ready_for_pickup\"}: a driver sees an order only once it is ready, not while it is being placed or cooked."
                   },
+                  "readsFor": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "where": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            ]
+                          },
+                          "description": "Rows whose column has one of these values, e.g. {\"status\": \"live\"}."
+                        },
+                        "referencedBy": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "entity": {
+                                "type": "string",
+                                "description": "A record that is this person's under its own scope rule."
+                              },
+                              "column": {
+                                "type": "string",
+                                "description": "Its column holding this entity's id."
+                              }
+                            },
+                            "required": [
+                              "entity",
+                              "column"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Rows one of this person's own records points at, e.g. the jobs their applications are for."
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "description": "For a role named in `unscopedRoles` that should still read only some rows: per role, the rows in the states `where` names, plus the rows one of their own records (`referencedBy`) points at. Writes keep the exemption. Use it where a role browses what is published (open listings) but must not read drafts or internal records, and still needs the ones it is involved in after they close."
+                  },
                   "actorColumn": {
                     "type": "string",
                     "description": "For scope \"workspace\": the column on the users table whose value is the actor's workspace — homePropertyId, organisationId, tenantId. The session carries that column and the engine compares `column` to it. Omit for scope \"user\", where the actor's id is the value."
