@@ -204,12 +204,16 @@ _PLATFORM_REFRESH_FOUNDATION_FILES = (
     "src/components/TestRibbon.tsx",
     # Tells the server the viewer's time zone and language (`lib/viewer-time.ts`).
     "src/components/ViewerTime.tsx",
+    # The loading bar: a click on a menu showed nothing until the next page arrived (`_ensure_nav_progress`).
+    "src/components/NavProgress.tsx",
 )
 
 
 _RIBBON = "\n        <TestRibbon />"
 _VIEWER_TIME = "\n        <ViewerTime />"
 _VIEWER_TIME_IMPORT = 'import { ViewerTime } from "@/components/ViewerTime";\n'
+_NAV_PROGRESS = "\n        <NavProgress />"
+_NAV_PROGRESS_IMPORT = 'import NavProgress from "@/components/NavProgress";\n'
 _RIBBON_IMPORT = 'import { TestRibbon } from "@/components/TestRibbon";\n'
 #: The ribbon once put after a `<body>` written in a comment
 #: ("onto <html>/<body> before React hydrates") instead of the tag.
@@ -268,6 +272,39 @@ def _ensure_viewer_time(output_dir: Path) -> bool:
     return True
 
 
+def _ensure_nav_progress(output_dir: Path) -> bool:
+    """THE PAGE IS COMING. The root layout carries `<NavProgress />` after the
+    viewer's time, as a newly built layout has it: a menu click in a drawn shell
+    showed nothing for ~1.4 s and then the whole page (DITANS, 2026-12-16).
+    True when the layout changed."""
+    layout = output_dir / "src" / "app" / "layout.tsx"
+    if not layout.is_file():
+        return False
+    before = layout.read_text("utf-8")
+    text = before
+    if "<NavProgress />" not in text:
+        anchor = next((t for t in ("<ViewerTime />", "<TestRibbon />") if t in text), None)
+        if anchor:
+            at = text.index(anchor) + len(anchor)
+            text = text[:at] + _NAV_PROGRESS + text[at:]
+        else:
+            for m in re.finditer(r"<body\b[^>]*>", text):
+                line = text[text.rfind("\n", 0, m.start()) + 1: m.start()].lstrip()
+                if line.startswith(("//", "*", "/*", "{/*")):
+                    continue
+                text = text[: m.end()] + _NAV_PROGRESS + text[m.end():]
+                break
+    if "<NavProgress />" in text and _NAV_PROGRESS_IMPORT.strip() not in text:
+        # after the layout's last import, so the file still opens as it did
+        imports = list(re.finditer(r"^import [^\n]*;\n", text, re.M))
+        at = imports[-1].end() if imports else 0
+        text = text[:at] + _NAV_PROGRESS_IMPORT + text[at:]
+    if text == before:
+        return False
+    layout.write_text(text, "utf-8")
+    return True
+
+
 def _refresh_instrumentation(output_dir: Path) -> bool:
     """The start-up hook written where the app has none or has the platform's."""
     src = _TEMPLATE_RUNTIME_DIR / "instrumentation.ts"
@@ -315,6 +352,7 @@ def _refresh_platform_files(output_dir: Path) -> None:
         dst.write_bytes(src.read_bytes())
     _ensure_test_ribbon(output_dir)
     _ensure_viewer_time(output_dir)
+    _ensure_nav_progress(output_dir)
     _refresh_instrumentation(output_dir)
     # THE FRAME TOO — the platform's version of each frame file, or the one
     # the application owns (`frameCode`). A frame fix (the current page lit

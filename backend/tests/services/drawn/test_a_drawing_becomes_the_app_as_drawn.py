@@ -819,7 +819,7 @@ def test_the_drawn_frame_is_the_apps_frame_with_its_menu_led_to_the_pages(tmp_pa
     wrapper = (tmp_path / "app/src/components/DrawnShell.tsx").read_text()
     assert out["shell"] and "DRAWN_SHELL = true" in wrapper
     assert '"href": "/tenants"' in wrapper and '"href": "/tenants/new"' in wrapper
-    assert "onNav={(row) => router.push(row.href)}" in wrapper
+    assert "onNav={(row) => { startNav(row.href); router.push(row.href); }}" in wrapper  # the loading bar starts as the menu moves
     assert (tmp_path / "app/src/components/drawn/DhTagSuccess.tsx").is_file()
     doc["drawnViews"] = [v for v in doc["drawnViews"] if v["kind"] != "shell"]
     project_drawn(doc, tmp_path, tmp_path / "app")

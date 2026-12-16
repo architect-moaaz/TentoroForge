@@ -258,11 +258,12 @@ def _props(shell: dict, routes: dict[str, str] | None = None) -> str:
         if not name:
             continue
         if str(action.get("on") or "") == "nav":
-            handlers.append(f"{name}={{(row) => router.push(row.href)}}")
+            # THE PAGE IS COMING: the menu moves with router.push, so no link click tells the loading bar.
+            handlers.append(f"{name}={{(row) => {{ startNav(row.href); router.push(row.href); }}}}")
         elif (routes or {}).get(name):
             # WHERE THE DRAWING SENDS IT, IT GOES: "New job" led to its frame's
             # page in the prototype and did nothing in the app (DITANS QA D-68).
-            handlers.append(f"{name}={{() => router.push({json.dumps(routes[name])})}}")
+            handlers.append(f"{name}={{() => {{ startNav({json.dumps(routes[name])}); router.push({json.dumps(routes[name])}); }}}}")
         else:
             handlers.append(f"{name}={{() => {{}}}}")
     forms = []
@@ -305,6 +306,7 @@ def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], rol
         'import { usePathname, useRouter, useSearchParams } from "next/navigation";\n'
         'import { useIsPhone } from "@/components/DrawnResponsive";\n'
         'import { DrawnFrame } from "@/components/DrawnFrame";\n'
+        'import { startNav } from "@/components/NavProgress";\n'
         'import { DrawnWords } from "@/sdk/i18n";\n'
         + "\n".join(imports) + "\n\n"
         "export const DRAWN_SHELL = true;\n\n"
