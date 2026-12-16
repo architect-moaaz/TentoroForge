@@ -649,6 +649,8 @@ FRAME_FILES: tuple[str, ...] = (
     # route was "Module not found" (PR #34 review). Written with the frame, it
     # is always there.
     "src/components/PageSkeleton.tsx",
+    # A drawn shell's generated menu calls `startNav` from it (the loading bar), so it goes with the frame.
+    "src/components/NavProgress.tsx",
 )
 
 
