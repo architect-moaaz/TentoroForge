@@ -47,10 +47,28 @@ export function hasAccountRecord(role: string | null | undefined): boolean {
   return !r || roles.includes(r);
 }
 
-export function accountValues(input: Record<string, unknown>, email: string, name = "", role?: string | null): { values?: Record<string, unknown>; error?: string } {
+/** A REQUIRED FIELD NOBODY WAS ASKED starts at rest when a provider makes the
+ *  account. Signing in with Google from the sign-in page carries no form, so a
+ *  record whose required fields the sign-up form fills (a plan, a yes/no) was
+ *  refused, the login was made anyway, and the person signed in to a 403 with no
+ *  profile behind it (DITANS, 2026-12-17). A choice starts at the option that
+ *  means "not yet" — the rule `account_initial` uses for the fields a process
+ *  owns — else its first; a yes/no starts at no. Anything else stays missing. */
+const AT_REST = /^(offline|off_?duty|inactive|unavailable|pending|new|draft|unverified|closed|idle)/i;
+function restingValue(f: { kind?: string; options?: { value: string }[] }): unknown {
+  if (f.kind === "checkbox") return false;
+  const values = (f.options ?? []).map((o) => String(o.value));
+  if (!values.length) return undefined;
+  return values.find((v) => AT_REST.test(v)) ?? values[0];
+}
+
+export function accountValues(
+  input: Record<string, unknown>, email: string, name = "", role?: string | null,
+  opts: { unasked?: boolean } = {},
+): { values?: Record<string, unknown>; error?: string } {
   if (!ACCOUNT) return {};
   if (!hasAccountRecord(role)) return {};
-  const made = recordFrom(input, email, name);
+  const made = recordFrom(input, email, name, opts.unasked === true);
   return made.error && !ownsAccountRecord(role) ? {} : made;
 }
 
@@ -69,7 +87,7 @@ function serverOnly(): Set<string> {
   return out;
 }
 
-function recordFrom(input: Record<string, unknown>, email: string, name: string): { values?: Record<string, unknown>; error?: string } {
+function recordFrom(input: Record<string, unknown>, email: string, name: string, unasked = false): { values?: Record<string, unknown>; error?: string } {
   if (!ACCOUNT) return {};
   // WHAT ONLY THE SERVER WRITES IS NEVER TAKEN FROM A SIGN-UP. account.ts is
   // re-projected from the Blueprint, and a field a route or a process
@@ -93,6 +111,10 @@ function recordFrom(input: Record<string, unknown>, email: string, name: string)
     // for the fields nobody is asked about, and "" is a decision too.
     if ((v === undefined || v === "" || v === null) && Object.prototype.hasOwnProperty.call(ACCOUNT_INITIAL, f.name)) continue;
     if (v === undefined || v === "" || v === null) {
+      if (f.required && unasked) {
+        const rest = restingValue(f);
+        if (rest !== undefined) { values[f.name] = rest; continue; }
+      }
       if (f.required) return { error: `${f.label} is required` };
       continue;
     }
