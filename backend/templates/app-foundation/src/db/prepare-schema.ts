@@ -26,6 +26,8 @@
  * more than a truncated table.
  */
 import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { is } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import postgres from "postgres";
@@ -268,6 +270,90 @@ async function keepRetired(sql: Sql, renamed: Set<string>): Promise<string[]> {
   return kept;
 }
 
+/**
+ * EVERY TABLE PUSH SEES, AS PUSH SEES IT. drizzle-kit reads every file of the
+ * schema folder (drizzle.config's `schema`), not the barrel this script
+ * imports: DITANS's barrel left out `_forge_file_links` and
+ * `_forge_device_tokens`, so a removal judged from the barrel dropped two
+ * tables push counts as declared (and push made them again, empty). Null when
+ * any file cannot be read: then nothing is judged a removal here.
+ */
+async function tablesPushSees(): Promise<Map<string, Set<string>> | null> {
+  const out = new Map<string, Set<string>>();
+  const take = (mod: Record<string, unknown>) => {
+    for (const value of Object.values(mod)) {
+      if (!is(value, PgTable)) continue;
+      const config = getTableConfig(value as PgTable);
+      out.set(config.name, new Set(config.columns.map((c) => c.name)));
+    }
+  };
+  take(schema as Record<string, unknown>);
+  const dir = path.resolve("src/db/schema");
+  let files: string[];
+  try {
+    files = (fs.readdirSync(dir, { recursive: true }) as string[])
+      .filter((f) => /\.(ts|js|mjs)$/.test(f) && !f.endsWith(".d.ts"));
+  } catch {
+    return null;
+  }
+  for (const f of files) {
+    try {
+      take(await import(pathToFileURL(path.join(dir, f)).href));
+    } catch {
+      return null;
+    }
+  }
+  return out;
+}
+
+/**
+ * A REMOVAL NEXT TO AN ADDITION IS FINISHED HERE, SO PUSH HAS NOTHING TO ASK.
+ * When a table has a column the definition no longer declares AND a declared
+ * column the database lacks, push cannot tell a rename from a removal plus an
+ * addition, and asks "created or renamed from …?" — the same for a table. A
+ * build has no terminal: push crashed, exited 0, applied nothing, and every
+ * other new column and table stayed missing (DITANS's first Production publish
+ * in weeks, 2026-12-17: organisations still had signatory_confirm_token beside
+ * six new columns, so 307 columns and tables were never made).
+ *
+ * The answer is already known. A real rename is written to
+ * `src/db/migrations.json` and was applied above, so what is left over is a
+ * removal; its values were copied to `forge_retired.rows` just before. So it
+ * is dropped here, as push would drop it, and push then only creates. Only
+ * where push would ask: a removal with no addition beside it is left to push,
+ * as before.
+ */
+async function finishRemovals(sql: Sql): Promise<string[]> {
+  const declared = await tablesPushSees();
+  if (!declared) return [];
+  const tables = (await sql<{ table_name: string }[]>`
+    SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
+    .map((r) => r.table_name)
+    .filter((t) => !t.startsWith("_forge") && !t.startsWith("drizzle"));
+  const done: string[] = [];
+  for (const t of tables) {
+    const cols = declared.get(t);
+    if (!cols) continue;
+    const present = await columnsOf(sql, t);
+    const gone = [...present.keys()].filter((c) => !cols.has(c));
+    const added = [...cols].some((c) => !present.has(c));
+    if (!gone.length || !added) continue;
+    for (const c of gone) {
+      await sql.unsafe(`ALTER TABLE ${quote(t)} DROP COLUMN ${quote(c)} CASCADE`);
+      done.push(`${t}.${c}`);
+    }
+  }
+  const undeclared = tables.filter((t) => !declared.has(t));
+  const missing = [...declared.keys()].some((t) => !tables.includes(t));
+  if (undeclared.length && missing) {
+    for (const t of undeclared) {
+      await sql.unsafe(`DROP TABLE ${quote(t)} CASCADE`);
+      done.push(`table ${t}`);
+    }
+  }
+  return done;
+}
+
 /** The app's decrypt, with its key read the way the seed reads it; null when either is missing. */
 async function loadDecrypt(): Promise<((blob: string) => Promise<string>) | null> {
   for (const name of [".env.local", ".env"]) {
@@ -412,6 +498,7 @@ async function main() {
   let required: string[] = [];
   let retired: string[] = [];
   let unsealed: string[] = [];
+  let finished: string[] = [];
   try {
     renamed = await applyRenames(sql);
     unsealed = await unsealReleased(sql, blocked);
@@ -476,6 +563,8 @@ async function main() {
     if (!blocked.length) {
       const renamedTables = new Set<string>();
       retired = await keepRetired(sql, renamedTables);
+      // Only once every value is kept: what is dropped here is in forge_retired.rows.
+      finished = await finishRemovals(sql);
     }
   } catch (err) {
     if (!(err instanceof Blocked)) throw err;
@@ -486,6 +575,7 @@ async function main() {
   for (const r of unsealed) console.log(`[prepare-schema] no longer encrypted, decrypted into place: ${r}`);
   for (const r of required) console.log(`[prepare-schema] required ${r}`);
   for (const r of retired) console.log(`[prepare-schema] kept before removal: ${r} (forge_retired.rows)`);
+  for (const r of finished) console.log(`[prepare-schema] removed ${r} (not a rename; push would have asked)`);
   if (blocked.length) {
     console.error(
       "[prepare-schema] the database cannot take the definition as it is:\n"
@@ -495,9 +585,10 @@ async function main() {
     process.exit(1);
   }
   console.log(added || converted || renamed.length || unsealed.length || required.length || retired.length
+    || finished.length
     ? `[prepare-schema] ${added} constraint(s) added, ${converted} column(s) converted, `
       + `${renamed.length} renamed, ${unsealed.length} decrypted, ${required.length} required column(s) filled, `
-      + `${retired.length} removal(s) kept`
+      + `${retired.length} removal(s) kept, ${finished.length} removal(s) finished`
     : "[prepare-schema] nothing to add");
 }
 
