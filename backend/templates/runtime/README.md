@@ -127,7 +127,13 @@ value, which arrives in the app's environment from the platform's credential
 store. A step that cannot send says which of the four things happened (no
 service connected, the credential unset here, nobody to send to, the provider
 refused) and returns `sent: false`; the engine collects those notices onto the
-run and the dispatch shows them instead of a success toast.
+run and the dispatch shows them instead of a success toast. There are three
+ways to send: SMTP (nodemailer), Microsoft 365 through Microsoft Graph
+(`workflows/msgraph-mail.ts`: an Entra application's `MSGRAPH_TENANT_ID`,
+`MSGRAPH_CLIENT_ID`, `MSGRAPH_CLIENT_SECRET` with the application permission
+Mail.Send, sending as the mailbox `FORGE_EMAIL_FROM` names, for a mailbox that
+refuses SMTP sign-in), and Resend. A declared provider is the only one tried;
+undeclared, SMTP comes first, then Graph, then Resend.
 
 `__tests__/run-insert-tests.sh` runs the shipped `workflows/index.ts`
 `_finalizeInsert` the same way: a value is shaped by drizzle's own `dataType`

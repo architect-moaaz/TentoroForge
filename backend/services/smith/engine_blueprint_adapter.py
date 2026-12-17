@@ -366,7 +366,7 @@ def connection_lines(doc: dict[str, Any], output_dir: str) -> list[dict[str, Any
     action. A row with no `serves` is a note for a developer: it is declared,
     it is reported as declared, and there is nothing to look up.
     """
-    from services.smith.email_connect import LIVE_KEY, SERVES, sending_steps
+    from services.smith.email_connect import LIVE_KEY, SERVES, needed, sending_steps
 
     rows = [i for i in (doc.get("integrations") or [])
             if isinstance(i, dict) and i.get("status") not in ("DEPRECATED", "SUPERSEDED")]
@@ -403,8 +403,10 @@ def connection_lines(doc: dict[str, Any], output_dir: str) -> list[dict[str, Any
             # NAMES, both of them. A value never enters this context any more
             # than it enters the Blueprint (§42).
             "set_names": [k for k in keys if k in set_keys],
-            "connected": bool(serves) and live in set_keys,
-            "needs": live,
+            # Every name the provider signs in with: one for SMTP and Resend,
+            # all three for Microsoft Graph.
+            "connected": bool(serves) and all(k in set_keys for k in (needed(str(row.get("provider") or "")) or [live])),
+            "needs": ", ".join(needed(str(row.get("provider") or "")) or [live]),
             "sending_steps": steps if serves == SERVES else [],
         })
     if steps and not any(i["serves"] == SERVES for i in out):

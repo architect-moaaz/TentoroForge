@@ -228,6 +228,20 @@ def test_email_for_handoffs_is_optional_and_a_missing_setup_is_only_a_warning(tm
     assert not by_code(check_agent(graph(PROMPT, handoff_box(notify={"email": False})), app), "handoff_email_not_set_up")
 
 
+def test_microsoft_365_through_graph_counts_as_email_for_handoffs_with_all_three_keys(tmp_path):
+    """A Microsoft 365 mailbox that refuses SMTP sends through Microsoft Graph;
+    its three keys together are an email setup, one of them alone is not."""
+    _, app = make_app(tmp_path)
+    lay_down(app)
+    g = graph(PROMPT, handoff_box(notify={"email": True}))
+    (app / ".env.local").write_text("ANTHROPIC_API_KEY=sk-ant-test\nMSGRAPH_TENANT_ID=t\nMSGRAPH_CLIENT_ID=c\n"
+                                    "MSGRAPH_CLIENT_SECRET=s\n", encoding="utf-8")
+    assert not by_code(check_agent(g, app), "handoff_email_not_set_up")
+    (app / ".env.local").write_text("ANTHROPIC_API_KEY=sk-ant-test\nMSGRAPH_CLIENT_SECRET=s\n", encoding="utf-8")
+    f = by_code(check_agent(g, app), "handoff_email_not_set_up")
+    assert len(f) == 1 and "MSGRAPH_TENANT_ID" in f[0]["message"]
+
+
 # ── is the drawing a sound agent at all? (verified before anything is saved) ──────────────────────────
 
 import copy  # noqa: E402

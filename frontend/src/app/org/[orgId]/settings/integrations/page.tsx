@@ -32,7 +32,7 @@ import {
 } from "./catalogue";
 
 const ICONS: Record<string, LucideIcon> = {
-  resend: Mail, smtp: Mail, anthropic: Bot, figma: PenTool, uxpilot: PenTool, s3: CloudUpload, paddleocr: ScanText,
+  resend: Mail, smtp: Mail, msgraph: Mail, anthropic: Bot, figma: PenTool, uxpilot: PenTool, s3: CloudUpload, paddleocr: ScanText,
   expo_eas: Smartphone, apple_asc: Store, google_play: Store, cron: Timer, encryption: Lock, mcp: Server,
   stripe: CreditCard, embeddings: Sparkles, unsplash: ImageIcon, cloudflare: Globe, route53: Globe, godaddy: Globe, push: BellRing,
   mews: Hotel, google_maps: MapPin,

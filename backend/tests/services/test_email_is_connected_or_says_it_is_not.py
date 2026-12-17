@@ -51,6 +51,11 @@ def svc(tmp_path):
     ("send the emails through SendGrid", "SendGrid"),
     ("use google workspace please", "Google Workspace / Gmail"),
     ("resend", "Resend"),
+    ("send it through the Outlook API", "Microsoft 365 (Outlook API)"),
+    ("use Microsoft Graph", "Microsoft 365 (Outlook API)"),
+    ("our Microsoft 365 API", "Microsoft 365 (Outlook API)"),
+    ("Microsoft 365 (Outlook API)", "Microsoft 365 (Outlook API)"),
+    ("Microsoft 365 / Outlook", "Microsoft 365 / Outlook"),
 ])
 def test_the_words_owners_use_reach_an_adapter(said, expected):
     """The owner's word is not a provider key: "Outlook", "Office 365" and
@@ -250,3 +255,59 @@ def test_a_sending_step_with_no_service_at_all_is_a_fact_in_the_context(svc):
     assert "Email the nurse in Register Nurse" in said
 
 
+
+
+# --- Microsoft 365 through Microsoft Graph -----------------------------------------
+
+def test_a_mailbox_that_refuses_smtp_can_send_through_microsoft_graph(svc, tmp_path, monkeypatch):
+    """A Microsoft 365 mailbox with federated sign-in and an emailed code
+    refuses SMTP AUTH (535 5.7.139). The Graph adapter sends as the mailbox
+    with an Entra application's keys: recorded by NAME, projected with the
+    key that makes it live, and offered when Smith asks which service."""
+    from services.node_config_specs import keys_for_provider
+
+    assert "Microsoft 365 (Outlook API)" in ec.CHOICES
+    ec.connect(svc, service="send it through the Outlook API", output_dir=str(svc.output_dir))
+    row = BlueprintService.load(output_dir=str(svc.output_dir)).doc["integrations"][0]
+    assert (row["name"], row["provider"], row["serves"]) == ("Microsoft 365 (Outlook API)", "msgraph", "send_email")
+    assert row["secretRefs"] == [e.key for e in keys_for_provider("msgraph")] + ["FORGE_EMAIL_FROM"]
+
+    app = tmp_path / "app"
+    (app / "src").mkdir(parents=True)
+    project_integrations(svc.doc, app)
+    written = (app / "src" / "lib" / "integrations" / "connected.ts").read_text()
+    assert '"provider": "msgraph"' in written and '"liveKey": "MSGRAPH_CLIENT_SECRET"' in written
+    assert '"fromKey": "FORGE_EMAIL_FROM"' in written
+
+
+@pytest.mark.parametrize("set_keys, connected", [
+    ({"MSGRAPH_CLIENT_SECRET"}, False),
+    ({"MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET"}, False),
+    ({"MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET", "FORGE_EMAIL_FROM"}, True),
+])
+def test_graph_is_connected_only_with_all_its_keys_and_the_mailbox(svc, monkeypatch, set_keys, connected):
+    """One key of three signs in to nothing, and Graph has no sandbox address
+    to send from: connected means the three keys AND the mailbox."""
+    from services.smith.engine_blueprint_adapter import connection_lines
+
+    monkeypatch.setattr("services.platform_secrets.keys_set_for", lambda output_dir, keys: set(set_keys))
+    out = ec.run(str(svc.output_dir), service="Microsoft Graph")
+    assert out["connected"] is connected
+    said = out["diff_summary"]
+    if connected:
+        assert "**Connected.**" in said and "MSGRAPH_TENANT_ID" in said
+    else:
+        assert "not yet connected" in said and "Mail.Send" in said and "SMTP_HOST" not in said
+    doc = BlueprintService.load(output_dir=str(svc.output_dir)).doc
+    line = connection_lines(doc, str(svc.output_dir))[0]
+    assert line["connected"] is connected and "MSGRAPH_CLIENT_ID" in line["needs"]
+
+
+def test_smtp_and_resend_stay_live_on_their_one_key(svc, monkeypatch):
+    assert ec.needed("smtp") == ["SMTP_HOST"] and ec.needed("resend") == ["RESEND_API_KEY"]
+    assert ec.needed("mailchimp") == []
+
+
+def test_the_outlook_smtp_caveat_points_at_the_graph_adapter():
+    smtp = ec.service_for("our Outlook")
+    assert smtp.provider == "smtp" and "5.7.139" in smtp.caveat and "Outlook API" in smtp.caveat

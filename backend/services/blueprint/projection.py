@@ -3285,7 +3285,7 @@ def project_integrations(doc: dict, app_root: str | Path) -> dict[str, Any]:
         "export type ConnectedService = {",
         "  /** The service as its owner names it, e.g. \"Microsoft 365 / Outlook\". */",
         "  name: string;",
-        "  /** The adapter that carries it, e.g. \"smtp\" or \"resend\". */",
+        "  /** The adapter that carries it, e.g. \"smtp\", \"msgraph\" or \"resend\". */",
         "  provider: string;",
         "  /** Every variable NAME this provider's path reads. */",
         "  keys: string[];",

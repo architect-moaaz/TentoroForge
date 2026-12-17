@@ -52,7 +52,12 @@ export interface ProviderInfo {
 
 export const PROVIDERS: Record<string, ProviderInfo> = {
   resend: { name: "Resend", purpose: "Transactional email through Resend's API.", group: "email" },
-  smtp: { name: "SMTP server", purpose: "Email through your own mail server. When a host is set, it is used instead of Resend.", group: "email" },
+  smtp: { name: "SMTP server", purpose: "Email through your own mail server. When a host is set, it is used instead of Microsoft 365 or Resend.", group: "email" },
+  // A Microsoft 365 mailbox can refuse SMTP sign-in outright (federated sign-in
+  // with an emailed code answers 535 5.7.139); Microsoft Graph sends as the
+  // mailbox without signing in to it.
+  msgraph: { name: "Microsoft 365 (Outlook API)", purpose: "Email through your Microsoft 365 mailbox by Microsoft Graph, for a mailbox that refuses SMTP sign-in. It sends as the From address, which must be that mailbox. Used instead of Resend when all three are set.", group: "email",
+             note: "Register an app in Microsoft Entra, add the application permission Mail.Send, grant admin consent and create a client secret. Optionally keep it to the one mailbox with an Exchange application access policy." },
   anthropic: { name: "Anthropic", purpose: "The Claude model that builds the apps and powers their AI features.", group: "ai" },
   embeddings: { name: "Embeddings", purpose: "The service that turns images and text into vectors for similarity search in the apps.", group: "ai" },
   // Not drawn as a card: the Payments group is the gateways, and these older

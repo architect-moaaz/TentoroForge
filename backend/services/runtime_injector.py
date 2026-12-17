@@ -3702,9 +3702,14 @@ FORGE_UPLOAD_DIR=./data/uploads
 # FORGE_S3_REGION=us-east-1
 
 # Workflow notifications persist to the forge_notifications table (see /api/notifications).
-# send_email sends real email when RESEND_API_KEY is set; otherwise it persists an in-app
-# notification instead. No key → alerts still work, just in-app.
+# send_email sends real email through a mail server (SMTP_HOST), Microsoft 365 through
+# Microsoft Graph (all three MSGRAPH_* keys, sending as FORGE_EMAIL_FROM), or Resend
+# (RESEND_API_KEY), in that order; otherwise it persists an in-app notification instead.
+# No key → alerts still work, just in-app.
 # RESEND_API_KEY=
+# MSGRAPH_TENANT_ID=
+# MSGRAPH_CLIENT_ID=
+# MSGRAPH_CLIENT_SECRET=
 # FORGE_EMAIL_FROM=notifications@yourdomain.com
 
 # Scheduled workflows (trigger.type "schedule") fire when GET/POST /api/cron/tick is hit.

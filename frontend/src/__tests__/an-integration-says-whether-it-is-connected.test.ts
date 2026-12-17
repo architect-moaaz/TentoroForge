@@ -25,12 +25,24 @@ describe("an integration says whether it is connected", () => {
     expect(lastUpdated([e("A", false)])).toBeNull();
   });
   it("names every provider the pipeline knows, and files an unknown one under Platform", () => {
-    for (const p of ["resend", "smtp", "anthropic", "embeddings", "stripe", "figma", "uxpilot", "unsplash", "s3", "paddleocr", "cloudflare", "route53", "godaddy",
+    for (const p of ["resend", "smtp", "msgraph", "anthropic", "embeddings", "stripe", "figma", "uxpilot", "unsplash", "s3", "paddleocr", "cloudflare", "route53", "godaddy",
                      "expo_eas", "apple_asc", "google_play", "cron", "push", "encryption", "mcp"]) {
       expect(PROVIDERS[p]?.name, p).toBeTruthy();
       expect(GROUPS.some((g) => g.id === PROVIDERS[p].group), p).toBe(true);
     }
     expect(infoFor("something_new")).toMatchObject({ name: "something_new", group: "platform" });
+  });
+  it("offers Microsoft 365 by its API with the steps to set it up, connected only with all three keys", () => {
+    const info = PROVIDERS.msgraph;
+    expect(info.name).toBe("Microsoft 365 (Outlook API)");
+    expect(info.group).toBe("email");
+    for (const step of ["Microsoft Entra", "Mail.Send", "admin consent", "client secret", "application access policy"]) {
+      expect(info.note, step).toContain(step);
+    }
+    // The registry marks the three keys required within this card.
+    const keys = [e("MSGRAPH_TENANT_ID", true, true), e("MSGRAPH_CLIENT_ID", false, true), e("MSGRAPH_CLIENT_SECRET", true, true)];
+    expect(statusOf(keys)).toBe("partial");
+    expect(statusOf(keys.map((k) => ({ ...k, is_set: true })))).toBe("connected");
   });
 });
 

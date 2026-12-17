@@ -3,6 +3,8 @@ system vars into the final env-var map the deploy pipeline pushes to
 Vercel."""
 from __future__ import annotations
 
+import pytest
+
 from services.deploy.env_sync import build_deploy_env
 
 
@@ -84,3 +86,67 @@ def test_blob_token_absent_when_not_provided() -> None:
         nextauth_secret="s",
     )
     assert "BLOB_READ_WRITE_TOKEN" not in env
+
+
+# --- Microsoft 365 through Microsoft Graph reaches the app, local and published ---
+
+class _GraphDB:
+    """`execute(select(PlatformIntegration | PlatformMcpServer))` → rows."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def execute(self, query):
+        entity = (query.column_descriptions or [{}])[0].get("entity")
+        rows = [] if getattr(entity, "__name__", "") == "PlatformMcpServer" else self._rows
+        from types import SimpleNamespace
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+
+def _graph_rows():
+    from types import SimpleNamespace
+
+    from services.platform_integrations_crypto import encrypt
+
+    out = []
+    for provider, key, value in (("msgraph", "MSGRAPH_TENANT_ID", "tenant-1"),
+                                 ("msgraph", "MSGRAPH_CLIENT_ID", "client-1"),
+                                 ("msgraph", "MSGRAPH_CLIENT_SECRET", "graph-secret"),
+                                 ("resend", "FORGE_EMAIL_FROM", "Ward Desk <desk@ward.test>")):
+        ct, iv = encrypt(provider, value)
+        out.append(SimpleNamespace(provider=provider, key=key, value_ct=ct, value_iv=iv, org_id=None))
+    return out
+
+
+_GRAPH_ENV = {"MSGRAPH_TENANT_ID": "tenant-1", "MSGRAPH_CLIENT_ID": "client-1",
+              "MSGRAPH_CLIENT_SECRET": "graph-secret", "FORGE_EMAIL_FROM": "Ward Desk <desk@ward.test>"}
+
+
+@pytest.mark.asyncio
+async def test_a_published_app_receives_the_microsoft_365_keys(monkeypatch) -> None:
+    """The keys an owner sets on the Microsoft 365 (Outlook API) card are
+    decrypted at publish and pushed into the deployment's environment, where
+    the app's send_email reads them — none of them is platform-only."""
+    import uuid
+
+    from routers.deployments import _collect_integrations
+
+    monkeypatch.setenv("FORGE_INTEGRATIONS_SECRET", "test-master-secret-that-is-long-enough-1234567890")
+    collected = await _collect_integrations(uuid.uuid4(), _GraphDB(_graph_rows()))
+    assert collected == _GRAPH_ENV
+    env = build_deploy_env(integrations=collected, neon_url="postgres://n", vercel_url="a.vercel.app",
+                           nextauth_secret="s")
+    assert {k: env[k] for k in _GRAPH_ENV} == _GRAPH_ENV
+
+
+@pytest.mark.asyncio
+async def test_a_local_app_receives_the_microsoft_365_keys(monkeypatch, tmp_path) -> None:
+    import uuid
+
+    from services.env_writer import write_env_local_from_platform
+
+    monkeypatch.setenv("FORGE_INTEGRATIONS_SECRET", "test-master-secret-that-is-long-enough-1234567890")
+    await write_env_local_from_platform(tmp_path, uuid.uuid4(), _GraphDB(_graph_rows()))
+    env = (tmp_path / ".env.local").read_text()
+    for key, value in _GRAPH_ENV.items():
+        assert f"{key}=" in env and value.split()[0] in env, key

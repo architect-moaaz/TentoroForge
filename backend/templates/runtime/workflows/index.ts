@@ -52,6 +52,7 @@ import { evaluateExpression } from "../feel-lite";
 import { askTuneMessage, messageStepOf, TURNED_OFF_NOTICE, wordsOf } from "./message-tuning";
 // The application's say over how its email looks (`src/lib/app-hooks/email.ts`).
 import { askLayoutEmail, plainHtml, type EmailKind } from "./email-layout";
+import { sendThroughGraph } from "./msgraph-mail";
 import type {
   WorkflowDefinition,
   WorkflowExecutionResult,
@@ -2507,11 +2508,11 @@ export function registerDefaultActions(): void {
   // Blueprint's `integrations` (the owner chose it in conversation) and names
   // the provider plus the NAME of the variable that carries its credential.
   //
-  //   1. The declared service, when one is declared — SMTP via nodemailer, or
-  //      Resend over HTTP.
+  //   1. The declared service, when one is declared — SMTP via nodemailer,
+  //      Microsoft 365 through Microsoft Graph, or Resend over HTTP.
   //   2. No declaration: whichever credential the environment happens to hold
-  //      (SMTP first), which is how every app built before the declaration
-  //      existed keeps working.
+  //      (SMTP first, then Microsoft Graph, then Resend), which is how every
+  //      app built before the declaration existed keeps working.
   //   3. NOTHING CONNECTED, OR THE SEND FAILED: the message is persisted as an
   //      in-app notification so it is not lost, and the step returns
   //      `sent: false` with a `notice` saying so in words an owner can act on.
@@ -2528,19 +2529,26 @@ export function registerDefaultActions(): void {
     // e-mail itself, because a link to the app's files asks the reader to sign in, which a guest cannot do.
     // `attachments` names stored files by id (a list, or ids separated by commas); a file that cannot be read
     // is left off, and the step's notice says so.
-    const attachIds: string[] = (() => {
+    // A file named as `{ fileId, cid }` is a picture the body shows in place
+    // (`<img src="cid:logo">`): the cid travels with it to the provider.
+    const attachIds: { id: string; cid?: string }[] = (() => {
       const raw = _resolveRef((config as any).attachments ?? "", ctx);
       const list: unknown[] = Array.isArray(raw) ? raw : String(raw ?? "").split(",");
-      const ids = list.map((x: any) => String((x && typeof x === "object" ? (x.fileId ?? x.id) : x) ?? "").trim()).filter(Boolean);
-      return Array.from(new Set(ids)).slice(0, 10);
+      const seen = new Map<string, { id: string; cid?: string }>();
+      for (const x of list as any[]) {
+        const id = String((x && typeof x === "object" ? (x.fileId ?? x.id) : x) ?? "").trim();
+        const cid = x && typeof x === "object" && x.cid ? String(x.cid).trim() : "";
+        if (id && !seen.has(id)) seen.set(id, cid ? { id, cid } : { id });
+      }
+      return Array.from(seen.values()).slice(0, 10);
     })();
-    const attached: { filename: string; content: Buffer; contentType: string }[] = [];
+    const attached: { filename: string; content: Buffer; contentType: string; cid?: string }[] = [];
     const unreadable: string[] = [];
     if (attachIds.length) {
       const { loadFile } = await import("@/lib/storage");
-      for (const id of attachIds) {
+      for (const { id, cid } of attachIds) {
         const f = await loadFile(id).catch(() => null);
-        if (f) attached.push({ filename: f.filename, content: f.buffer, contentType: f.contentType });
+        if (f) attached.push({ filename: f.filename, content: f.buffer, contentType: f.contentType, ...(cid ? { cid } : {}) });
         else unreadable.push(id);
       }
     }
@@ -2673,6 +2681,20 @@ export function registerDefaultActions(): void {
     // configured, and the notice must not say it was: an owner who has set
     // the credential would go looking for a setting that is already there.
     let refused = "";
+    // 2. MICROSOFT 365 THROUGH MICROSOFT GRAPH: the declared provider, or all
+    //    three of its keys in the environment when nothing is declared and no
+    //    SMTP host is set. A Microsoft 365 mailbox can refuse SMTP sign-in
+    //    outright (federated sign-in with an emailed code: `535 5.7.139`);
+    //    Graph's application permission sends as the mailbox without signing
+    //    in to it. It needs all three: a tenant and a client with no secret
+    //    is a registration half made, and is said by name below.
+    const graphDeclared = service ? service.provider === "msgraph" : !smtpHost;
+    const graphKeys = ["MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET"] as const;
+    const graphValues = graphDeclared
+      ? await Promise.all(graphKeys.map(async (k) => String((await getSecret("msgraph", k)) ?? "").trim()))
+      : [];
+    const graphMissing = graphDeclared ? graphKeys.filter((_, i) => !graphValues[i]) : [];
+    const graphReady = graphDeclared && graphMissing.length === 0;
     if (smtpHost && sendTo) {
       const port = Number((await getSecret("smtp", "SMTP_PORT")) || "587");
       const user = await getSecret("smtp", "SMTP_USER");
@@ -2697,9 +2719,27 @@ export function registerDefaultActions(): void {
         // Fall through to the fallback — do NOT try Resend after SMTP was
         // configured; the two are mutually exclusive.
       }
+    } else if (graphReady && sendTo) {
+      // THE SENDER IS A MAILBOX. Graph sends as `/users/{address}`, so the
+      // address is read without Resend's sandbox default: a message "from"
+      // onboarding@resend.dev would be refused by Microsoft as a user that
+      // does not exist, and the owner told something less useful than this.
+      const sender = String((await getSecret("msgraph", "FORGE_EMAIL_FROM")) ?? "").trim();
+      const out = await sendThroughGraph(
+        { tenant: graphValues[0], clientId: graphValues[1], clientSecret: graphValues[2] },
+        { from: sender, to: sendTo, subject, html, files: attached, ...(service?.name ? { name: service.name } : {}) },
+      );
+      if (out.sent) {
+        const notice = [attachNotice, testDropped].filter(Boolean).join("; ") || undefined;
+        return { sent: true, channel: "msgraph", messageId: out.messageId, attached: attached.length, notice };
+      }
+      console.warn("[workflow] send_email: microsoft graph refused:", out.refused);
+      refused = out.refused;
+      // Falls through to the fallback — never on to Resend: the owner's
+      // Microsoft 365 is the service that sends, or nothing does.
     } else {
-      // 2. Resend — the declared provider, or the key the environment holds
-      //    when nothing is declared and SMTP is not configured.
+      // 3. Resend — the declared provider, or the key the environment holds
+      //    when nothing is declared and neither SMTP nor Graph is configured.
       const key = (!service || service.provider === "resend")
         ? await getSecret("resend", "RESEND_API_KEY")
         : undefined;
@@ -2724,7 +2764,7 @@ export function registerDefaultActions(): void {
       }
     }
 
-    // 3. NOT SENT. The message is persisted so it is not lost, and the step
+    // 4. NOT SENT. The message is persisted so it is not lost, and the step
     // says which of the four reasons it was: no service is connected, the
     // connected service's credential is not set here, there was nobody to
     // send to, or the provider itself refused. `sent` is false for all four
@@ -2751,7 +2791,7 @@ export function registerDefaultActions(): void {
       : !to
       ? "No email address could be worked out for this step, so nothing was sent — it was saved as a notification instead."
       : service
-        ? `Email is set up to go through ${service.name}, but its credential (${service.liveKey}) is not set in this environment — nothing was sent, and the message was saved as a notification instead.`
+        ? `Email is set up to go through ${service.name}, but its credential (${service.provider === "msgraph" && graphMissing.length ? graphMissing.join(", ") : service.liveKey}) is not set in this environment — nothing was sent, and the message was saved as a notification instead.`
         : "No email service is connected to this application, so the email was not sent — it was saved as a notification instead. Ask Forge to connect one.";
     const said = isPrivate
       ? notice.replace(/,? and (?:the message )?was saved as a notification instead/, "").replace(/ — it was saved as a notification instead/, "")
