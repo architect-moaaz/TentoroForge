@@ -80,7 +80,13 @@ def test_the_constraints_push_would_ask_about_are_added_before_it():
     question must not be reachable: the constraint is added first."""
     src = (TEMPLATES / "app-foundation" / "src" / "db" / "prepare-schema.ts").read_text()
     assert "ADD CONSTRAINT" in src and "UNIQUE" in src
-    assert "TRUNCATE" not in src and "DROP " not in src, "it never destroys rows"
+    assert "TRUNCATE" not in src and "DELETE FROM" not in src, "it never destroys rows"
+    # The one DROP is a removal push would make anyway, finished first so push
+    # has no rename question to ask; it runs only after keepRetired has copied
+    # every value to forge_retired.rows (test_a_removal_beside_an_addition_never_asks).
+    finish = src.index("async function finishRemovals(")
+    drops = [i for i in range(len(src)) if src.startswith("DROP ", i)]
+    assert drops and all(finish < i < src.index("\n}\n", finish) for i in drops)
     assert "HAVING count(*) > 1" in src, "rows that break the uniqueness are named, not deleted"
 
 
