@@ -4,10 +4,11 @@
  * App settings — the app's own settings, one section per concern. Domains is
  * the first: the same panel the Publish dialog's Custom domain card shows.
  */
-import { Bot, Globe, KeyRound, Rocket } from "lucide-react";
+import { Bot, Code2, Globe, KeyRound, Rocket } from "lucide-react";
 
 import { ApiKeysSection } from "@/components/app-settings/ApiKeysSection";
 import { AssistantsSection } from "@/components/app-settings/AssistantsSection";
+import { EmbedsSection } from "@/components/app-settings/EmbedsSection";
 import { DomainsPanel } from "@/components/deploy/DomainsPanel";
 import { DeployRegionPicker, PublishTargetSwitch, SidesSummary, usePublishStatus } from "@/components/deploy/PublishSides";
 import { useAppSettingsStore, type AppSettingsSection } from "@/stores/appSettings";
@@ -17,6 +18,7 @@ const SECTIONS: { id: AppSettingsSection; label: string; icon: typeof Globe }[] 
   { id: "domains", label: "Domains", icon: Globe },
   { id: "assistants", label: "AI assistants", icon: Bot },
   { id: "api-keys", label: "API keys", icon: KeyRound },
+  { id: "embeds", label: "Embeds", icon: Code2 },
 ];
 
 /** Test and Production: where Publish sends the app, and what each side runs. */
@@ -95,6 +97,15 @@ export function AppSettingsPanel({ projectId }: { projectId: string }) {
               <p className="text-sm text-slate-500">For other systems that call this app&rsquo;s data without a person signed in.</p>
             </header>
             <ApiKeysSection projectId={projectId} />
+          </section>
+        )}
+        {section === "embeds" && (
+          <section className="mx-auto max-w-2xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Embeds</h3>
+              <p className="text-sm text-slate-500">Show the app&rsquo;s public pages and data on another website.</p>
+            </header>
+            <EmbedsSection projectId={projectId} />
           </section>
         )}
         {section === "domains" && (

@@ -1,0 +1,72 @@
+/* Made by Forge. Scoped to .ff-* so the theme's own styles stay in charge elsewhere.
+   Change the colours from your theme:  .ff-board, .ff-widget { --ff-accent: #0a7cff; } */
+.ff-board, .ff-widget {
+  --ff-accent: __FF_ACCENT__;
+  --ff-accent-ink: #ffffff;
+  --ff-ink: #14181f;
+  --ff-muted: #5b6472;
+  --ff-line: #e3e7ee;
+  --ff-soft: #f4f6fb;
+  --ff-radius: 12px;
+  color: var(--ff-ink);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.ff-board { max-width: 920px; margin: 0 auto; }
+.ff-board-title { margin: 0 0 16px; }
+
+.ff-search { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+.ff-search input[type="search"] { flex: 1 1 260px; min-width: 0; }
+.ff-search input[type="search"], .ff-search select {
+  height: 44px; padding: 0 14px; border: 1px solid var(--ff-line); border-radius: 10px;
+  background: #fff; color: var(--ff-ink); font: inherit;
+}
+.ff-search select { flex: 0 1 200px; }
+.ff-search button, .ff-button {
+  display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 20px;
+  border: 0; border-radius: 10px; background: var(--ff-accent); color: var(--ff-accent-ink) !important;
+  font: inherit; font-weight: 600; text-decoration: none !important; cursor: pointer; white-space: nowrap;
+}
+.ff-search button:hover, .ff-button:hover { filter: brightness(1.08); }
+.ff-search button:focus-visible, .ff-button:focus-visible, .ff-title a:focus-visible { outline: 3px solid color-mix(in srgb, var(--ff-accent) 40%, transparent); outline-offset: 2px; }
+
+.ff-count { margin: 0 0 10px; color: var(--ff-muted); font-size: 14px; }
+.ff-list { display: grid; gap: 14px; }
+
+.ff-item { border: 1px solid var(--ff-line); border-radius: var(--ff-radius); background: #fff; padding: 18px 20px; }
+.ff-item:hover { border-color: color-mix(in srgb, var(--ff-accent) 35%, var(--ff-line)); }
+.ff-title { margin: 0 0 2px; font-size: 18px; line-height: 1.35; }
+.ff-title a { color: inherit; text-decoration: none; }
+.ff-title a:hover { color: var(--ff-accent); }
+.ff-subtitle { margin: 0 0 10px; color: var(--ff-muted); font-weight: 500; }
+
+.ff-facts, .ff-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; }
+.ff-facts li { padding: 3px 10px; border-radius: 999px; background: var(--ff-soft); font-size: 13px; }
+.ff-tags li { padding: 2px 9px; border: 1px solid var(--ff-line); border-radius: 999px; font-size: 12px; color: var(--ff-muted); }
+.ff-subtitle:empty { display: none; }
+.ff-desc { margin: 0 0 10px; color: #333a46; }
+
+.ff-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid var(--ff-line); }
+.ff-meta { color: var(--ff-muted); font-size: 13px; }
+
+.ff-pages { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 20px 0 0; font-size: 14px; }
+.ff-pages a { color: var(--ff-accent); font-weight: 600; text-decoration: none; }
+
+.ff-empty, .ff-notice { padding: 16px 18px; border-radius: var(--ff-radius); background: var(--ff-soft); color: var(--ff-muted); }
+
+/* Sidebar widget: compact cards */
+.ff-widget .ff-item { padding: 12px 14px; margin: 0 0 10px; }
+.ff-widget .ff-title { font-size: 15px; }
+.ff-widget .ff-subtitle { margin-bottom: 6px; font-size: 13px; }
+.ff-widget .ff-facts { margin: 0; }
+.ff-widget .ff-facts li { font-size: 12px; }
+.ff-all a { color: var(--ff-accent); font-weight: 600; text-decoration: none; }
+
+@media (max-width: 600px) {
+  .ff-item { padding: 14px 15px; }
+  .ff-search button, .ff-search select { flex: 1 1 100%; }
+  .ff-foot .ff-button { width: 100%; }
+}
+
+/* Labels for screen readers only (not every theme styles .screen-reader-text on the front end). */
+.ff-sr { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
