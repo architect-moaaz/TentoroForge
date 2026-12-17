@@ -12,10 +12,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
 let state: any;
+let failures: unknown[] = [];
 const fetches: [string, any][] = [];
 
 vi.mock("@/lib/api", () => ({
-  api: { get: async () => state },
+  api: { get: async () => { if (failures.length) throw failures.shift(); return state; } },
   authFetch: async (url: string, init: any) => {
     fetches.push([url, init]);
     return new Response(new Blob(["zip"]), {
@@ -24,7 +25,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 
-import { EmbedsSection, iframeSnippet, pageUrl } from "../EmbedsSection";
+import { EmbedsSection, iframeSnippet, pageUrl, readFailure } from "../EmbedsSection";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -32,6 +33,7 @@ const flush = async () => { for (let i = 0; i < 10; i++) await act(async () => {
 
 beforeEach(() => {
   fetches.length = 0;
+  failures = [];
   state = {
     app: "DITANS Health",
     sides: {
@@ -58,7 +60,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const render = async () => {
   await act(async () => {
-    root.render(<QueryClientProvider client={new QueryClient()}><EmbedsSection projectId="p1" /></QueryClientProvider>);
+    root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><EmbedsSection projectId="p1" /></QueryClientProvider>);
   });
   await flush();
 };
@@ -126,5 +128,23 @@ describe("Embeds in App settings", () => {
     expect(iframeSnippet('https://x.test/a?b="c"', "A <b> & C", "100%", 600))
       .toBe('<iframe src="https://x.test/a?b=&quot;c&quot;" title="A &lt;b> &amp; C" width="100%" height="600" style="border:0;max-width:100%" loading="lazy"></iframe>');
     expect(pageUrl("https://x.test/", "/r/[token]", { token: "a/b" })).toBe("https://x.test/r/a%2Fb");
+  });
+
+  it("says why it could not read the embeds, and tries again", async () => {
+    failures = [new TypeError("Failed to fetch")];
+    await render();
+    const box = host.querySelector("[data-embeds-error]")!;
+    expect(box.textContent).toContain("Forge could not be reached.");
+    const again = [...box.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+    await act(async () => { again.click(); });
+    await flush();
+    expect(host.querySelector("[data-embeds-error]")).toBeNull();
+    expect(host.querySelector("[data-embed-snippet]")).not.toBeNull();
+  });
+
+  it("names a rate limit and an ended sign-in", () => {
+    expect(readFailure({ status: 429, message: "Too Many Requests" })).toContain("too many requests");
+    expect(readFailure({ status: 401, message: "x" })).toContain("sign-in has ended");
+    expect(readFailure({ status: 500, message: "x", detail: "The app's folder is missing." })).toBe("The app's folder is missing.");
   });
 });

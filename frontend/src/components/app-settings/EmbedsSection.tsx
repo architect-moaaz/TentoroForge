@@ -265,8 +265,19 @@ function WordPressPlugin({ projectId, data, side }: { projectId: string; data: E
   );
 }
 
+/** Why the read failed, in words a person can act on. */
+export function readFailure(err: unknown): string {
+  const e = err as { status?: number; detail?: unknown; message?: unknown } | null;
+  if (e?.status === 429) return "Forge is answering too many requests just now. Wait a few seconds and try again.";
+  if (e?.status === 401) return "Your sign-in has ended. Sign in again to see this.";
+  if (e?.status === 403 || e?.status === 404) return "You cannot open this app's settings.";
+  if (e instanceof TypeError || !e?.status) return "Forge could not be reached. Check your connection and try again.";
+  const detail = typeof e.detail === "string" && e.detail ? e.detail : typeof e.message === "string" ? e.message : "";
+  return detail || "Forge did not answer as expected. Try again.";
+}
+
 export function EmbedsSection({ projectId }: { projectId: string }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: embedsKey(projectId),
     queryFn: () => api.get<Embeds>(`/api/projects/${projectId}/embeds`),
   });
@@ -275,7 +286,17 @@ export function EmbedsSection({ projectId }: { projectId: string }) {
   const side = chosen ?? firstSide;
 
   if (isLoading) return <p className="text-sm text-slate-500">Reading what the app can show on other sites…</p>;
-  if (error || !data) return <p className="text-sm text-red-700 dark:text-red-300">Could not read the app&rsquo;s embeds.</p>;
+  if (error || !data) {
+    return (
+      <div className="space-y-2" data-embeds-error="">
+        <p className="text-sm text-red-700 dark:text-red-300">Could not read the app&rsquo;s embeds. {readFailure(error)}</p>
+        <button type="button" onClick={() => void refetch()} disabled={isFetching}
+          className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-50">
+          {isFetching ? "Trying again…" : "Try again"}
+        </button>
+      </div>
+    );
+  }
   const published = data.sides[side].published && !!data.sides[side].address;
 
   return (
