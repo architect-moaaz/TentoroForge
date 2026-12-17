@@ -35,6 +35,14 @@ logger = logging.getLogger(__name__)
 
 #: Rounds of trial → Smith → trial.
 ROUNDS = 2
+
+#: How long one step of the chain may take on the copy. Not Smith's 150 s: on a
+#: large app's live data the prepare step alone runs for minutes (DITANS
+#: Production, 2026-12-17: 383 s), the trial "could not run" every time, and so
+#: never guarded the publish it is for — the build then ran the same chain on
+#: the live data unchecked. Half an hour per step stays inside the build's own
+#: limit, where the same chain runs again.
+STEP_TIMEOUT_S = 30 * 60
 STEPS = 12
 
 
@@ -43,7 +51,9 @@ async def trial(neon: Any, project_id: str, app_root: str | Path, *,
     """The publish chain on a branch of the live database. ``{"ran", "ok",
     "reason", "lines"}`` — `ran` False when no copy could be made."""
     if chain is None:
-        from services.blueprint.schema_push import run_chain as chain
+        from functools import partial
+        from services.blueprint.schema_push import run_chain
+        chain = partial(run_chain, timeout_s=STEP_TIMEOUT_S)
     name = f"forge-trial-{int(time.time())}"
     try:
         branch = await neon.create_branch(project_id, name)

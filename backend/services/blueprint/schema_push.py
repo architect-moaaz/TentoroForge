@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
+#: How long one step of the chain may take when Smith pushes during a turn.
 TIMEOUT_S = 150
 
 
@@ -83,7 +84,8 @@ PUBLISH_CHAIN = (("npx", "tsx", "src/db/prepare-schema.ts"), ("npx", "drizzle-ki
                  ("npx", "tsx", "src/db/verify-schema.ts"), ("npx", "tsx", "src/db/seed.ts"))
 
 
-def run_chain(app_root: str | Path, url: str, *, extra_env: dict[str, str] | None = None) -> dict:
+def run_chain(app_root: str | Path, url: str, *, extra_env: dict[str, str] | None = None,
+              timeout_s: float = TIMEOUT_S) -> dict:
     """The publish chain against the database at `url`: ``{"applied", "reason",
     "lines"}`` — `lines` are what the step that refused said, in its words."""
     root = Path(app_root)
@@ -101,7 +103,7 @@ def run_chain(app_root: str | Path, url: str, *, extra_env: dict[str, str] | Non
         cmd[0] = tool(cmd[0])
         try:
             proc = subprocess.run(cmd, cwd=str(root), env=env, stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=TIMEOUT_S)
+                                  capture_output=True, text=True, timeout=timeout_s)
         except (OSError, subprocess.TimeoutExpired) as exc:
             logger.warning("[schema_push] %s: %s", " ".join(cmd), exc)
             # THE CHAIN COULD NOT RUN — a program or folder missing, a step
