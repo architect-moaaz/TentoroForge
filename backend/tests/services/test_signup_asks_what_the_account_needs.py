@@ -44,7 +44,7 @@ def test_another_role_offered_at_signup_is_not_refused_for_the_account_records_f
     auth = (FOUNDATION / "auth.ts").read_text()
     # The role is known before the record is worked out, and passed to it.
     assert route.index("const role = chosen || SIGNUP_ROLE || undefined;") < route.index("accountValues(")
-    assert "accountValues(intent.account, email, name, role)" in auth
+    assert "accountValues(intent.account, email, name, role, { unasked: true })" in auth
     assert "if (!role || role === m.SIGNUP_ROLE) return true;" in row
     assert "return !(m.SIGNUP_ROLES ?? []).includes(role);" in row
     assert "return made.error && !ownsAccountRecord(role) ? {} : made;" in row
