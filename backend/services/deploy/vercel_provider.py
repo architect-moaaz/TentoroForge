@@ -611,7 +611,7 @@ class VercelDeployProvider:
             # Vercel environment are this side's; a row shared with the other
             # side is split first, so a test publish never changes production.
             targets = envs.env_targets(side)
-            if side == envs.TEST and not await self._production_ready(vercel_project_id):
+            if side == envs.TEST and not await self._production_ready(vercel_project_id, snapshot):
                 # A FIRST PUBLISH TO TEST IS BUILT AS PRODUCTION. Vercel makes a
                 # project's first deployment its production one whatever the
                 # request says; Personal Finance's first publish, to Test, was
@@ -1052,14 +1052,38 @@ class VercelDeployProvider:
             await self.db.rollback()
             raise
 
-    async def _production_ready(self, vercel_project_id: str) -> bool:
-        """Whether the Vercel project has a production deployment that built."""
+    async def _production_ready(self, vercel_project_id: str, snapshot: DeploySnapshot | None = None) -> bool:
+        """Whether the app has EVER had a production version that built.
+
+        A NEWER PRODUCTION BUILD STILL RUNNING IS NOT "NO PRODUCTION". Asking
+        only for the project's latest production deployment read a redeploy
+        in progress as a project never published: a Test publish then wrote
+        its settings for both sides and deleted every production row —
+        DITANS's live database address, live payment keys and sign-in
+        secret (wzml1sa6, 2026-12-18). The platform's own record of a
+        production publish that succeeded answers first; then Vercel's."""
+        if snapshot is not None:
+            from services.deploy import environments as envs
+            try:
+                done = (await self.db.execute(
+                    select(Deployment.id).where(
+                        Deployment.project_id == uuid.UUID(snapshot.project_id),
+                        Deployment.target == "vercel",
+                        Deployment.environment == envs.PRODUCTION,
+                        Deployment.status.in_(LIVE_STATUSES),
+                    ).limit(1))).first()
+                if done is not None:
+                    return True
+            except Exception:  # noqa: BLE001 — Vercel is asked next
+                pass
         try:
             proj = await self.vercel.get_project(vercel_project_id) or {}
+            prod = (proj.get("targets") or {}).get("production") or {}
+            if str(prod.get("readyState") or "").upper() == "READY":
+                return True
+            return await self.vercel.has_ready_production_deployment(vercel_project_id)
         except Exception:  # noqa: BLE001 — unknown is treated as none: both sides get the settings
             return False
-        prod = (proj.get("targets") or {}).get("production") or {}
-        return str(prod.get("readyState") or "").upper() == "READY"
 
     async def _latest_prior_with_neon(
         self, snapshot: DeploySnapshot, environment: str | None = None
