@@ -47,9 +47,21 @@ export function verifyHmac(raw: string, header: string | null, secret: string, n
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ integration: string }> }) {
-  const { integration } = await params;
-  const svc = (INBOUND as Record<string, any>)[integration];
-  if (!svc) return NextResponse.json({ error: `no integration '${integration}' calls in` }, { status: 404 });
+  const { integration: asked } = await params;
+  let integration = asked;
+  let svc = (INBOUND as Record<string, any>)[asked];
+  // A PAYMENT GATEWAY CALLS UNDER ITS PROVIDER'S NAME. Forge registers a
+  // gateway's webhook at /api/webhooks/<provider> (`stripe`, `tamara`…), while
+  // the app answers under the name its integration was given ("Licensing Fee
+  // Payments"): every Stripe event to DITANS got a 404 (2026-12-18). The
+  // integration that declares the provider answers, under its own name, so
+  // the events keep the names the app's processes listen for.
+  if (!svc && PAYMENT_PROVIDERS.has(asked)) {
+    const found = Object.entries(INBOUND as Record<string, any>)
+      .find(([, s]) => String(s?.provider) === asked && s?.verify === "provider");
+    if (found) [integration, svc] = found;
+  }
+  if (!svc) return NextResponse.json({ error: `no integration '${asked}' calls in` }, { status: 404 });
   const raw = await req.text();
   const secret = process.env[String(svc.signingSecretRef)] ?? "";
   if (!secret) {
