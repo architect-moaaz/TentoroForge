@@ -22,7 +22,9 @@ Spec: docs/superpowers/specs/2026-07-22-integrations-settings.md.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import stat
 import uuid
 from pathlib import Path
 from typing import Any
@@ -121,6 +123,43 @@ def sign_in_names(output_dir: str | Path) -> set[str]:
         return {e[k] for e in sign_in_policy(doc)["sso"] for k in ("issuerKey", "clientIdKey", "clientSecretKey")}
     except Exception:  # noqa: BLE001 — an unreadable policy names nothing
         return set()
+
+
+def write_secret_file(path: Path, content: str) -> None:
+    """Replace a file of secrets in one step, keeping who may read it.
+
+    The new text goes to a temporary file beside it, which is renamed over the
+    old one, so a reader never sees half a file. That temporary file is made
+    with the old file's mode (0600 when there was none) before a byte is
+    written, and takes the old file's owner where the process may give it.
+    Written at the umask instead, every integration save left an app's
+    `.env.local` readable by any account on the host (DITANS, 2026-12-17: an
+    SSO save turned 0600 into 0644)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        st = path.stat()
+        mode, owner = stat.S_IMODE(st.st_mode), (st.st_uid, st.st_gid)
+    except FileNotFoundError:
+        mode, owner = 0o600, None
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)  # a leftover from a crash would keep its own mode
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        os.fchmod(fd, mode)  # os.open's mode is cut by the umask
+        if owner is not None:
+            try:
+                os.fchown(fd, *owner)
+            except PermissionError:
+                pass  # only root may give a file away; the mode still holds
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = -1
+            f.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        if fd != -1:
+            os.close(fd)
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _known_keys() -> set[str]:
@@ -307,10 +346,7 @@ async def write_env_local_from_platform(
             "mcp_servers": mcp_count,
         }
 
-    env_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = env_path.with_suffix(env_path.suffix + ".tmp")
-    tmp.write_text(new_content, encoding="utf-8")
-    tmp.replace(env_path)
+    write_secret_file(env_path, new_content)
 
     return {
         "written": True,

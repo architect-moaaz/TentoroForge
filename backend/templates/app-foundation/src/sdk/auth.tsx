@@ -466,6 +466,7 @@ export async function signUpWith(
 const SIGN_IN_ERRORS: Record<string, string> = {
   DomainNotAllowed: "That account's organisation is not one this application admits.",
   NotInvited: "That account has not been invited to this application yet.",
+  AccountIncomplete: "That sign-in alone could not make your account. Create it with the sign-up form — you can still continue with the same provider there.",
   NoEmail: "The identity provider did not say which email address you are.",
   AccessDenied: "You could not be signed in with that account.",
   OAuthSignin: "Signing in through the provider could not be started.",

@@ -115,9 +115,8 @@ def write_preview_env(output_dir: str | Path) -> bool:
             new = (new.rstrip("\n") + "\n" if new.strip() else "") + line + "\n"
     if new == text:
         return False
-    tmp = env_path.with_suffix(".local.tmp")
-    tmp.write_text(new, "utf-8")
-    tmp.replace(env_path)
+    from services.env_writer import write_secret_file  # here: env_writer reads this module's switches
+    write_secret_file(env_path, new)
     # never the Studio key's value in a log
     logger.info("[app-settings] %s: %s", env_path, ", ".join(f"{k}={'(set)' if k == STUDIO_ENV else v}" for k, v in env_for(output_dir).items()))
     return True
