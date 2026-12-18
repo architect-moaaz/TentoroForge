@@ -232,16 +232,23 @@ def admin_role(doc: dict) -> str | None:
     def opens(rid: str) -> list[dict]:
         return [p for p in pages if not p.get("users") or rid in [str(u) for u in p.get("users")]]
 
-    # THE BACK OFFICE IS WHAT NO ONE WHO SIGNS THEMSELVES UP REACHES. With the
+    # WHERE PEOPLE CHOOSE AMONG SEVERAL SIGN-UP ROLES, THEY ARE THE PLATFORM'S
+    # CUSTOMERS, and the back office is what none of them reaches. With the
     # sign-up roles set aside, DITANS ranked Recruiter first: an employer's
     # staff, whose pages its Organisation Admin opens too. The pages only the
     # platform's own people open count first.
+    # ONE SIGN-UP ROLE MAY BE THE OPERATOR ITSELF. FitTrackr's gym owner signs
+    # up and runs the gym; the pages it does not open are the Member's own
+    # portal, and counting those first made a gym's customer the built-in
+    # admin (qpqhdugb, 2026-12-18). There the ranking stays as it was.
     signup_ids = {str(r.get("id")) for r in _live(doc.get("roles"))
                   if str(r.get("id")) in signup or str(r.get("name")) in signup}
+    if len(signup_ids) < 2:
+        signup_ids = set()
 
     def beyond_signup(page: dict) -> bool:
         users = [str(u) for u in page.get("users") or []]
-        return bool(users) and not (set(users) & signup_ids)
+        return bool(signup_ids) and bool(users) and not (set(users) & signup_ids)
 
     def rank(role: dict) -> tuple[int, int, int, int]:
         rid = str(role.get("id"))

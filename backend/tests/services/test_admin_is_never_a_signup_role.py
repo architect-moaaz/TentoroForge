@@ -73,3 +73,19 @@ def test_a_role_called_admin_still_wins():
     doc = _ditans()
     doc["roles"].append({"id": "ROLE-009", "name": "Admin"})
     assert admin_role(doc) == "Admin"
+
+
+def test_one_signup_role_that_runs_the_place_keeps_the_old_ranking():
+    # FitTrackr (qpqhdugb): the gym owner signs up; the Member's own portal is
+    # what the owner does not open. The Member is never the built-in admin.
+    OWNER, DESK, TRAINER, MEMBER = "ROLE-001", "ROLE-002", "ROLE-003", "ROLE-004"
+    doc = {
+        "security": {"signupRole": OWNER},
+        "roles": [{"id": OWNER, "name": "Gym Owner/Admin"}, {"id": DESK, "name": "Receptionist"},
+                  {"id": TRAINER, "name": "Trainer"}, {"id": MEMBER, "name": "Member"}],
+        "pages": [_page(f"PAGE-1{i:02d}", [OWNER, DESK]) for i in range(8)]
+               + [_page("PAGE-200", [OWNER, DESK, TRAINER]), _page("PAGE-201", [OWNER, TRAINER])]
+               + [_page(f"PAGE-3{i:02d}", [MEMBER]) for i in range(2)]
+               + [_page("PAGE-400", [OWNER, DESK, MEMBER])],
+    }
+    assert admin_role(doc) == "Receptionist"
