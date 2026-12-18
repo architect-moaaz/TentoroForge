@@ -180,3 +180,11 @@ def test_the_scaffold_default_matches_what_the_projection_writes_for_nothing(tmp
     projected = (tmp_path / D.EMAIL_DESIGN_PATH).read_text()
     shipped = (_ROOT / "backend" / "templates" / "app-foundation" / D.EMAIL_DESIGN_PATH).read_text()
     assert shipped == projected
+
+
+def test_the_designer_previews_with_the_very_renderer_the_app_sends_with():
+    """What the owner sees is what is sent: Forge's preview draws with a copy
+    of the app's renderer, kept byte for byte the same."""
+    shipped = _RENDER.read_bytes()
+    preview = (_ROOT / "frontend" / "src" / "lib" / "email-design" / "render.ts").read_bytes()
+    assert preview == shipped, "copy backend/templates/runtime/workflows/email-design.ts to frontend/src/lib/email-design/render.ts"
