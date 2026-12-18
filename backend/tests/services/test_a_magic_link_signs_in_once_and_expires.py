@@ -23,7 +23,7 @@ def test_auth_ts_consumes_a_link_once_and_builds_every_provider_from_names():
     auth = (ROOT / "templates/app-foundation/src/auth.ts").read_text()
     assert 'id: "magic"' in auth and 'String(row.purpose) !== "magic_link" || row.usedAt' in auth
     assert "set({ usedAt: new Date() })" in auth and "digest(token)" in auth
-    assert "BoxyHQSAMLProvider({ id: e.id" in auth and 'checks: ["pkce", "state"]' in auth and "wellKnown: `${issuer}/.well-known/openid-configuration`" in auth
+    assert "BoxyHQSAMLProvider({ id: e.id" in auth and 'checks: inBody ? ["state"] : ["pkce", "state"]' in auth and "wellKnown: `${issuer}/.well-known/openid-configuration`" in auth
     assert "process.env[e.clientIdKey]" in auth and "if (!connected(e)) return null;" in auth
     assert '"/login?error=DomainNotAllowed"' in auth and '"/login?error=NotInvited"' in auth
     assert "roleFromClaims(claims, e)" in auth and "Object.assign(user, await startSession(judged, `sso:${e.id}`, undefined, { mfa }))" in auth and "let judged: Record<string, any> = row;" in auth
