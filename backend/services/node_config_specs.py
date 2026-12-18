@@ -111,9 +111,11 @@ _STRIPE_KEYS: list[ConfigKey] = [
 
 NODE_CONFIG_SPECS: dict[str, list[ConfigKey]] = {
     # --- Email --------------------------------------------------------- #
-    # Two providers, mutually exclusive: SMTP wins when SMTP_HOST is set,
-    # Resend is used otherwise. FORGE_EMAIL_FROM is shared (it lives under
-    # `resend` in the registry but the runtime reads it for either path).
+    # Three providers, mutually exclusive: SMTP wins when SMTP_HOST is set,
+    # then Microsoft 365 through Microsoft Graph when all three MSGRAPH_* keys
+    # are, then Resend. FORGE_EMAIL_FROM is shared (it lives under `resend` in
+    # the registry but the runtime reads it for every path; for Graph it is
+    # the mailbox the mail is sent as).
     # Payments: the Stripe adapter (`runtime/payments/stripe.ts`). The same
     # keys carry take_payment, refund_payment, payment_status and
     # connect_account; a second provider is its own entry here and one file
@@ -170,6 +172,60 @@ NODE_CONFIG_SPECS: dict[str, list[ConfigKey]] = {
             provider="smtp",
             label="Password",
             kind="password",
+            required=False,
+        ),
+        # Microsoft 365 through Microsoft Graph — for a mailbox that refuses
+        # SMTP sign-in (federated sign-in with an emailed code answers SMTP
+        # AUTH with 535 5.7.139). The application signs in as itself with the
+        # application permission Mail.Send and sends as FORGE_EMAIL_FROM.
+        # REQUIRED WITHIN ITS CARD: the three only work together, so the card
+        # says "Needs attention" until all are set rather than "Connected"
+        # after the first. Send_email itself never needs this provider.
+        ConfigKey(
+            key="MSGRAPH_TENANT_ID",
+            provider="msgraph",
+            label="Directory (tenant) ID",
+            kind="text",
+            required=True,
+            help_url="https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app",
+        ),
+        ConfigKey(
+            key="MSGRAPH_CLIENT_ID",
+            provider="msgraph",
+            label="Application (client) ID",
+            kind="text",
+            required=True,
+            help_url="https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app",
+        ),
+        ConfigKey(
+            key="MSGRAPH_CLIENT_SECRET",
+            provider="msgraph",
+            label="Client secret (value)",
+            kind="password",
+            required=True,
+            help_url="https://learn.microsoft.com/en-us/graph/api/user-sendmail",
+        ),
+        # ONE SIGNED-IN MAILBOX INSTEAD (delegated Mail.Send). A Microsoft 365
+        # resold by GoDaddy keeps Global Administrator for the reseller, so the
+        # application permission above can never be consented to; the mailbox's
+        # owner can consent to "Send mail as a user" themselves. Set by "Sign in
+        # with Microsoft" on the card (routers/msgraph_sign_in.py), with the
+        # time it was issued so the app keeps whichever of it and its own
+        # rotated copy is newer. Optional: unset, the application signs in as
+        # itself, as before.
+        ConfigKey(
+            key="MSGRAPH_REFRESH_TOKEN",
+            provider="msgraph",
+            label="Signed-in mailbox (refresh token, set by Sign in with Microsoft)",
+            kind="password",
+            required=False,
+            help_url="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow",
+        ),
+        ConfigKey(
+            key="MSGRAPH_REFRESH_TOKEN_ISSUED_AT",
+            provider="msgraph",
+            label="Signed in at (set by Sign in with Microsoft)",
+            kind="text",
             required=False,
         ),
     ],

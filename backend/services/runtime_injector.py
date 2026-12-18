@@ -978,6 +978,20 @@ def _inject_file_storage(output_path: Path) -> list[str]:
                     txt.rstrip() + '\nexport { forgeNotifications } from "./_forge_notifications";\n',
                     encoding="utf-8",
                 )
+    # The newest Microsoft 365 sign-in (send_email from one signed-in mailbox):
+    # declared so the schema push makes the table and never drops it.
+    mail_tokens = _TEMPLATE_DIR / "db" / "forge-mail-tokens.schema.ts"
+    if mail_tokens.exists() and schema_dir.exists():
+        shutil.copy2(mail_tokens, schema_dir / "_forge_mail_tokens.ts")
+        written.append("src/db/schema/_forge_mail_tokens.ts")
+        barrel = schema_dir / "index.ts"
+        if barrel.exists():
+            txt = barrel.read_text(encoding="utf-8")
+            if "_forge_mail_tokens" not in txt:
+                barrel.write_text(
+                    txt.rstrip() + '\nexport { forgeMailTokens } from "./_forge_mail_tokens";\n',
+                    encoding="utf-8",
+                )
     ntf_route = _TEMPLATE_DIR / "api-notifications" / "route.ts"
     if ntf_route.exists():
         ntf_dst = output_path / "src" / "app" / "api" / "notifications" / "route.ts"
@@ -3702,9 +3716,15 @@ FORGE_UPLOAD_DIR=./data/uploads
 # FORGE_S3_REGION=us-east-1
 
 # Workflow notifications persist to the forge_notifications table (see /api/notifications).
-# send_email sends real email when RESEND_API_KEY is set; otherwise it persists an in-app
-# notification instead. No key → alerts still work, just in-app.
+# send_email sends real email through a mail server (SMTP_HOST), Microsoft 365 through
+# Microsoft Graph (all three MSGRAPH_* keys, sending as FORGE_EMAIL_FROM), or Resend
+# (RESEND_API_KEY), in that order; otherwise it persists an in-app notification instead.
+# No key → alerts still work, just in-app.
 # RESEND_API_KEY=
+# MSGRAPH_TENANT_ID=
+# MSGRAPH_CLIENT_ID=
+# MSGRAPH_CLIENT_SECRET=
+# MSGRAPH_REFRESH_TOKEN=          (one signed-in mailbox; set by "Sign in with Microsoft")
 # FORGE_EMAIL_FROM=notifications@yourdomain.com
 
 # Scheduled workflows (trigger.type "schedule") fire when GET/POST /api/cron/tick is hit.

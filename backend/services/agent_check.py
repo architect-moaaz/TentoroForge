@@ -263,10 +263,15 @@ def check_agent(graph: dict[str, Any], app_root: Path | None = None) -> dict[str
                 env += (root / name).read_text(encoding="utf-8") + "\n"
             except OSError:
                 pass
-        if handoff and handoff["notify"]["email"] and not re.search(r"^(SMTP_HOST|RESEND_API_KEY)=\S+", env, re.M):
+        # Any of send_email's three ways: a mail server, Microsoft 365 through
+        # Microsoft Graph (its three keys together), or Resend.
+        graph = all(re.search(rf"^{k}=\S+", env, re.M)
+                    for k in ("MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET"))
+        if handoff and handoff["notify"]["email"] and not graph and not re.search(r"^(SMTP_HOST|RESEND_API_KEY)=\S+", env, re.M):
             findings.append(_finding(
                 "warning", "handoff_email_not_set_up",
-                "Email is turned on for handoffs, but this app has no email set up (no SMTP_HOST or RESEND_API_KEY). "
+                "Email is turned on for handoffs, but this app has no email set up (no SMTP_HOST, Microsoft 365 "
+                "keys MSGRAPH_TENANT_ID/MSGRAPH_CLIENT_ID/MSGRAPH_CLIENT_SECRET, or RESEND_API_KEY). "
                 "Handoffs still work: they are saved in the inbox and the bell notifies people; no email is sent.", handoff_id))
         if not re.search(r"^ANTHROPIC_API_KEY=\S+", env, re.M):
             findings.append(_finding(
