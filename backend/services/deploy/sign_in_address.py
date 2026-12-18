@@ -28,7 +28,8 @@ def production_alias(project_name: str) -> str:
 
 
 def main_domain(output_dir: str | Path) -> str:
-    """`https://<name>` for the app's main address when it is live, else "".
+    """`https://<name>` for the app's main address when it is live; else its
+    Tentoro address when that is live; else "".
 
     On its own domain the app must know that address: left unset, NextAuth
     builds its callbacks from Vercel's per-deployment host, and a person who
@@ -37,10 +38,17 @@ def main_domain(output_dir: str | Path) -> str:
                       Path(output_dir) / ".forge" / "blueprint" / "current.json"):
         if blueprint.is_file():
             doc = json.loads(blueprint.read_text("utf-8"))
-            for e in ((doc.get("deployment") or {}).get("domains") or []):
-                if isinstance(e, dict) and e.get("main") and e.get("status") == "live" and e.get("name"):
-                    return f"https://{e['name']}"
-            return ""
+            live = [e for e in ((doc.get("deployment") or {}).get("domains") or [])
+                    if isinstance(e, dict) and e.get("status") == "live" and e.get("name")]
+            # A MAIN ADDRESS ON ITS WAY LEAVES THE TENTORO ONE IN CHARGE, as the
+            # domain watch has it (`DomainService.main_address`). DITANS named
+            # app.ditans.health its main address before its DNS pointed at
+            # Vercel; the next publishes pinned sign-in to <name>.vercel.app
+            # and registered the Stripe webhook there, while people used
+            # ditans-health.apps.tentoro.ai (2026-12-18).
+            main = next((e for e in live if e.get("main")), None) or next(
+                (e for e in live if e.get("kind") == "tentoro"), None)
+            return f"https://{main['name']}" if main else ""
     return ""
 
 
