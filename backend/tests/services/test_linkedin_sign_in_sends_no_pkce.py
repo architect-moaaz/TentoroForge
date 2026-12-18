@@ -20,10 +20,10 @@ def _provider_entry() -> str:
 
 def test_linkedin_keeps_the_state_check_only():
     entry = _provider_entry()
-    assert 'checks: secretInBody ? ["state"] : ["pkce", "state"],' in entry
-    # LinkedIn is told apart by its issuer's host, the same test that sends its secret in the body.
-    assert "const secretInBody = /(^|\\.)linkedin\\.com$/.test(host);" in entry
-    assert '...(secretInBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),' in entry
+    assert 'checks: inBody ? ["state"] : ["pkce", "state"],' in entry
+    # LinkedIn is told apart the same way that sends its secret in the body.
+    assert "const inBody = secretInBody(e, issuer);" in entry
+    assert '...(inBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),' in entry
 
 
 def test_no_other_provider_loses_pkce():

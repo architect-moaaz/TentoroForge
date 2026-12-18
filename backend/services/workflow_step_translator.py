@@ -189,8 +189,16 @@ def _translate_config(cfg: dict, label: str = "") -> dict:
         out["toRole"] = cfg.get("recipientRole") or cfg.get("toRole") or "admin"
         out.setdefault("channel", "in_app")
     elif at == "send_email":
-        out["body"] = cfg.get("body") or cfg.get("message") or cfg.get("template") or ""
+        # `template` is either the old spelling of the words, or the owner's
+        # email design the step is laid out in (`custom_<name>`, Blueprint
+        # `emails`): the design is kept for the runtime, the words are words.
+        import re as _re
+        design = str(cfg.get("template") or "")
+        is_design = bool(_re.fullmatch(r"custom_[a-z0-9_]{1,40}", design))
+        out["body"] = cfg.get("body") or cfg.get("message") or ("" if is_design else cfg.get("template")) or ""
         out.pop("template", None)
+        if is_design:
+            out["template"] = design
         # Preserve an explicit recipient the planner supplied (either a
         # literal `to@example.com` or a `{{some.email}}` binding). The old
         # translator dropped this even when the planner set it, forcing

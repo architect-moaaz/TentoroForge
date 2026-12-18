@@ -108,6 +108,23 @@ APP_OWNED: frozenset[str] = frozenset({
 })
 
 
+def sign_in_names(output_dir: str | Path) -> set[str]:
+    """The names this app's identity providers are reached by
+    (`SSO_<ID>_ISSUER/CLIENT_ID/CLIENT_SECRET`), from its Blueprint: written
+    for it even when no integration row lists them."""
+    import json
+    path = Path(output_dir) / ".forge" / "blueprint" / "current.json"
+    try:
+        doc = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return set()
+    from services.blueprint.projection import sign_in_policy
+    try:
+        return {e[k] for e in sign_in_policy(doc)["sso"] for k in ("issuerKey", "clientIdKey", "clientSecretKey")}
+    except Exception:  # noqa: BLE001 — an unreadable policy names nothing
+        return set()
+
+
 def write_secret_file(path: Path, content: str) -> None:
     """Replace a file of secrets in one step, keeping who may read it.
 
@@ -161,6 +178,8 @@ async def write_env_local_from_platform(
     output_dir: str | Path,
     org_id: uuid.UUID,
     db: AsyncSession,
+    *,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     """Read the org's platform_integrations + platform_mcp_servers rows,
     decrypt each set value, and reconcile them with `<output_dir>/.env.local`.
@@ -179,19 +198,28 @@ async def write_env_local_from_platform(
     # THE REGISTRY'S NAMES AND THE APPLICATION'S OWN: a secret an integration
     # declares (`secretRefs`) is written for the app that declares it.
     from services.declared_secrets import declared_keys_for_output_dir
-    known = _known_keys() | alias_names() | {e.key for e in declared_keys_for_output_dir(output_dir)}
+    known = (_known_keys() | alias_names() | {e.key for e in declared_keys_for_output_dir(output_dir)}
+             | sign_in_names(output_dir))
     platform_only = platform_only_keys()
 
     res = await db.execute(
         select(PlatformIntegration).where(PlatformIntegration.org_id == org_id)
     )
     rows = res.scalars().all()
+    # THE APP'S OWN SIGN-IN KEYS (`services.sign_in_keys`): this app's rows
+    # over the organisation's, entry by entry; another app's never read.
+    from services.sign_in_keys import overlay, scope_for_output_dir, split_rows
+    scope = scope or await scope_for_output_dir(db, output_dir)
+    org_rows, own_rows = split_rows(rows, scope)
 
     # Materialise final desired value per known key. Unset = not in map.
     desired: dict[str, str] = {}
+    own: dict[str, str] = {}
     cleared: list[str] = []
     skipped: list[dict[str, str]] = []
-    for row in rows:
+    own_ids = {id(r) for r in own_rows}
+    for row in [*org_rows, *own_rows]:
+        into = own if id(row) in own_ids else desired
         if row.key not in known:
             skipped.append({"key": row.key, "reason": "not_in_registry"})
             continue
@@ -199,13 +227,15 @@ async def write_env_local_from_platform(
             continue
         if not row.value_ct or not row.value_iv:
             # Explicitly cleared.
-            cleared.append(row.key)
+            if into is desired:
+                cleared.append(row.key)
             continue
         try:
-            desired[row.key] = decrypt(row.provider, row.value_ct, row.value_iv)
+            into[row.key] = decrypt(row.provider, row.value_ct, row.value_iv)
         except CryptoError as e:
             skipped.append({"key": row.key, "reason": f"decrypt_failed: {e}"})
             log.warning("[env_writer] decrypt failed for %s: %s", row.key, e)
+    desired = overlay(desired, own)
 
     desired = with_aliases(desired)  # one stored key an app reads under several names
 

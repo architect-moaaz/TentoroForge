@@ -4,7 +4,7 @@ export interface SsoEntry {
   id: string;
   name: string;
   kind: "oidc" | "saml";
-  provider: "entra" | "google" | "okta" | "oidc" | "saml";
+  provider: "entra" | "microsoft" | "google" | "linkedin" | "okta" | "oidc" | "saml";
   /** The NAMES of the environment variables the provider is reached with. */
   issuerKey: string;
   clientIdKey: string;
@@ -12,6 +12,8 @@ export interface SsoEntry {
   domains: string[];
   roleFrom: { claim: string; map: Record<string, string>; default: string | null } | null;
   provisioning: "invite_only" | "just_in_time";
+  /** The role a person the provider makes starts with, when no group names one. */
+  signUpRole?: string;
 }
 /** `verifyEmail`: a new account enters a six-digit code sent to its address
  *  before it reaches anything; `verifyPath` is the page that asks for it. */

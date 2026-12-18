@@ -23,7 +23,7 @@ def test_auth_ts_consumes_a_link_once_and_builds_every_provider_from_names():
     auth = (ROOT / "templates/app-foundation/src/auth.ts").read_text()
     assert 'id: "magic"' in auth and 'String(row.purpose) !== "magic_link" || row.usedAt' in auth
     assert "set({ usedAt: new Date() })" in auth and "digest(token)" in auth
-    assert "BoxyHQSAMLProvider({ id: e.id" in auth and 'checks: secretInBody ? ["state"] : ["pkce", "state"]' in auth and "wellKnown: `${issuer}/.well-known/openid-configuration`" in auth
+    assert "BoxyHQSAMLProvider({ id: e.id" in auth and 'checks: inBody ? ["state"] : ["pkce", "state"]' in auth and "wellKnown: `${issuer}/.well-known/openid-configuration`" in auth
     assert "process.env[e.clientIdKey]" in auth and "if (!connected(e)) return null;" in auth
     assert '"/login?error=DomainNotAllowed"' in auth and '"/login?error=NotInvited"' in auth
     assert "roleFromClaims(claims, e)" in auth and "Object.assign(user, await startSession(judged, `sso:${e.id}`, undefined, { mfa }))" in auth and "let judged: Record<string, any> = row;" in auth
@@ -35,7 +35,7 @@ def test_auth_ts_consumes_a_link_once_and_builds_every_provider_from_names():
 def test_the_form_offers_every_way_in_and_finishes_a_link():
     form = (ROOT / "templates/app-foundation/src/sdk/auth.tsx").read_text()
     assert 'fetch(apiPath("/api/auth/methods"))' in form and 'search?.get("magic")' in form
-    assert 'signIn("magic", { token, redirect: false })' in form and "Continue with {p.name}" in form
+    assert 'signIn("magic", { token, redirect: false })' in form and "Continue with ${p.name}" in form and "<ProviderLogo brand=" in form
     assert "is not connected here yet" in form and "Email me a sign-in link" in form
     assert "DomainNotAllowed:" in form and "NotInvited:" in form
     assert "{methods.password && (" in form, "no password fields where nobody holds one"
