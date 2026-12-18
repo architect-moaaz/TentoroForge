@@ -29,7 +29,7 @@
  */
 import { createHash } from "crypto";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, copyFileSync, readdirSync, realpathSync, statSync } from "fs";
-import { createRequire } from "module";
+import { builtinModules, createRequire } from "module";
 import { dirname, join, resolve } from "path";
 
 /** One build answered — never thrown. */
@@ -92,6 +92,17 @@ function prepare(appRoot, shimsDir, entities, roles, effects = [], stress = fals
  *  hold them. */
 const LOOSE_LIBS = { "@tentoroforge/feel-lite": "src/lib/feel-lite" };
 
+/** Node's own modules by name (`fs`, `stream`, `fs/promises`), each also asked for as `node:<name>`. */
+const NODE_BUILTINS = new Set(builtinModules.map((m) => m.replace(/^node:/, "")));
+
+/** Whether a source file imports one of Node's own modules — statically, lazily or by require. */
+function importsNodeBuiltin(source) {
+  for (const m of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["']([^"']+)["']/gm)) {
+    if (m[1].startsWith("node:") || NODE_BUILTINS.has(m[1])) return true;
+  }
+  return false;
+}
+
 /** The resolutions every build shares: Next's modules and the server SDK go to the shims. */
 function shimPlugin(shims, appRoot, server = "sample-server.ts") {
   return {
@@ -105,10 +116,35 @@ function shimPlugin(shims, appRoot, server = "sample-server.ts") {
       b.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: join(shims, "navigation.tsx") }));
       b.onResolve({ filter: /^next\/image$/ }, () => ({ path: join(shims, "image.tsx") }));
       b.onResolve({ filter: /^next-auth\/react$/ }, () => ({ path: join(shims, "next-auth.tsx") }));
-      b.onResolve({ filter: /^next\/(headers|cache|server)$/ }, () => ({ path: join(shims, "empty.ts") }));
-      b.onResolve({ filter: /^server-only$/ }, () => ({ path: join(shims, "empty.ts") }));
+      b.onResolve({ filter: /^next\/(headers|cache|server)$/ }, () => ({ path: join(shims, "server-module.cjs") }));
+      b.onResolve({ filter: /^server-only$/ }, () => ({ path: join(shims, "server-module.cjs") }));
       b.onResolve({ filter: /^@\/sdk\/server$/ }, () => ({ path: join(shims, server) }));
-      b.onResolve({ filter: /^@\/(auth|lib\/data-engine|lib\/data-engine-bridge|lib\/data-init|db(\/.*)?)$/ }, () => ({ path: join(shims, "empty.ts") }));
+      b.onResolve({ filter: /^@\/(auth|lib\/data-engine|lib\/data-engine-bridge|lib\/data-init|db(\/.*)?)$/ }, () => ({ path: join(shims, "server-module.cjs") }));
+      // SERVER CODE IS NOT IN A BROWSER. A page's load may reach the app's
+      // server files — the workflow engine (mail through nodemailer), the audit
+      // log and hooks hashing with `node:crypto`, a rules file read with `fs` —
+      // and one name a browser cannot resolve failed the shared script of EVERY
+      // page; bundled instead, they would carry the server's packages into it.
+      // An app file that imports one of Node's own modules is server code: the
+      // preview stands it in whole (every name it exports resolves) and never
+      // follows its imports. Its data comes from the sample server anyway.
+      const srcRoot = join(realpathSync(appRoot), "src") + "/";
+      b.onLoad({ filter: /\.(ts|tsx|js|jsx|mjs)$/ }, (args) => {
+        if (!args.path.startsWith(srcRoot) || !importsNodeBuiltin(readFileSync(args.path, "utf8"))) return null;
+        return { contents: `module.exports = require(${JSON.stringify(join(shims, "server-module.cjs"))});`, loader: "js" };
+      });
+      // Anything else that asks for one (a package's optional server path) gets
+      // a stand-in that can be imported, called, extended and read. A browser
+      // package of the same name (`events`, `buffer`) installed in the app still wins.
+      b.onResolve({ filter: /^(node:)?[a-z_]+(\/[a-z_]+)*$/ }, async (args) => {
+        if (args.pluginData?.forgeBuiltinProbe || !NODE_BUILTINS.has(args.path.replace(/^node:/, ""))) return null;
+        if (!args.path.startsWith("node:")) {
+          const found = await b.resolve(args.path, { resolveDir: args.resolveDir, importer: args.importer, kind: args.kind,
+            pluginData: { forgeBuiltinProbe: true } });
+          if (!found.errors.length) return null;
+        }
+        return { path: join(shims, "node-builtin.cjs") };
+      });
       b.onResolve({ filter: /\.css$/ }, (args) => ({ path: args.path, namespace: "forge-css" }));
       b.onLoad({ filter: /.*/, namespace: "forge-css" }, () => ({ contents: "", loader: "js" }));
     },

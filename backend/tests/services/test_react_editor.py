@@ -454,6 +454,40 @@ def test_the_jit_bundles_a_page_with_sample_data_and_no_dev_server(tmp_path, mon
     assert fresh["cached"] is False and "text-3xl font-bold" in fresh["js"]
 
 
+def test_server_code_a_page_reaches_is_stood_in_and_never_followed(tmp_path):
+    """DITANS: one admin page's load read the workflow engine, which sends mail
+    through nodemailer and reads files with `fs`; the editor's shared script of
+    EVERY page failed with 'Could not resolve "stream"'. A load also imports the
+    database's own names (`db`, a table), which the old stand-in did not export."""
+    from services.react_editor import jit
+    svc = BlueprintService.create(output_dir=tmp_path, app_id="t", name="Desk", domain="ops")
+    svc.doc["pages"] = [{"id": "PAGE-001", "name": "Messages", "route": "/messages", "purpose": "x", "access": "public"}]
+    svc.doc["data"] = {"entities": [{"id": "ENTITY-001", "name": "Case", "table": "cases", "fields": [
+        {"name": "id", "type": "uuid"}, {"name": "title", "type": "string"}]}]}
+    svc.doc["pageCode"] = [{"page": "PAGE-001",
+        "load": 'import { db } from "@/db";\nimport { cases } from "@/db/schema";\nimport { listFlows } from "@/lib/engine";\nimport { stamp } from "./parts/stamp";\n'
+                'export async function load() { return { flows: typeof listFlows, db: typeof db, cases: typeof cases, at: stamp() }; }\n',
+        "view": '"use client";\nimport type { load } from "./load";\ntype Props = NonNullable<Awaited<ReturnType<typeof load>>>;\n'
+                'export default function View({ flows }: Props) { return <div className="p-6"><h1>Automated messages</h1><p>{String(flows)}</p></div>; }\n'}]
+    svc.save()
+    app = _jit_app(tmp_path)
+    (app / "src/lib").mkdir(parents=True)
+    # The engine: Node's own modules, and a mail package loaded lazily that a browser has no business bundling.
+    (app / "src/lib/engine.ts").write_text(
+        'import { createHash } from "node:crypto";\nimport fs from "fs";\nimport path from "path";\n'
+        'export function listFlows() { return fs.readdirSync(path.join("x")).map((f) => createHash("sha1").update(f).digest("hex")); }\n'
+        'export async function send() { const nm: any = await import("a-mail-package-only-the-server-has"); return nm.createTransport(); }\n')
+    (app / "src/app/messages/parts").mkdir(parents=True)
+    (app / "src/app/messages/parts/stamp.ts").write_text('import { inflateRawSync } from "zlib";\nexport function stamp() { return inflateRawSync; }\n')
+    project = service.locate(tmp_path)
+    shared = jit.vendor(project)
+    assert "react" in shared["specifiers"], "the shared script builds"
+    assert not [s for s in shared["specifiers"] if "mail" in s or s in ("fs", "path", "zlib") or s.startswith("node:")], \
+        "the server file is stood in whole: its imports never reach the browser's script"
+    out = jit.build(project, "PAGE-001")
+    assert "Automated messages" in out["js"] and "readdirSync" not in out["js"], "the page builds; the engine's body is not in it"
+
+
 def test_a_page_without_code_or_toolchain_is_refused_plainly(tmp_path, monkeypatch):
     from services.react_editor import jit
     svc = BlueprintService.create(output_dir=tmp_path, app_id="t", name="Desk", domain="ops")
