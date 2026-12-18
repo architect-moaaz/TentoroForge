@@ -133,7 +133,7 @@ async def _require_project(
 
 
 async def _collect_integrations(
-    org_id: uuid.UUID, db: AsyncSession
+    org_id: uuid.UUID, db: AsyncSession, short_id: str | None = None,
 ) -> dict[str, str]:
     """Decrypt every set integration for this org into a flat dict the
     env-sync module can merge. Ciphertext failures are logged and skipped
@@ -154,18 +154,26 @@ async def _collect_integrations(
         select(PlatformIntegration).where(PlatformIntegration.org_id == org_id)
     )
     from services.node_config_specs import platform_only_keys, with_aliases
+    from services.sign_in_keys import overlay, scope_for, split_rows
     platform_only = platform_only_keys()
-    out: dict[str, str] = {}
-    for row in res.scalars().all():
-        if not row.value_ct or not row.value_iv or row.key in platform_only:
-            continue
-        try:
-            out[row.key] = decrypt(row.provider, row.value_ct, row.value_iv)
-        except CryptoError as e:
-            log.warning(
-                "skipping corrupted integration row org=%s key=%s: %s",
-                row.org_id, row.key, e,
-            )
+    # AN APP'S OWN SIGN-IN KEYS go to that app alone (`services.sign_in_keys`):
+    # this app's over the organisation's, entry by entry; another app's never.
+    org_rows, own_rows = split_rows(res.scalars().all(), scope_for(short_id) if short_id else None)
+
+    def decrypted(rows) -> dict[str, str]:
+        got: dict[str, str] = {}
+        for row in rows:
+            if not row.value_ct or not row.value_iv or row.key in platform_only:
+                continue
+            try:
+                got[row.key] = decrypt(row.provider, row.value_ct, row.value_iv)
+            except CryptoError as e:
+                log.warning(
+                    "skipping corrupted integration row org=%s key=%s: %s",
+                    row.org_id, row.key, e,
+                )
+        return got
+    out = overlay(decrypted(org_rows), decrypted(own_rows))
     out = with_aliases(out)  # one stored key an app reads under several names
     # THE ORGANISATION'S MCP SERVERS TRAVEL WITH IT. A published app's
     # `mcp_tool_call` resolves a server from MCP_SERVER_* in its environment,
@@ -265,7 +273,7 @@ async def publish(
     if not where["locked"]:
         app_settings.set_deploy_region(project.output_dir, where["region"], by=str(user.id))
     region = regions.get(where["region"])
-    integrations = await _collect_integrations(project.org_id, db)
+    integrations = await _collect_integrations(project.org_id, db, project.short_id)
     # The app's own switches go with it (`app_settings`): a publish is when a
     # deployment's environment is set, so turning one on or off reaches the
     # live app here.

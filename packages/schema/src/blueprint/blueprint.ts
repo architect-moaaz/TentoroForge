@@ -3040,7 +3040,14 @@ export const Security = z.object({
             id: z.string().regex(/^[a-z][a-z0-9_]{0,23}$/, "a short lower_snake id: entra, google, okta_saml"),
             name: z.string(),
             kind: z.enum(["oidc", "saml"]).default("oidc"),
-            provider: z.enum(["entra", "google", "okta", "oidc", "saml"]).default("oidc"),
+            /**
+             * WHO THE PROVIDER IS. `microsoft` and `entra` are the same
+             * Microsoft sign-in (`entra` kept for the apps that said it first);
+             * `google`, `microsoft` and `linkedin` have issuers of their own,
+             * so an owner sets only the client; `okta` and `oidc` take the
+             * issuer's address; `saml` goes through the platform's bridge.
+             */
+            provider: z.enum(["entra", "microsoft", "google", "linkedin", "okta", "oidc", "saml"]).default("oidc"),
             integration: IntegrationId.optional(),
             domains: z.array(z.string()).default([]),
             roleFrom: z
@@ -3051,6 +3058,15 @@ export const Security = z.object({
               })
               .optional(),
             provisioning: z.enum(["invite_only", "just_in_time"]).default("just_in_time"),
+            /**
+             * THE ROLE A NEW PERSON IS MADE WITH when the provider makes their
+             * account (`just_in_time`) and no group of theirs names one. Unlike
+             * `roleFrom.default` it is given once, when the account is made: a
+             * person whose role was changed later keeps it on every sign-in.
+             */
+            signUpRole: RoleId
+              .describe("The role a person made on first sign-in through this provider starts with, when no group names one.")
+              .optional(),
           }),
         )
         .default([]),

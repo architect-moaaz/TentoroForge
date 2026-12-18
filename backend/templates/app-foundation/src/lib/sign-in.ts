@@ -17,14 +17,66 @@ export type { SsoEntry };
 
 /** Issuers the provider itself fixes, so an owner sets only the client.
  *  Microsoft's is the one for every organisation and personal accounts alike
- *  ("Continue with Microsoft"); one tenant's own issuer, set by name, wins. */
+ *  ("Continue with Microsoft"); one tenant's own issuer, set by name, wins.
+ *  `microsoft` and `entra` are the same Microsoft sign-in. */
 const FIXED_ISSUER: Record<string, string> = {
   google: "https://accounts.google.com",
   entra: "https://login.microsoftonline.com/common/v2.0",
+  microsoft: "https://login.microsoftonline.com/common/v2.0",
+  linkedin: "https://www.linkedin.com/oauth",
 };
 
 /** The claim a provider carries a person's groups in, when the policy does not say. */
-const GROUP_CLAIM: Record<string, string> = { entra: "groups", okta: "groups", google: "hd", oidc: "groups", saml: "groups" };
+const GROUP_CLAIM: Record<string, string> = {
+  entra: "groups", microsoft: "groups", okta: "groups", google: "hd", linkedin: "groups", oidc: "groups", saml: "groups",
+};
+
+/** The provider as a plain word: an app projected before a provider was
+ *  known to the platform types `provider` without it, and a comparison with
+ *  the new word must still compile there. */
+function providerOf(e: SsoEntry): string {
+  return String(e.provider ?? "");
+}
+
+/** The issuer's host name, or "" when the issuer is not an address. */
+function hostOf(issuer: string): string {
+  try { return new URL(issuer).hostname.toLowerCase(); } catch { return ""; }
+}
+
+/** Microsoft's sign-in, by either of its words. */
+export function isMicrosoft(e: SsoEntry): boolean {
+  const p = providerOf(e);
+  return p === "microsoft" || p === "entra";
+}
+
+/** LinkedIn takes the client secret in the form body only. Said by the
+ *  provider; an entry made before LinkedIn had a word of its own (an OpenID
+ *  Connect entry at linkedin.com) is known by its issuer's host. */
+export function secretInBody(e: SsoEntry, issuer: string = issuerOf(e)): boolean {
+  return providerOf(e) === "linkedin" || /(^|\.)linkedin\.com$/.test(hostOf(issuer));
+}
+
+/** Which mark the sign-in button carries: the provider's own, by its word or,
+ *  for an entry that names none, by its issuer's host; else a plain key. */
+export type Brand = "google" | "microsoft" | "linkedin" | "okta" | "saml" | "oidc";
+export function brandOf(e: SsoEntry, env: NodeJS.ProcessEnv = process.env): Brand {
+  const p = providerOf(e);
+  if (isMicrosoft(e)) return "microsoft";
+  if (p === "google" || p === "linkedin" || p === "okta" || p === "saml") return p;
+  const host = hostOf(issuerOf(e, env));
+  if (/(^|\.)linkedin\.com$/.test(host)) return "linkedin";
+  if (/(^|\.)google\.com$/.test(host)) return "google";
+  if (/(^|\.)(microsoftonline\.com|microsoft\.com)$/.test(host)) return "microsoft";
+  if (/(^|\.)okta(preview)?\.com$/.test(host)) return "okta";
+  return e.kind === "saml" ? "saml" : "oidc";
+}
+
+/** The role a person the provider makes starts with, when no group names one
+ *  (`signUpRole`); absent from a policy projected before it existed. */
+export function signUpRoleOf(e: SsoEntry): string | null {
+  const said = (e as SsoEntry & { signUpRole?: unknown }).signUpRole;
+  return typeof said === "string" && said ? said : null;
+}
 
 export function policy() {
   return SIGN_IN;
@@ -40,7 +92,7 @@ export function entryOf(id: string): SsoEntry | null {
 
 /** The issuer's address for an entry: the environment's, else the provider's own. */
 export function issuerOf(e: SsoEntry, env: NodeJS.ProcessEnv = process.env): string {
-  return String(env[e.issuerKey] ?? "").trim().replace(/\/+$/, "") || FIXED_ISSUER[e.provider] || "";
+  return String(env[e.issuerKey] ?? "").trim().replace(/\/+$/, "") || FIXED_ISSUER[providerOf(e)] || "";
 }
 
 /** Connected: everything next-auth needs to reach the provider is set. */
@@ -65,7 +117,7 @@ export function domainAllowed(email: string, e: SsoEntry): boolean {
 export function roleFromClaims(claims: Record<string, unknown> | null | undefined, e: SsoEntry): string | null {
   const from = e.roleFrom;
   if (!from) return null;
-  const claim = from.claim || GROUP_CLAIM[e.provider] || "groups";
+  const claim = from.claim || GROUP_CLAIM[providerOf(e)] || "groups";
   const raw = (claims ?? {})[claim];
   const values = (Array.isArray(raw) ? raw : raw == null ? [] : [raw]).map((v) => String(v).toLowerCase());
   const map = Object.entries(from.map ?? {});
@@ -98,7 +150,8 @@ export function methods(env: NodeJS.ProcessEnv = process.env) {
     magicLink: SIGN_IN.magicLink === true,
     // `signUp`: a new person may make their account through it (it provisions
     // just in time); an invite-only provider signs in only the people it knows.
-    sso: ssoEntries().map((e) => ({ id: e.id, name: e.name, kind: e.kind, connected: connected(e, env), signUp: e.provisioning === "just_in_time" })),
+    // `brand`: whose mark the button carries.
+    sso: ssoEntries().map((e) => ({ id: e.id, name: e.name, kind: e.kind, brand: brandOf(e, env), connected: connected(e, env), signUp: e.provisioning === "just_in_time" })),
   };
 }
 

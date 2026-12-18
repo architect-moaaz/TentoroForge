@@ -4,12 +4,13 @@
  * App settings — the app's own settings, one section per concern. Domains is
  * the first: the same panel the Publish dialog's Custom domain card shows.
  */
-import { Bot, Code2, Globe, KeyRound, Mail, Rocket } from "lucide-react";
+import { Bot, Code2, Globe, KeyRound, LogIn, Mail, Rocket } from "lucide-react";
 
 import { ApiKeysSection } from "@/components/app-settings/ApiKeysSection";
 import { AssistantsSection } from "@/components/app-settings/AssistantsSection";
 import { EmailsSection } from "@/components/app-settings/EmailsSection";
 import { EmbedsSection } from "@/components/app-settings/EmbedsSection";
+import { SignInSection } from "@/components/app-settings/SignInSection";
 import { DomainsPanel } from "@/components/deploy/DomainsPanel";
 import { DeployRegionPicker, PublishTargetSwitch, SidesSummary, usePublishStatus } from "@/components/deploy/PublishSides";
 import { useAppSettingsStore, type AppSettingsSection } from "@/stores/appSettings";
@@ -21,6 +22,7 @@ const SECTIONS: { id: AppSettingsSection; label: string; icon: typeof Globe }[] 
   { id: "api-keys", label: "API keys", icon: KeyRound },
   { id: "embeds", label: "Embeds", icon: Code2 },
   { id: "emails", label: "Emails", icon: Mail },
+  { id: "sign-in", label: "Sign-in", icon: LogIn },
 ];
 
 /** Test and Production: where Publish sends the app, and what each side runs. */
@@ -120,6 +122,15 @@ export function AppSettingsPanel({ projectId }: { projectId: string }) {
               </p>
             </header>
             <EmailsSection projectId={projectId} />
+          </section>
+        )}
+        {section === "sign-in" && (
+          <section className="mx-auto max-w-2xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Sign-in</h3>
+              <p className="text-sm text-slate-500">How people sign in to the app: email, or their Google, Microsoft, LinkedIn or company account.</p>
+            </header>
+            <SignInSection projectId={projectId} />
           </section>
         )}
         {section === "domains" && (

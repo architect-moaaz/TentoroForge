@@ -50,9 +50,28 @@ eqJson(m.MAGIC_TTL_MS, 15 * 60_000, "fifteen minutes");
 
 const shown = m.methods({ SSO_ENTRA_ISSUER: "https://i", SSO_ENTRA_CLIENT_ID: "c" });
 eqJson(shown, { password: false, magicLink: true, sso: [
-  { id: "entra", name: "Microsoft 365", kind: "oidc", connected: true, signUp: true },
-  { id: "google", name: "Google Workspace", kind: "oidc", connected: false, signUp: false },
-] }, "what the form is told: names and booleans, never a value");
+  { id: "entra", name: "Microsoft 365", kind: "oidc", brand: "microsoft", connected: true, signUp: true },
+  { id: "google", name: "Google Workspace", kind: "oidc", brand: "google", connected: false, signUp: false },
+] }, "what the form is told: names, marks and booleans, never a value");
+
+// MICROSOFT AND LINKEDIN BY THEIR OWN WORDS, and the entries made before they had one.
+const entry = (over: Record<string, unknown>) => ({ id: "x", name: "X", kind: "oidc", provider: "oidc", issuerKey: "SSO_X_ISSUER",
+  clientIdKey: "SSO_X_CLIENT_ID", clientSecretKey: "SSO_X_CLIENT_SECRET", domains: [], roleFrom: null, provisioning: "just_in_time", ...over });
+const microsoft = entry({ provider: "microsoft" });
+const linkedin = entry({ provider: "linkedin" });
+const oldLinkedin = entry({ id: "linkedin", provider: "oidc" });
+eqJson(m.issuerOf(microsoft, {}), "https://login.microsoftonline.com/common/v2.0", "microsoft: every organisation's issuer, like entra");
+eqJson(m.issuerOf(linkedin, {}), "https://www.linkedin.com/oauth", "linkedin: its own issuer");
+ok(m.connected(linkedin, { SSO_X_CLIENT_ID: "c" }) && m.connected(microsoft, { SSO_X_CLIENT_ID: "c" }), "the client id is enough for either");
+ok(m.isMicrosoft(microsoft) && m.isMicrosoft(entra) && !m.isMicrosoft(linkedin), "microsoft and entra are one sign-in");
+ok(m.secretInBody(linkedin), "linkedin takes the secret in the body, by its word");
+ok(m.secretInBody(oldLinkedin, "https://www.linkedin.com/oauth"), "an OpenID Connect entry at linkedin.com still does");
+ok(!m.secretInBody(microsoft) && !m.secretInBody(google), "no other provider does");
+eqJson([m.brandOf(microsoft, {}), m.brandOf(linkedin, {}), m.brandOf(oldLinkedin, { SSO_X_ISSUER: "https://www.linkedin.com/oauth" }),
+        m.brandOf(entry({ provider: "okta" }), {}), m.brandOf(entry({ kind: "saml", provider: "saml" }), {}), m.brandOf(entry({}), { SSO_X_ISSUER: "https://id.acme.test" })],
+       ["microsoft", "linkedin", "linkedin", "okta", "saml", "oidc"], "each button's mark");
+eqJson(m.signUpRoleOf(entry({ signUpRole: "Candidate" })), "Candidate", "the role a new person starts with");
+eqJson(m.signUpRoleOf(entra), null, "none said: signup's own role decides");
 
 process.env.NEXTAUTH_SECRET = "app-one";
 const cookies: any = await import("../../app-foundation/src/lib/session-cookie.ts");

@@ -80,7 +80,10 @@ def test_microsoft_for_any_organisation_and_linkedin_are_entries_like_any_other(
     """Social sign-in is `signIn.sso` entries (no new Blueprint field): Google by its fixed
     issuer, Microsoft for every tenant (`entra` at .../common/v2.0), LinkedIn as plain OIDC."""
     auth = (ROOT / "templates/app-foundation/src/auth.ts").read_text()
-    assert 'e.provider === "entra" && /\\/(common|organizations|consumers)(\\/|$)/.test(issuer)' in auth
+    # `entra` and `microsoft` are the one Microsoft sign-in (`isMicrosoft`, lib/sign-in.ts).
+    assert 'isMicrosoft(e) && /\\/(common|organizations|consumers)(\\/|$)/.test(issuer)' in auth
+    sign_in = (ROOT / "templates/app-foundation/src/lib/sign-in.ts").read_text()
+    assert 'p === "microsoft" || p === "entra"' in sign_in
     assert 'idToken: !anyTenant' in auth and 'userinfo: "https://graph.microsoft.com/oidc/userinfo"' in auth
     assert 'token_endpoint_auth_method: "client_secret_post"' in auth
     from services.blueprint.projection import sign_in_policy

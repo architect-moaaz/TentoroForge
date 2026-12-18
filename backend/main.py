@@ -46,6 +46,7 @@ from routers.app_mcp import router as app_mcp_router
 from routers.app_keys import router as app_keys_router
 from routers.app_embeds import router as app_embeds_router
 from routers.app_emails import router as app_emails_router
+from routers.app_sign_in import router as app_sign_in_router
 from routers.orgs import router as orgs_router
 from routers.project_events import router as project_events_router
 # Schema editor (Phase 5 port): output_projects must be registered BEFORE the
@@ -253,6 +254,7 @@ app.include_router(app_mcp_router)
 app.include_router(app_keys_router)
 app.include_router(app_embeds_router)
 app.include_router(app_emails_router)
+app.include_router(app_sign_in_router)
 app.include_router(domains_router)
 app.include_router(verify_router)
 app.include_router(remote_verify_router)

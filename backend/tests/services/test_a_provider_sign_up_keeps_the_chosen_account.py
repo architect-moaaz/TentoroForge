@@ -38,7 +38,8 @@ def test_a_new_person_gets_the_chosen_role_and_their_record():
     auth = _read("auth.ts")
     jit = auth[auth.index("async function admitSso"):auth.index("IS THIS SESSION STILL HELD")]
     assert "readSignupIntent(jar.get(signupIntentCookie())?.value)" in jit
-    assert "const role = claimed || intent.as || SIGNUP_ROLE || undefined;" in jit
+    # the groups, the chosen kind, the provider's own starting role (`signUpRole`), then signup's
+    assert "const role = claimed || intent.as || signUpRoleOf(e) || SIGNUP_ROLE || undefined;" in jit
     assert "writeAccountRow(tx, created.id, account.values)" in jit
     assert 'emailVerification: "verified"' in jit, "the provider proved the address"
 

@@ -8,7 +8,7 @@ import { sessionCookies } from "@/lib/session-cookie";
 import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { eq, sql } from "drizzle-orm";
-import { connected, digest, domainAllowed, issuerOf, readSignupIntent, roleFromClaims, signupIntentCookie, ssoEntries, policy as signInPolicy, type SsoEntry } from "@/lib/sign-in";
+import { connected, digest, domainAllowed, isMicrosoft, issuerOf, readSignupIntent, roleFromClaims, secretInBody, signUpRoleOf, signupIntentCookie, ssoEntries, policy as signInPolicy, type SsoEntry } from "@/lib/sign-in";
 import { SIGN_IN_COLUMNS } from "@/lib/sign-in-guard";
 import { beyond, limitsOf, roleRules, ruleFor, sessionOver } from "@/lib/sign-in-rules";
 
@@ -359,11 +359,10 @@ function ssoProvider(e: SsoEntry): Provider | null {
   // ("{tenantid}") where each token names its own tenant, so the ID token's
   // issuer can never match; the person is read from Microsoft's userinfo
   // instead. One tenant's own issuer is checked as usual.
-  const anyTenant = e.provider === "entra" && /\/(common|organizations|consumers)(\/|$)/.test(issuer);
-  // LINKEDIN takes the client secret in the form body only.
-  let host = "";
-  try { host = new URL(issuer).hostname; } catch { host = ""; }
-  const secretInBody = /(^|\.)linkedin\.com$/.test(host);
+  const anyTenant = isMicrosoft(e) && /\/(common|organizations|consumers)(\/|$)/.test(issuer);
+  // LINKEDIN takes the client secret in the form body only (by its word, or
+  // by its issuer's host for an entry made before it had one).
+  const inBody = secretInBody(e, issuer);
   return {
     id: e.id,
     name: e.name,
@@ -375,7 +374,7 @@ function ssoProvider(e: SsoEntry): Provider | null {
     authorization: { params: { scope: "openid email profile" } },
     idToken: !anyTenant,
     ...(anyTenant ? { userinfo: "https://graph.microsoft.com/oidc/userinfo" } : {}),
-    ...(secretInBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),
+    ...(inBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),
     checks: ["pkce", "state"],
     profile(p: Record<string, any>) {
       return { id: String(p.sub), email: p.email ?? p.preferred_username ?? p.upn ?? null, name: p.name ?? null, claims: p } as any;
@@ -422,7 +421,9 @@ async function admitSso(e: SsoEntry, user: Record<string, any>, claims: Record<s
     // form said: an enterprise's own sign-in stays its own.
     if (e.provisioning !== "just_in_time") { await _signIn(null, email, false, `sso:${e.id}`); return "/login?error=NotInvited"; }
     const { SIGNUP_ROLE } = await import("@/lib/account");
-    const role = claimed || intent.as || SIGNUP_ROLE || undefined;
+    // The groups' role, else the kind of account the person chose, else the
+    // role the owner said this provider's new people start with, else signup's.
+    const role = claimed || intent.as || signUpRoleOf(e) || SIGNUP_ROLE || undefined;
     const name = String(user.name ?? email.split("@")[0]);
     const { accountValues, writeAccountRow } = await import("@/lib/account-row");
     const account = accountValues(intent.account, email, name, role);
