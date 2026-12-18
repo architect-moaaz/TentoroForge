@@ -346,6 +346,35 @@ const magicProvider = CredentialsProvider({
  * speaks OIDC, so one path proves both. An entry whose names are unset is
  * not offered: the form says it is not connected here.
  */
+/**
+ * THE CODE EXCHANGED FOR MICROSOFT'S ANY-TENANT SIGN-IN. Asked for `openid`,
+ * Microsoft answers with an ID token as well, and the library's plain OAuth
+ * path refuses any answer that carries one ("id_token detected"): every
+ * "Continue with Microsoft" ended on "You could not be signed in" (DITANS,
+ * 2026-12-18). The code is exchanged here instead, with the same state and
+ * PKCE checks, and the ID token is set aside — its issuer is the person's own
+ * tenant, never the placeholder discovery names — so the person is read from
+ * Microsoft's userinfo, as `idToken: false` intends.
+ */
+export async function anyTenantTokens({ client, params, checks, provider }: {
+  client: { grant: (body: Record<string, unknown>) => Promise<Record<string, unknown>> };
+  params: Record<string, unknown>;
+  checks: { state?: string; code_verifier?: string };
+  provider: { callbackUrl: string };
+}): Promise<{ tokens: Record<string, unknown> }> {
+  if (params.error) throw new Error(`Microsoft refused the sign-in: ${String(params.error_description ?? params.error)}`);
+  if (checks.state !== undefined && params.state !== checks.state) throw new Error("The sign-in's state did not match");
+  if (!params.code) throw new Error("Microsoft returned no code");
+  const tokens = await client.grant({
+    grant_type: "authorization_code",
+    code: params.code,
+    redirect_uri: provider.callbackUrl,
+    ...(checks.code_verifier ? { code_verifier: checks.code_verifier } : {}),
+  });
+  const { id_token: _set_aside, ...rest } = { ...tokens };
+  return { tokens: rest };
+}
+
 function ssoProvider(e: SsoEntry): Provider | null {
   if (!connected(e)) return null;
   const issuer = issuerOf(e);
@@ -374,7 +403,7 @@ function ssoProvider(e: SsoEntry): Provider | null {
     clientSecret,
     authorization: { params: { scope: "openid email profile" } },
     idToken: !anyTenant,
-    ...(anyTenant ? { userinfo: "https://graph.microsoft.com/oidc/userinfo" } : {}),
+    ...(anyTenant ? { userinfo: "https://graph.microsoft.com/oidc/userinfo", token: { request: anyTenantTokens as any } } : {}),
     ...(secretInBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),
     checks: ["pkce", "state"],
     profile(p: Record<string, any>) {
