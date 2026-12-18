@@ -389,7 +389,10 @@ function ssoProvider(e: SsoEntry): Provider | null {
   // issuer can never match; the person is read from Microsoft's userinfo
   // instead. One tenant's own issuer is checked as usual.
   const anyTenant = e.provider === "entra" && /\/(common|organizations|consumers)(\/|$)/.test(issuer);
-  // LINKEDIN takes the client secret in the form body only.
+  // LINKEDIN takes the client secret in the form body only, and keeps PKCE
+  // for the native apps it has enabled it for: a web app that sent a
+  // code_verifier as well had its code refused as "invalid_client (Client
+  // authentication failed)" (DITANS, 2026-12-18). The state check stays.
   let host = "";
   try { host = new URL(issuer).hostname; } catch { host = ""; }
   const secretInBody = /(^|\.)linkedin\.com$/.test(host);
@@ -405,7 +408,7 @@ function ssoProvider(e: SsoEntry): Provider | null {
     idToken: !anyTenant,
     ...(anyTenant ? { userinfo: "https://graph.microsoft.com/oidc/userinfo", token: { request: anyTenantTokens as any } } : {}),
     ...(secretInBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),
-    checks: ["pkce", "state"],
+    checks: secretInBody ? ["state"] : ["pkce", "state"],
     profile(p: Record<string, any>) {
       return { id: String(p.sub), email: p.email ?? p.preferred_username ?? p.upn ?? null, name: p.name ?? null, claims: p } as any;
     },
