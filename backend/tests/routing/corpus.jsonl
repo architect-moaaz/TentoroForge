@@ -111,6 +111,12 @@
 {"say": "the Admins group signs in as Administrator", "verb": "map_sso_roles"}
 {"say": "only @acme.com may sign in", "verb": "restrict_sign_in_domains"}
 {"say": "anyone with a company Google account may sign in", "verb": "restrict_sign_in_domains"}
+{"say": "make our emails use our brand colours with the logo at the top", "verb": "design_email"}
+{"say": "add a button to the invitation email and a friendlier footer", "verb": "design_email"}
+{"say": "stop offering LinkedIn sign-in", "verb": "remove_sign_in_provider"}
+{"say": "remove the Okta sign-in", "verb": "remove_sign_in_provider"}
+{"say": "only invited people may sign in with Microsoft", "verb": "set_sign_up_rule"}
+{"say": "new people who sign in with Google start as a Viewer", "verb": "set_sign_up_rule"}
 {"say": "let people sign in with their Microsoft 365 account", "verb": "connect_service", "note": "sign-in through a provider is connect_service; the sign-in adapter is tried first"}
 {"say": "connect sign-in to Okta over SAML", "verb": "connect_service"}
 {"say": "turn on push notifications", "verb": "edit_mobile"}

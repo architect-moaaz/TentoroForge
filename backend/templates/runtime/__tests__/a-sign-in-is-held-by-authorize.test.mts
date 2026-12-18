@@ -88,6 +88,9 @@ installHarness({
       export const ssoEntries = () => [E];
       export const connected = () => false;
       export const issuerOf = () => "";
+      export const isMicrosoft = (e) => e.provider === "entra" || e.provider === "microsoft";
+      export const secretInBody = () => false;
+      export const signUpRoleOf = () => null;
       export const digest = (t) => createHash("sha256").update(t, "utf8").digest("hex");
       export const domainAllowed = () => true;
       export const roleFromClaims = () => null;

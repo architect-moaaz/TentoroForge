@@ -139,9 +139,13 @@ def _credentials(output_dir: str) -> list[Credential]:
         org = await _org_for_output_dir(output_dir)
         if org is None:
             return []
+        from services.sign_in_keys import scope_for_output_dir, split_rows
         async with _session_on_this_loop() as db:
             rows = (await db.execute(select(PlatformIntegration).where(
                 PlatformIntegration.org_id == org))).scalars().all()
+            # Another app's own sign-in keys are never offered (`services.sign_in_keys`).
+            org_rows, own_rows = split_rows(rows, await scope_for_output_dir(db, output_dir))
+            rows = [*org_rows, *own_rows]
         hidden = platform_only_keys()
         out: list[Credential] = []
         for row in rows:

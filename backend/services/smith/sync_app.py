@@ -667,6 +667,18 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         if src.is_file() and not (dst.is_file() and dst.read_bytes() == src.read_bytes()):
             shutil.copyfile(src, dst)
             changed.append(MAIL_TOKENS_SCHEMA[1])
+    # THE OWNER'S EMAIL DESIGN, which the engine's `send_email` imports
+    # (`@/contracts/email-design`): an app built before the designer existed
+    # has no such file, and its engine would not compile without one.
+    if (root / "src" / "lib" / "workflows").is_dir():
+        try:
+            from services.emails.design import project_emails
+            if doc is not None:
+                changed += list(project_emails(doc, root).get("files") or [])
+            elif not (root / "src" / "contracts" / "email-design.ts").is_file():
+                changed += list(project_emails({}, root).get("files") or [])
+        except Exception:  # noqa: BLE001 — never a reason to lose the refresh
+            logger.warning("[engine] the email design could not be written for %s", root, exc_info=True)
     if changed:
         logger.info("[engine] %s: %d engine file(s) brought up to the platform's: %s",
                     root, len(changed), ", ".join(changed[:8]))

@@ -58,7 +58,8 @@ export async function POST(request: Request): Promise<Response> {
     let notice: string | undefined;
     if (send) {
       const out: any = await send({ to: email, subject: "Your sign-in link",
-        body: `Open this link to sign in. It works once and for the next 15 minutes: ${link}` },
+        body: `Open this link to sign in. It works once and for the next 15 minutes: ${link}`,
+        __mailType: "magic_link", __mailVars: { link, content: "Use the button below to sign in. It works once, for the next 15 minutes." } },
         { input: {}, variables: {}, log: [] });
       if (!out?.sent) notice = String(out?.notice ?? out?.reason ?? "the link could not be sent: no email service is connected");
     } else {

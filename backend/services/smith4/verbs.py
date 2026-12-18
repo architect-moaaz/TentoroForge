@@ -173,6 +173,13 @@ def sign_in(ctx: Ctx, u: dict) -> Outcome:
                      fail=f"I could not {verb.replace('_', ' ')} and have changed nothing.")
 
 
+def email_design(ctx: Ctx, u: dict) -> Outcome:
+    from services.smith.email_design_change import run
+    verb = u["verb"]
+    return from_seam(run(ctx.out, verb, change=_s(u, "change") or ctx.ask, reasoning=ctx.reasoning),
+                     fail="I could not change how the emails look and have changed nothing.")
+
+
 def payment(ctx: Ctx, u: dict) -> Outcome:
     from services.smith.payment_change import run
     verb = u["verb"]
@@ -1139,6 +1146,8 @@ PERFORM: dict[str, Perform] = {
     "refund": payment, "set_currency": payment, "set_up_payments": set_up_payments,
     "add_organisation": tenancy, "move_login": tenancy,
     "set_sign_in_method": sign_in, "map_sso_roles": sign_in, "restrict_sign_in_domains": sign_in,
+    "design_email": email_design,
+    "remove_sign_in_provider": sign_in, "set_sign_up_rule": sign_in,
     "edit_mobile": mobile, "test_notification": mobile,
     "edit_access": access,
     "add_rule": rule, "edit_rule": rule, "remove_rule": rule,

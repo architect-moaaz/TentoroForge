@@ -52,16 +52,20 @@ def keys_set_for(output_dir: str | Path, keys: list[str] | tuple[str, ...]) -> s
             from sqlalchemy import select
 
             from models.platform_integration import PlatformIntegration
+            from services.sign_in_keys import is_scoped, scope_for_output_dir
 
             async with _session_on_this_loop() as db:
                 rows = (await db.execute(
-                    select(PlatformIntegration.key).where(
+                    select(PlatformIntegration.provider, PlatformIntegration.key).where(
                         PlatformIntegration.org_id == org_id,
                         PlatformIntegration.key.in_(wanted),
                         PlatformIntegration.value_ct.isnot(None),
                     )
-                )).scalars().all()
-            return {str(k) for k in rows}
+                )).all()
+                # ANOTHER APP'S OWN SIGN-IN KEYS are not this one's
+                # (`services.sign_in_keys`): only the organisation's and its own count.
+                own = await scope_for_output_dir(db, output_dir) if any(is_scoped(p) for p, _k in rows) else None
+            return {str(k) for p, k in rows if not is_scoped(p) or p == own}
 
         org_id = _run(_org_for_output_dir(output_dir))
         if org_id is not None:

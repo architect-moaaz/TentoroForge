@@ -35,7 +35,7 @@ def test_auth_ts_consumes_a_link_once_and_builds_every_provider_from_names():
 def test_the_form_offers_every_way_in_and_finishes_a_link():
     form = (ROOT / "templates/app-foundation/src/sdk/auth.tsx").read_text()
     assert 'fetch(apiPath("/api/auth/methods"))' in form and 'search?.get("magic")' in form
-    assert 'signIn("magic", { token, redirect: false })' in form and "Continue with {p.name}" in form
+    assert 'signIn("magic", { token, redirect: false })' in form and "Continue with ${p.name}" in form and "<ProviderLogo brand=" in form
     assert "is not connected here yet" in form and "Email me a sign-in link" in form
     assert "DomainNotAllowed:" in form and "NotInvited:" in form
     assert "{methods.password && (" in form, "no password fields where nobody holds one"

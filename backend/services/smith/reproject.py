@@ -180,6 +180,8 @@ def everything(svc: Any, app_root: str | None) -> list[str]:
     # never reached the rail.
     from services.blueprint.projection import project_shell_identity
     _run("shell_identity", lambda: project_shell_identity(svc.doc, app_root))
+    from services.emails.design import project_emails
+    _run("emails", lambda: project_emails(svc.doc, app_root))
     # THE FRAME, including the files the application owns (`frameCode`): an
     # undo of a frame change has to put the frame back too.
     from services.smith.sync_app import refresh_frame

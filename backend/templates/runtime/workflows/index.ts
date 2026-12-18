@@ -51,7 +51,7 @@ import { evaluateExpression } from "../feel-lite";
 // The application's say over the messages its processes send (`src/lib/app-hooks/messages.ts`).
 import { askTuneMessage, messageStepOf, TURNED_OFF_NOTICE, wordsOf } from "./message-tuning";
 // The application's say over how its email looks (`src/lib/app-hooks/email.ts`).
-import { askLayoutEmail, plainHtml, type EmailKind } from "./email-layout";
+import { askLayoutEmail, designFor, layoutDesigned, plainHtml, type EmailKind } from "./email-layout";
 import { sendThroughGraph } from "./msgraph-mail";
 import type {
   WorkflowDefinition,
@@ -2490,7 +2490,8 @@ export function registerDefaultActions(): void {
       if (!addresses.length) emailed.notice = "nobody to email: no login with an address for this notification";
       for (const to of addresses) {
         const out: any = mail ? await mail({ actionType: "send_email", to, subject: title,
-          body: `${message}${href ? `</p><p><a href="${href}">Open it</a>` : ""}`, __private: true, __notification: true, __notificationStep: step, __recipientUserId: nearIds ? null : userId ?? null } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
+          body: `${message}${href ? `</p><p><a href="${href}">Open it</a>` : ""}`, __private: true, __notification: true,
+          __mailType: "notification", __mailVars: { content: String(message ?? ""), ...(href ? { link: String(href) } : {}) }, __notificationStep: step, __recipientUserId: nearIds ? null : userId ?? null } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
         if (out?.sent) emailed.sent += 1;
         else { emailed.held += 1; emailed.notice = out?.notice ?? emailed.notice; }
       }
@@ -2663,8 +2664,24 @@ export function registerDefaultActions(): void {
       const fromStep = step ?? ((config as any).__notification ? (config as any).__notificationStep ?? null : null);
       const whoRef = (config as any).userId ?? (config as any).recipientId ?? (config as any).recipientUserId ?? (config as any).__recipientUserId ?? null;
       const who = whoRef == null ? null : _resolveRef(whoRef, ctx);
-      const laid = await askLayoutEmail({ to: sendTo, subject, body, kind, step: fromStep,
-        recipientUserId: who != null && String(who).trim() !== "" && !Array.isArray(who) ? String(who) : null });
+      // WHICH KIND OF EMAIL THIS IS, for the owner's design: the template a
+      // step chose, the kind the platform said it was sending, or the kind of
+      // sender. A kind the owner designed is laid out in that design even
+      // where the application has its own layout; otherwise the application's
+      // own layout is asked, and the design is the fallback.
+      const chosen = String((config as any).template ?? "").trim();
+      const mailKey = /^custom_[a-z0-9_]{1,40}$/.test(chosen) ? chosen
+        : String((config as any).__mailType ?? "").trim() || (kind === "step" ? "workflow" : kind === "notification" ? "notification" : "platform");
+      const designed = await designFor(mailKey);
+      const mailVars = ((config as any).__mailVars && typeof (config as any).__mailVars === "object") ? (config as any).__mailVars : {};
+      const appInfo = designed?.app ?? {};
+      const byDesign = () => designed ? layoutDesigned(designed.design, mailKey, { to: sendTo, subject, body },
+        { code: mailVars.code ? String(mailVars.code) : undefined, link: mailVars.link ? String(mailVars.link) : undefined,
+          content: typeof mailVars.content === "string" ? mailVars.content : undefined }, appInfo) : null;
+      const laid = (designed?.own ? byDesign() : null)
+        ?? await askLayoutEmail({ to: sendTo, subject, body, kind, step: fromStep,
+          recipientUserId: who != null && String(who).trim() !== "" && !Array.isArray(who) ? String(who) : null })
+        ?? (designed && !designed.own ? byDesign() : null);
       if (laid) {
         if (wordsOf(laid.html)) html = String(laid.html);
         if (wordsOf(laid.text)) text = String(laid.text);
@@ -2881,7 +2898,8 @@ export function registerDefaultActions(): void {
     // send_email puts the body inside one <p>: the link is its own paragraph.
     const body = `${said ? `${said}</p><p>` : ""}Choose your password here — the link works once, for 7 days:<br><a href="${link}">${link}</a>`;
     const mail = getActionHandler("send_email");
-    const sent: any = mail ? await mail({ actionType: "send_email", to: email, subject, body, __private: true, __invitation: true } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
+    const sent: any = mail ? await mail({ actionType: "send_email", to: email, subject, body, __private: true, __invitation: true,
+      __mailType: "invite", __mailVars: { link, content: said || "You have been invited. Choose your password to set up your account — the link works once, for 7 days." } } as any, ctx).catch((e: unknown) => ({ sent: false, notice: String(e) })) : { sent: false };
     // NOT SENT IS SAID, never hidden: without a mail service the person has no
     // way in until the link reaches them, so the run's notices carry it.
     const notice = sent?.sent ? undefined

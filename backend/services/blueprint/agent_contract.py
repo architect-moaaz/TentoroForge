@@ -2332,10 +2332,14 @@ def check_sign_in(result: "AgentResult", doc: dict | None) -> None:
                 if rf.get("default") and str(rf["default"]) not in roles:
                     problems.append(f"security.signIn.sso[{eid}]: roleFrom.default names an unknown role {rf['default']!r}")
                     fixes.append((lambda rf=rf: rf.pop("default", None), f"{eid}: no default role for people outside the mapped groups"))
+            if e.get("signUpRole") and str(e["signUpRole"]) not in roles:
+                problems.append(f"security.signIn.sso[{eid}]: signUpRole names an unknown role {e['signUpRole']!r}")
+                fixes.append((lambda e=e: e.pop("signUpRole", None), f"{eid}: no starting role for people it makes"))
             if str(e.get("provisioning") or "just_in_time") == "just_in_time" and not (rf and (rf.get("map") or rf.get("default"))) \
+                    and not (e.get("signUpRole") and str(e["signUpRole"]) in roles) \
                     and not p.body.get("signupRole") and not (doc.get("security") or {}).get("signupRole"):
                 problems.append(f"security.signIn.sso[{eid}]: a person made on first sign-in needs a role — set `roleFrom` "
-                                "(a group map or a default) or `signupRole`")
+                                "(a group map or a default), the entry's `signUpRole`, or `signupRole`")
                 fixes.append((lambda e=e: e.__setitem__("provisioning", "invite_only"),
                               f"people signing in through {e.get('name') or eid} must be invited first: no role was settled for them"))
     if problems:

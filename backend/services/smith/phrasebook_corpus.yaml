@@ -649,6 +649,43 @@ sentences:
     source: code
     reaches: {verb: restrict_sign_in_domains, states: [change]}
 
+  # How the emails look: theme, each kind's layout, a step's design.
+  - id: does-emails-brand-colours
+    say: "make our emails use our brand colours with the logo at the top"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: design_email, states: [change]}
+
+  - id: does-invitation-button-footer
+    say: "add a button to the invitation email and a friendlier footer"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: design_email, states: [change]}
+
+  - id: does-stop-offering-a-provider
+    say: "stop offering LinkedIn sign-in"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: remove_sign_in_provider, states: [change]}
+
+  - id: does-remove-a-provider
+    say: "remove the Okta sign-in"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: remove_sign_in_provider, states: [change]}
+
+  - id: does-invited-only-through-a-provider
+    say: "only invited people may sign in with Microsoft"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: set_sign_up_rule, states: [change]}
+
+  - id: does-new-people-start-as
+    say: "new people who sign in with Google start as a Viewer"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: set_sign_up_rule, states: [change]}
+
   # The application on a phone: installable, orientation, push; a test push.
   - id: does-turn-on-push
     say: "turn on push notifications"
@@ -943,8 +980,8 @@ sentences:
 
   - id: design-figma-link-only
     say: "Use this Figma design https://www.figma.com/design/188b8l0s/Nurse-Roster"
-    # The organisation's Figma token is used; no variable name is asked for (2026-10-22).
     checked: {colour: acts, via: handler}
+    # The organisation's Figma token is used; no variable name is asked for (2026-10-22).
     source: phrasebook
     reaches: {verb: connect_figma, states: [figma_url]}
 
