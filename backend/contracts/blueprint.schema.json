@@ -3713,6 +3713,195 @@
       "additionalProperties": false,
       "default": {}
     },
+    "emails": {
+      "type": "object",
+      "properties": {
+        "themeAll": {
+          "type": "boolean",
+          "default": true
+        },
+        "theme": {
+          "type": "object",
+          "properties": {
+            "brandColor": {
+              "type": "string",
+              "maxLength": 32,
+              "default": "#2563eb"
+            },
+            "onBrandColor": {
+              "type": "string",
+              "maxLength": 32,
+              "default": "#ffffff"
+            },
+            "backgroundColor": {
+              "type": "string",
+              "maxLength": 32,
+              "default": "#f4f5f7"
+            },
+            "panelColor": {
+              "type": "string",
+              "maxLength": 32,
+              "default": "#ffffff"
+            },
+            "textColor": {
+              "type": "string",
+              "maxLength": 32,
+              "default": "#1f2937"
+            },
+            "mutedColor": {
+              "type": "string",
+              "maxLength": 32,
+              "default": "#6b7280"
+            },
+            "font": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "Arial, Helvetica, sans-serif"
+            },
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24,
+              "default": 8
+            },
+            "header": {
+              "type": "string",
+              "enum": [
+                "band",
+                "plain",
+                "none"
+              ],
+              "default": "band"
+            },
+            "logo": {
+              "type": "string",
+              "maxLength": 2000,
+              "default": ""
+            },
+            "buttonStyle": {
+              "type": "string",
+              "enum": [
+                "filled",
+                "outline"
+              ],
+              "default": "filled"
+            },
+            "footer": {
+              "type": "string",
+              "maxLength": 1000,
+              "default": "© {{year}} {{app.name}}"
+            }
+          },
+          "additionalProperties": false,
+          "default": {}
+        },
+        "templates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^(sign_in_code|password_reset|two_step_code|verify_email|magic_link|new_device|sign_in_paused|invite|notification|workflow|custom_[a-z0-9_]{1,40})$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "on": {
+                "type": "boolean",
+                "default": true
+              },
+              "subject": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "preheader": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9_-]{1,40}$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "heading",
+                        "text",
+                        "content",
+                        "button",
+                        "code",
+                        "image",
+                        "divider",
+                        "spacer",
+                        "note"
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 4000
+                    },
+                    "href": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "src": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "alt": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 16,
+                      "maximum": 600
+                    },
+                    "align": {
+                      "type": "string",
+                      "enum": [
+                        "left",
+                        "center",
+                        "right"
+                      ]
+                    },
+                    "size": {
+                      "type": "string",
+                      "enum": [
+                        "small",
+                        "medium",
+                        "large"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 40,
+                "default": []
+              }
+            },
+            "required": [
+              "key"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 60,
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
     "mobile": {
       "type": "object",
       "properties": {

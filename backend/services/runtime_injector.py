@@ -736,6 +736,16 @@ def inject_runtime(output_dir: str, app_name: str | None = None, domain: str | N
     except Exception as e:
         errors.append(f"Failed to install the agent runtime: {e}")
 
+    # The owner's email design, which the engine's `send_email` imports: a
+    # stand-in when the projection has not written it yet (it writes `null`
+    # too when nothing is designed, so the stand-in says the same thing).
+    try:
+        if not (output_path / "src" / "contracts" / "email-design.ts").is_file():
+            from services.emails.design import project_emails
+            copied += list(project_emails({}, output_path).get("files") or [])
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"email design stand-in: {exc}")
+
     logger.info(
         "Runtime injection: %d files copied, %d errors",
         len(copied),

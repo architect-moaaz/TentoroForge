@@ -58,6 +58,7 @@ export async function POST(): Promise<Response> {
     const out: any = await send({
       to: row.email, toTheirOwnAddress: true, __private: true, subject: `${code} is your verification code`,
       body: `Your verification code is ${code}. It expires in 10 minutes. If you did not create an account, ignore this email.`,
+      __mailType: "verify_email", __mailVars: { code, content: "Enter this code to confirm your email address. It expires in 10 minutes." },
     }, { input: {}, variables: {}, log: [] } as any);
     if (!out?.sent) notice = String(out?.notice ?? out?.reason ?? "the code could not be sent: no email service is connected");
   } else {

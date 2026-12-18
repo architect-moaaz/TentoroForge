@@ -173,6 +173,10 @@ SCAFFOLD_DEFAULTS: tuple[str, ...] = (
     # `project_shell_identity` writes it on every build; every field empty is
     # what an application that stated nothing keeps.
     "src/contracts/auth-identity.ts",
+    # The owner's email design, which the workflow engine's `send_email`
+    # imports: `project_emails` writes it on every build, `null` when nothing
+    # is designed; this stands in when that projection did not run.
+    "src/contracts/email-design.ts",
     # The drawn shell's wrapper (`services.drawn.project`): the layout imports
     # it, and the template's says `DRAWN_SHELL = false`. Overwritten at
     # assembly, a design's own sidebar and top bar never showed (d6drawn).
