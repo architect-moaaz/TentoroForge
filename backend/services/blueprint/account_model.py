@@ -215,21 +215,41 @@ def admin_role(doc: dict) -> str | None:
     # role exists. F&B's admin pages named no role and the customer pages
     # named Customer; the ranking below then made admin@example.com a
     # Customer, and the admin never saw an admin menu (wz7a99ir, 2026-10-04).
-    signup = str(((doc.get("security") or {}).get("signupRole")) or "")
+    # EVERY ROLE PEOPLE MAY CHOOSE AT SIGNUP, not only the default one: DITANS
+    # lets anyone sign up as a Candidate, an Organisation Admin (an employer's
+    # own admin) or an Agency User. The ranking made admin@example.com an
+    # Organisation Admin, which the DITANS staff pages refuse, so the built-in
+    # admin could not approve an organisation (2026-12-18). Read from the
+    # declaration itself: `signup_role` asks this function.
+    sec = doc.get("security") or {}
+    signup = {str(sec.get("signupRole") or "")} | {str(x) for x in (sec.get("signupRoles") or [])}
+    signup.discard("")
     if signup and len(roles) > 1:
-        others = [r for r in roles if signup not in (str(r.get("id")), str(r.get("name")))]
+        others = [r for r in roles if str(r.get("id")) not in signup and str(r.get("name")) not in signup]
         roles = others or roles
     pages = [p for p in _live(doc.get("pages")) if str(p.get("pattern") or "") != "auth"]
 
     def opens(rid: str) -> list[dict]:
         return [p for p in pages if not p.get("users") or rid in [str(u) for u in p.get("users")]]
 
-    def rank(role: dict) -> tuple[int, int, int]:
+    # THE BACK OFFICE IS WHAT NO ONE WHO SIGNS THEMSELVES UP REACHES. With the
+    # sign-up roles set aside, DITANS ranked Recruiter first: an employer's
+    # staff, whose pages its Organisation Admin opens too. The pages only the
+    # platform's own people open count first.
+    signup_ids = {str(r.get("id")) for r in _live(doc.get("roles"))
+                  if str(r.get("id")) in signup or str(r.get("name")) in signup}
+
+    def beyond_signup(page: dict) -> bool:
+        users = [str(u) for u in page.get("users") or []]
+        return bool(users) and not (set(users) & signup_ids)
+
+    def rank(role: dict) -> tuple[int, int, int, int]:
         rid = str(role.get("id"))
         mine = opens(rid)
         restricted = sum(1 for p in mine if str(p.get("access") or "") == "role_restricted")
+        back_office = sum(1 for p in mine if str(p.get("access") or "") == "role_restricted" and beyond_signup(p))
         only = sum(1 for p in mine if [str(u) for u in p.get("users") or []] == [rid])
-        return restricted, only, len(mine)
+        return back_office, restricted, only, len(mine)
 
     # A ROLE CALLED ADMIN IS THE BACK OFFICE. The ranking tied Vendor (four
     # restricted pages) with Admin (four restricted pages) and took the first,
