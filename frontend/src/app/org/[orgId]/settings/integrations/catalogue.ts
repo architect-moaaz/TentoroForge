@@ -56,8 +56,8 @@ export const PROVIDERS: Record<string, ProviderInfo> = {
   // A Microsoft 365 mailbox can refuse SMTP sign-in outright (federated sign-in
   // with an emailed code answers 535 5.7.139); Microsoft Graph sends as the
   // mailbox without signing in to it.
-  msgraph: { name: "Microsoft 365 (Outlook API)", purpose: "Email through your Microsoft 365 mailbox by Microsoft Graph, for a mailbox that refuses SMTP sign-in. It sends as the From address, which must be that mailbox. Used instead of Resend when all three are set.", group: "email",
-             note: "Register an app in Microsoft Entra, add the application permission Mail.Send, grant admin consent and create a client secret. Optionally keep it to the one mailbox with an Exchange application access policy." },
+  msgraph: { name: "Microsoft 365 (Outlook API)", purpose: "Email through your Microsoft 365 mailbox by Microsoft Graph, for a mailbox that refuses SMTP sign-in. Two ways: the application signs in as itself and sends as the From address, or one mailbox is signed in with Microsoft and the apps send as it. Used instead of Resend when the tenant, client and secret are set.", group: "email",
+             note: "Register an app in Microsoft Entra and create a client secret. As the application: add the application permission Mail.Send and grant admin consent; optionally keep it to the one mailbox with an Exchange application access policy. Bought through GoDaddy or another reseller, where admin consent is refused: add the delegated permission Mail.Send, add the redirect URI shown below as a Web redirect URI, and press Sign in with Microsoft as the mailbox. Sign in again after its password changes, then publish the apps again." },
   anthropic: { name: "Anthropic", purpose: "The Claude model that builds the apps and powers their AI features.", group: "ai" },
   embeddings: { name: "Embeddings", purpose: "The service that turns images and text into vectors for similarity search in the apps.", group: "ai" },
   // Not drawn as a card: the Payments group is the gateways, and these older

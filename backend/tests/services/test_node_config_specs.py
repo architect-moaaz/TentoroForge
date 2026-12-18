@@ -146,11 +146,17 @@ def test_send_email_offers_microsoft_365_through_graph():
     from services.node_config_specs import NODE_CONFIG_SPECS, keys_for_provider
 
     keys = {e.key: e for e in keys_for_provider("msgraph")}
-    assert list(keys) == ["MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET"]
-    assert all(e.required for e in keys.values())
+    assert list(keys) == ["MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET",
+                          "MSGRAPH_REFRESH_TOKEN", "MSGRAPH_REFRESH_TOKEN_ISSUED_AT"]
+    signs_in = ("MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET")
+    assert all(keys[k].required for k in signs_in)
     assert keys["MSGRAPH_CLIENT_SECRET"].kind == "password"
     assert keys["MSGRAPH_TENANT_ID"].kind == keys["MSGRAPH_CLIENT_ID"].kind == "text"
-    assert all(e.label and e.help_url for e in keys.values())
+    assert all(keys[k].label and keys[k].help_url for k in signs_in)
+    # THE SIGNED-IN MAILBOX is optional (unset, the application signs in as
+    # itself) and its token is masked like every secret.
+    assert keys["MSGRAPH_REFRESH_TOKEN"].kind == "password" and not keys["MSGRAPH_REFRESH_TOKEN"].required
+    assert not keys["MSGRAPH_REFRESH_TOKEN_ISSUED_AT"].required
     # A published app reads them, so none is held back on the platform.
     assert not any(e.platform_only for e in keys.values())
     assert all(e in NODE_CONFIG_SPECS["send_email"] for e in keys.values())

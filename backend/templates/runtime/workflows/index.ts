@@ -2720,13 +2720,22 @@ export function registerDefaultActions(): void {
         // configured; the two are mutually exclusive.
       }
     } else if (graphReady && sendTo) {
-      // THE SENDER IS A MAILBOX. Graph sends as `/users/{address}`, so the
-      // address is read without Resend's sandbox default: a message "from"
-      // onboarding@resend.dev would be refused by Microsoft as a user that
-      // does not exist, and the owner told something less useful than this.
+      // THE SENDER IS A MAILBOX. Graph sends as `/users/{address}` (or, signed
+      // in, as `/me`), so the address is read without Resend's sandbox default:
+      // a message "from" onboarding@resend.dev would be refused by Microsoft as
+      // a user that does not exist, and the owner told something less useful.
       const sender = String((await getSecret("msgraph", "FORGE_EMAIL_FROM")) ?? "").trim();
+      // A REFRESH TOKEN MEANS ONE SIGNED-IN MAILBOX (delegated Mail.Send), for a
+      // tenant whose administrator cannot consent to an application permission
+      // (Microsoft 365 resold by GoDaddy); without one, the application's own
+      // sign-in, unchanged. The issue time says which of it and the app's kept
+      // copy is newer.
+      const refreshToken = String((await getSecret("msgraph", "MSGRAPH_REFRESH_TOKEN")) ?? "").trim();
+      const issuedRaw = String((await getSecret("msgraph", "MSGRAPH_REFRESH_TOKEN_ISSUED_AT")) ?? "").trim();
+      const issued = /^\d+$/.test(issuedRaw) ? Number(issuedRaw) : Date.parse(issuedRaw);
       const out = await sendThroughGraph(
-        { tenant: graphValues[0], clientId: graphValues[1], clientSecret: graphValues[2] },
+        { tenant: graphValues[0], clientId: graphValues[1], clientSecret: graphValues[2],
+          ...(refreshToken ? { refreshToken, refreshIssuedAt: Number.isFinite(issued) ? issued : 0 } : {}) },
         { from: sender, to: sendTo, subject, html, files: attached, ...(service?.name ? { name: service.name } : {}) },
       );
       if (out.sent) {

@@ -311,3 +311,12 @@ def test_smtp_and_resend_stay_live_on_their_one_key(svc, monkeypatch):
 def test_the_outlook_smtp_caveat_points_at_the_graph_adapter():
     smtp = ec.service_for("our Outlook")
     assert smtp.provider == "smtp" and "5.7.139" in smtp.caveat and "Outlook API" in smtp.caveat
+
+
+def test_the_graph_caveat_offers_a_signed_in_mailbox_where_admin_consent_is_refused():
+    """A Microsoft 365 resold by GoDaddy keeps Global Administrator for the
+    reseller: the application permission can never be consented to there."""
+    from services.smith.email_connect import SERVICES
+    graph = next(s for s in SERVICES if s.provider == "msgraph")
+    for words in ("GoDaddy", "delegated permission Mail.Send", "Sign in with Microsoft", "password changes"):
+        assert words in graph.caveat, words

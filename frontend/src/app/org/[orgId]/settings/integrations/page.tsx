@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { GatewaysSection, gatewayMatches } from "@/components/payments/GatewaysSection";
+import { MicrosoftSignIn } from "@/components/integrations/MicrosoftSignIn";
 import { gatewayApi, gatewaysKey } from "@/lib/payment-gateways";
 import {
   APP_PROVIDER, GROUPS, MODEL_LABELS, STATUS_TEXT, type IntegrationEntry, type Status,
@@ -326,6 +327,7 @@ function ProviderDialog({ orgId, provider, entries, onClose }: { orgId: string; 
               </div>
             );
           })}
+          {provider === "msgraph" && <MicrosoftSignIn orgId={orgId} onSignedIn={invalidate} />}
           <p className="flex items-start gap-2 text-xs text-muted-foreground">
             <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             Saved values are encrypted and shown only as set. An app already built takes a change when you press Sync on its page.

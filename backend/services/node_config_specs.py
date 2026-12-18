@@ -205,6 +205,29 @@ NODE_CONFIG_SPECS: dict[str, list[ConfigKey]] = {
             required=True,
             help_url="https://learn.microsoft.com/en-us/graph/api/user-sendmail",
         ),
+        # ONE SIGNED-IN MAILBOX INSTEAD (delegated Mail.Send). A Microsoft 365
+        # resold by GoDaddy keeps Global Administrator for the reseller, so the
+        # application permission above can never be consented to; the mailbox's
+        # owner can consent to "Send mail as a user" themselves. Set by "Sign in
+        # with Microsoft" on the card (routers/msgraph_sign_in.py), with the
+        # time it was issued so the app keeps whichever of it and its own
+        # rotated copy is newer. Optional: unset, the application signs in as
+        # itself, as before.
+        ConfigKey(
+            key="MSGRAPH_REFRESH_TOKEN",
+            provider="msgraph",
+            label="Signed-in mailbox (refresh token, set by Sign in with Microsoft)",
+            kind="password",
+            required=False,
+            help_url="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow",
+        ),
+        ConfigKey(
+            key="MSGRAPH_REFRESH_TOKEN_ISSUED_AT",
+            provider="msgraph",
+            label="Signed in at (set by Sign in with Microsoft)",
+            kind="text",
+            required=False,
+        ),
     ],
 
     # --- AI actions — all four share ANTHROPIC_API_KEY --------------- #

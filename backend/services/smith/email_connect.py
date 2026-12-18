@@ -133,7 +133,11 @@ SERVICES: tuple[EmailService, ...] = (
         caveat="register an app in Microsoft Entra, give it the application "
                "permission Mail.Send, grant admin consent and create a client "
                "secret; FORGE_EMAIL_FROM is the mailbox it sends as. An Exchange "
-               "application access policy can keep it to that one mailbox.",
+               "application access policy can keep it to that one mailbox. Bought "
+               "through GoDaddy or another reseller, where admin consent is "
+               "refused: give it the delegated permission Mail.Send instead and "
+               "press Sign in with Microsoft on the card as that mailbox; sign "
+               "in again after its password changes.",
         from_required=True,
     ),
     EmailService(

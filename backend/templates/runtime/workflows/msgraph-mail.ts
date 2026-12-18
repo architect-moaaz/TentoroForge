@@ -8,12 +8,35 @@
  * application signs in as itself (client credentials, registered once in
  * Microsoft Entra) and sends AS the mailbox `FORGE_EMAIL_FROM` names.
  *
+ * TWO WAYS TO SIGN IN, ONE WAY TO SEND.
+ *
+ *   - THE APPLICATION ITSELF (application permission Mail.Send): no mailbox
+ *     sign-in, sends as any mailbox the permission reaches. Needs a Global
+ *     Administrator's consent.
+ *   - ONE SIGNED-IN MAILBOX (delegated Mail.Send, "Send mail as a user"): a
+ *     person signs in once with Microsoft from Forge's Integrations settings and
+ *     the app sends as that mailbox. A Microsoft 365 resold by GoDaddy (and other
+ *     resellers) keeps Global Administrator for the reseller's own service
+ *     principals, so the customer can never consent to an application
+ *     permission ("can only be performed by an administrator"); a delegated
+ *     permission needs no administrator, and the mailbox's owner consents.
+ *
+ * `MSGRAPH_REFRESH_TOKEN` set means the second; unset, the first, unchanged.
+ *
  * Only `send_email` calls this, after it has settled the words, the layout and
  * the recipients; it answers in the same terms SMTP and Resend do — sent with
  * an id, or refused with words an owner can act on.
  */
 
-export type GraphCredentials = { tenant: string; clientId: string; clientSecret: string };
+export type GraphCredentials = {
+  tenant: string;
+  clientId: string;
+  clientSecret: string;
+  /** The signed-in mailbox's refresh token, as the environment carries it. */
+  refreshToken?: string;
+  /** When Forge's sign-in issued it (ms), so the newer of it and the kept one is used. */
+  refreshIssuedAt?: number;
+};
 
 export type GraphFile = {
   filename: string;
@@ -37,19 +60,28 @@ export type GraphMail = {
 
 export type GraphOutcome = { sent: true; messageId: string | null } | { sent: false; refused: string };
 
+/** One send's credential: a bearer token, and in the signed-in mode the mailbox it is for. */
+type Signed = { token: string; mailbox: string | null };
+
 const GRAPH = "https://graph.microsoft.com/v1.0";
 
 // ONE TOKEN, KEPT UNTIL SHORTLY BEFORE IT EXPIRES. A token lives about an hour;
 // asking Entra for a new one on every email would double the calls a busy
 // process makes and run into Entra's own throttling. Keyed by the credential,
 // so a key changed on the platform is used from the next send.
-let _token: { key: string; value: string; until: number } | null = null;
+let _token: { key: string; value: string; until: number; mailbox: string | null } | null = null;
 const EARLY_MS = 5 * 60 * 1000;
+// The newest refresh token this instance has seen, for the next refresh here.
+let _refresh: { key: string; token: string; issuedAt: number; mailbox: string | null } | null = null;
 
-/** For tests: forget the kept token. */
+/** For tests: forget the kept tokens (this instance's memory, not the database). */
 export function forgetGraphToken(): void {
   _token = null;
+  _refresh = null;
 }
+
+const DELEGATED_SCOPE = "offline_access https://graph.microsoft.com/Mail.Send";
+const tokenUrl = (tenant: string) => `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`;
 
 /** `Name <a@b.com>` → { address, name }; a bare address has no name. */
 export function mailboxOf(from: string): { address: string; name: string } {
@@ -61,24 +93,43 @@ export function mailboxOf(from: string): { address: string; name: string } {
 
 /** Graph's own words for a failure: `code: message`, or the token endpoint's `error: description`. */
 async function errorOf(res: Response): Promise<string> {
+  return (await failureOf(res)).text;
+}
+
+async function failureOf(res: Response): Promise<{ code: string; text: string }> {
   const j: any = await res.json().catch(() => null);
   const err = j?.error;
   if (err && typeof err === "object") {
-    return [err.code, err.message].filter(Boolean).join(": ").slice(0, 300);
+    return { code: String(err.code ?? ""), text: [err.code, err.message].filter(Boolean).join(": ").slice(0, 300) };
   }
   if (typeof err === "string") {
     // Entra appends a trace id, a correlation id and a timestamp on new lines;
     // the first line is the reason.
     const first = String(j?.error_description ?? "").split(/\r?\n/)[0];
-    return [err, first].filter(Boolean).join(": ").slice(0, 300);
+    return { code: err, text: [err, first].filter(Boolean).join(": ").slice(0, 300) };
   }
-  return "";
+  return { code: "", text: "" };
 }
 
-async function tokenFor(creds: GraphCredentials): Promise<{ token: string } | { refused: string }> {
+/** Who a delegated access token was issued to, from its own claims. Graph's
+ *  tokens for a work account are JWTs; one that is not reads as unknown. */
+function mailboxOfToken(token: string): string | null {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const claims = JSON.parse(Buffer.from(part.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
+    const who = String(claims.upn ?? claims.preferred_username ?? claims.unique_name ?? claims.email ?? "").trim();
+    return who.includes("@") ? who : null;
+  } catch {
+    return null;
+  }
+}
+
+async function tokenFor(creds: GraphCredentials): Promise<Signed | { refused: string }> {
+  if (creds.refreshToken) return delegatedToken(creds);
   const key = `${creds.tenant}|${creds.clientId}|${creds.clientSecret}`;
-  if (_token && _token.key === key && Date.now() < _token.until) return { token: _token.value };
-  const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(creds.tenant)}/oauth2/v2.0/token`, {
+  if (_token && _token.key === key && Date.now() < _token.until) return { token: _token.value, mailbox: null };
+  const res = await fetch(tokenUrl(creds.tenant), {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -96,8 +147,70 @@ async function tokenFor(creds: GraphCredentials): Promise<{ token: string } | { 
   const value = String(j?.access_token ?? "");
   if (!value) return { refused: "Microsoft's sign-in answered without a token" };
   const life = Number(j?.expires_in) > 0 ? Number(j.expires_in) * 1000 : 3600 * 1000;
-  _token = { key, value, until: Date.now() + Math.max(0, life - EARLY_MS) };
-  return { token: value };
+  _token = { key, value, until: Date.now() + Math.max(0, life - EARLY_MS), mailbox: null };
+  return { token: value, mailbox: null };
+}
+
+/**
+ * The signed-in mailbox's access token, from the newest refresh token there is:
+ * this instance's, the one kept in the app's database, or the environment's,
+ * newest first by when each was issued. Microsoft answers each refresh with a
+ * new refresh token, which is kept for the next instance.
+ *
+ * `invalid_grant` on one is not the end: the database may hold a token from
+ * before a password change while the environment carries the administrator's
+ * fresh sign-in (or the other way round), so the next candidate is tried.
+ * When every one is refused, someone has to sign in again, and the words say so.
+ */
+async function delegatedToken(creds: GraphCredentials): Promise<Signed | { refused: string }> {
+  const key = `delegated|${creds.tenant}|${creds.clientId}|${creds.clientSecret}`;
+  if (_token && _token.key === key && Date.now() < _token.until) return { token: _token.value, mailbox: _token.mailbox };
+  const storeKey = `msgraph:${creds.tenant}:${creds.clientId}`;
+  const store = await import("./msgraph-token-store");
+  const kept = await store.readKept(storeKey);
+  const mine = _refresh && _refresh.key === storeKey ? _refresh : null;
+  const seen = new Set<string>();
+  const candidates = [
+    ...(mine ? [mine] : []),
+    ...(kept ? [kept] : []),
+    { token: String(creds.refreshToken), issuedAt: Number(creds.refreshIssuedAt) || 0, mailbox: null as string | null },
+  ].sort((a, b) => b.issuedAt - a.issuedAt)
+    .filter((c) => c.token && !seen.has(c.token) && Boolean(seen.add(c.token)));
+  let known = kept?.mailbox ?? mine?.mailbox ?? null;
+  for (const c of candidates) {
+    const res = await fetch(tokenUrl(creds.tenant), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: creds.clientId,
+        client_secret: creds.clientSecret,
+        refresh_token: c.token,
+        scope: DELEGATED_SCOPE,
+      }).toString(),
+    });
+    if (!res.ok) {
+      const why = await failureOf(res);
+      if (why.code === "invalid_grant") { known = known ?? c.mailbox; continue; }
+      return { refused: `Microsoft refused the mailbox's sign-in (HTTP ${res.status}${why.text ? ` ${why.text}` : ""})` };
+    }
+    const j: any = await res.json().catch(() => null);
+    const value = String(j?.access_token ?? "");
+    if (!value) return { refused: "Microsoft's sign-in answered without a token" };
+    const mailbox = mailboxOfToken(value) ?? c.mailbox ?? known;
+    const next = String(j?.refresh_token ?? "");
+    if (next && next !== c.token) {
+      const fresh = { token: next, issuedAt: Date.now(), mailbox };
+      _refresh = { key: storeKey, ...fresh };
+      await store.keep(storeKey, fresh);
+    }
+    const life = Number(j?.expires_in) > 0 ? Number(j.expires_in) * 1000 : 3600 * 1000;
+    _token = { key, value, until: Date.now() + Math.max(0, life - EARLY_MS), mailbox };
+    return { token: value, mailbox };
+  }
+  return { refused: `The Microsoft 365 sign-in for ${known ?? "the signed-in mailbox"} has expired or was revoked `
+    + "(for example after a password change). Someone must sign in again with Microsoft on Forge "
+    + "(Settings → Integrations → Microsoft 365 (Outlook API)) and publish the app again" };
 }
 
 function fileAttachment(f: GraphFile, withBytes = true): Record<string, unknown> {
@@ -126,11 +239,15 @@ const SESSION_MAX = 150 * 1024 * 1024;
 // Graph wants the pieces in multiples of 320 KiB: ten of them is ~3.1 MiB.
 const PIECE = 320 * 1024 * 10;
 
-/** Send one message as the mailbox `mail.from` names. Never throws. */
+/** Send one message as the mailbox `mail.from` names (the application's own
+ *  sign-in), or as the signed-in mailbox (a refresh token). Never throws. */
 export async function sendThroughGraph(creds: GraphCredentials, mail: GraphMail): Promise<GraphOutcome> {
   const who = mail.name || "Microsoft 365";
+  const delegated = Boolean(creds.refreshToken);
   const sender = mailboxOf(mail.from);
-  if (!sender.address || !sender.address.includes("@")) {
+  // The application's own sign-in can send as any mailbox, so it must be told
+  // which; a signed-in mailbox IS the sender, and FORGE_EMAIL_FROM is optional.
+  if (!delegated && (!sender.address || !sender.address.includes("@"))) {
     return { sent: false, refused: "Microsoft 365 sends as one mailbox, and FORGE_EMAIL_FROM (that mailbox's address) is not set" };
   }
   const tooBig = mail.files.find((f) => f.content.length > SESSION_MAX);
@@ -140,18 +257,28 @@ export async function sendThroughGraph(creds: GraphCredentials, mail: GraphMail)
   try {
     const got = await tokenFor(creds);
     if ("refused" in got) return { sent: false, refused: got.refused };
+    // ONE MAILBOX SIGNED IN, ANOTHER WRITTEN AS THE SENDER: Microsoft would
+    // answer ErrorSendAsDenied after the message was built, and the owner would
+    // read a code. Said before anything is sent, with both addresses.
+    if (delegated && got.mailbox && sender.address.includes("@")
+        && sender.address.toLowerCase() !== got.mailbox.toLowerCase()) {
+      return { sent: false, refused: `Microsoft 365 is signed in as ${got.mailbox}, and FORGE_EMAIL_FROM is ${sender.address}: `
+        + `it sends only as the signed-in mailbox. Set FORGE_EMAIL_FROM to ${got.mailbox}, or sign in with Microsoft as ${sender.address}` };
+    }
     const auth = { Authorization: `Bearer ${got.token}` };
     const json = { ...auth, "Content-Type": "application/json" };
     // The address as Graph's own examples write it (`/users/a@b.com`); any
-    // other character a mailbox name can hold is escaped.
-    const user = `${GRAPH}/users/${encodeURIComponent(sender.address).replace(/%40/g, "@")}`;
+    // other character a mailbox name can hold is escaped. A signed-in mailbox
+    // is `/me`.
+    const user = delegated ? `${GRAPH}/me` : `${GRAPH}/users/${encodeURIComponent(sender.address).replace(/%40/g, "@")}`;
+    const fromAddress = delegated ? (got.mailbox ?? sender.address) : sender.address;
     const message: Record<string, unknown> = {
       subject: mail.subject,
       body: { contentType: "HTML", content: mail.html },
       toRecipients: mail.to.split(",").map((a) => a.trim()).filter(Boolean)
         .map((address) => ({ emailAddress: { address } })),
       // The name people see beside the address, when the owner wrote one.
-      ...(sender.name ? { from: { emailAddress: { address: sender.address, name: sender.name } } } : {}),
+      ...(sender.name && fromAddress ? { from: { emailAddress: { address: fromAddress, name: sender.name } } } : {}),
     };
     const refusedBy = async (res: Response) => {
       // A token Microsoft no longer accepts (a secret rotated, consent taken

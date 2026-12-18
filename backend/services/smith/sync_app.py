@@ -158,6 +158,12 @@ MEWS_FILES: tuple[tuple[str, str], ...] = (
     ("pages/mews-properties/MewsPropertiesPanel.tsx", "src/app/(dashboard)/mews-properties/MewsPropertiesPanel.tsx"),
 )
 
+#: The newest Microsoft 365 sign-in an app sending from one signed-in mailbox
+#: keeps (`workflows/msgraph-token-store.ts`). Written wherever the workflow
+#: runtime is: the schema directory is what a push reads, and a table it does
+#: not declare is one a push may take away with the token in it.
+MAIL_TOKENS_SCHEMA = ("db/forge-mail-tokens.schema.ts", "src/db/schema/_forge_mail_tokens.ts")
+
 #: The signup route: the platform's, with the app's account types written in.
 SIGNUP_ROUTE = "src/app/api/auth/signup/route.ts"
 
@@ -653,6 +659,14 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     if complete:
         changed += complete_imports(root)
         changed += place_file_links(root)
+    # Last, once the sync has written what it writes: the schema directory may
+    # be made earlier in this same sync, and a table written a sync behind made
+    # a second sync never "already matches".
+    if (root / "src" / "lib" / "workflows").is_dir() and (root / "src" / "db" / "schema").is_dir():
+        src, dst = _TEMPLATE_DIR / MAIL_TOKENS_SCHEMA[0], root / MAIL_TOKENS_SCHEMA[1]
+        if src.is_file() and not (dst.is_file() and dst.read_bytes() == src.read_bytes()):
+            shutil.copyfile(src, dst)
+            changed.append(MAIL_TOKENS_SCHEMA[1])
     if changed:
         logger.info("[engine] %s: %d engine file(s) brought up to the platform's: %s",
                     root, len(changed), ", ".join(changed[:8]))

@@ -132,7 +132,7 @@ SIGNED_OUT = frozenset({"signed out", "signed-out", "anonymous", "visitor", "gue
                         "nobody", "logged out", "none"})
 #: Tables a run writes as bookkeeping, not as the application's records.
 BOOKKEEPING = frozenset({"workflow_execution_log", "forge_events", "_forge_seed_meta",
-                         "workflow_instances", "forge_schedules"})
+                         "workflow_instances", "forge_schedules", "forge_mail_tokens"})
 #: A table with more rows than this is compared by count alone.
 DIFF_ROWS_UP_TO = 2000
 #: Rows shown per table and per direction.
