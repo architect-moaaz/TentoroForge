@@ -3372,7 +3372,9 @@
                     "type": "string",
                     "enum": [
                       "entra",
+                      "microsoft",
                       "google",
+                      "linkedin",
                       "okta",
                       "oidc",
                       "saml"
@@ -3418,6 +3420,11 @@
                       "just_in_time"
                     ],
                     "default": "just_in_time"
+                  },
+                  "signUpRole": {
+                    "type": "string",
+                    "pattern": "^ROLE-\\d{3,}$",
+                    "description": "The role a person made on first sign-in through this provider starts with, when no group names one."
                   }
                 },
                 "required": [

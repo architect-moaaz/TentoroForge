@@ -5769,7 +5769,10 @@ def sign_in_policy(doc: dict) -> dict[str, Any]:
                     "roleFrom": ({"claim": str(rf.get("claim") or "groups"),
                                   "map": {str(k): name_of(v) for k, v in (rf.get("map") or {}).items() if name_of(v)},
                                   "default": name_of(rf.get("default"))} if rf else None),
-                    "provisioning": str(e.get("provisioning") or "just_in_time")})
+                    "provisioning": str(e.get("provisioning") or "just_in_time"),
+                    # The role a new person starts with (by NAME), only when said:
+                    # an app without it projects the file it always did.
+                    **({"signUpRole": name_of(e["signUpRole"])} if e.get("signUpRole") and name_of(e["signUpRole"]) else {})})
     password = sec.get("password") is not False
     magic = sec.get("magicLink") is True
     if not password and not magic and not sso:
@@ -5891,10 +5894,10 @@ def project_sign_in(doc: dict, app_root: str | Path) -> dict[str, Any]:
         "// each identity provider by the NAMES it is reached with (values live on\n"
         "// the platform; a provider whose names are unset is said, not offered).\n"
         "export interface SsoEntry {\n  id: string;\n  name: string;\n  kind: \"oidc\" | \"saml\";\n"
-        "  provider: \"entra\" | \"google\" | \"okta\" | \"oidc\" | \"saml\";\n"
+        "  provider: \"entra\" | \"microsoft\" | \"google\" | \"linkedin\" | \"okta\" | \"oidc\" | \"saml\";\n"
         "  issuerKey: string;\n  clientIdKey: string;\n  clientSecretKey: string;\n  domains: string[];\n"
         "  roleFrom: { claim: string; map: Record<string, string>; default: string | null } | null;\n"
-        "  provisioning: \"invite_only\" | \"just_in_time\";\n}\n"
+        "  provisioning: \"invite_only\" | \"just_in_time\";\n  signUpRole?: string;\n}\n"
         "/** What every route that sets a password requires of it (`signIn.passwordRules`). */\n"
         "export interface PasswordRules { minLength: number; maxLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean"
         + ("; leakCheck?: boolean; notPersonal?: boolean" if _stricter(policy) else "") + " }\n"

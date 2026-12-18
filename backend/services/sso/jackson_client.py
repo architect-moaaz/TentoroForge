@@ -49,14 +49,16 @@ def _call(method: str, path: str, body: dict[str, Any] | None, env: dict[str, st
 
 
 def connection_body(tenant: str, app_address: str, entry_id: str, *, metadata_xml: str = "", metadata_url: str = "",
-                    name: str = "") -> dict[str, Any]:
+                    name: str = "", more_redirects: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
     """What Jackson is told about one application's SAML connection. The
-    redirect is the application's next-auth callback for the entry."""
+    redirect is the application's next-auth callback for the entry; the app's
+    other addresses (Test, Live, its domains) are allowed beside it."""
     if not metadata_xml and not metadata_url:
         raise ValueError("the identity provider's SAML metadata (XML or its URL) is needed")
     callback = f"{app_address.rstrip('/')}/api/auth/callback/{entry_id}"
+    redirects = list(dict.fromkeys([callback, *[str(u) for u in more_redirects if str(u).strip()]]))
     body: dict[str, Any] = {"tenant": tenant, "product": PRODUCT, "name": name or f"{tenant}:{entry_id}",
-                            "defaultRedirectUrl": callback, "redirectUrl": [callback]}
+                            "defaultRedirectUrl": callback, "redirectUrl": redirects}
     if metadata_xml:
         body["rawMetadata"] = metadata_xml
     else:
@@ -65,14 +67,16 @@ def connection_body(tenant: str, app_address: str, entry_id: str, *, metadata_xm
 
 
 def register_saml(tenant: str, app_address: str, entry_id: str, *, metadata_xml: str = "", metadata_url: str = "",
-                  name: str = "", env: dict[str, str] | None = None) -> dict[str, str]:
+                  name: str = "", env: dict[str, str] | None = None,
+                  more_redirects: list[str] | tuple[str, ...] = ()) -> dict[str, str]:
     """Register the enterprise's SAML identity provider for one application.
     Returns the three values the application's names hold."""
     if not configured(env):
         raise RuntimeError("the SAML bridge is not hosted here: set JACKSON_URL and JACKSON_API_KEY on the platform "
                            "(docker compose --profile sso)")
     out = _call("POST", "/api/v1/sso", connection_body(tenant, app_address, entry_id, metadata_xml=metadata_xml,
-                                                        metadata_url=metadata_url, name=name), env)
+                                                        metadata_url=metadata_url, name=name,
+                                                        more_redirects=more_redirects), env)
     client_id = str(out.get("clientID") or out.get("clientId") or "")
     client_secret = str(out.get("clientSecret") or "")
     if not client_id:

@@ -1139,6 +1139,7 @@ PERFORM: dict[str, Perform] = {
     "refund": payment, "set_currency": payment, "set_up_payments": set_up_payments,
     "add_organisation": tenancy, "move_login": tenancy,
     "set_sign_in_method": sign_in, "map_sso_roles": sign_in, "restrict_sign_in_domains": sign_in,
+    "remove_sign_in_provider": sign_in, "set_sign_up_rule": sign_in,
     "edit_mobile": mobile, "test_notification": mobile,
     "edit_access": access,
     "add_rule": rule, "edit_rule": rule, "remove_rule": rule,

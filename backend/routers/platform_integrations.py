@@ -253,7 +253,8 @@ async def _sync_org_projects_env(org_id: uuid.UUID, db: AsyncSession) -> None:
         return
     for proj in projects:
         try:
-            await write_env_local_from_platform(proj.output_dir, org_id, db)
+            from services.sign_in_keys import scope_for
+            await write_env_local_from_platform(proj.output_dir, org_id, db, scope=scope_for(proj.short_id))
         except Exception as exc:
             log.warning(
                 "integrations auto-sync failed for project %s (%s): %s",
@@ -287,7 +288,9 @@ async def sync_project_env(
         raise HTTPException(status_code=400, detail="project has no output_dir yet")
     await _require_org_admin(project.org_id, user, db)
 
-    result = await write_env_local_from_platform(project.output_dir, project.org_id, db)
+    from services.sign_in_keys import scope_for
+    result = await write_env_local_from_platform(project.output_dir, project.org_id, db,
+                                                 scope=scope_for(project.short_id))
     return result
 
 

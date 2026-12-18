@@ -18,7 +18,8 @@ def _svc(tmp_path):
 
 def test_only_a_sentence_about_signing_in_is_the_adapters():
     assert sign_in_connect.service_for("connect it to our Microsoft 365") is None, "mail, not sign-in"
-    assert sign_in_connect.service_for("let people sign in with their Microsoft 365 account").provider == "entra"
+    # `microsoft` since 2026-12-18 (`entra` stays a valid word for the apps that said it first)
+    assert sign_in_connect.service_for("let people sign in with their Microsoft 365 account").provider == "microsoft"
     assert sign_in_connect.service_for("connect sign-in to Okta over SAML").provider == "saml"
     assert sign_in_connect.service_for("single sign-on through Google").provider == "google"
     assert sign_in_connect.service_for("login with Keycloak (OIDC)").provider == "oidc"
@@ -30,19 +31,19 @@ def test_connect_declares_the_row_the_entry_and_the_names_only(tmp_path):
     out = sign_in_connect.connect(svc, service="let people sign in with Microsoft 365", output_dir=str(tmp_path))
     doc = BlueprintService.load(output_dir=tmp_path).doc
     row = doc["integrations"][0]
-    assert row["kind"] == "auth" and row["serves"] == "sign_in" and row["provider"] == "entra"
-    assert row["secretRefs"] == ["SSO_ENTRA_ISSUER", "SSO_ENTRA_CLIENT_ID", "SSO_ENTRA_CLIENT_SECRET"]
+    assert row["kind"] == "auth" and row["serves"] == "sign_in" and row["provider"] == "microsoft"
+    assert row["secretRefs"] == ["SSO_MICROSOFT_ISSUER", "SSO_MICROSOFT_CLIENT_ID", "SSO_MICROSOFT_CLIENT_SECRET"]
     entry = doc["security"]["signIn"]["sso"][0]
-    assert entry["id"] == "entra" and entry["integration"] == row["id"] and entry["kind"] == "oidc"
+    assert entry["id"] == "microsoft" and entry["integration"] == row["id"] and entry["kind"] == "oidc"
     said = sign_in_connect.summarise(out)
-    assert "/api/auth/callback/entra" in said and "SSO_ENTRA_CLIENT_ID" in said and "Settings" in said
+    assert "/api/auth/callback/microsoft" in said and "SSO_MICROSOFT_CLIENT_ID" in said and "App settings → Sign-in" in said
     # a second Microsoft tenant is its own entry with its own names
     sign_in_connect.connect(svc, service="sign in with Microsoft 365", output_dir=str(tmp_path))
     doc = BlueprintService.load(output_dir=tmp_path).doc
-    assert [e["id"] for e in doc["security"]["signIn"]["sso"]] == ["entra", "entra_2"]
-    assert "SSO_ENTRA_2_CLIENT_ID" in doc["integrations"][1]["secretRefs"]
+    assert [e["id"] for e in doc["security"]["signIn"]["sso"]] == ["microsoft", "microsoft_2"]
+    assert "SSO_MICROSOFT_2_CLIENT_ID" in doc["integrations"][1]["secretRefs"]
     why, options = sign_in_connect.refusal("Facebook", svc.doc)
-    assert "Microsoft 365" in why and options
+    assert "Microsoft" in why and "LinkedIn" in why and options
 
 
 def test_the_contract_check_accepts_a_triple_under_the_entrys_own_id():
