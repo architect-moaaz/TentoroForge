@@ -94,6 +94,8 @@ REQUIRED_BY_VERB: dict[str, set[str]] = {
     "set_sign_in_method": {"change"},
     "map_sso_roles": {"change"},
     "restrict_sign_in_domains": {"change"},
+    # How the emails look: the theme, each kind's layout, a step's design.
+    "design_email": {"change"},
     # The application on a phone: installable, orientation, push; a test push.
     "edit_mobile": {"change"},
     "test_notification": {"change"},
@@ -418,6 +420,14 @@ VERB_HELP: dict[str, str] = {
         "Whose email domains may sign in through a provider: \"only @acme.com "
         "may sign in\", \"anyone may sign in\". Needs the domains, or that "
         "anyone may."
+    ),
+    "design_email": (
+        "How the application's emails look, without code: the colours, logo "
+        "header, buttons and footer every email shares; what one kind of email "
+        "(an invitation, a sign-in code, a notification, the workflow emails) "
+        "says and shows around the words it is sent with; or a new design that "
+        "chosen workflow email steps use. The words themselves stay the email "
+        "step's. Needs what should change."
     ),
     "edit_mobile": (
         "How the application behaves on a phone: \"make it installable\", \"turn "
@@ -874,6 +884,10 @@ VERB_EXAMPLES: dict[str, tuple[str, ...]] = {
     'restrict_sign_in_domains': (
         'only @acme.com may sign in',
         'anyone with a company Google account may sign in',
+    ),
+    'design_email': (
+        'make our emails use our brand colours with the logo at the top',
+        'add a button to the invitation email and a friendlier footer',
     ),
     'edit_mobile': (
         'turn on push notifications',
