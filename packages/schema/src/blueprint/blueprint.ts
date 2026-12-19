@@ -2713,6 +2713,37 @@ export const RecordScopeRule = z.object({
     .describe("With `readsUnclaimed`: only the rows nobody holds yet whose column has one of these values are readable, e.g. {\"status\": \"ready_for_pickup\"}: a driver sees an order only once it is ready, not while it is being placed or cooked.")
     .optional(),
   /**
+   * A ROLE THE RULE EXEMPTS MAY STILL READ ONLY SOME ROWS. DITANS's candidates
+   * were exempt from the organisation scope on jobs so they could browse the
+   * board, and so read every job: drafts, confidential ones, agency fees
+   * (2026-12-17). Per exempt role: the rows in these states, and the rows a
+   * record of theirs points at. Writes keep the exemption.
+   */
+  readsFor: z
+    .record(
+      z.string(),
+      z.object({
+        where: z
+          .record(z.string(), z.union([z.string(), z.array(z.string())]))
+          .describe("Rows whose column has one of these values, e.g. {\"status\": \"live\"}.")
+          .optional(),
+        referencedBy: z
+          .array(z.object({
+            entity: z.string().describe("A record that is this person's under its own scope rule."),
+            column: z.string().describe("Its column holding this entity's id."),
+          }))
+          .describe("Rows one of this person's own records points at, e.g. the jobs their applications are for.")
+          .optional(),
+      }),
+    )
+    .describe(
+      "For a role named in `unscopedRoles` that should still read only some rows: per role, the rows in the " +
+      "states `where` names, plus the rows one of their own records (`referencedBy`) points at. Writes keep the " +
+      "exemption. Use it where a role browses what is published (open listings) but must not read drafts or " +
+      "internal records, and still needs the ones it is involved in after they close.",
+    )
+    .optional(),
+  /**
    * WHERE THE ACTOR'S VALUE COMES FROM. A `scope: "workspace"` rule compares
    * the row's column to "the workspace id the session carries", and nothing
    * said which users column that is. On a hotel group whose GMs are scoped
@@ -3009,7 +3040,14 @@ export const Security = z.object({
             id: z.string().regex(/^[a-z][a-z0-9_]{0,23}$/, "a short lower_snake id: entra, google, okta_saml"),
             name: z.string(),
             kind: z.enum(["oidc", "saml"]).default("oidc"),
-            provider: z.enum(["entra", "google", "okta", "oidc", "saml"]).default("oidc"),
+            /**
+             * WHO THE PROVIDER IS. `microsoft` and `entra` are the same
+             * Microsoft sign-in (`entra` kept for the apps that said it first);
+             * `google`, `microsoft` and `linkedin` have issuers of their own,
+             * so an owner sets only the client; `okta` and `oidc` take the
+             * issuer's address; `saml` goes through the platform's bridge.
+             */
+            provider: z.enum(["entra", "microsoft", "google", "linkedin", "okta", "oidc", "saml"]).default("oidc"),
             integration: IntegrationId.optional(),
             domains: z.array(z.string()).default([]),
             roleFrom: z
@@ -3020,6 +3058,15 @@ export const Security = z.object({
               })
               .optional(),
             provisioning: z.enum(["invite_only", "just_in_time"]).default("just_in_time"),
+            /**
+             * THE ROLE A NEW PERSON IS MADE WITH when the provider makes their
+             * account (`just_in_time`) and no group of theirs names one. Unlike
+             * `roleFrom.default` it is given once, when the account is made: a
+             * person whose role was changed later keeps it on every sign-in.
+             */
+            signUpRole: RoleId
+              .describe("The role a person made on first sign-in through this provider starts with, when no group names one.")
+              .optional(),
           }),
         )
         .default([]),
@@ -3934,6 +3981,101 @@ export const AppFlow = z.object({
   ...artifactBase,
 });
 
+// ===========================================================================
+// THE APPLICATION'S EMAILS, AS ITS OWNER DESIGNED THEM
+// ===========================================================================
+
+/**
+ * One piece of an email, in the order it is read. The words of a block may
+ * name what the email was sent with: `{{subject}}`, `{{content}}` (the words
+ * a workflow's email step or the platform wrote), `{{code}}`, `{{link}}`,
+ * `{{app.name}}`, `{{recipient.email}}`, `{{year}}`. A block is laid out by
+ * the platform's email renderer for every mail client — no code, no HTML.
+ */
+export const EmailBlock = z.object({
+  /** Stable within its template, so an editor can move and change it. */
+  id: z.string().regex(/^[a-z0-9_-]{1,40}$/),
+  type: z.enum(["heading", "text", "content", "button", "code", "image", "divider", "spacer", "note"]),
+  /** heading / text / note / button: the words. content: unused (it is the sent words). */
+  text: z.string().max(4000).optional(),
+  /** button: where it goes (`{{link}}` for the link the email was sent with). image: where a click goes. */
+  href: z.string().max(2000).optional(),
+  /** image: the picture's address (`{{app.logo}}` for the application's logo). */
+  src: z.string().max(2000).optional(),
+  alt: z.string().max(200).optional(),
+  /** image: shown width in pixels (it never grows past the email). */
+  width: z.number().int().min(16).max(600).optional(),
+  align: z.enum(["left", "center", "right"]).optional(),
+  /** heading: large or small. spacer: small, medium or large. */
+  size: z.enum(["small", "medium", "large"]).optional(),
+});
+
+/**
+ * How every email of the application looks: its colours, its logo and its
+ * footer. Copied from the application's brand when the owner (or Smith) turns
+ * the designer on, then theirs to change; a template never repeats it.
+ */
+export const EmailTheme = z.object({
+  /** The header band, buttons and links. */
+  brandColor: z.string().max(32).default("#2563eb"),
+  /** Words on the brand colour. */
+  onBrandColor: z.string().max(32).default("#ffffff"),
+  /** Behind the email card. */
+  backgroundColor: z.string().max(32).default("#f4f5f7"),
+  /** The email card. */
+  panelColor: z.string().max(32).default("#ffffff"),
+  textColor: z.string().max(32).default("#1f2937"),
+  mutedColor: z.string().max(32).default("#6b7280"),
+  /** A web-safe font stack; the first a mail app has is used. */
+  font: z.string().max(200).default("Arial, Helvetica, sans-serif"),
+  /** Corner rounding of the card and buttons, in pixels. */
+  radius: z.number().int().min(0).max(24).default(8),
+  /** band: logo on a band of the brand colour. plain: logo on the card. none: no header. */
+  header: z.enum(["band", "plain", "none"]).default("band"),
+  /** The logo's address; empty shows the application's name instead. */
+  logo: z.string().max(2000).default(""),
+  /** filled or outline buttons. */
+  buttonStyle: z.enum(["filled", "outline"]).default("filled"),
+  /** Under every email; may name {{app.name}} and {{year}}. */
+  footer: z.string().max(1000).default("© {{year}} {{app.name}}"),
+});
+
+/**
+ * One kind of email and how it is laid out. `key` is the kind:
+ * the platform's own (`sign_in_code`, `password_reset`, `two_step_code`,
+ * `verify_email`, `magic_link`, `new_device`, `sign_in_paused`, `invite`,
+ * `notification`), `workflow` (every workflow email step that names no
+ * other), or `custom_<name>`, which a workflow's email step chooses by its
+ * `template`. `on: false` keeps the design but sends that kind as before.
+ */
+export const EmailTemplate = z.object({
+  key: z.string().regex(/^(sign_in_code|password_reset|two_step_code|verify_email|magic_link|new_device|sign_in_paused|invite|notification|workflow|custom_[a-z0-9_]{1,40})$/),
+  /** What the owner calls it, for a custom template. */
+  name: z.string().max(120).optional(),
+  on: z.boolean().default(true),
+  /** Replaces the subject; may name {{subject}}. Empty keeps the subject as sent. */
+  subject: z.string().max(300).optional(),
+  /** A line mail apps show beside the subject. */
+  preheader: z.string().max(300).optional(),
+  blocks: z.array(EmailBlock).max(40).default([]),
+});
+
+/**
+ * THE APPLICATION'S EMAILS. The words of an email come from where it was
+ * sent — a workflow's email step, or the platform's own message (a sign-in
+ * code, an invitation) — and its look from here: a theme every email shares
+ * and, per kind of email, the blocks it is laid out in. Absent, emails go out
+ * as before (the application's own `layoutEmail`, else the words alone).
+ * A kind with a template that is on is laid out by the designer even where
+ * the application has its own `layoutEmail`; the owner chose it.
+ */
+export const Emails = z.object({
+  /** Lay out every email in the theme, even a kind with no template of its own. */
+  themeAll: z.boolean().default(true),
+  theme: EmailTheme.default({}),
+  templates: z.array(EmailTemplate).max(60).default([]),
+});
+
 export const Blueprint = z.object({
   schemaVersion: z.literal(BLUEPRINT_SCHEMA_VERSION),
   /** Bumped on every accepted change (§91). Indexes into changeHistory. */
@@ -3962,6 +4104,8 @@ export const Blueprint = z.object({
   /** Whether it takes money, how, through which of the organisation's gateways. */
   payments: Payments.default({}),
   security: Security.default({}),
+  /** How the application's emails look, per kind of email (see `Emails`). */
+  emails: Emails.optional(),
   /**
    * THE APPLICATION ON A PHONE. `installable`: it offers itself for the home
    * screen (a manifest, icons, a service worker that keeps the shell — never

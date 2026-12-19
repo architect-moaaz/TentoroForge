@@ -204,12 +204,16 @@ _PLATFORM_REFRESH_FOUNDATION_FILES = (
     "src/components/TestRibbon.tsx",
     # Tells the server the viewer's time zone and language (`lib/viewer-time.ts`).
     "src/components/ViewerTime.tsx",
+    # The loading bar: a click on a menu showed nothing until the next page arrived (`_ensure_nav_progress`).
+    "src/components/NavProgress.tsx",
 )
 
 
 _RIBBON = "\n        <TestRibbon />"
 _VIEWER_TIME = "\n        <ViewerTime />"
 _VIEWER_TIME_IMPORT = 'import { ViewerTime } from "@/components/ViewerTime";\n'
+_NAV_PROGRESS = "\n        <NavProgress />"
+_NAV_PROGRESS_IMPORT = 'import NavProgress from "@/components/NavProgress";\n'
 _RIBBON_IMPORT = 'import { TestRibbon } from "@/components/TestRibbon";\n'
 #: The ribbon once put after a `<body>` written in a comment
 #: ("onto <html>/<body> before React hydrates") instead of the tag.
@@ -268,6 +272,39 @@ def _ensure_viewer_time(output_dir: Path) -> bool:
     return True
 
 
+def _ensure_nav_progress(output_dir: Path) -> bool:
+    """THE PAGE IS COMING. The root layout carries `<NavProgress />` after the
+    viewer's time, as a newly built layout has it: a menu click in a drawn shell
+    showed nothing for ~1.4 s and then the whole page (DITANS, 2026-12-16).
+    True when the layout changed."""
+    layout = output_dir / "src" / "app" / "layout.tsx"
+    if not layout.is_file():
+        return False
+    before = layout.read_text("utf-8")
+    text = before
+    if "<NavProgress />" not in text:
+        anchor = next((t for t in ("<ViewerTime />", "<TestRibbon />") if t in text), None)
+        if anchor:
+            at = text.index(anchor) + len(anchor)
+            text = text[:at] + _NAV_PROGRESS + text[at:]
+        else:
+            for m in re.finditer(r"<body\b[^>]*>", text):
+                line = text[text.rfind("\n", 0, m.start()) + 1: m.start()].lstrip()
+                if line.startswith(("//", "*", "/*", "{/*")):
+                    continue
+                text = text[: m.end()] + _NAV_PROGRESS + text[m.end():]
+                break
+    if "<NavProgress />" in text and _NAV_PROGRESS_IMPORT.strip() not in text:
+        # after the layout's last import, so the file still opens as it did
+        imports = list(re.finditer(r"^import [^\n]*;\n", text, re.M))
+        at = imports[-1].end() if imports else 0
+        text = text[:at] + _NAV_PROGRESS_IMPORT + text[at:]
+    if text == before:
+        return False
+    layout.write_text(text, "utf-8")
+    return True
+
+
 def _refresh_instrumentation(output_dir: Path) -> bool:
     """The start-up hook written where the app has none or has the platform's."""
     src = _TEMPLATE_RUNTIME_DIR / "instrumentation.ts"
@@ -315,6 +352,7 @@ def _refresh_platform_files(output_dir: Path) -> None:
         dst.write_bytes(src.read_bytes())
     _ensure_test_ribbon(output_dir)
     _ensure_viewer_time(output_dir)
+    _ensure_nav_progress(output_dir)
     _refresh_instrumentation(output_dir)
     # THE FRAME TOO — the platform's version of each frame file, or the one
     # the application owns (`frameCode`). A frame fix (the current page lit
@@ -573,7 +611,7 @@ class VercelDeployProvider:
             # Vercel environment are this side's; a row shared with the other
             # side is split first, so a test publish never changes production.
             targets = envs.env_targets(side)
-            if side == envs.TEST and not await self._production_ready(vercel_project_id):
+            if side == envs.TEST and not await self._production_ready(vercel_project_id, snapshot):
                 # A FIRST PUBLISH TO TEST IS BUILT AS PRODUCTION. Vercel makes a
                 # project's first deployment its production one whatever the
                 # request says; Personal Finance's first publish, to Test, was
@@ -1014,14 +1052,38 @@ class VercelDeployProvider:
             await self.db.rollback()
             raise
 
-    async def _production_ready(self, vercel_project_id: str) -> bool:
-        """Whether the Vercel project has a production deployment that built."""
+    async def _production_ready(self, vercel_project_id: str, snapshot: DeploySnapshot | None = None) -> bool:
+        """Whether the app has EVER had a production version that built.
+
+        A NEWER PRODUCTION BUILD STILL RUNNING IS NOT "NO PRODUCTION". Asking
+        only for the project's latest production deployment read a redeploy
+        in progress as a project never published: a Test publish then wrote
+        its settings for both sides and deleted every production row —
+        DITANS's live database address, live payment keys and sign-in
+        secret (wzml1sa6, 2026-12-18). The platform's own record of a
+        production publish that succeeded answers first; then Vercel's."""
+        if snapshot is not None:
+            from services.deploy import environments as envs
+            try:
+                done = (await self.db.execute(
+                    select(Deployment.id).where(
+                        Deployment.project_id == uuid.UUID(snapshot.project_id),
+                        Deployment.target == "vercel",
+                        Deployment.environment == envs.PRODUCTION,
+                        Deployment.status.in_(LIVE_STATUSES),
+                    ).limit(1))).first()
+                if done is not None:
+                    return True
+            except Exception:  # noqa: BLE001 — Vercel is asked next
+                pass
         try:
             proj = await self.vercel.get_project(vercel_project_id) or {}
+            prod = (proj.get("targets") or {}).get("production") or {}
+            if str(prod.get("readyState") or "").upper() == "READY":
+                return True
+            return await self.vercel.has_ready_production_deployment(vercel_project_id)
         except Exception:  # noqa: BLE001 — unknown is treated as none: both sides get the settings
             return False
-        prod = (proj.get("targets") or {}).get("production") or {}
-        return str(prod.get("readyState") or "").upper() == "READY"
 
     async def _latest_prior_with_neon(
         self, snapshot: DeploySnapshot, environment: str | None = None

@@ -37,8 +37,11 @@ WHAT A CONNECTION IS HERE. Four things, and Claude never holds the third:
 WHY A DECLARED LIST OF SERVICES AND NOT A GUESS. An owner's word is not a
 provider key: "Outlook", "Office 365" and "our own mail server" are all the
 SMTP adapter, and Xero is not an email service at all. The runtime has exactly
-two ways to send — SMTP, and Resend's API (`templates/runtime/workflows`
-chooses between them, SMTP first) — so exactly two adapters can be honest.
+three ways to send — SMTP, Microsoft 365 through Microsoft Graph, and Resend's
+API (`templates/runtime/workflows` chooses between them, SMTP first) — so
+exactly three adapters can be honest. "Outlook" alone stays SMTP, as it always
+was; "the Outlook API", "Microsoft Graph" name the Graph adapter, for a
+mailbox that refuses SMTP sign-in.
 Everything else is refused with the reason and the nearest thing that works,
 the shape `services.smith.limits` uses for the other asks Smith cannot serve.
 """
@@ -63,9 +66,18 @@ FROM_KEY = "FORGE_EMAIL_FROM"
 
 #: provider -> the key whose presence makes the application actually send.
 #: This mirrors the runtime's own precedence (SMTP wins when SMTP_HOST is
-#: set, Resend otherwise); `project_integrations` hands it to the app so the
-#: rule is stated once rather than re-decided in TypeScript.
-LIVE_KEY: dict[str, str] = {"smtp": "SMTP_HOST", "resend": "RESEND_API_KEY"}
+#: set, then Microsoft Graph, Resend otherwise); `project_integrations` hands
+#: it to the app so the rule is stated once rather than re-decided in
+#: TypeScript.
+#:
+#: GRAPH IS LIVE ON ITS SECRET. The tenant and client IDs are identifiers an
+#: owner copies off the Entra registration's first page, often before the
+#: permission is granted; the client secret is made last, after Mail.Send and
+#: admin consent, and it is the one of the three that expires. Its presence is
+#: the nearest single name to "this can sign in". The runtime still needs all
+#: three, and names the missing ones when one is not set.
+LIVE_KEY: dict[str, str] = {"smtp": "SMTP_HOST", "msgraph": "MSGRAPH_CLIENT_SECRET",
+                            "resend": "RESEND_API_KEY"}
 
 
 @dataclass(frozen=True)
@@ -87,6 +99,9 @@ class EmailService:
     port: str = ""
     #: The one thing that surprises people about this service's credential.
     caveat: str = ""
+    #: It sends AS a mailbox and has no sandbox address to fall back on, so
+    #: the from-address is part of being connected, not a nicety after it.
+    from_required: bool = False
 
     @property
     def keys(self) -> list[str]:
@@ -104,13 +119,36 @@ SERVICES: tuple[EmailService, ...] = (
         "Resend", "resend", ("resend",),
         caveat="the API key is enough; there is no host or password.",
     ),
+    # THE SAME MAILBOX, WITHOUT SIGNING IN TO IT. A tenant whose sign-in is
+    # federated with a code emailed every time refuses SMTP AUTH (535
+    # 5.7.139) however right the password; Microsoft Graph's application
+    # permission sends as the mailbox instead. Its words are longer than the
+    # bare "outlook" / "microsoft 365" below, so they win when said.
+    EmailService(
+        "Microsoft 365 (Outlook API)", "msgraph",
+        # Its own name first: the chip an owner clicks says it whole, and
+        # "microsoft 365" inside it must not pick the SMTP adapter.
+        ("microsoft 365 (outlook api)", "outlook api", "outlook rest api", "microsoft graph", "ms graph", "msgraph",
+         "graph api", "microsoft 365 api", "office 365 api", "m365 api", "exchange api"),
+        caveat="register an app in Microsoft Entra, give it the application "
+               "permission Mail.Send, grant admin consent and create a client "
+               "secret; FORGE_EMAIL_FROM is the mailbox it sends as. An Exchange "
+               "application access policy can keep it to that one mailbox. Bought "
+               "through GoDaddy or another reseller, where admin consent is "
+               "refused: give it the delegated permission Mail.Send instead and "
+               "press Sign in with Microsoft on the card as that mailbox; sign "
+               "in again after its password changes.",
+        from_required=True,
+    ),
     EmailService(
         "Microsoft 365 / Outlook", "smtp",
         ("microsoft 365", "microsoft365", "office 365", "office365", "outlook",
          "exchange online", "exchange", "microsoft"),
         host="smtp.office365.com", port="587",
         caveat="Microsoft requires an account with SMTP AUTH enabled; a "
-               "mailbox with modern authentication only will refuse the login.",
+               "mailbox with modern authentication only will refuse the login "
+               "(535 5.7.139) — then connect \"Microsoft 365 (Outlook API)\", "
+               "which sends without signing in to the mailbox.",
     ),
     EmailService(
         "Google Workspace / Gmail", "smtp",
@@ -141,6 +179,7 @@ SERVICES: tuple[EmailService, ...] = (
 #: carrying nine is a directory.
 CHOICES: tuple[str, ...] = (
     "Microsoft 365 / Outlook",
+    "Microsoft 365 (Outlook API)",
     "Google Workspace / Gmail",
     "your own mail server",
     "Resend",
@@ -165,6 +204,22 @@ def keys_for(provider: str) -> list[str]:
     if FROM_KEY not in keys:
         keys.append(FROM_KEY)
     return keys
+
+
+def needed(provider: str) -> list[str]:
+    """The NAMES that must all be set for `provider` to send: its live key,
+    and any key the registry marks required for it. For SMTP and Resend that
+    is the live key alone; Microsoft Graph signs in with three keys together,
+    and one or two of them set is not a connection."""
+    from services.node_config_specs import keys_for_provider
+
+    live = LIVE_KEY.get(provider, "")
+    if not live:
+        return []
+    out = [live] + [e.key for e in keys_for_provider(provider) if e.required and e.key != live]
+    if any(svc.provider == provider and svc.from_required for svc in SERVICES):
+        out.append(FROM_KEY)
+    return out
 
 
 def service_for(said: str) -> EmailService | None:
@@ -237,7 +292,9 @@ class Connection:
     @property
     def connected(self) -> bool:
         """Declared AND its credential is set where the app will read it."""
-        return bool(self.row) and self.live_key in self.set_keys
+        provider = str((self.row or {}).get("provider") or "")
+        need = needed(provider)
+        return bool(self.row) and bool(need) and all(k in self.set_keys for k in need)
 
     @property
     def missing(self) -> list[str]:
@@ -362,7 +419,8 @@ def summarise(out: dict) -> str:
                  "when, and the step will go through this service.")
 
     if out.get("connected"):
-        body = (f"\n\n**Connected.** `{chosen.live_key if chosen else ''}` is set "
+        names = "`, `".join(needed(chosen.provider)) if chosen else ""
+        body = (f"\n\n**Connected.** `{names}` {'are' if ', ' in names else 'is'} set "
                 "where the application reads it, so those steps send for real.")
         missing = [k for k in out.get("missing") or []]
         if FROM_KEY in missing:
@@ -483,5 +541,5 @@ def run(output_dir: str, *, service: str, reasoning: Any = None) -> dict[str, An
 
 
 __all__ = ["SERVES", "FROM_KEY", "LIVE_KEY", "SERVICES", "CHOICES", "EmailService",
-           "Connection", "NoEmailAdapter", "connect", "declared", "keys_for",
+           "Connection", "NoEmailAdapter", "connect", "declared", "keys_for", "needed",
            "refusal", "run", "sending_steps", "service_for", "status", "summarise"]

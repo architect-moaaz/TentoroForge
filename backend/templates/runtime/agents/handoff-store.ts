@@ -126,7 +126,11 @@ async function notify(n: { title: string; message: string; userId?: string | nul
 /** Email only when the app has a way to send it. Not having one is the normal answer, not an error. */
 async function email(to: string, subject: string, body: string): Promise<{ sent: boolean; reason?: string }> {
   const { getSecret } = await import("@/lib/integrations/resolver");
-  const configured = (await getSecret("smtp", "SMTP_HOST")) || (await getSecret("resend", "RESEND_API_KEY"));
+  // Any of the three ways send_email has: a mail server, Microsoft 365 through
+  // Microsoft Graph (all three of its keys), or Resend. The handler chooses.
+  const graph = (await Promise.all(["MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET"]
+    .map((k) => getSecret("msgraph", k)))).every(Boolean);
+  const configured = (await getSecret("smtp", "SMTP_HOST")) || graph || (await getSecret("resend", "RESEND_API_KEY"));
   if (!configured) return { sent: false, reason: "email is not set up" };
   try {
     const { initializeRuntime } = await import("@/lib/runtime-loader");

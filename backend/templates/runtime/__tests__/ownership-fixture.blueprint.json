@@ -279,6 +279,33 @@
           {
             "name": "createdAt",
             "type": "timestamp"
+          },
+          {
+            "name": "status",
+            "type": "text"
+          }
+        ]
+      },
+      {
+        "name": "Application",
+        "table": "applications",
+        "fields": [
+          {
+            "name": "id",
+            "type": "uuid",
+            "primaryKey": true
+          },
+          {
+            "name": "candidateId",
+            "type": "text"
+          },
+          {
+            "name": "openingId",
+            "type": "uuid"
+          },
+          {
+            "name": "createdAt",
+            "type": "timestamp"
           }
         ]
       }
@@ -385,7 +412,8 @@
         "entity": "Opening",
         "column": "organisationId",
         "unscopedRoles": [
-          "admin"
+          "admin",
+          "candidate"
         ],
         "note": "An opening is its organisation's: its members reach it, and the public board shows it to people not signed in.",
         "kind": "scope",
@@ -393,7 +421,30 @@
         "members": "OrgMember",
         "memberColumn": "organisationId",
         "memberEmailColumn": "email",
-        "reads": "visitors"
+        "reads": "visitors",
+        "readsFor": {
+          "candidate": {
+            "where": {
+              "status": "live"
+            },
+            "referencedBy": [
+              {
+                "entity": "Application",
+                "column": "openingId"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "entity": "Application",
+        "column": "candidateId",
+        "kind": "scope",
+        "scope": "user",
+        "unscopedRoles": [
+          "admin"
+        ],
+        "note": "An application is its candidate's; the opening it is for is one a candidate may read after it closes."
       }
     ]
   }

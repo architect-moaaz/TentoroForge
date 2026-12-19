@@ -3677,6 +3677,9 @@ def _project_frontend(svc: BlueprintService, app_root: str) -> None:
     # THE FRAME, BESIDE THE TOKENS: the shell chrome and the sign-in
     # composition the design decided, written where the layout reads them.
     project_shell_identity(svc.doc, app_root)
+    # THE EMAILS' LOOK, as the owner designed it (Blueprint `emails`).
+    from services.emails.design import project_emails
+    project_emails(svc.doc, app_root)
     # WHAT IS BUILT, NOT EVERYTHING DECLARED. A module the person chose not
     # to build yet keeps its screens in the Blueprint and gets no route, no
     # rail entry and no front door here (see `scope`). With nothing deferred

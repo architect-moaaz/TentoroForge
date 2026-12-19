@@ -54,6 +54,7 @@ import type { NodeParam } from "@/types/workflow";
 import { FormFieldEditor } from "./FormFieldEditor";
 import { TriggerMappingEditor } from "./TriggerMappingEditor";
 import { AssignmentStrategyEditor } from "./AssignmentStrategyEditor";
+import { EmailDesignPicker } from "./EmailDesignPicker";
 import { api } from "@/lib/api";
 import type { AppModel } from "@/types/app-model";
 import type { PageDefinition } from "@/types/ui-editor";
@@ -173,6 +174,7 @@ export function NodePropertiesPanel({
             variables={workflowVariables}
             nodeId={nodeId}
             orgId={orgId}
+            projectId={projectId}
             onUpdate={updateConfig}
           />
         )}
@@ -514,6 +516,7 @@ function ActionProps({
   variables,
   nodeId,
   orgId,
+  projectId,
   onUpdate,
 }: {
   config: WorkflowNodeConfig;
@@ -521,6 +524,7 @@ function ActionProps({
   variables: import("./workflowVariables").WorkflowVariable[];
   nodeId: string;
   orgId?: string;
+  projectId?: string;
   onUpdate: (c: Partial<WorkflowNodeConfig>) => void;
 }) {
   const actionType = (config.actionType as string) || "custom";
@@ -563,6 +567,14 @@ function ActionProps({
           onChange={(e) => onUpdate({ description: e.target.value })}
         />
       </div>
+
+      {actionType === "send_email" && projectId && (
+        <EmailDesignPicker
+          projectId={projectId}
+          value={(config as Record<string, unknown>).template as string | undefined}
+          onChange={(template) => onUpdate({ template } as Partial<WorkflowNodeConfig>)}
+        />
+      )}
 
       {contract ? (
         <>

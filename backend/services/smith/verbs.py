@@ -94,6 +94,10 @@ REQUIRED_BY_VERB: dict[str, set[str]] = {
     "set_sign_in_method": {"change"},
     "map_sso_roles": {"change"},
     "restrict_sign_in_domains": {"change"},
+    # How the emails look: the theme, each kind's layout, a step's design.
+    "design_email": {"change"},
+    "remove_sign_in_provider": {"change"},
+    "set_sign_up_rule": {"change"},
     # The application on a phone: installable, orientation, push; a test push.
     "edit_mobile": {"change"},
     "test_notification": {"change"},
@@ -407,7 +411,7 @@ VERB_HELP: dict[str, str] = {
         "Change the ways people sign in: \"sign in by magic link only\", \"turn "
         "passwords off\", \"turn on magic links as well\", \"passwords only\". A "
         "change that leaves nobody a way in is refused. Connecting an identity "
-        "provider (Microsoft 365, Google, Okta, SAML) is connect_service."
+        "provider (Microsoft, Google, LinkedIn, Okta, OpenID Connect, SAML) is connect_service."
     ),
     "map_sso_roles": (
         "Which role a person signing in through the organisation's provider "
@@ -418,6 +422,26 @@ VERB_HELP: dict[str, str] = {
         "Whose email domains may sign in through a provider: \"only @acme.com "
         "may sign in\", \"anyone may sign in\". Needs the domains, or that "
         "anyone may."
+    ),
+    "design_email": (
+        "How the application's emails look, without code: the colours, logo "
+        "header, buttons and footer every email shares; what one kind of email "
+        "(an invitation, a sign-in code, a notification, the workflow emails) "
+        "says and shows around the words it is sent with; or a new design that "
+        "chosen workflow email steps use. The words themselves stay the email "
+        "step's. Needs what should change."
+    ),
+    "remove_sign_in_provider": (
+        "Stop offering one identity provider on the sign-in screen: \"stop "
+        "offering LinkedIn sign-in\", \"remove the Okta sign-in\". Needs which "
+        "provider when there are several. Refused when it is the only way in."
+    ),
+    "set_sign_up_rule": (
+        "What happens when someone new signs in through a provider: their account "
+        "is made then, with a starting role (\"new people who sign in with Google "
+        "start as a Viewer\"), or only people already invited may sign in "
+        "(\"only invited people may sign in with Microsoft\"). Needs which, and "
+        "the role when accounts are made."
     ),
     "edit_mobile": (
         "How the application behaves on a phone: \"make it installable\", \"turn "
@@ -874,6 +898,18 @@ VERB_EXAMPLES: dict[str, tuple[str, ...]] = {
     'restrict_sign_in_domains': (
         'only @acme.com may sign in',
         'anyone with a company Google account may sign in',
+    ),
+    'design_email': (
+        'make our emails use our brand colours with the logo at the top',
+        'add a button to the invitation email and a friendlier footer',
+    ),
+    'remove_sign_in_provider': (
+        'stop offering LinkedIn sign-in',
+        'remove the Okta sign-in',
+    ),
+    'set_sign_up_rule': (
+        'only invited people may sign in with Microsoft',
+        'new people who sign in with Google start as a Viewer',
     ),
     'edit_mobile': (
         'turn on push notifications',

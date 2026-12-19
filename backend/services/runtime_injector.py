@@ -736,6 +736,16 @@ def inject_runtime(output_dir: str, app_name: str | None = None, domain: str | N
     except Exception as e:
         errors.append(f"Failed to install the agent runtime: {e}")
 
+    # The owner's email design, which the engine's `send_email` imports: a
+    # stand-in when the projection has not written it yet (it writes `null`
+    # too when nothing is designed, so the stand-in says the same thing).
+    try:
+        if not (output_path / "src" / "contracts" / "email-design.ts").is_file():
+            from services.emails.design import project_emails
+            copied += list(project_emails({}, output_path).get("files") or [])
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"email design stand-in: {exc}")
+
     logger.info(
         "Runtime injection: %d files copied, %d errors",
         len(copied),
@@ -976,6 +986,20 @@ def _inject_file_storage(output_path: Path) -> list[str]:
             if "_forge_notifications" not in txt:
                 barrel.write_text(
                     txt.rstrip() + '\nexport { forgeNotifications } from "./_forge_notifications";\n',
+                    encoding="utf-8",
+                )
+    # The newest Microsoft 365 sign-in (send_email from one signed-in mailbox):
+    # declared so the schema push makes the table and never drops it.
+    mail_tokens = _TEMPLATE_DIR / "db" / "forge-mail-tokens.schema.ts"
+    if mail_tokens.exists() and schema_dir.exists():
+        shutil.copy2(mail_tokens, schema_dir / "_forge_mail_tokens.ts")
+        written.append("src/db/schema/_forge_mail_tokens.ts")
+        barrel = schema_dir / "index.ts"
+        if barrel.exists():
+            txt = barrel.read_text(encoding="utf-8")
+            if "_forge_mail_tokens" not in txt:
+                barrel.write_text(
+                    txt.rstrip() + '\nexport { forgeMailTokens } from "./_forge_mail_tokens";\n',
                     encoding="utf-8",
                 )
     ntf_route = _TEMPLATE_DIR / "api-notifications" / "route.ts"
@@ -1854,7 +1878,9 @@ import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
 import { initializeRuntime } from "@/lib/runtime-loader";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
-import { auth } from "@/auth";
+// THE CALLER IS A SIGNED-IN PERSON, A KEY THE PLATFORM ISSUED, OR — only for a
+// process a public page starts — a signed-out visitor (`lib/api-keys`).
+import { callerOf, unauthorised } from "@/lib/api-keys";
 
 export async function POST(
   request: Request,
@@ -1903,8 +1929,11 @@ export async function POST(
     // Acting user from the SERVER session (never trust a client-sent user). The
     // workflow runtime defaults owner FKs (ownerId/landlordId/userId/…) from
     // ctx.user.id; without this an authed create hits a NOT NULL FK error.
-    const session = await auth();
-    const su = session?.user as { id?: string; role?: string; email?: string | null; [k: string]: unknown } | undefined;
+    // A platform key acts as the role it was made for; a wrong or revoked key is
+    // refused outright, never taken for a signed-out visitor.
+    const caller = await callerOf(request);
+    if (caller.via === "bad-key") return unauthorised(caller) as NextResponse;
+    const su = caller.user as { id?: string; role?: string; email?: string | null; [k: string]: unknown } | null | undefined;
     // Every scalar column of the session user rides into the workflow — a
     // gate compares the case's property to the actor's home property.
     const user = su?.id
@@ -1955,12 +1984,19 @@ export async function POST(
     // be stricter than the app that offers the control. 0l133sp2's admin
     // filled in "List a Tool", uploaded a photo and got 403 from a page the
     // menu had just shown them.
+    // NOBODY UNIDENTIFIED RUNS A PROCESS NO PUBLIC PAGE STARTS. A process with
+    // no launching page admitted every caller, signed in or not, so anyone could
+    // start it through the API; a signed-out visitor now runs only what a public
+    // page ("*") offers them, and is told to sign in (or bring a key) otherwise.
     const allowed = LAUNCH_ROLES[id] ?? null;
-    const admitted = !allowed
-      || allowed.includes("*")
-      || (allowed.includes("@signed-in") && Boolean(user?.id))
-      || allowed.includes(String(user?.role ?? ""));
+    const admitted = user?.id
+      ? (!allowed
+        || allowed.includes("*")
+        || allowed.includes("@signed-in")
+        || allowed.includes(String(user?.role ?? "")))
+      : Boolean(allowed?.includes("*"));
     if (!admitted) {
+      if (!user?.id) return unauthorised(caller) as NextResponse;
       return NextResponse.json({ error: "This action is not available to your role" }, { status: 403 });
     }
     // THE APPLICATION'S OWN SAY (`src/lib/app-hooks/access.ts`): after the
@@ -2214,7 +2250,9 @@ export async function POST(
 import { NextResponse } from "next/server";
 import { emitEventAndProcess } from "@/lib/events/bus";
 import { initializeRuntime } from "@/lib/runtime-loader";
-import { auth } from "@/auth";
+// AN EVENT IS SOMEBODY'S: a signed-in person, or a system with a key the
+// platform issued for this app (`lib/api-keys`). Nobody else puts one on the bus.
+import { callerOf, unauthorised } from "@/lib/api-keys";
 
 export async function POST(
   request: Request,
@@ -2235,8 +2273,9 @@ export async function POST(
       if (k.startsWith("__")) continue;
       input[k] = v;
     }
-    const session = await auth();
-    const su = session?.user as { id?: string; role?: string; email?: string | null; activeOrgId?: string | null } | undefined;
+    const caller = await callerOf(request);
+    if (!caller.user) return unauthorised(caller) as NextResponse;
+    const su = caller.user as { id?: string; role?: string; email?: string | null; activeOrgId?: string | null } | undefined;
     // The organisation they act in rides with them: a step that changes access
     // reads their role THERE (r19 review).
     const user = su?.id ? { id: su.id, role: su.role, email: su.email ?? undefined, activeOrgId: su.activeOrgId ?? null } : undefined;
@@ -2771,7 +2810,7 @@ import { NextResponse } from "next/server";
 import { triggerWorkflow, triggerWorkflowEvent, loadWorkflows, listWorkflows } from "@/lib/workflows";
 import { initializeRuntime } from "@/lib/runtime-loader";
 import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
-import { auth } from "@/auth";
+import { callerOf, unauthorised } from "@/lib/api-keys";
 
 export async function POST(request: Request) {
   await initializeRuntime();
@@ -2790,7 +2829,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const su = (await auth())?.user as { id?: string; role?: string; email?: string | null } | undefined;
+    const caller = await callerOf(request);
+    if (caller.via === "bad-key") return unauthorised(caller) as NextResponse;
+    const su = (caller.user ?? undefined) as { id?: string; role?: string; email?: string | null } | undefined;
     const user = su?.id ? { ...su, id: String(su.id), role: su.role, email: su.email ?? undefined } : undefined;
     if (!user) payload.__anonymousCaller = true;
 
@@ -2803,8 +2844,10 @@ export async function POST(request: Request) {
     for (const wf of starts) {
       const allowed = (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.id)]
         ?? (wf.blueprintId ? (LAUNCH_ROLES as Record<string, string[] | null>)[String(wf.blueprintId)] : null) ?? null;
-      const admitted = !allowed || allowed.includes("*")
-        || (allowed.includes("@signed-in") && Boolean(user?.id)) || allowed.includes(String(user?.role ?? ""));
+      // Nobody unidentified starts a process no public page ("*") offers them.
+      const admitted = user?.id
+        ? (!allowed || allowed.includes("*") || allowed.includes("@signed-in") || allowed.includes(String(user?.role ?? "")))
+        : Boolean(allowed?.includes("*"));
       if (!admitted) return NextResponse.json({ error: "This action is not available to your role" }, { status: user ? 403 : 401 });
       if (user) {
         let verdict: unknown = true;
@@ -3683,9 +3726,15 @@ FORGE_UPLOAD_DIR=./data/uploads
 # FORGE_S3_REGION=us-east-1
 
 # Workflow notifications persist to the forge_notifications table (see /api/notifications).
-# send_email sends real email when RESEND_API_KEY is set; otherwise it persists an in-app
-# notification instead. No key → alerts still work, just in-app.
+# send_email sends real email through a mail server (SMTP_HOST), Microsoft 365 through
+# Microsoft Graph (all three MSGRAPH_* keys, sending as FORGE_EMAIL_FROM), or Resend
+# (RESEND_API_KEY), in that order; otherwise it persists an in-app notification instead.
+# No key → alerts still work, just in-app.
 # RESEND_API_KEY=
+# MSGRAPH_TENANT_ID=
+# MSGRAPH_CLIENT_ID=
+# MSGRAPH_CLIENT_SECRET=
+# MSGRAPH_REFRESH_TOKEN=          (one signed-in mailbox; set by "Sign in with Microsoft")
 # FORGE_EMAIL_FROM=notifications@yourdomain.com
 
 # Scheduled workflows (trigger.type "schedule") fire when GET/POST /api/cron/tick is hit.

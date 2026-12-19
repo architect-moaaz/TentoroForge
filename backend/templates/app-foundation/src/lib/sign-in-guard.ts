@@ -252,19 +252,26 @@ const MAIL: Record<CodeFor, { subject: (c: string) => string; body: (c: string) 
 export async function sendCode(p: Person, purpose: CodeFor, now = Date.now()): Promise<{ sentTo: string; wait?: number; notice?: string }> {
   const issued = await issueCode(p, purpose, now);
   if ("wait" in issued) return { sentTo: p.email, wait: issued.wait };
-  const notice = await mailTo(p.email, MAIL[purpose].subject(issued.code), MAIL[purpose].body(issued.code), true, "code");
+  const kind = purpose === "sign_in" ? "sign_in_code" : purpose === "reset" ? "password_reset" : "two_step_code";
+  const notice = await mailTo(p.email, MAIL[purpose].subject(issued.code), MAIL[purpose].body(issued.code), true, "code",
+                              { type: kind, vars: { code: issued.code, content: MAIL[purpose].body("this code").replace(/^Your (.*?) is this code\. /, "Enter this code to finish. ") } });
   return { sentTo: p.email, ...(notice ? { notice } : {}) };
 }
 
 /** An email by the step a process sends with; why it did not go, or null.
  *  `own`: to the person's own address, about their own sign-in. */
-async function mailTo(to: string, subject: string, body: string, own: boolean, what = "email"): Promise<string | null> {
+/** `mail.type`: which kind of email this is, for the owner's design (Forge's
+ *  email designer); `mail.vars`: the code or link it carries, which the design
+ *  may show on its own. */
+async function mailTo(to: string, subject: string, body: string, own: boolean, what = "email",
+                      mail: { type?: string; vars?: Record<string, string> } = {}): Promise<string | null> {
   const wf = await import("@/lib/workflows");
   wf.registerDefaultActions();
   const send = wf.getActionHandler("send_email");
   const none = `the ${what} could not be sent: no email service is connected`;
   if (!send) return none;
-  const out: any = await send({ to, ...(own ? { toTheirOwnAddress: true } : {}), __private: true, subject, body },
+  const out: any = await send({ to, ...(own ? { toTheirOwnAddress: true } : {}), __private: true, subject, body,
+                                ...(mail.type ? { __mailType: mail.type } : {}), ...(mail.vars ? { __mailVars: mail.vars } : {}) },
                               { input: {}, variables: {}, log: [] } as any);
   return out?.sent ? null : String(out?.notice ?? out?.reason ?? none);
 }
@@ -650,7 +657,8 @@ export async function rememberSignIn(p: Person, now = Date.now()): Promise<{ ale
     const when = new Date(now).toISOString().replace("T", " ").slice(0, 16) + " UTC";
     const notice = await mailTo(p.email, `New sign-in to ${app}`,
       `Your account was signed in to from ${s.newBrowser ? "a browser" : "a country"} not seen before: ${where}, at ${when}. ` +
-      "If this was you, there is nothing to do. If it was not, reset your password now and tell your administrator.", true);
+      "If this was you, there is nothing to do. If it was not, reset your password now and tell your administrator.", true,
+      "email", { type: "new_device" });
     if (notice) console.warn(`[auth] a new-device alert was not emailed: ${notice}`);
     return { alerted: !notice, ...(notice ? { notice } : {}) };
   } catch (err) {
@@ -715,7 +723,7 @@ export async function tellOfPause(p: Person, until: number, now = Date.now()): P
       if (!who.email || who.id === p.id || ("isActive" in who && who.isActive === false)) continue;
       const role = roles.find((r) => [who.role, who.accountType].some((x) => String(x) === r));
       if (!role || !mayMailRole(role, now)) continue;
-      if (!(await mailTo(String(who.email), title, message, false))) mailed++;
+      if (!(await mailTo(String(who.email), title, message, false, "email", { type: "sign_in_paused" }))) mailed++;
     }
   } catch (err) {
     console.warn("[auth] the pause could not be emailed:", err instanceof Error ? err.message : err);

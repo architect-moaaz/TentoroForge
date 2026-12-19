@@ -58,12 +58,14 @@ GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
      "they are locked out. Each person sets their own password — I never see "
      "one, and never tell you anyone else's.",
      frozenset({"add_login", "remove_login", "reset_login", "add_organisation", "move_login",
-                "set_sign_in_method", "map_sso_roles", "restrict_sign_in_domains"})),
+                "set_sign_in_method", "map_sso_roles", "restrict_sign_in_domains",
+                "remove_sign_in_provider", "set_sign_up_rule"})),
     ("How it looks",
      "The colours, type and density of the whole application, the menu down "
      "the side, and your own logo in the corner of every screen — attach the "
      "image and ask.",
-     frozenset({"restyle", "edit_navigation", "set_logo", "remove_logo", "edit_mobile", "test_notification"})),
+     frozenset({"restyle", "edit_navigation", "set_logo", "remove_logo", "edit_mobile", "test_notification",
+                "design_email"})),
     ("What it is, and what it talks to",
      "Its name and purpose, requirements written down for later, and API "
      "endpoints. Outside services: I connect the email for real — you name "

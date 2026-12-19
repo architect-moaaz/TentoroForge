@@ -12,6 +12,7 @@ from models.org import (
     OrgGroupMember,
 )
 from models.auth import PlatformUser
+from models.app_api_key import AppApiKey
 from models.data_studio import (
     StudioBatch, StudioEvent, StudioItem, StudioItemVersion, StudioLink, StudioRun, StudioSchedule,
     StudioSetAside, StudioShare,
@@ -64,6 +65,7 @@ from models.runtime_exception import (
 from database import Base
 
 __all__ = [
+    "AppApiKey",
     "Base",
     "PlatformUser",
     "Organization",

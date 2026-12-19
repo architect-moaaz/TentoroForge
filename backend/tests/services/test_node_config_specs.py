@@ -115,7 +115,7 @@ def test_runtime_action_types_covered():
 
 
 def test_send_email_offers_resend_or_smtp():
-    """send_email has two providers, so neither key is individually required.
+    """send_email has alternative providers, so no Resend or SMTP key is individually required.
 
     This asserted `RESEND_API_KEY.required is True` from when Resend was the
     only way to send mail. SMTP was added as an alternative, and requiring
@@ -132,10 +132,34 @@ def test_send_email_offers_resend_or_smtp():
     assert keys["RESEND_API_KEY"].provider == "resend"
     assert keys["RESEND_API_KEY"].required is False
 
-    assert {e.provider for e in NODE_CONFIG_SPECS["send_email"]} == {"resend", "smtp"}
+    assert {e.provider for e in NODE_CONFIG_SPECS["send_email"]} == {"resend", "smtp", "msgraph"}
     assert keys["SMTP_PASSWORD"].kind == "password"
-    assert not any(e.required for e in NODE_CONFIG_SPECS["send_email"]), \
-        "with two alternative providers no single key can be required"
+    assert not any(e.required for e in NODE_CONFIG_SPECS["send_email"] if e.provider != "msgraph"), \
+        "with alternative providers no single Resend or SMTP key can be required"
+
+
+def test_send_email_offers_microsoft_365_through_graph():
+    """A Microsoft 365 mailbox that refuses SMTP sign-in (535 5.7.139) sends
+    through Microsoft Graph with an Entra application's three keys. They are
+    required WITHIN their card — one without the others signs in to nothing —
+    which is what the settings page reads `required` for; the secret is masked."""
+    from services.node_config_specs import NODE_CONFIG_SPECS, keys_for_provider
+
+    keys = {e.key: e for e in keys_for_provider("msgraph")}
+    assert list(keys) == ["MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET",
+                          "MSGRAPH_REFRESH_TOKEN", "MSGRAPH_REFRESH_TOKEN_ISSUED_AT"]
+    signs_in = ("MSGRAPH_TENANT_ID", "MSGRAPH_CLIENT_ID", "MSGRAPH_CLIENT_SECRET")
+    assert all(keys[k].required for k in signs_in)
+    assert keys["MSGRAPH_CLIENT_SECRET"].kind == "password"
+    assert keys["MSGRAPH_TENANT_ID"].kind == keys["MSGRAPH_CLIENT_ID"].kind == "text"
+    assert all(keys[k].label and keys[k].help_url for k in signs_in)
+    # THE SIGNED-IN MAILBOX is optional (unset, the application signs in as
+    # itself) and its token is masked like every secret.
+    assert keys["MSGRAPH_REFRESH_TOKEN"].kind == "password" and not keys["MSGRAPH_REFRESH_TOKEN"].required
+    assert not keys["MSGRAPH_REFRESH_TOKEN_ISSUED_AT"].required
+    # A published app reads them, so none is held back on the platform.
+    assert not any(e.platform_only for e in keys.values())
+    assert all(e in NODE_CONFIG_SPECS["send_email"] for e in keys.values())
 
 
 def test_ai_actions_share_anthropic_key():
@@ -279,7 +303,7 @@ def test_providers_used_by_plan_tolerates_malformed_nodes():
     # send_email declares both providers, so one valid node yields both. The
     # point of this test is that the malformed entries above are skipped
     # rather than crashing — not which providers send_email happens to have.
-    assert sorted(provs) == ["resend", "smtp"], (
+    assert sorted(provs) == ["msgraph", "resend", "smtp"], (
         f"expected send_email's providers from the one valid node, got {provs}"
     )
 

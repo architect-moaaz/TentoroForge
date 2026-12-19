@@ -121,6 +121,8 @@ const listings = makeTable(tableOf("Listing"), fieldsOf("Listing"));
 // Opening: an organisation's, reached by its members (OrgMember by email).
 const orgMembers = makeTable(tableOf("OrgMember"), fieldsOf("OrgMember"));
 const openings = makeTable(tableOf("Opening"), fieldsOf("Opening"));
+// Application: a candidate's; the opening it is for stays readable to them after it closes.
+const applications = makeTable(tableOf("Application"), fieldsOf("Application"));
 const BURJEEL = "org-burjeel";
 const MEDSTAFF = "org-medstaff";
 const GUEST_ONE = "6f1c2b8e-0000-4000-8000-000000000001";
@@ -173,9 +175,12 @@ const ROWS: Record<string, any[]> = {
     { id: "m4", organisationId: MEDSTAFF, email: "both@example.test", createdAt: d(4) },
   ],
   [openings.__name]: [
-    { id: "o1", organisationId: BURJEEL, title: "ICU Staff Nurse", createdAt: d(1) },
-    { id: "o2", organisationId: BURJEEL, title: "Charge Nurse", createdAt: d(2) },
-    { id: "o3", organisationId: MEDSTAFF, title: "Locum Pharmacist", createdAt: d(3) },
+    { id: "o1", organisationId: BURJEEL, title: "ICU Staff Nurse", status: "live", createdAt: d(1) },
+    { id: "o2", organisationId: BURJEEL, title: "Charge Nurse", status: "draft", createdAt: d(2) },
+    { id: "o3", organisationId: MEDSTAFF, title: "Locum Pharmacist", status: "closed", createdAt: d(3) },
+  ],
+  [applications.__name]: [
+    { id: "app1", candidateId: ALICE, openingId: "o3", createdAt: d(4) },
   ],
   [refundCases.__name]: [
     { id: "r1", propertyId: ST_GILES, guestName: "Patel", createdAt: d(1) },
@@ -383,6 +388,7 @@ engine.registerEntity(cartItems.__name, cartItems, { slug: cartItems.__name });
 engine.registerEntity(listings.__name, listings, { slug: listings.__name });
 engine.registerEntity(orgMembers.__name, orgMembers, { slug: orgMembers.__name });
 engine.registerEntity(openings.__name, openings, { slug: openings.__name });
+engine.registerEntity(applications.__name, applications, { slug: applications.__name });
 
 // ── Assertions ─────────────────────────────────────────────────────────────
 
@@ -744,6 +750,38 @@ console.log("member scope: an organisation's rows reach its members, and no one 
     "ValidationError", "but no one joins an organisation that has members on their own say-so");
   ROWS[openings.__name] = ROWS[openings.__name].filter((r) => r.id !== made.data.id);
   ROWS[orgMembers.__name] = ROWS[orgMembers.__name].filter((r) => r.id !== founded.data.id);
+}
+
+// ── An exempt role that still reads only some rows (`readsFor`) ───────────
+// DITANS, 2026-12-17: candidates were exempt from the organisation scope on jobs
+// so they could browse the board, and so read every job — drafts, confidential
+// ones, agency fees. They now read the live ones and the ones they applied to.
+
+console.log("readsFor: a candidate reads live openings and the ones they applied to");
+{
+  const alice = { user: { id: ALICE, role: "candidate" } };
+  const bob = { user: { id: BOB, role: "candidate" } };
+  const keyAsCandidate = { user: { id: "key-1", role: "candidate", apiKey: true } };
+  eqJson(ids((await engine.query(openings.__name, {}, alice)).data), ["o1", "o3"],
+    "Alice reads the live opening and the closed one she applied to, not the draft");
+  eqJson((await engine.query(openings.__name, {}, alice)).total, 2, "and the total counts those");
+  eqJson(ids((await engine.query(openings.__name, {}, bob)).data), ["o1"], "Bob, who applied to none, reads the live one");
+  eqJson(ids((await engine.query(openings.__name, {}, keyAsCandidate)).data), ["o1"],
+    "a key acting as a candidate has no applications: the live ones only");
+  await throwsNamed(() => engine.findById(openings.__name, "o2", alice), "NotFoundError", "the draft is Not Found to a candidate");
+  ok(!!(await engine.findById(openings.__name, "o3", alice)), "the closed opening she applied to opens for her");
+  await throwsNamed(() => engine.findById(openings.__name, "o3", bob), "NotFoundError", "and not for Bob");
+  eqJson(ids((await engine.query(openings.__name, { filters: { status: "draft" } } as any, alice)).data), [],
+    "asking for drafts by name reads none");
+  // Writes keep the exemption: a candidate's process that acts on an opening still runs.
+  const touched = await engine.update(openings.__name, "o1", { title: "ICU Staff Nurse (night)" }, alice);
+  ok(!!touched, "a write the exemption allowed is still allowed");
+  await engine.update(openings.__name, "o1", { title: "ICU Staff Nurse" }, asAdmin);
+  // Everyone else is as they were.
+  eqJson(ids((await engine.query(openings.__name, {}, { user: { id: "u-rania", email: "rania@burjeel.example", role: "Recruiter" } })).data),
+    ["o1", "o2"], "a member still reads their organisation's openings, drafts included");
+  eqJson(ids((await engine.query(openings.__name, {}, {})).data), ["o1", "o2", "o3"], "a visitor's server read is unchanged");
+  eqJson(ids((await engine.query(openings.__name, {}, asAdmin)).data), ["o1", "o2", "o3"], "an exempt role with no readsFor reads every one");
 }
 
 // ── A guest's own rows ─────────────────────────────────────────────────────

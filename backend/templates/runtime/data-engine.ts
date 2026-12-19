@@ -695,6 +695,17 @@ function scopeConditions(
     // signed out, while an employer's workspace lists only its own jobs; scoped
     // to members alone, the public board showed no job at all (2026-11-03).
     if (op === "read" && rule.reads === "visitors" && !ctx.user?.id) continue;
+    // AN EXEMPT ROLE THAT STILL READS ONLY SOME ROWS (`readsFor`). DITANS's
+    // candidates were exempt from the organisation scope on jobs so they could
+    // browse the board, and so read every job: drafts, confidential ones,
+    // agency fees (2026-12-17). For reads they reach the rows in the states the
+    // rule names and the rows one of their own records points at; their writes
+    // keep the exemption (the processes that act on a job for them still run).
+    const narrowed = op === "read" && role ? rule.readsFor?.[role] : undefined;
+    if (narrowed) {
+      conds.push(readsForCondition(entityName, cols, narrowed, ctx, depth));
+      continue;
+    }
     if (role && (rule.unscopedRoles || []).includes(role)) continue;
     const col = cols[rule.column];
     if (col === undefined) {
@@ -772,6 +783,52 @@ function scopeConditions(
     conds.push(guest ? (or(mine, guest) as SQL) : mine);
   }
   return conds;
+}
+
+/**
+ * The rows a `readsFor` entry lets its role read: those in the named states, or
+ * pointed at by a record that is this person's under that record's own rule. A
+ * pointing record the person reaches unscoped (no rule, or a role it exempts)
+ * makes nothing theirs; a column a table lacks, or a record the engine does not
+ * know, adds nothing. With nothing left the role reads no row — it fails closed.
+ */
+function readsForCondition(
+  entityName: string,
+  cols: any,
+  spec: NonNullable<OwnershipRule["readsFor"]>[string],
+  ctx: DataEngineContext,
+  depth: number,
+): SQL {
+  const parts: SQL[] = [];
+  const states = Object.entries(spec.where ?? {});
+  if (states.length) {
+    const each = states.map(([field, want]) => {
+      const c = cols[field];
+      if (c === undefined) {
+        console.error(`[data-engine] readsFor on ${entityName} names "${field}", which the table does not carry.`);
+        return sql`false`;
+      }
+      return inArray(c, (Array.isArray(want) ? want : [want]) as any[]);
+    });
+    parts.push(each.length === 1 ? each[0] : (and(...each) as SQL));
+  }
+  const idCol = cols.id;
+  for (const ref of depth < 3 && idCol !== undefined ? spec.referencedBy ?? [] : []) {
+    const target = getEntity(ref.table);
+    const refCol = (target?.table as any)?.[ref.column];
+    if (!target || refCol === undefined) {
+      console.error(`[data-engine] readsFor on ${entityName} reaches ${ref.table}.${ref.column}, which the engine does not know.`);
+      continue;
+    }
+    const mine = allOf(scopeConditions(ref.table, target, ctx, depth + 1, "read"));
+    if (!mine) continue;
+    // ONE ID, TWO TYPES: compared as text where the columns' types differ.
+    const differ = String(idCol?.columnType ?? "") !== String(refCol?.columnType ?? "");
+    const pointed = db.select({ v: differ ? sql`${refCol}::text` : refCol }).from(target.table).where(mine);
+    parts.push(inArray(differ ? sql`${idCol}::text` : idCol, pointed));
+  }
+  if (!parts.length) return sql`false`;
+  return parts.length === 1 ? parts[0] : (or(...parts) as SQL);
 }
 
 /**

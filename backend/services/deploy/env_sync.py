@@ -2,7 +2,7 @@
 
 Sources — later wins:
   1. Platform integrations (from PlatformIntegration table, decrypted):
-     RESEND_API_KEY / SMTP_* / ANTHROPIC_API_KEY / S3_* / etc.
+     RESEND_API_KEY / SMTP_* / MSGRAPH_* / ANTHROPIC_API_KEY / S3_* / etc.
   2. Deployment-time system vars: DATABASE_URL (Neon), NEXTAUTH_URL
      (Vercel), NEXTAUTH_SECRET (per-project random).
   3. Optional BLOB_READ_WRITE_TOKEN for Vercel Blob.

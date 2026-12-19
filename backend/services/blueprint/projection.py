@@ -3285,7 +3285,7 @@ def project_integrations(doc: dict, app_root: str | Path) -> dict[str, Any]:
         "export type ConnectedService = {",
         "  /** The service as its owner names it, e.g. \"Microsoft 365 / Outlook\". */",
         "  name: string;",
-        "  /** The adapter that carries it, e.g. \"smtp\" or \"resend\". */",
+        "  /** The adapter that carries it, e.g. \"smtp\", \"msgraph\" or \"resend\". */",
         "  provider: string;",
         "  /** Every variable NAME this provider's path reads. */",
         "  keys: string[];",
@@ -4465,6 +4465,33 @@ def ownership_rules(doc: dict) -> dict[str, list[dict]]:
             for key in ("memberColumn", "memberEmailColumn", "memberUserColumn"):
                 if item.get(key):
                     rule[key] = str(item[key])
+        # A ROLE THE RULE EXEMPTS STILL READS ONLY SOME ROWS: per role, the rows in
+        # these states and the rows one of their own records points at. The
+        # pointing records are written as their TABLES, like `through`.
+        reads_for = item.get("readsFor")
+        if isinstance(reads_for, dict) and reads_for:
+            narrowed: dict[str, Any] = {}
+            for role_name, spec in reads_for.items():
+                if not isinstance(spec, dict):
+                    continue
+                one: dict[str, Any] = {}
+                where = spec.get("where")
+                if isinstance(where, dict) and where:
+                    one["where"] = {str(k): (list(v) if isinstance(v, list) else v) for k, v in where.items()}
+                refs = []
+                for ref in spec.get("referencedBy") or []:
+                    if not isinstance(ref, dict) or not ref.get("entity") or not ref.get("column"):
+                        continue
+                    target = by_key.get(_canonical_key(str(ref["entity"])))
+                    refs.append({"table": str((target.get("table") or to_snake(target.get("name") or ""))
+                                              if target else ref["entity"]),
+                                 "column": str(ref["column"])})
+                if refs:
+                    one["referencedBy"] = refs
+                # A role named with nothing it may read reads nothing: an empty entry still narrows.
+                narrowed[str(role_name)] = one
+            if narrowed:
+                rule["readsFor"] = narrowed
         # Key the rule under every spelling of the entity it actually resolves
         # to, so an SSR source asking for `rentPayments` and a route asking for
         # `rent-payments` both find it. An unresolved entity is still emitted
@@ -4548,6 +4575,10 @@ def render_ownership_rules_module(manifest: dict[str, list[dict]]) -> str:
         "  readsUnclaimed?: boolean;\n"
         "  /** With `readsUnclaimed`: only the unclaimed rows whose column is one of these values are read. */\n"
         "  unclaimedWhere?: Record<string, string | string[]>;\n"
+        "  /** Roles in `unscopedRoles` that still READ only some rows: the rows in these\n"
+        "   *  states, and the rows one of their own records (a table + its column) points at.\n"
+        "   *  Writes keep the exemption. */\n"
+        "  readsFor?: Record<string, { where?: Record<string, string | string[]>; referencedBy?: { table: string; column: string }[] }>;\n"
         "  roles?: string[];\n"
         "  /** For scope \"member\": the membership table, its organisation column, and\n"
         "   *  the column matching the actor (their email, or their user id). */\n"
@@ -4930,6 +4961,12 @@ def project_middleware(doc: dict, app_root: str | Path) -> dict[str, Any]:
         '// HTML where it expected JSON. `/api/*` answers 401 (no session) or 403',
         '// (a session, the wrong role) as JSON, the shape the data route uses.',
         'const isApi = (path: string) => path === "/api" || path.startsWith("/api/");',
+        '// A SYSTEM CALLING WITH A KEY THE PLATFORM ISSUED has no session; the data,',
+        '// read, workflow and feed routes check the key against the app\'s own database',
+        '// (`lib/api-keys`), which the edge cannot read — so the call goes on to them.',
+        'const KEY_APIS = /^\\/api\\/(?:data|read|workflows|feeds)(?:\\/|$)/;',
+        'const carriesKey = (req: { headers: Headers }) =>',
+        '  /^Bearer\\s+fk_/i.test(req.headers.get("authorization") ?? "") || req.headers.has("x-forge-key");',
         'const refuse = (status: 401 | 403, code: string, message: string) =>',
         '  NextResponse.json({ error: { code, message } }, { status });',
         '',
@@ -4959,6 +4996,7 @@ def project_middleware(doc: dict, app_root: str | Path) -> dict[str, Any]:
         '    }',
         '    if (isPublic(path)) return NextResponse.next();',
         '    const token = req.nextauth.token as { role?: unknown } | null;',
+        '    if (!token && KEY_APIS.test(path) && carriesKey(req)) return NextResponse.next();',
         '    if (!token && isApi(path)) return refuse(401, "UNAUTHORIZED", "Sign in to use this.");',
         '    const role = String(token?.role ?? "");',
         '    for (const r of ROLE_ROUTES) {',
@@ -5731,7 +5769,10 @@ def sign_in_policy(doc: dict) -> dict[str, Any]:
                     "roleFrom": ({"claim": str(rf.get("claim") or "groups"),
                                   "map": {str(k): name_of(v) for k, v in (rf.get("map") or {}).items() if name_of(v)},
                                   "default": name_of(rf.get("default"))} if rf else None),
-                    "provisioning": str(e.get("provisioning") or "just_in_time")})
+                    "provisioning": str(e.get("provisioning") or "just_in_time"),
+                    # The role a new person starts with (by NAME), only when said:
+                    # an app without it projects the file it always did.
+                    **({"signUpRole": name_of(e["signUpRole"])} if e.get("signUpRole") and name_of(e["signUpRole"]) else {})})
     password = sec.get("password") is not False
     magic = sec.get("magicLink") is True
     if not password and not magic and not sso:
@@ -5853,10 +5894,10 @@ def project_sign_in(doc: dict, app_root: str | Path) -> dict[str, Any]:
         "// each identity provider by the NAMES it is reached with (values live on\n"
         "// the platform; a provider whose names are unset is said, not offered).\n"
         "export interface SsoEntry {\n  id: string;\n  name: string;\n  kind: \"oidc\" | \"saml\";\n"
-        "  provider: \"entra\" | \"google\" | \"okta\" | \"oidc\" | \"saml\";\n"
+        "  provider: \"entra\" | \"microsoft\" | \"google\" | \"linkedin\" | \"okta\" | \"oidc\" | \"saml\";\n"
         "  issuerKey: string;\n  clientIdKey: string;\n  clientSecretKey: string;\n  domains: string[];\n"
         "  roleFrom: { claim: string; map: Record<string, string>; default: string | null } | null;\n"
-        "  provisioning: \"invite_only\" | \"just_in_time\";\n}\n"
+        "  provisioning: \"invite_only\" | \"just_in_time\";\n  signUpRole?: string;\n}\n"
         "/** What every route that sets a password requires of it (`signIn.passwordRules`). */\n"
         "export interface PasswordRules { minLength: number; maxLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean"
         + ("; leakCheck?: boolean; notPersonal?: boolean" if _stricter(policy) else "") + " }\n"

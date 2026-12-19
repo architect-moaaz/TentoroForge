@@ -480,6 +480,7 @@ async def test_a_first_test_publish_gives_both_sides_the_test_settings(db_sessio
     _mk_app_tree(tmp_path)
     vercel = _vercel()
     vercel.get_project.return_value = {"id": "prj_1", "targets": {}}
+    vercel.has_ready_production_deployment.return_value = False
     events = await _publish(db_session, sample_project_id, tmp_path, vercel, _neon(created=True), environment="test")
     assert events[-1].stage == "done"
     pushed = _pushed(vercel)
@@ -492,6 +493,7 @@ async def test_after_a_failed_first_build_the_rows_are_widened_and_duplicates_go
     _mk_app_tree(tmp_path)
     vercel = _vercel()
     vercel.get_project.return_value = {"id": "prj_1", "targets": {"production": {"readyState": "ERROR"}}}
+    vercel.has_ready_production_deployment.return_value = False
     vercel.list_env.return_value = [
         {"id": "e1", "key": "DATABASE_URL", "target": ["preview"]},
         {"id": "e2", "key": "DATABASE_URL", "target": ["production"]},

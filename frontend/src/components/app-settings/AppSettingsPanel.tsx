@@ -4,9 +4,13 @@
  * App settings — the app's own settings, one section per concern. Domains is
  * the first: the same panel the Publish dialog's Custom domain card shows.
  */
-import { Bot, Globe, Rocket } from "lucide-react";
+import { Bot, Code2, Globe, KeyRound, LogIn, Mail, Rocket } from "lucide-react";
 
+import { ApiKeysSection } from "@/components/app-settings/ApiKeysSection";
 import { AssistantsSection } from "@/components/app-settings/AssistantsSection";
+import { EmailsSection } from "@/components/app-settings/EmailsSection";
+import { EmbedsSection } from "@/components/app-settings/EmbedsSection";
+import { SignInSection } from "@/components/app-settings/SignInSection";
 import { DomainsPanel } from "@/components/deploy/DomainsPanel";
 import { DeployRegionPicker, PublishTargetSwitch, SidesSummary, usePublishStatus } from "@/components/deploy/PublishSides";
 import { useAppSettingsStore, type AppSettingsSection } from "@/stores/appSettings";
@@ -15,6 +19,10 @@ const SECTIONS: { id: AppSettingsSection; label: string; icon: typeof Globe }[] 
   { id: "publishing", label: "Publishing", icon: Rocket },
   { id: "domains", label: "Domains", icon: Globe },
   { id: "assistants", label: "AI assistants", icon: Bot },
+  { id: "api-keys", label: "API keys", icon: KeyRound },
+  { id: "embeds", label: "Embeds", icon: Code2 },
+  { id: "emails", label: "Emails", icon: Mail },
+  { id: "sign-in", label: "Sign-in", icon: LogIn },
 ];
 
 /** Test and Production: where Publish sends the app, and what each side runs. */
@@ -84,6 +92,45 @@ export function AppSettingsPanel({ projectId }: { projectId: string }) {
               <p className="text-sm text-slate-500">Whether Claude, or any MCP client, may use this app for its people.</p>
             </header>
             <AssistantsSection projectId={projectId} />
+          </section>
+        )}
+        {section === "api-keys" && (
+          <section className="mx-auto max-w-2xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">API keys</h3>
+              <p className="text-sm text-slate-500">For other systems that call this app&rsquo;s data without a person signed in.</p>
+            </header>
+            <ApiKeysSection projectId={projectId} />
+          </section>
+        )}
+        {section === "embeds" && (
+          <section className="mx-auto max-w-2xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Embeds</h3>
+              <p className="text-sm text-slate-500">Show the app&rsquo;s public pages and data on another website.</p>
+            </header>
+            <EmbedsSection projectId={projectId} />
+          </section>
+        )}
+        {section === "emails" && (
+          <section className="mx-auto max-w-6xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Emails</h3>
+              <p className="text-sm text-slate-500">
+                How the app&rsquo;s emails look. The words still come from where each one is sent: a workflow&rsquo;s
+                email step, or the sign-in and invitation messages. You can also ask Smith to change it.
+              </p>
+            </header>
+            <EmailsSection projectId={projectId} />
+          </section>
+        )}
+        {section === "sign-in" && (
+          <section className="mx-auto max-w-2xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Sign-in</h3>
+              <p className="text-sm text-slate-500">How people sign in to the app: email, or their Google, Microsoft, LinkedIn or company account.</p>
+            </header>
+            <SignInSection projectId={projectId} />
           </section>
         )}
         {section === "domains" && (

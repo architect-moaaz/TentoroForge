@@ -43,6 +43,10 @@ from config import ALLOWED_ORIGINS, RATE_LIMIT_REQUESTS_PER_MINUTE, RATE_LIMIT_B
 # Routers
 from routers.auth import router as auth_router
 from routers.app_mcp import router as app_mcp_router
+from routers.app_keys import router as app_keys_router
+from routers.app_embeds import router as app_embeds_router
+from routers.app_emails import router as app_emails_router
+from routers.app_sign_in import router as app_sign_in_router
 from routers.orgs import router as orgs_router
 from routers.project_events import router as project_events_router
 # Schema editor (Phase 5 port): output_projects must be registered BEFORE the
@@ -56,6 +60,7 @@ from routers.plan_adjust import router as plan_adjust_router
 from routers.mobile_builds import router as mobile_builds_router
 from routers.platform_integrations import router as platform_integrations_router
 from routers.figma_oauth import router as figma_oauth_router
+from routers.msgraph_sign_in import router as msgraph_sign_in_router
 from routers.payment_gateways import router as payment_gateways_router
 from routers.platform_mcp_servers import router as platform_mcp_servers_router
 from routers.skills import router as skills_router
@@ -237,6 +242,7 @@ app.include_router(plan_adjust_router)
 app.include_router(mobile_builds_router)
 app.include_router(platform_integrations_router)
 app.include_router(figma_oauth_router)
+app.include_router(msgraph_sign_in_router)
 app.include_router(payment_gateways_router)
 app.include_router(platform_mcp_servers_router)
 app.include_router(skills_router)
@@ -245,6 +251,10 @@ app.include_router(phone_preview_router)
 app.include_router(phone_live_router)
 app.include_router(deployments_router)
 app.include_router(app_mcp_router)
+app.include_router(app_keys_router)
+app.include_router(app_embeds_router)
+app.include_router(app_emails_router)
+app.include_router(app_sign_in_router)
 app.include_router(domains_router)
 app.include_router(verify_router)
 app.include_router(remote_verify_router)

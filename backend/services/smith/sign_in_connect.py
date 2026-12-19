@@ -26,29 +26,52 @@ FLEXIBLE_NAMES = True
 @dataclass(frozen=True)
 class SignInService:
     name: str
-    provider: str          # entra | google | okta | oidc | saml
+    provider: str          # microsoft | google | linkedin | okta | oidc | saml (entra: an older word for microsoft)
     kind: str              # oidc | saml
     words: tuple[str, ...]
     issuer_hint: str
     caveat: str = ""
+    #: The issuer is the provider's own: the owner sets only the client.
+    fixed_issuer: str = ""
 
+
+#: The Microsoft sign-in for every organisation and personal accounts alike;
+#: one tenant's own issuer, when set, narrows it to that organisation.
+MICROSOFT_ISSUER = "https://login.microsoftonline.com/common/v2.0"
 
 SERVICES: tuple[SignInService, ...] = (
-    SignInService("Microsoft 365", "entra", "oidc",
-                  ("microsoft", "entra", "azure ad", "azure active directory", "office 365", "m365", "microsoft 365"),
-                  "https://login.microsoftonline.com/<tenant id>/v2.0", "Groups arrive as object ids unless the app registration emits group names."),
-    SignInService("Google Workspace", "google", "oidc", ("google", "gsuite", "g suite", "google workspace"),
-                  "https://accounts.google.com", "Google sends the organisation's domain (`hd`), not groups."),
+    SignInService("Microsoft", "microsoft", "oidc",
+                  ("microsoft", "entra", "azure ad", "azure active directory", "office 365", "office365", "o365", "m365",
+                   "microsoft 365", "outlook", "hotmail"),
+                  "https://login.microsoftonline.com/<tenant id>/v2.0 (only for one organisation's accounts)",
+                  "Groups arrive as object ids unless the app registration emits group names.", MICROSOFT_ISSUER),
+    SignInService("Google", "google", "oidc", ("google", "gmail", "gsuite", "g suite", "google workspace"),
+                  "https://accounts.google.com", "Google sends the organisation's domain (`hd`), not groups.",
+                  "https://accounts.google.com"),
+    SignInService("LinkedIn", "linkedin", "oidc", ("linkedin", "linked in"), "https://www.linkedin.com/oauth",
+                  "The LinkedIn app needs the \"Sign In with LinkedIn using OpenID Connect\" product.",
+                  "https://www.linkedin.com/oauth"),
     SignInService("Okta", "okta", "oidc", ("okta",), "https://<org>.okta.com"),
     SignInService("SAML", "saml", "saml",
                   ("saml", "adfs", "ping", "pingfederate", "onelogin", "shibboleth", "identity provider", "idp"),
                   "the platform's SAML bridge", "The enterprise's SAML metadata is uploaded to the platform's bridge; the app speaks OpenID Connect to it."),
     SignInService("OpenID Connect", "oidc", "oidc", ("oidc", "openid", "open id", "auth0", "keycloak", "cognito"),
                   "the issuer's address (with /.well-known/openid-configuration)"),
+    # The word apps written before `microsoft` use: still a Microsoft sign-in,
+    # never chosen by words (new connections say `microsoft`).
+    SignInService("Microsoft Entra ID", "entra", "oidc", (),
+                  "https://login.microsoftonline.com/<tenant id>/v2.0",
+                  "Groups arrive as object ids unless the app registration emits group names.", MICROSOFT_ISSUER),
 )
-CHOICES: tuple[str, ...] = tuple(s.name for s in SERVICES)
+#: What an owner can name: every service a sentence can choose.
+CHOICES: tuple[str, ...] = tuple(s.name for s in SERVICES if s.words)
 #: The variable whose presence means the provider carries sign-in live.
 LIVE_KEY: dict[str, str] = {s.provider: f"SSO_{s.provider.upper()}_CLIENT_ID" for s in SERVICES}
+
+
+def service_named(provider: str) -> SignInService | None:
+    """The service by its provider word (`microsoft`, `google`, …)."""
+    return next((s for s in SERVICES if s.provider == str(provider or "").strip().lower()), None)
 
 
 class NoSignInAdapter(LookupError):
@@ -114,14 +137,20 @@ def _entry_id(svc: Any, provider: str) -> str:
     return f"{provider}_{n}"
 
 
-def connect(svc: Any, *, service: str, output_dir: str | None = None, reasoning: Any = None) -> dict[str, Any]:
+def connect(svc: Any, *, service: str = "", provider: str = "", name: str = "", output_dir: str | None = None,
+            reasoning: Any = None) -> dict[str, Any]:
+    """One `signIn.sso` entry and its `auth` integration row, by a sentence
+    (`service`, as Smith hears it) or by the provider's word (`provider`, as
+    App settings → Sign-in sends it). The same path either way, so a provider
+    added by hand and one added by asking are the same thing."""
     from services.blueprint.ids import integration_key
     from services.llm_client import tell
     from services.smith.section_change import record_requirement
-    chosen = service_for(service)
-    if chosen is None:
-        raise NoSignInAdapter(service)
-    req = record_requirement(svc, f"People sign in through {chosen.name}.", owner="security")
+    chosen = service_named(provider) if provider else service_for(service)
+    if chosen is None or (provider and not chosen.words):
+        raise NoSignInAdapter(service or provider)
+    shown = str(name or "").strip()[:60] or chosen.name
+    req = record_requirement(svc, f"People sign in through {shown}.", owner="security")
     entry_id = _entry_id(svc, chosen.provider)
     names = names_for(entry_id)
     before = svc.snapshot()
@@ -135,15 +164,16 @@ def connect(svc: Any, *, service: str, output_dir: str | None = None, reasoning:
     si.setdefault("password", True)
     si.setdefault("magicLink", False)
     sso = si.setdefault("sso", [])
-    sso.append({"id": entry_id, "name": chosen.name, "kind": chosen.kind, "provider": chosen.provider,
+    sso.append({"id": entry_id, "name": shown, "kind": chosen.kind, "provider": chosen.provider,
                 "integration": str(row.get("id") or ""), "domains": [], "provisioning": "just_in_time"})
     svc.save()
-    svc.commit(user_request=f"connect sign-in to {service}".strip(),
-               smith_interpretation=f"people sign in through {chosen.name}; live once {', '.join(names)} are set",
+    svc.commit(user_request=(f"connect sign-in to {service}".strip() if service else f"add {shown} sign-in"),
+               smith_interpretation=f"people sign in through {shown}; live once {', '.join(names)} are set",
                before=before, affected=[str(row.get("id") or "")])
-    tell(reasoning, f"Recorded {chosen.name} as a way people sign in to this application.", "step")
+    tell(reasoning, f"Recorded {shown} as a way people sign in to this application.", "step")
     files: list[str] = []
     set_keys: set[str] = set()
+    callbacks: list[dict[str, str]] = []
     if output_dir:
         from pathlib import Path
 
@@ -157,21 +187,43 @@ def connect(svc: Any, *, service: str, output_dir: str | None = None, reasoning:
             set_keys = set(keys_set_for(output_dir, names))
         except Exception:  # noqa: BLE001 — no store reachable: nothing is set
             set_keys = set()
-    return {"applied": True, "integration": str(row.get("id") or ""), "name": chosen.name, "provider": chosen.provider,
+        try:
+            from services.deploy.sign_in_address import callbacks_for
+            callbacks = callbacks_for(output_dir, entry_id)
+        except Exception:  # noqa: BLE001 — the reply says where to find them instead
+            logger.info("[smith] callback addresses unavailable for %s", output_dir, exc_info=True)
+    # The provider's own issuer needs nothing set; the client id makes it live.
+    needed = names[1:] if chosen.fixed_issuer else names
+    return {"applied": True, "integration": str(row.get("id") or ""), "name": shown, "provider": chosen.provider,
             "kind": chosen.kind, "entry": entry_id, "secrets": names, "set": sorted(set_keys),
-            "missing": [k for k in names if k not in set_keys], "connected": names[1] in set_keys,
-            "issuer_hint": chosen.issuer_hint, "caveat": chosen.caveat, "edited_paths": files}
+            "missing": [k for k in needed if k not in set_keys], "connected": names[1] in set_keys,
+            "issuer_hint": chosen.issuer_hint, "caveat": chosen.caveat, "callbacks": callbacks, "edited_paths": files}
 
 
 def summarise(out: dict[str, Any]) -> str:
-    missing = ", ".join(out.get("missing") or [])
+    """The reply: where the provider must send people back (every address the
+    app answers on), and where the owner pastes the keys — App settings →
+    Sign-in, which checks them before anything goes live."""
     entry = out.get("entry")
-    said = (f"People can sign in through {out.get('name')}. "
-            + ("It is live. " if out.get("connected") else f"Set {missing} under Settings → Integrations to make it live (the issuer is {out.get('issuer_hint')}); until then the sign-in screen says it is not connected. ")
-            + f"Register this redirect address at {out.get('name')}: `<the application's address>/api/auth/callback/{entry}` "
-            "(the published address once it is published; a preview sits behind the platform, so a provider cannot reach it).")
+    name = out.get("name")
+    said = f"People can sign in through {name}. "
+    if out.get("connected"):
+        said += "Its keys are set; the next publish puts it live. "
+    else:
+        said += (f"To finish, open App settings → Sign-in → {name}, paste the client ID and secret from {name} "
+                 "and press Check connection; until then the sign-in screen says it is not connected. ")
+    callbacks = out.get("callbacks") or []
+    if callbacks:
+        said += f"Register these redirect addresses at {name}: " + "; ".join(
+            f"{c['label']}: `{c['url']}`" for c in callbacks) + ". "
+    else:
+        said += (f"Register the app's redirect address at {name}: `<the app's address>/api/auth/callback/{entry}` "
+                 "(App settings → Sign-in lists every one). ")
+    said += "A publish puts the change live."
     if out.get("caveat"):
         said += f" {out['caveat']}"
+    if out.get("missing"):
+        said += f" (The platform keeps them as {', '.join(out['missing'])}.)"
     return said
 
 
@@ -200,5 +252,5 @@ def run(output_dir: str, *, service: str, reasoning: Any = None) -> dict[str, An
             "reason": "", "options": [], **{k: v for k, v in out.items() if k != "edited_paths"}}
 
 
-__all__ = ["CHOICES", "FLEXIBLE_NAMES", "LIVE_KEY", "SERVES", "SERVICES", "complete_triples", "connect", "declared",
-           "keys_for", "names_for", "refusal", "run", "service_for", "summarise"]
+__all__ = ["CHOICES", "FLEXIBLE_NAMES", "LIVE_KEY", "MICROSOFT_ISSUER", "SERVES", "SERVICES", "complete_triples", "connect",
+           "declared", "keys_for", "names_for", "refusal", "run", "service_for", "service_named", "summarise"]

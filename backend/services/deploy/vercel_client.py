@@ -499,6 +499,17 @@ class VercelClient:
         found = list(r.json().get("deployments") or [])
         return found[0] if found else None
 
+    async def has_ready_production_deployment(self, project_id: str) -> bool:
+        """Whether any production deployment of the project ever built — the
+        newest may still be building or may have failed."""
+        r = await self._client.get(
+            f"{BASE}/v6/deployments",
+            params={**self._params(), "projectId": project_id, "target": "production",
+                    "state": "READY", "limit": "1"},
+        )
+        _raise_with_body(r, "has_ready_production_deployment")
+        return bool(r.json().get("deployments"))
+
     # ── Domains ─────────────────────────────────────────────────────
     #
     # An address the app answers at besides `<project>.vercel.app`. Vercel

@@ -28,9 +28,14 @@ log = logging.getLogger(__name__)
 
 #: Statuses a publish ends in. Anything else is still running — or was cut off.
 TERMINAL = ("succeeded", "succeeded_with_warnings", "failed")
-#: Longer than any publish runs: the build is polled for five minutes, and the
-#: migration trial and Neon provisioning come before it.
-STALE_AFTER = timedelta(minutes=45)
+#: Longer than any publish runs. The build alone is watched for up to 45
+#: minutes (Vercel's own ceiling), and before it the migration trial runs the
+#: chain on a copy of the live data — minutes per step on a large app (up to
+#: `migration_trial.STEP_TIMEOUT_S`), and again after each repair. A publish
+#: cut off by a restart is closed at once (`platform_started`), so this only
+#: catches a task lost some other way; closing a slow, healthy publish as
+#: "interrupted" is the worse mistake.
+STALE_AFTER = timedelta(hours=3)
 INTERRUPTED = ("The publish stopped before it finished — the platform restarted or lost its "
                "connection to it. Nothing from it went live; publish again.")
 

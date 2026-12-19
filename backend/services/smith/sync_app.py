@@ -158,6 +158,12 @@ MEWS_FILES: tuple[tuple[str, str], ...] = (
     ("pages/mews-properties/MewsPropertiesPanel.tsx", "src/app/(dashboard)/mews-properties/MewsPropertiesPanel.tsx"),
 )
 
+#: The newest Microsoft 365 sign-in an app sending from one signed-in mailbox
+#: keeps (`workflows/msgraph-token-store.ts`). Written wherever the workflow
+#: runtime is: the schema directory is what a push reads, and a table it does
+#: not declare is one a push may take away with the token in it.
+MAIL_TOKENS_SCHEMA = ("db/forge-mail-tokens.schema.ts", "src/db/schema/_forge_mail_tokens.ts")
+
 #: The signup route: the platform's, with the app's account types written in.
 SIGNUP_ROUTE = "src/app/api/auth/signup/route.ts"
 
@@ -206,6 +212,12 @@ ENGINE_FOUNDATION_FILES: tuple[str, ...] = (
     # to be proved among it), and the columns that keep it.
     "src/auth.ts", "src/db/schema/user.ts", "src/sdk/auth.tsx", "src/lib/session-cookie.ts",
 )
+
+#: WHO MAY CALL THE DATA APIS (2026-12-16): a signed-in person or a key the
+#: platform issued (`services/app_keys`). The data, read and workflow routes
+#: import the check, so it is written into every app that has them — and the
+#: keys' table is declared so the schema push keeps it.
+API_KEY_FILES: tuple[str, ...] = ("src/lib/api-keys.ts", "src/db/schema/_forge_api_keys.ts")
 
 #: Files `src/auth.ts` imports that arrived after apps were built: written
 #: (not only refreshed) wherever the app has an `auth.ts`, or the refreshed
@@ -313,6 +325,39 @@ AUTH_ROUTES_WHERE_PRESENT: tuple[tuple[str, str], ...] = (
     # It holds the invited person's role's own password rules (2026-12-08).
     ("api-auth-set-password/route.ts", "src/app/api/auth/set-password/route.ts"),
 )
+
+
+#: The middleware's door for a call that carries a platform key (the same lines
+#: `projection.project_middleware` writes): a key caller has no session, and the
+#: middleware answered every such API call 401 before the route could check it.
+_KEY_DOOR_DEFS = (
+    "// A SYSTEM CALLING WITH A KEY THE PLATFORM ISSUED has no session; the data,\n"
+    "// read, workflow and feed routes check the key against the app's own database\n"
+    "// (`lib/api-keys`), which the edge cannot read — so the call goes on to them.\n"
+    "const KEY_APIS = /^\\/api\\/(?:data|read|workflows|feeds)(?:\\/|$)/;\n"
+    "const carriesKey = (req: { headers: Headers }) =>\n"
+    '  /^Bearer\\s+fk_/i.test(req.headers.get("authorization") ?? "") || req.headers.has("x-forge-key");\n'
+)
+_KEY_DOOR_PASS = "    if (!token && KEY_APIS.test(path) && carriesKey(req)) return NextResponse.next();\n"
+_IS_API = 'const isApi = (path: string) => path === "/api" || path.startsWith("/api/");\n'
+_API_401 = '    if (!token && isApi(path)) return refuse(401, "UNAUTHORIZED", "Sign in to use this.");\n'
+
+
+def place_key_door(app_root: str | Path) -> list[str]:
+    """Open the middleware to a call that carries a platform key, in an app
+    whose middleware was projected before keys existed. Idempotent; a
+    middleware of another shape is left as it is (its next projection writes
+    the door)."""
+    mw = Path(app_root) / "src" / "middleware.ts"
+    try:
+        text = mw.read_text("utf-8")
+    except OSError:
+        return []
+    if "carriesKey(req)" in text or _IS_API not in text or _API_401 not in text:
+        return []
+    text = text.replace(_IS_API, _IS_API + _KEY_DOOR_DEFS, 1).replace(_API_401, _KEY_DOOR_PASS + _API_401, 1)
+    mw.write_text(text, "utf-8")
+    return ["src/middleware.ts"]
 
 
 def place_file_links(app_root: str | Path) -> list[str]:
@@ -453,6 +498,14 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
             continue
         shutil.copyfile(src, dst)
         changed.append(rel)
+    if (root / "src" / "auth.ts").is_file() or (root / DATA_ROUTE).is_file():
+        for rel in API_KEY_FILES:
+            src, dst = foundation / rel, root / rel
+            if not src.is_file() or (dst.is_file() and dst.read_bytes() == src.read_bytes()):
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            changed.append(rel)
     if (root / "src" / "auth.ts").is_file():
         for rel in AUTH_FOUNDATION_FILES:
             src, dst = foundation / rel, root / rel
@@ -596,6 +649,7 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     # its own, always.
     if (root / "src" / "lib" / "workflows").is_dir() or dst.is_file():
         changed += place_app_hooks(root)
+    changed += place_key_door(root)
     if doc is not None:
         from services.blueprint.ui_engineer import ensure_sdk
         before = _fingerprint(root)
@@ -605,6 +659,26 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     if complete:
         changed += complete_imports(root)
         changed += place_file_links(root)
+    # Last, once the sync has written what it writes: the schema directory may
+    # be made earlier in this same sync, and a table written a sync behind made
+    # a second sync never "already matches".
+    if (root / "src" / "lib" / "workflows").is_dir() and (root / "src" / "db" / "schema").is_dir():
+        src, dst = _TEMPLATE_DIR / MAIL_TOKENS_SCHEMA[0], root / MAIL_TOKENS_SCHEMA[1]
+        if src.is_file() and not (dst.is_file() and dst.read_bytes() == src.read_bytes()):
+            shutil.copyfile(src, dst)
+            changed.append(MAIL_TOKENS_SCHEMA[1])
+    # THE OWNER'S EMAIL DESIGN, which the engine's `send_email` imports
+    # (`@/contracts/email-design`): an app built before the designer existed
+    # has no such file, and its engine would not compile without one.
+    if (root / "src" / "lib" / "workflows").is_dir():
+        try:
+            from services.emails.design import project_emails
+            if doc is not None:
+                changed += list(project_emails(doc, root).get("files") or [])
+            elif not (root / "src" / "contracts" / "email-design.ts").is_file():
+                changed += list(project_emails({}, root).get("files") or [])
+        except Exception:  # noqa: BLE001 — never a reason to lose the refresh
+            logger.warning("[engine] the email design could not be written for %s", root, exc_info=True)
     if changed:
         logger.info("[engine] %s: %d engine file(s) brought up to the platform's: %s",
                     root, len(changed), ", ".join(changed[:8]))
@@ -649,6 +723,8 @@ FRAME_FILES: tuple[str, ...] = (
     # route was "Module not found" (PR #34 review). Written with the frame, it
     # is always there.
     "src/components/PageSkeleton.tsx",
+    # A drawn shell's generated menu calls `startNav` from it (the loading bar), so it goes with the frame.
+    "src/components/NavProgress.tsx",
 )
 
 

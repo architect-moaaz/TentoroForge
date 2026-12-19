@@ -13,7 +13,11 @@
  */
 
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
+// EVERY CALL IS SOMEBODY'S. A signed-in person, or another system holding a
+// key the platform issued for this app (`lib/api-keys`): nothing is read or
+// written here for a caller who is neither. Public pages read on the server
+// (their `load.ts`, the schema page's own resolution), never through here.
+import { callerOf, unauthorised } from "@/lib/api-keys";
 import {
   create, update, remove, findById, query, stats,
   ValidationError, NotFoundError,
@@ -38,7 +42,6 @@ import { withoutServerWritten } from "@/lib/server-written";
 // slow. What is measured is the handler inside this process and nothing else:
 // not the browser's render, not the network, not a cold start before this ran.
 import { measured } from "@/lib/error_reporter";
-import { PUBLIC_RESOURCES } from "@/lib/public-resources";
 import { ENTITY_ACCESS } from "@/lib/entity-access";
 
 /**
@@ -187,21 +190,6 @@ function errorResponse(error: unknown) {
 }
 
 
-/**
- * Whether this resource is reachable without a session.
- *
- * A page declares its own access (§100) and the middleware honours it, so
- * `/plants` rendered for anyone — and then every fetch it made came back 401
- * from here, because this route asked for a session regardless. The plant was
- * in the database and the page that was allowed to show it could not read it.
- *
- * The list is generated from the same derivation the middleware uses: the
- * entities behind a public page's own bindings, and nothing else. An entity
- * only a gated page touches stays gated.
- */
-function isPublicResource(entity: string | undefined): boolean {
-  return !!entity && PUBLIC_RESOURCES.includes(entity);
-}
 
 // ─── Route Handlers ───
 
@@ -223,15 +211,14 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> }
 ) {
   await ensureInitialized();
-  const session = await auth();
+  const caller = await callerOf(request);
+  if (!caller.user) return unauthorised(caller);
+  const session = { user: caller.user };
 
   const { path } = await params;
   const [entity, ...rest] = path;
-  if (session?.user && deniedFor(entity, session as any, "read")) {
+  if (deniedFor(entity, session as any, "read")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-  if (!session?.user && !isPublicResource(entity)) {
-    return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
   }
   const refusedRead = await appRefused(session as any, entity, "read");
   if (refusedRead) return refusedRead;
@@ -242,10 +229,7 @@ export async function GET(
   // silently falls back to the mask. Never a 403 (a UI that speculatively
   // asks for unmask shouldn't get treated as an attack).
   const unmaskColumns = url.searchParams.getAll("unmask");
-  // `session` is null on a public resource — the guard above let it through
-  // deliberately. The data engine takes an anonymous context; what it must not
-  // take is `session.user` off a null.
-  const ctx = { user: (session?.user ?? null) as any, unmaskColumns, guest: guestOf(request) };
+  const ctx = { user: session.user as any, unmaskColumns, guest: guestOf(request) };
 
   try {
     // GET /api/data/[entity]/stats
@@ -294,10 +278,9 @@ export async function POST(
   { params }: { params: Promise<{ path: string[] }> }
 ) {
   await ensureInitialized();
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
-  }
+  const caller = await callerOf(request);
+  if (!caller.user) return unauthorised(caller);
+  const session = { user: caller.user };
 
   const { path } = await params;
   const [entity] = path;
@@ -339,10 +322,9 @@ export async function PUT(
   { params }: { params: Promise<{ path: string[] }> }
 ) {
   await ensureInitialized();
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
-  }
+  const caller = await callerOf(request);
+  if (!caller.user) return unauthorised(caller);
+  const session = { user: caller.user };
 
   const { path } = await params;
   const [entity, id] = path;
@@ -373,10 +355,9 @@ export async function DELETE(
   { params }: { params: Promise<{ path: string[] }> }
 ) {
   await ensureInitialized();
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 });
-  }
+  const caller = await callerOf(request);
+  if (!caller.user) return unauthorised(caller);
+  const session = { user: caller.user };
 
   const { path } = await params;
   const [entity, id] = path;

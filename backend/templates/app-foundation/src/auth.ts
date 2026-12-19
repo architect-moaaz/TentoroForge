@@ -8,7 +8,7 @@ import { sessionCookies } from "@/lib/session-cookie";
 import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { eq, sql } from "drizzle-orm";
-import { connected, digest, domainAllowed, issuerOf, readSignupIntent, roleFromClaims, signupIntentCookie, ssoEntries, policy as signInPolicy, type SsoEntry } from "@/lib/sign-in";
+import { connected, digest, domainAllowed, isMicrosoft, issuerOf, readSignupIntent, roleFromClaims, secretInBody, signUpRoleOf, signupIntentCookie, ssoEntries, policy as signInPolicy, type SsoEntry } from "@/lib/sign-in";
 import { SIGN_IN_COLUMNS } from "@/lib/sign-in-guard";
 import { beyond, limitsOf, roleRules, ruleFor, sessionOver } from "@/lib/sign-in-rules";
 
@@ -346,6 +346,35 @@ const magicProvider = CredentialsProvider({
  * speaks OIDC, so one path proves both. An entry whose names are unset is
  * not offered: the form says it is not connected here.
  */
+/**
+ * THE CODE EXCHANGED FOR MICROSOFT'S ANY-TENANT SIGN-IN. Asked for `openid`,
+ * Microsoft answers with an ID token as well, and the library's plain OAuth
+ * path refuses any answer that carries one ("id_token detected"): every
+ * "Continue with Microsoft" ended on "You could not be signed in" (DITANS,
+ * 2026-12-18). The code is exchanged here instead, with the same state and
+ * PKCE checks, and the ID token is set aside — its issuer is the person's own
+ * tenant, never the placeholder discovery names — so the person is read from
+ * Microsoft's userinfo, as `idToken: false` intends.
+ */
+export async function anyTenantTokens({ client, params, checks, provider }: {
+  client: { grant: (body: Record<string, unknown>) => Promise<Record<string, unknown>> };
+  params: Record<string, unknown>;
+  checks: { state?: string; code_verifier?: string };
+  provider: { callbackUrl: string };
+}): Promise<{ tokens: Record<string, unknown> }> {
+  if (params.error) throw new Error(`Microsoft refused the sign-in: ${String(params.error_description ?? params.error)}`);
+  if (checks.state !== undefined && params.state !== checks.state) throw new Error("The sign-in's state did not match");
+  if (!params.code) throw new Error("Microsoft returned no code");
+  const tokens = await client.grant({
+    grant_type: "authorization_code",
+    code: params.code,
+    redirect_uri: provider.callbackUrl,
+    ...(checks.code_verifier ? { code_verifier: checks.code_verifier } : {}),
+  });
+  const { id_token: _set_aside, ...rest } = { ...tokens };
+  return { tokens: rest };
+}
+
 function ssoProvider(e: SsoEntry): Provider | null {
   if (!connected(e)) return null;
   const issuer = issuerOf(e);
@@ -359,11 +388,13 @@ function ssoProvider(e: SsoEntry): Provider | null {
   // ("{tenantid}") where each token names its own tenant, so the ID token's
   // issuer can never match; the person is read from Microsoft's userinfo
   // instead. One tenant's own issuer is checked as usual.
-  const anyTenant = e.provider === "entra" && /\/(common|organizations|consumers)(\/|$)/.test(issuer);
-  // LINKEDIN takes the client secret in the form body only.
-  let host = "";
-  try { host = new URL(issuer).hostname; } catch { host = ""; }
-  const secretInBody = /(^|\.)linkedin\.com$/.test(host);
+  const anyTenant = isMicrosoft(e) && /\/(common|organizations|consumers)(\/|$)/.test(issuer);
+  // LINKEDIN takes the client secret in the form body only (by its word, or
+  // by its issuer's host for an entry made before it had one), and keeps PKCE
+  // for the native apps it has enabled it for: a web app that sent a
+  // code_verifier as well had its code refused as "invalid_client (Client
+  // authentication failed)" (DITANS, 2026-12-18). The state check stays.
+  const inBody = secretInBody(e, issuer);
   return {
     id: e.id,
     name: e.name,
@@ -374,9 +405,9 @@ function ssoProvider(e: SsoEntry): Provider | null {
     clientSecret,
     authorization: { params: { scope: "openid email profile" } },
     idToken: !anyTenant,
-    ...(anyTenant ? { userinfo: "https://graph.microsoft.com/oidc/userinfo" } : {}),
-    ...(secretInBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),
-    checks: ["pkce", "state"],
+    ...(anyTenant ? { userinfo: "https://graph.microsoft.com/oidc/userinfo", token: { request: anyTenantTokens as any } } : {}),
+    ...(inBody ? { client: { token_endpoint_auth_method: "client_secret_post" } } : {}),
+    checks: inBody ? ["state"] : ["pkce", "state"],
     profile(p: Record<string, any>) {
       return { id: String(p.sub), email: p.email ?? p.preferred_username ?? p.upn ?? null, name: p.name ?? null, claims: p } as any;
     },
@@ -422,11 +453,21 @@ async function admitSso(e: SsoEntry, user: Record<string, any>, claims: Record<s
     // form said: an enterprise's own sign-in stays its own.
     if (e.provisioning !== "just_in_time") { await _signIn(null, email, false, `sso:${e.id}`); return "/login?error=NotInvited"; }
     const { SIGNUP_ROLE } = await import("@/lib/account");
-    const role = claimed || intent.as || SIGNUP_ROLE || undefined;
+    // The groups' role, else the kind of account the person chose, else the
+    // role the owner said this provider's new people start with, else signup's.
+    const role = claimed || intent.as || signUpRoleOf(e) || SIGNUP_ROLE || undefined;
     const name = String(user.name ?? email.split("@")[0]);
     const { accountValues, writeAccountRow } = await import("@/lib/account-row");
-    const account = accountValues(intent.account, email, name, role);
-    if (account.error) console.warn(`[auth] ${email} signed up through ${e.id} without an account record: ${account.error}`);
+    // Nobody was asked the record's other fields: those a choice can settle start at rest.
+    const account = accountValues(intent.account, email, name, role, { unasked: true });
+    // A RECORD THAT STILL CANNOT BE MADE MAKES NO LOGIN. A login without its
+    // record signed in to pages that answered 403 (DITANS, 2026-12-17); the
+    // sign-up form asks what the provider could not say.
+    if (account.error) {
+      console.warn(`[auth] ${e.id} could not make an account record (${account.error}); sent to sign up`);
+      await _signIn(null, email, false, `sso:${e.id}`);
+      return "/login?error=AccountIncomplete";
+    }
     row = await (db as any).transaction(async (tx: any) => {
       const [created] = await tx.insert(users).values({
         email,
@@ -440,7 +481,7 @@ async function admitSso(e: SsoEntry, user: Record<string, any>, claims: Record<s
         // The provider proved the address: there is no code to wait for.
         ...("emailVerification" in (users as any) ? { emailVerification: "verified" } : {}),
       } as any).returning();
-      if (!account.error) await writeAccountRow(tx, created.id, account.values);
+      await writeAccountRow(tx, created.id, account.values);
       return created;
     }) as any;
   } else if (claimed && "role" in row && row.role !== claimed) {

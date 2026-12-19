@@ -31,6 +31,9 @@ import * as sdk from "@/sdk/server";
 import { READABLE_FIELDS, READ_ACCESS, type ReadAccess } from "@/sdk/schema";
 import { widgets } from "@/sdk/widgets";
 import { isPoint, parseNear } from "@/sdk/geo";
+// A READ IS SOMEBODY'S: the signed-in person, or a system holding a key the platform issued for this app, read as
+// the key's role (`lib/api-keys`). Nobody else reads here; `me` alone answers anyone, and says who they are (no one).
+import { asCaller, callerOf, unauthorised } from "@/lib/api-keys";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,11 +50,12 @@ function entityOf(body: Body): string | null {
   return name && Object.prototype.hasOwnProperty.call(READABLE_FIELDS, name) ? name : null;
 }
 
-/** May this person read it? Anyone, any signed-in person, or the roles the pages that read it are for. */
+/** May this caller read it? Any signed-in person or key, or the roles the pages that read it are for. Nobody
+ *  unidentified: a public page reads on the server, never through here. */
 function mayRead(access: ReadAccess | undefined, user: { role: string | null } | null): boolean {
   if (!access) return false;
-  if (access.anyone) return true;
   if (!user) return false;
+  if (access.anyone) return true;
   return access.signedIn || (user.role !== null && access.roles.includes(user.role));
 }
 
@@ -217,19 +221,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ op:
   if (body === null || typeof body !== "object" || Array.isArray(body)) {
     return fail(400, "BAD_REQUEST", "Send a JSON object.");
   }
+  const caller = await callerOf(request);
+  if (!caller.user && op !== "me") return unauthorised(caller);
   try {
-    return await run(op, body as Body);
+    return caller.via === "key" ? await asCaller(caller.user!, () => run(op, body as Body)) : await run(op, body as Body);
   } catch (err) {
     console.error(`[forge:read] ${op} failed:`, err);
     return fail(500, "READ_FAILED", "The read failed.");
   }
 }
 
-export async function GET(_request: Request, { params }: { params: Promise<{ op: string }> }): Promise<Response> {
+export async function GET(request: Request, { params }: { params: Promise<{ op: string }> }): Promise<Response> {
   const { op } = await params;
   if (op !== "me") return fail(405, "METHOD_NOT_ALLOWED", "This read is a POST.");
+  const caller = await callerOf(request);
+  if (caller.via === "bad-key") return unauthorised(caller);
   try {
-    return await run("me", {});
+    return caller.via === "key" ? await asCaller(caller.user!, () => run("me", {})) : await run("me", {});
   } catch (err) {
     console.error("[forge:read] me failed:", err);
     return fail(500, "READ_FAILED", "The read failed.");

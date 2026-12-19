@@ -22,7 +22,9 @@ Spec: docs/superpowers/specs/2026-07-22-integrations-settings.md.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import stat
 import uuid
 from pathlib import Path
 from typing import Any
@@ -106,6 +108,60 @@ APP_OWNED: frozenset[str] = frozenset({
 })
 
 
+def sign_in_names(output_dir: str | Path) -> set[str]:
+    """The names this app's identity providers are reached by
+    (`SSO_<ID>_ISSUER/CLIENT_ID/CLIENT_SECRET`), from its Blueprint: written
+    for it even when no integration row lists them."""
+    import json
+    path = Path(output_dir) / ".forge" / "blueprint" / "current.json"
+    try:
+        doc = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return set()
+    from services.blueprint.projection import sign_in_policy
+    try:
+        return {e[k] for e in sign_in_policy(doc)["sso"] for k in ("issuerKey", "clientIdKey", "clientSecretKey")}
+    except Exception:  # noqa: BLE001 — an unreadable policy names nothing
+        return set()
+
+
+def write_secret_file(path: Path, content: str) -> None:
+    """Replace a file of secrets in one step, keeping who may read it.
+
+    The new text goes to a temporary file beside it, which is renamed over the
+    old one, so a reader never sees half a file. That temporary file is made
+    with the old file's mode (0600 when there was none) before a byte is
+    written, and takes the old file's owner where the process may give it.
+    Written at the umask instead, every integration save left an app's
+    `.env.local` readable by any account on the host (DITANS, 2026-12-17: an
+    SSO save turned 0600 into 0644)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        st = path.stat()
+        mode, owner = stat.S_IMODE(st.st_mode), (st.st_uid, st.st_gid)
+    except FileNotFoundError:
+        mode, owner = 0o600, None
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)  # a leftover from a crash would keep its own mode
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        os.fchmod(fd, mode)  # os.open's mode is cut by the umask
+        if owner is not None:
+            try:
+                os.fchown(fd, *owner)
+            except PermissionError:
+                pass  # only root may give a file away; the mode still holds
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = -1
+            f.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        if fd != -1:
+            os.close(fd)
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _known_keys() -> set[str]:
     """Every env-var name the spec registry declares. Only these are touched
     by the writer; user-supplied keys (DATABASE_URL etc.) are left alone.
@@ -122,6 +178,8 @@ async def write_env_local_from_platform(
     output_dir: str | Path,
     org_id: uuid.UUID,
     db: AsyncSession,
+    *,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     """Read the org's platform_integrations + platform_mcp_servers rows,
     decrypt each set value, and reconcile them with `<output_dir>/.env.local`.
@@ -140,19 +198,28 @@ async def write_env_local_from_platform(
     # THE REGISTRY'S NAMES AND THE APPLICATION'S OWN: a secret an integration
     # declares (`secretRefs`) is written for the app that declares it.
     from services.declared_secrets import declared_keys_for_output_dir
-    known = _known_keys() | alias_names() | {e.key for e in declared_keys_for_output_dir(output_dir)}
+    known = (_known_keys() | alias_names() | {e.key for e in declared_keys_for_output_dir(output_dir)}
+             | sign_in_names(output_dir))
     platform_only = platform_only_keys()
 
     res = await db.execute(
         select(PlatformIntegration).where(PlatformIntegration.org_id == org_id)
     )
     rows = res.scalars().all()
+    # THE APP'S OWN SIGN-IN KEYS (`services.sign_in_keys`): this app's rows
+    # over the organisation's, entry by entry; another app's never read.
+    from services.sign_in_keys import overlay, scope_for_output_dir, split_rows
+    scope = scope or await scope_for_output_dir(db, output_dir)
+    org_rows, own_rows = split_rows(rows, scope)
 
     # Materialise final desired value per known key. Unset = not in map.
     desired: dict[str, str] = {}
+    own: dict[str, str] = {}
     cleared: list[str] = []
     skipped: list[dict[str, str]] = []
-    for row in rows:
+    own_ids = {id(r) for r in own_rows}
+    for row in [*org_rows, *own_rows]:
+        into = own if id(row) in own_ids else desired
         if row.key not in known:
             skipped.append({"key": row.key, "reason": "not_in_registry"})
             continue
@@ -160,13 +227,15 @@ async def write_env_local_from_platform(
             continue
         if not row.value_ct or not row.value_iv:
             # Explicitly cleared.
-            cleared.append(row.key)
+            if into is desired:
+                cleared.append(row.key)
             continue
         try:
-            desired[row.key] = decrypt(row.provider, row.value_ct, row.value_iv)
+            into[row.key] = decrypt(row.provider, row.value_ct, row.value_iv)
         except CryptoError as e:
             skipped.append({"key": row.key, "reason": f"decrypt_failed: {e}"})
             log.warning("[env_writer] decrypt failed for %s: %s", row.key, e)
+    desired = overlay(desired, own)
 
     desired = with_aliases(desired)  # one stored key an app reads under several names
 
@@ -277,10 +346,7 @@ async def write_env_local_from_platform(
             "mcp_servers": mcp_count,
         }
 
-    env_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = env_path.with_suffix(env_path.suffix + ".tmp")
-    tmp.write_text(new_content, encoding="utf-8")
-    tmp.replace(env_path)
+    write_secret_file(env_path, new_content)
 
     return {
         "written": True,
