@@ -131,7 +131,24 @@ Built (backend only; no screen yet):
 Tests: `tests/routers/test_connections_keep_test_and_live_apart.py` (8). Around it, 75 files of publish, preview,
 payments, sign-in, Integrations and Smith-connect tests: 771 passed, 5 skipped.
 
-Left for the next steps: the screens (Connections home, the app's Connections tab); Smith's connect verbs picking
+### Phase 1, step 2 — Connections home and the app's Connections tab (20 Dec)
+
+- Settings → Connections (`/org/[orgId]/settings/connections`, `components/connections/`): connections grouped as Email,
+  Sign-in, Payments, Maps, Business systems; each card shows Test and Live (or "Test and Live") set or not, how many
+  apps use it, and whether its keys are still read from the Integrations page. Payment gateways sit in the Payments
+  group as they are (`GatewaysSection`). "Connect a system" opens a searchable picker; "Bring over from Integrations"
+  runs the bring-over.
+- The connection dialog: rename; one set for both or a set per side; Test keys and Live keys on their own tabs, a set
+  field shown as its mask, a blank field kept, an optional field cleared on purpose; forget a side; remove (asks first,
+  naming how many apps lose it). Members see the same cards read-only, without masks.
+- App settings → Connections (`ConnectionsSection`): one row per need with a Test choice and a Live choice. The first
+  choice points both sides; after that each side changes alone. Says when a side's connection has no keys for that
+  side, when a chosen connection was removed, and when a need still reads the Integrations keys.
+- Tests: `components/connections/__tests__/connections-home.test.tsx` (7), `app-settings/__tests__/connections.test.tsx` (4).
+  Whole frontend suite: 1423 passed, 1 failed (the editor palette count, failing before this work). Both screens
+  checked in the browser from a temporary page with sample data (not committed), as signing in was not tried.
+
+Left for the next steps: Smith's connect verbs picking
 or making a connection; the app's own Sign-in settings still reads and writes the old rows (its status does not
 yet see a connection's keys); SAML entries stay on the old rows; Test buttons, setup checklist, address change,
 error dictionaries, health.

@@ -4,10 +4,11 @@
  * App settings — the app's own settings, one section per concern. Domains is
  * the first: the same panel the Publish dialog's Custom domain card shows.
  */
-import { Bot, Code2, Globe, KeyRound, LogIn, Mail, Rocket } from "lucide-react";
+import { Bot, Code2, Globe, KeyRound, LogIn, Mail, Plug, Rocket } from "lucide-react";
 
 import { ApiKeysSection } from "@/components/app-settings/ApiKeysSection";
 import { AssistantsSection } from "@/components/app-settings/AssistantsSection";
+import { ConnectionsSection } from "@/components/app-settings/ConnectionsSection";
 import { EmailsSection } from "@/components/app-settings/EmailsSection";
 import { EmbedsSection } from "@/components/app-settings/EmbedsSection";
 import { SignInSection } from "@/components/app-settings/SignInSection";
@@ -18,6 +19,7 @@ import { useAppSettingsStore, type AppSettingsSection } from "@/stores/appSettin
 const SECTIONS: { id: AppSettingsSection; label: string; icon: typeof Globe }[] = [
   { id: "publishing", label: "Publishing", icon: Rocket },
   { id: "domains", label: "Domains", icon: Globe },
+  { id: "connections", label: "Connections", icon: Plug },
   { id: "assistants", label: "AI assistants", icon: Bot },
   { id: "api-keys", label: "API keys", icon: KeyRound },
   { id: "embeds", label: "Embeds", icon: Code2 },
@@ -83,6 +85,17 @@ export function AppSettingsPanel({ projectId }: { projectId: string }) {
               <p className="text-sm text-slate-500">Where Publish sends the app: its test version, or the live app.</p>
             </header>
             <PublishingSection projectId={projectId} />
+          </section>
+        )}
+        {section === "connections" && (
+          <section className="mx-auto max-w-2xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Connections</h3>
+              <p className="text-sm text-slate-500">
+                Which of your organisation&rsquo;s connections the app uses, for its test version and for the live app.
+              </p>
+            </header>
+            <ConnectionsSection projectId={projectId} />
           </section>
         )}
         {section === "assistants" && (

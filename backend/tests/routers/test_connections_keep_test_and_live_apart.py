@@ -171,7 +171,8 @@ async def test_each_side_of_an_app_gets_its_own_keys_and_no_other_mail_service(a
     tab = (await auth_client.get(f"/api/projects/{pointed}/connections")).json()
     email = next(n for n in tab["needs"] if n["need"] == "email")
     assert email["sides"]["live"]["label"] == "Transactional mail" and email["sides"]["test"]["keysSet"]
-    assert [o["id"] for o in email["options"]] == [cid]
+    assert [(o["id"], o["connectorName"]) for o in email["options"]] == [(cid, "Resend")]
+    assert tab["orgId"] == org_id and tab["canChange"] is True
 
     # Live let go: the live app is given no mail service at all, rather than the organisation's.
     r = await auth_client.put(f"/api/projects/{pointed}/connections/email", json={"live": None})

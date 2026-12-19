@@ -198,7 +198,8 @@ async def app_connections(project_id: uuid.UUID, user: PlatformUser = Depends(ge
     needs = C.needs_of(doc)
     listed = {n["need"] for n in needs}
     # A need the app pointed at once and no longer declares is still shown, so it can be let go.
-    needs += [{"need": need, "kind": C.need_kind(need), "label": need, "declared": False}
+    needs += [{"need": need, "kind": C.need_kind(need), "declared": False,
+               "label": f"{C.NEED_WORDS[C.need_kind(need)].capitalize()} ({need.partition(':')[2] or need}), no longer in the app"}
               for need in chosen if need not in listed and C.need_kind(need)]
     out = []
     for need in needs:
@@ -210,11 +211,12 @@ async def app_connections(project_id: uuid.UUID, user: PlatformUser = Depends(ge
             sides[side] = {"connectionId": str(cid) if cid else None, "label": conn.label if conn else None,
                            "gone": bool(cid) and conn is None,
                            "keysSet": bool(conn) and (S.has_keys(conn, side) or bool(conn.source))}
-        options = [{"id": str(c.id), "label": c.label, "connector": c.connector}
+        options = [{"id": str(c.id), "label": c.label, "connector": c.connector,
+                    "connectorName": C.get(c.connector).name}
                    for c in connections if (C.get(c.connector) and C.get(c.connector).serves == need["kind"])]
         out.append({**need, "declared": need.get("declared", True), "chosen": row is not None, "sides": sides,
                     "options": options})
-    return {"needs": out, "canChange": await _is_admin(project.org_id, user, db)}
+    return {"orgId": str(project.org_id), "needs": out, "canChange": await _is_admin(project.org_id, user, db)}
 
 
 @router.put("/api/projects/{project_id}/connections/{need}")
