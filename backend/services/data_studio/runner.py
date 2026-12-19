@@ -115,7 +115,7 @@ async def dataset_rows(db: AsyncSession, ctx: Context, reader: Reader, record: A
     for where in wheres:
         q = Q.check(ctx.cat, {"from": {"record": record.key}, "where": where})
         sx = Q._Sql(ctx.org_id, ctx.cat, record)
-        conds = [sx.cond(c) for c in q.q["where"]]
+        conds = [sx.cond(c) for c in q.conditions()]
         sql = f"SELECT CAST(t.\"id\" AS VARCHAR) FROM {sx.source(record)} AS t" + (" WHERE " + " AND ".join(conds) if conds else "")
         con = duckdb.connect()
         try:

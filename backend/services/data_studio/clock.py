@@ -74,6 +74,12 @@ async def deliver(db: Any, sched: Any) -> str:
         sched.enabled = False
         return "Stopped: what it sent was deleted."
     creator = await R.reader_for_user(db, sched.org_id, sched.created_by)
+    if creator.who is None:
+        # It goes out as the person who set it up, with only what they may see. Someone who is no longer in the
+        # organisation (or never accepted) has no standing to send anything, so it stops and says why.
+        sched.enabled = False
+        await I.event(db, sched.org_id, item.id, "Data Studio", "schedule_stopped", {"why": "creator_left"})
+        return "Stopped: the person who set this up is no longer in the organisation. An owner or admin can schedule it again."
     result = await R.run_item(db, sched.org_id, item, viewer=creator)
     data = await asyncio.to_thread(X.make, sched.format or "pdf", item.name, result, who="Data Studio (scheduled)",
                                    fresh=result.get("fresh") or "", filters_text=_filters_text(result),

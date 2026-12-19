@@ -45,6 +45,18 @@ def _q(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
+def arrow_of(result: Any) -> Any:
+    """A DuckDB result as an Arrow table, on any DuckDB this server may have.
+    `.arrow()` went in 2.0 (`to_arrow_table` came in 1.4), and `requirements.txt` lets either install:
+    a server on 2.x failed every feed step with "no attribute 'arrow'" (2026-12-16)."""
+    for name in ("to_arrow_table", "fetch_arrow_table", "arrow"):
+        fn = getattr(result, name, None)
+        if callable(fn):
+            out = fn()
+            return out.read_all() if hasattr(out, "read_all") else out
+    raise RuntimeError("This DuckDB cannot hand back an Arrow table.")
+
+
 def _cols(arrow: Any) -> list[str]:
     return list(arrow.column_names)
 
@@ -179,7 +191,7 @@ def apply_steps(org_id: Any, cat: C.Catalogue, arrow: Any, steps: list[dict[str,
             for st in store.duck_setup(org_id):
                 con.execute(st)
             con.register("src", arrow)
-            after = con.execute(sql, params).arrow()
+            after = arrow_of(con.execute(sql, params))
         except FeedProblem:
             raise
         except Exception as exc:  # noqa: BLE001

@@ -25,6 +25,7 @@ from models.auth import PlatformUser
 from models.org import OrgMemberRole
 from routers.data_studio import _ctx
 from services.data_studio import access as A
+from services.data_studio.aiguard import ai_thread
 from services.data_studio import datasets as D
 from services.data_studio import items as I
 from services.data_studio import sealed, sources as SRC
@@ -80,7 +81,7 @@ async def fill(org_id: uuid.UUID, body: FillIn, user: PlatformUser = Depends(get
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     with acting(user=user.email, org=str(org_id)), \
             usage_scope(agent="data_studio_source", project=f"studio-{org_id}", phase="change", kind="generation"):
-        return await asyncio.to_thread(SRC.fill_from_text, body.kind, body.text)
+        return await ai_thread(SRC.fill_from_text, body.kind, body.text)
 
 
 class ConnIn(BaseModel):
@@ -124,7 +125,7 @@ async def look(org_id: uuid.UUID, body: ConnIn, user: PlatformUser = Depends(get
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     with acting(user=user.email, org=str(org_id)), \
             usage_scope(agent="data_studio_source", project=f"studio-{org_id}", phase="change", kind="generation"):
-        words = await asyncio.to_thread(SRC.describe_tables, tables)
+        words = await ai_thread(SRC.describe_tables, tables)
     out = []
     for t in tables:
         mode, why = SRC.suggest_mode(t, body.kind)

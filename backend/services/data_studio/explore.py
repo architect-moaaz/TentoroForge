@@ -39,7 +39,7 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
     if not select:
         select = ["t.\"id\" AS c0"]
         cols = [{"key": "id", "label": "Id", "kind": "id", "sensitive": False, "why": ""}]
-    conds = [s.cond(c) for c in checked.q["where"]]
+    conds = [s.cond(c) for c in checked.conditions()]
     own = s.restrict("t", record)
     if own:
         conds.append(own)

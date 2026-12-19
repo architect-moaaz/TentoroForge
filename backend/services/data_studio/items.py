@@ -13,7 +13,7 @@ import uuid
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.data_studio import StudioEvent, StudioItem, StudioItemVersion, StudioShare
@@ -68,21 +68,69 @@ def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, 
         out = {"definition": str(body.get("definition") or "")[:1000], "record": str(body.get("record") or ""),
                "where": body.get("where") if isinstance(body.get("where"), list) else [],
                "measure": body.get("measure") if isinstance(body.get("measure"), dict) else None}
+        if any(isinstance(w, dict) and w.get("term") for w in out["where"]) or (out["measure"] or {}).get("term"):
+            raise HTTPException(status_code=422, detail="A term cannot be built from another term.")
+        if out["measure"]:
+            out["measure"] = {"aggregation": str(out["measure"].get("aggregation") or ""), "field": out["measure"].get("field")}
         if cat is not None and out["record"]:
             try:
                 Q.check(cat, {"from": {"record": out["record"]}, "where": out["where"],
                               "measures": [out["measure"]] if out["measure"] else None})
             except Q.QueryProblem as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+        elif out["where"] or out["measure"]:
+            raise HTTPException(status_code=422, detail="Say which kind of record this term is about.")
         return out
     if kind == "folder":
         return {}
     return body
 
 
+#: What Data Studio does that the organisation's admins should find in the platform's own audit trail, beside
+#: everything else they audit: who can see what changes, data leaves, a connection is made, or an app's records are
+#: written. (Opening and saving are in the item's own activity, not here: they are too many to be a trail.)
+AUDITED = frozenset({"shared", "trusted", "settings", "store_moved", "link_made", "link_revoked", "exported", "scheduled",
+                     "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone", "app_prepared", "rows_mode"})
+AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
+
+
+def _audit_detail(detail: dict[str, Any]) -> dict[str, Any]:
+    """Only simple values (text, numbers, yes/no, short lists of them): never a settings object or a row."""
+    ok = (str, int, float, bool, type(None))
+    out: dict[str, Any] = {}
+    for k, v in (detail or {}).items():
+        if isinstance(v, ok):
+            out[str(k)] = v[:300] if isinstance(v, str) else v
+        elif isinstance(v, (list, tuple)) and all(isinstance(x, ok) for x in v):
+            out[str(k)] = [x[:100] if isinstance(x, str) else x for x in list(v)[:20]]
+    return out
+
+
 async def event(db: AsyncSession, org_id: uuid.UUID, item_id: uuid.UUID | None, actor: str, action: str,
                 detail: dict[str, Any] | None = None) -> None:
     db.add(StudioEvent(org_id=org_id, item_id=item_id, actor=actor, action=action, detail=detail or {}))
+    if action in AUDITED or (action == "created" and (detail or {}).get("kind") in AUDITED_KINDS):
+        await _audit(db, org_id, item_id, actor, action, detail or {})
+
+
+async def _audit(db: AsyncSession, org_id: uuid.UUID, item_id: uuid.UUID | None, actor: str, action: str,
+                 detail: dict[str, Any]) -> None:
+    """Mirror one event into the platform audit trail. Best effort: a trail that cannot be written is logged and the
+    person's action still goes through (the item's own activity has it either way)."""
+    import logging
+
+    try:
+        from models.auth import PlatformUser
+        from services.audit_service import audit_log
+
+        user_id = None
+        if "@" in (actor or ""):
+            user_id = (await db.execute(select(PlatformUser.id).where(func.lower(PlatformUser.email) == actor.strip().lower()))).scalar_one_or_none()
+        async with db.begin_nested():       # a savepoint: a failed write here rolls back only itself, never the person's work
+            await audit_log(db, user_id, f"studio.{action}", "studio_item" if item_id else "studio",
+                            str(item_id) if item_id else None, {"by": actor, **_audit_detail(detail)}, org_id=org_id)
+    except Exception:  # noqa: BLE001 — never let the trail stop the work
+        logging.getLogger(__name__).exception("[studio] could not write %s to the audit trail", action)
 
 
 async def get(db: AsyncSession, org_id: uuid.UUID, item_id: uuid.UUID, who: A.Who, need: str = "viewer",
@@ -137,6 +185,10 @@ def glance(item: StudioItem) -> dict[str, Any]:
             return {"from": (body.get("from") or {}).get("record"),
                     "to": to.get("name") if to.get("kind") == "dataset" else to.get("record"),
                     "to_kind": to.get("kind"), "side": to.get("side"), "paused": bool(body.get("paused"))}
+        if item.kind == "term":
+            # a term's words and what it is about: text its author wrote, never a value from the data
+            return {"record": body.get("record") or None, "means": str(body.get("definition") or "")[:240],
+                    "number": bool(body.get("measure"))}
         if item.kind == "source":
             tables = body.get("tables") or []
             return {"source_kind": body.get("kind"), "tables": sum(1 for t in tables if t.get("use", True))}
@@ -149,8 +201,21 @@ def full(item: StudioItem, have: str) -> dict[str, Any]:
     return {**summary(item, have), "body": item.body or {}}
 
 
+async def _term_name_is_free(db: AsyncSession, org_id: uuid.UUID, name: str, besides: uuid.UUID | None = None) -> None:
+    """A term is found by its name, so an organisation has one meaning per name (any capitals): two
+    "Active customer" terms would make a report quietly pick one, which is exactly what a term prevents."""
+    q = select(StudioItem.id).where(StudioItem.org_id == org_id, StudioItem.kind == "term", StudioItem.deleted_at.is_(None),
+                                    func.lower(func.trim(StudioItem.name)) == name.strip().lower())
+    if besides:
+        q = q.where(StudioItem.id != besides)
+    if (await db.execute(q.limit(1))).first():
+        raise HTTPException(status_code=409, detail=f"There is already a term called “{name.strip()}”. Change that one, or pick another name.")
+
+
 async def create(db: AsyncSession, org_id: uuid.UUID, who: A.Who, kind: str, name: str, body: dict[str, Any],
                  folder_id: uuid.UUID | None = None) -> StudioItem:
+    if kind == "term":
+        await _term_name_is_free(db, org_id, name or "Untitled")
     if folder_id:
         await get(db, org_id, folder_id, who, "editor", kind="folder")
     item = StudioItem(id=uuid.uuid4(), org_id=org_id, kind=kind, name=(name or "Untitled")[:255],
@@ -166,6 +231,8 @@ async def save(db: AsyncSession, item: StudioItem, who: A.Who, *, name: str | No
                body: dict[str, Any] | None = None, folder_id: Any = ...) -> StudioItem:
     changed = False
     if name is not None and name.strip() and name.strip() != item.name:
+        if item.kind == "term":
+            await _term_name_is_free(db, item.org_id, name, besides=item.id)
         item.name, changed = name.strip()[:255], True
     if body is not None and body != (item.body or {}):
         item.body, changed = body, True

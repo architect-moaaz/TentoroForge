@@ -16,9 +16,11 @@ import csv
 import fnmatch
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
+import socket
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +31,109 @@ def egress_addresses() -> list[str]:
 
 class SourceProblem(RuntimeError):
     """A connection or a read failed; the message is for the person, with what to do."""
+
+
+# ── where a source may point (found 2026-12-16) ────────────────────────────────
+# A person types an address and Forge connects to it, from inside Forge's own network. Without a rule an
+# address can aim Forge at its own machine, at the cloud's metadata service (which hands out credentials),
+# or at a database nobody meant to open, and the answer comes back as rows. So: never a link-local or
+# metadata address, never a name that is not a plain host name, and no loopback or private network unless the
+# operator of a self-hosted Forge says so (FORGE_STUDIO_ALLOW_PRIVATE_SOURCES=1) — a hosted Forge reaches
+# customers' databases over the public internet, through the allowlisted addresses in `egress_addresses`.
+MAX_FETCH_BYTES = 50 * 1024 * 1024
+_HOST = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+_ALWAYS_NO = [ipaddress.ip_network(n) for n in ("169.254.0.0/16", "fe80::/10", "0.0.0.0/8", "fd00:ec2::254/128", "224.0.0.0/4", "ff00::/8", "240.0.0.0/4")]
+_PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "::1/128",
+                                              "fc00::/7", "192.0.0.0/24", "198.18.0.0/15")]
+
+
+def _private_ok() -> bool:
+    return os.environ.get("FORGE_STUDIO_ALLOW_PRIVATE_SOURCES", "").strip().lower() in ("1", "true", "yes")
+
+
+def _ips(host: str) -> list[Any]:
+    try:
+        return [ipaddress.ip_address(host.strip("[]"))]
+    except ValueError:
+        pass
+    try:
+        found = {a[4][0] for a in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except OSError:
+        # NOT FOUND IS NOT ALLOWED: a name that does not resolve now and does at connect time would pass
+        # unchecked (a name whose answers change on purpose). The connection would fail anyway.
+        raise SourceProblem(f"Forge cannot find a server called {host}. Check the address IT gave you.") from None
+    out = []
+    for a in found:
+        try:
+            out.append(ipaddress.ip_address(a.split("%")[0]))
+        except ValueError:
+            continue
+    return out
+
+
+def guard_host(host: Any) -> str:
+    """The host, if Forge may connect to it; else a SourceProblem saying why, in words."""
+    h = str(host or "").strip()
+    if not h or not (_HOST.match(h) or re.fullmatch(r"\[?[0-9A-Fa-f:.]+\]?", h)) or len(h) > 253:
+        raise SourceProblem("That address is not a server name or number. Use the plain address IT gave you, such as db.example.com.")
+    for ip in _ips(h):
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        if any(ip in n for n in _ALWAYS_NO) or ip.is_unspecified:
+            raise SourceProblem("That address is one Forge never connects to (it is not a database server's public address).")
+        if any(ip in n for n in _PRIVATE) and not _private_ok():
+            raise SourceProblem("That address is inside a private network, which Forge cannot reach from outside. "
+                                "Use the server's public address, and ask IT to allow Forge's addresses.")
+    return h
+
+
+def guard_port(port: Any, default: int) -> int:
+    try:
+        n = int(str(port).strip()) if str(port or "").strip() else default
+    except ValueError:
+        raise SourceProblem("The port is a number, like 5432.") from None
+    if not 1 <= n <= 65535:
+        raise SourceProblem("The port is a number from 1 to 65535.")
+    return n
+
+
+def guard_url(url: Any) -> str:
+    from urllib.parse import urlsplit
+
+    u = str(url or "").strip()
+    parts = urlsplit(u)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise SourceProblem("That web address must start with https:// (or http://).")
+    guard_host(parts.hostname)
+    return u
+
+
+class Got:
+    """What a web fetch returned."""
+    def __init__(self, status_code: int, headers: Any, content: bytes) -> None:
+        self.status_code, self.headers, self.content = status_code, headers, content
+
+    def json(self) -> Any:
+        return json.loads(self.content.decode("utf-8-sig"))
+
+
+def http_get(url: str, headers: dict[str, str] | None = None, *, follow: bool = False, transport: Any = None) -> Got:
+    """A GET that checks the address of every request (a redirect included) and stops reading at a size limit."""
+    import httpx
+
+    guard_url(url)
+
+    def check(request: Any) -> None:
+        guard_url(str(request.url))
+
+    with httpx.Client(timeout=30, follow_redirects=follow, event_hooks={"request": [check]}, transport=transport) as c:
+        with c.stream("GET", url, headers=headers or {}) as r:
+            body = bytearray()
+            for chunk in r.iter_bytes():
+                body += chunk
+                if len(body) > MAX_FETCH_BYTES:
+                    raise SourceProblem(f"That answer is larger than {MAX_FETCH_BYTES // 1024 // 1024} MB. Ask for a smaller page, or bring a file in instead.")
+            return Got(r.status_code, r.headers, bytes(body))
 
 
 @dataclass
@@ -51,24 +156,72 @@ def fingerprint(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _names(head: list[Any]) -> list[str]:
+    """Column names that are all different (capitals do not count: DuckDB reads `Status` and `status` as one).
+    A repeated name is kept as its own column, renamed `status_2`, never merged and never dropped."""
+    out: list[str] = []
+    taken: set[str] = set()
+    for i, h in enumerate(head):
+        base = str(h).strip() if h not in (None, "") else f"column_{i + 1}"
+        name, n = base, 1
+        while name.lower() in taken:
+            n += 1
+            name = f"{base}_{n}"
+        taken.add(name.lower())
+        out.append(name)
+    return out
+
+
+def _text(data: bytes) -> str:
+    """A file's text as its writer meant it: UTF-8 when it is, else Windows-1252 (what Excel writes in most of the
+    world), never quietly swapping letters for �."""
+    for enc in ("utf-8-sig", "cp1252"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("latin-1")
+
+
+#: What a file may hold once opened: an Excel file is a zip, so a few KB can claim gigabytes.
+MAX_OPENED_BYTES = 2 * 1024 ** 3
+MAX_PARQUET_ROWS = 50_000_000
+
+
 def parse_file(name: str, data: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """A file's tables as Arrow, and the rows set aside (with why).
-    CSV rows with the wrong number of columns are set aside, never dropped silently."""
+    CSV rows with the wrong number of columns are set aside, never dropped silently. A file that cannot be read
+    is a SourceProblem in words (never a raw error), whatever is wrong with it."""
+    low = name.lower()
+    kind = ("a CSV" if low.endswith((".csv", ".tsv", ".txt")) else "an Excel" if low.endswith((".xlsx", ".xlsm"))
+            else "a JSON" if low.endswith(".json") else "a Parquet" if low.endswith(".parquet") else None)
+    if kind is None:
+        raise SourceProblem(f"{name}: Data Studio reads CSV, Excel, JSON and Parquet files.")
+    try:
+        return _parse(name, low, data)
+    except SourceProblem:
+        raise
+    except Exception as exc:  # noqa: BLE001 — a damaged or disguised file can fail in any library, in any way
+        raise SourceProblem(f"{os.path.basename(name)} could not be read as {kind} file. It may be damaged, empty, or a different "
+                            f"kind of file with this ending. Open it where it came from and save it again as {kind.split()[-1]}.") from exc
+
+
+def _parse(name: str, low: str, data: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     import pyarrow as pa
 
-    low = name.lower()
     aside: list[dict[str, Any]] = []
     if low.endswith((".csv", ".tsv", ".txt")):
-        text = data.decode("utf-8-sig", errors="replace")
+        text = _text(data)
         dialect = csv.excel_tab if low.endswith(".tsv") else csv.excel
         try:
             dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t|") if not low.endswith(".tsv") else dialect
         except csv.Error:
             pass
+        csv.field_size_limit(16 * 1024 * 1024)
         rows = list(csv.reader(io.StringIO(text), dialect))
         if not rows:
             return {}, []
-        head = [h.strip() or f"column_{i + 1}" for i, h in enumerate(rows[0])]
+        head = _names(rows[0])
         good = []
         for n, r in enumerate(rows[1:], start=2):
             if not any(c.strip() for c in r):
@@ -80,7 +233,12 @@ def parse_file(name: str, data: bytes) -> tuple[dict[str, Any], list[dict[str, A
         cols = {h: [r[i] for r in good] for i, h in enumerate(head)}
         return {_stem(name): pa.table({h: pa.array(_typed(v)) for h, v in cols.items()})}, aside
     if low.endswith((".xlsx", ".xlsm")):
+        import zipfile
+
         from openpyxl import load_workbook
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if sum(i.file_size for i in z.infolist()) > MAX_OPENED_BYTES:
+                raise SourceProblem(f"{os.path.basename(name)} is far larger once opened than it looks. Save it as CSV or Parquet instead.")
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         out = {}
         for ws in wb.worksheets:
@@ -88,18 +246,18 @@ def parse_file(name: str, data: bytes) -> tuple[dict[str, Any], list[dict[str, A
             vals = [r for r in vals if any(c not in (None, "") for c in r)]
             if len(vals) < 1:
                 continue
-            head = [str(h).strip() if h not in (None, "") else f"column_{i + 1}" for i, h in enumerate(vals[0])]
-            body = [r + [None] * (len(head) - len(r)) for r in vals[1:]]
+            head = _names(vals[0])
+            body = [(r + [None] * (len(head) - len(r)))[:len(head)] for r in vals[1:]]
             out[slug(ws.title)] = pa.table({h: pa.array(_typed([_cell(r[i]) for r in body])) for i, h in enumerate(head)})
         return out, aside
     if low.endswith(".json"):
-        doc = json.loads(data.decode("utf-8-sig"))
+        doc = json.loads(_text(data))
         recs = _records(doc, "")
         return ({_stem(name): pa.Table.from_pylist([_flat(r) for r in recs])} if recs else {}), aside
-    if low.endswith(".parquet"):
-        import pyarrow.parquet as pq
-        return {_stem(name): pq.read_table(io.BytesIO(data))}, aside
-    raise SourceProblem(f"{name}: Data Studio reads CSV, Excel, JSON and Parquet files.")
+    import pyarrow.parquet as pq
+    if pq.ParquetFile(io.BytesIO(data)).metadata.num_rows > MAX_PARQUET_ROWS:
+        raise SourceProblem(f"{os.path.basename(name)} has more than {MAX_PARQUET_ROWS:,} rows. Split it, or connect its bucket instead.")
+    return {_stem(name): pq.read_table(io.BytesIO(data))}, aside
 
 
 def _stem(name: str) -> str:
@@ -211,11 +369,16 @@ class Postgres(Adapter):
                "choices": ["require", "prefer", "disable"]}, {"key": "schema", "label": "Schema", "default": "public"}]
 
     def _dsn(self, cfg: dict[str, Any]) -> str:
+        """The connection string, every value quoted by libpq's own rules: a database called
+        `x options=-c default_transaction_read_only=off` is a odd name, never a second setting."""
+        from psycopg2.extensions import make_dsn
+
         _need(cfg, "host", "database", "user")
-        return " ".join(f"{k}={v}" for k, v in (("host", cfg["host"]), ("port", cfg.get("port") or 5432),
-                                                 ("dbname", cfg["database"]), ("user", cfg["user"]),
-                                                 ("password", cfg.get("password") or ""),
-                                                 ("sslmode", cfg.get("sslmode") or "prefer")))
+        mode = str(cfg.get("sslmode") or "prefer")
+        if mode not in ("require", "prefer", "disable", "verify-full", "verify-ca", "allow"):
+            raise SourceProblem("The secure-connection setting must be one of: require, prefer, disable.")
+        return make_dsn(host=guard_host(cfg["host"]), port=guard_port(cfg.get("port"), 5432), dbname=str(cfg["database"]),
+                        user=str(cfg["user"]), password=str(cfg.get("password") or ""), sslmode=mode)
 
     def _con(self, cfg: dict[str, Any]):
         import psycopg2
@@ -266,8 +429,9 @@ class Postgres(Adapter):
 
     def duck(self, cfg, table, alias):
         dsn = self._dsn(cfg).replace("'", "''")
+        q = lambda n: str(n).replace('"', '""')  # noqa: E731 — a name with a quote in it stays one name
         return (["INSTALL postgres", "LOAD postgres", f"ATTACH IF NOT EXISTS '{dsn}' AS {alias} (TYPE postgres, READ_ONLY)"],
-                f'{alias}."{(cfg.get("schema") or "public")}"."{table}"')
+                f'{alias}."{q(cfg.get("schema") or "public")}"."{q(table)}"')
 
 
 class Redshift(Postgres):
@@ -284,9 +448,10 @@ class MySQL(Adapter):
 
     def _con(self, cfg):
         _need(cfg, "host", "database", "user")
+        host, port = guard_host(cfg["host"]), guard_port(cfg.get("port"), 3306)
         import pymysql
         try:
-            return pymysql.connect(host=cfg["host"], port=int(cfg.get("port") or 3306), user=cfg["user"],
+            return pymysql.connect(host=host, port=port, user=cfg["user"],
                                    password=cfg.get("password") or "", database=cfg["database"], connect_timeout=12,
                                    read_timeout=600)
         except Exception as exc:  # noqa: BLE001
@@ -324,10 +489,26 @@ class MySQL(Adapter):
 
     def duck(self, cfg, table, alias):
         _need(cfg, "host", "database", "user")
-        conn = (f"host={cfg['host']} port={cfg.get('port') or 3306} user={cfg['user']} "
-                f"passwd={cfg.get('password') or ''} db={cfg['database']}").replace("'", "''")
+        plain = {"host": guard_host(cfg["host"]), "port": guard_port(cfg.get("port"), 3306), "user": cfg["user"],
+                 "passwd": cfg.get("password") or "", "db": cfg["database"]}
+        # DuckDB's MySQL string is space-separated words: a value with a space or a quote in it would be read as more
+        # settings, so such a value is not passed live (a copy, read by the driver, takes any value).
+        if any(re.search(r"[\s'\"=;\\]", str(v)) for v in plain.values()):
+            raise SourceProblem("Reading this MySQL live cannot take a login or password with spaces or quote marks in it. "
+                                "Bring in a copy instead, or change the password.")
+        conn = " ".join(f"{k}={v}" for k, v in plain.items())
         return (["INSTALL mysql", "LOAD mysql", f"ATTACH IF NOT EXISTS '{conn}' AS {alias} (TYPE mysql, READ_ONLY)"],
-                f'{alias}."{table}"')
+                f'{alias}."{str(table).replace(chr(34), chr(34) * 2)}"')
+
+
+def _srv_targets(name: str) -> list[str]:
+    """The servers a `mongodb+srv://` name lists (its `_mongodb._tcp` SRV records)."""
+    try:
+        import dns.resolver
+        answers = dns.resolver.resolve(f"_mongodb._tcp.{name}", "SRV", lifetime=10)
+    except Exception as exc:  # noqa: BLE001 — no such record, or DNS down: refused in words
+        raise SourceProblem(f"Forge cannot find the MongoDB servers listed for {name}. Check the connection string.") from exc
+    return [str(r.target).rstrip(".") for r in answers]
 
 
 class Mongo(Adapter):
@@ -336,6 +517,16 @@ class Mongo(Adapter):
 
     def _client(self, cfg):
         _need(cfg, "uri", "database")
+        m = re.match(r"^mongodb(?:\+srv)?://(?:[^@/]*@)?([^/?]+)", str(cfg["uri"]).strip())
+        if not m:
+            raise SourceProblem("The connection string must start with mongodb:// (or mongodb+srv://).")
+        for node in m.group(1).split(","):
+            guard_host(re.sub(r":\d+$", "", node.strip()))
+        if str(cfg["uri"]).strip().startswith("mongodb+srv://"):
+            # A +srv name only says where the servers are listed: the servers pymongo connects to are the
+            # SRV record's targets, and each is checked like any other address.
+            for target in _srv_targets(m.group(1).strip()):
+                guard_host(target)
         import pymongo
         try:
             c = pymongo.MongoClient(cfg["uri"], serverSelectionTimeoutMS=12000)
@@ -452,9 +643,10 @@ class SFTP(Adapter):
 
     def _open(self, cfg):
         _need(cfg, "host", "user")
+        where = (guard_host(cfg["host"]), guard_port(cfg.get("port"), 22))
         import paramiko
         try:
-            t = paramiko.Transport((cfg["host"], int(cfg.get("port") or 22)))
+            t = paramiko.Transport(where)
             t.banner_timeout = 15
             if cfg.get("private_key"):
                 key = None
@@ -551,7 +743,7 @@ class GoogleSheet(Adapter):
     def _get(self, cfg) -> bytes:
         import httpx
         try:
-            r = httpx.get(self._csv_url(cfg), timeout=30, follow_redirects=True)
+            r = http_get(self._csv_url(cfg), follow=True)
         except httpx.HTTPError as exc:
             raise _network_words(exc, "Google Sheets") from exc
         if r.status_code != 200 or "text/html" in r.headers.get("content-type", ""):
@@ -581,7 +773,7 @@ class WebAPI(Adapter):
         import httpx
         headers = {cfg.get("header_name") or "Authorization": cfg["header_value"]} if cfg.get("header_value") else {}
         try:
-            r = httpx.get(cfg["url"], headers=headers, timeout=30)
+            r = http_get(cfg["url"], headers)
         except httpx.HTTPError as exc:
             raise _network_words(exc, "That web address") from exc
         if r.status_code in (401, 403):

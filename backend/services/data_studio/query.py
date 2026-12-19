@@ -27,10 +27,11 @@ always true to what ran.
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import difflib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from services.data_studio import store
@@ -41,7 +42,8 @@ BUCKETS = ("day", "week", "month", "quarter", "year")
 OPS = ("is", "is_not", "in", "gt", "gte", "lt", "lte", "between", "contains", "empty", "not_empty")
 WINDOWS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month", "last_7_days",
            "last_30_days", "last_90_days", "this_quarter", "this_year", "last_year", "all")
-SHOWS = ("auto", "number", "bar", "line", "table")
+SHOWS = ("auto", "number", "bar", "line", "donut", "table")
+COMPARES = ("previous_period", "last_year")
 MAX_LIMIT = 1000
 _NUMERIC = ("money", "number")
 _DATES = ("date", "time")
@@ -71,6 +73,18 @@ class QueryProblem(ValueError):
 class Checked:
     record: RecordType
     q: dict[str, Any]
+    #: A term named in `where`, by its stored name, as the conditions it stands for now.
+    #: The saved object keeps the name, so a term changed later changes every report that uses it.
+    terms: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: What each of those terms means, in the words its author gave.
+    said: dict[str, str] = field(default_factory=dict)
+
+    def conditions(self) -> list[dict[str, Any]]:
+        """`where` with each term replaced by its conditions: what the SQL is built from."""
+        out: list[dict[str, Any]] = []
+        for c in self.q["where"]:
+            out.extend(self.terms[c["term"]] if c.get("term") else [c])
+        return out
 
 
 # ── checking ───────────────────────────────────────────────────────────────
@@ -157,6 +171,54 @@ def _formula_kind(f: Any) -> str:
     return {"money": "number", "number": "number", "date": "date", "time": "date", "flag": "flag"}.get(f.kind, "text")
 
 
+
+def _term(cat: Catalogue, record: RecordType, name: Any) -> dict[str, Any]:
+    """An agreed term by name, if it can stand in this report: the words, or a plain refusal."""
+    terms = getattr(cat, "terms", None) or {}
+    t = terms.get(str(name or "").strip().lower())
+    if t is None:
+        have = ", ".join(v["name"] for v in terms.values()) or "none yet"
+        near = difflib.get_close_matches(str(name or "").lower(), list(terms), n=1, cutoff=0.6)
+        raise QueryProblem(f"There is no agreed term “{name}”" + (f" — did you mean {terms[near[0]]['name']}?" if near
+                                                                else f". Terms you have: {have}."))
+    if t.get("record") and t["record"] != record.key:
+        home = next((r for r in (cat.records() if hasattr(cat, "records") else []) if r.key == t["record"]), None)
+        raise QueryProblem(f"“{t['name']}” is defined on {home.label if home else t['record']}"
+                           + (f" ({home.app_name})" if home else "") + f", not on {record.label}.")
+    return t
+
+
+def _condition(record: RecordType, c: Any, cf: dict[str, CalcField]) -> dict[str, Any]:
+    """One condition, made safe and complete, or a QueryProblem."""
+    if isinstance(c, dict) and c.get("term"):
+        raise QueryProblem("A term cannot be built from another term.")
+    c = c if isinstance(c, dict) else {}
+    f = _field(record, c.get("field"), purpose="filter on", calcs=cf)
+    op = str(c.get("op") or "is")
+    if op not in OPS:
+        raise QueryProblem(f"“{op}” is not a condition Data Studio knows.")
+    value = c.get("value")
+    if op in ("gt", "gte", "lt", "lte", "between") and f.kind not in _NUMERIC + _DATES:
+        raise QueryProblem(f"“{f.label}” cannot be more or less than something.")
+    if op == "in" and not isinstance(value, list):
+        value = [value]
+    if op == "between" and not (isinstance(value, list) and len(value) == 2):
+        raise QueryProblem("“between” needs two values.")
+    if op in ("is", "is_not") and f.kind == "flag":
+        value = str(value).strip().lower() in ("true", "yes", "1")
+    if f.kind == "choice" and op in ("is", "is_not", "in") and f.choices:
+        wanted = value if isinstance(value, list) else [value]
+        fixed = []
+        for v in wanted:
+            norm = lambda x: re.sub(r"[\s_\-]+", "", str(x or "")).lower()  # noqa: E731
+            match = next((ch for ch in f.choices if norm(ch) == norm(v)), None)
+            if match is None:
+                raise QueryProblem(f"“{v}” is not a {f.label.lower()}; it can be {', '.join(f.choices[:10])}.")
+            fixed.append(match)
+        value = fixed if isinstance(value, list) else fixed[0]
+    return {"field": f.name, "op": op, "value": value}
+
+
 def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     """The object, made safe and complete, or a QueryProblem saying why not."""
     if not isinstance(q, dict):
@@ -181,6 +243,16 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
 
     measures = []
     for i, m in enumerate([] if columns else (q.get("measures") or [{"aggregation": "count"}])):
+        m = m if isinstance(m, dict) else {}
+        agg_term = None
+        if m.get("term"):
+            # a measure the organisation agreed ("Net revenue"): its definition is read now, never copied into the report
+            t = _term(cat, record, m["term"])
+            if not isinstance(t.get("measure"), dict):
+                raise QueryProblem(f"“{t['name']}” is a way to pick records, not a number to work out.")
+            agg_term = t["name"]
+            m = {**m, "aggregation": t["measure"].get("aggregation"), "field": t["measure"].get("field"),
+                 "as": m.get("as")}
         agg = str((m or {}).get("aggregation") or "count")
         if agg not in AGGREGATIONS:
             raise QueryProblem(f"“{agg}” is not a way to add things up.")
@@ -196,7 +268,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             if agg in ("min", "max") and f.kind not in _NUMERIC + _DATES:
                 raise QueryProblem(f"“{f.label}” has no smallest or largest.")
         shown_as = "share" if m.get("as") == "share" and agg in ("count", "sum", "distinct") else None
-        measures.append({"key": mkey, "aggregation": agg, "field": f.name if f else None, **({"as": shown_as} if shown_as else {})})
+        measures.append({"key": mkey, "aggregation": agg, "field": f.name if f else None,
+                         **({"as": shown_as} if shown_as else {}), **({"term": agg_term} if agg_term else {})})
     if len(measures) > 6:
         raise QueryProblem("A report shows at most six values at once.")
 
@@ -213,32 +286,15 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
                                "group by something like a status, a name or a date instead.")
         dims.append({"field": f.name, "bucket": bucket})
 
-    where = []
+    where, used_terms, said = [], {}, {}
     for c in q.get("where") or []:
-        f = _field(record, (c or {}).get("field"), purpose="filter on", calcs=cf)
-        op = str(c.get("op") or "is")
-        if op not in OPS:
-            raise QueryProblem(f"“{op}” is not a condition Data Studio knows.")
-        value = c.get("value")
-        if op in ("gt", "gte", "lt", "lte", "between") and f.kind not in _NUMERIC + _DATES:
-            raise QueryProblem(f"“{f.label}” cannot be more or less than something.")
-        if op == "in" and not isinstance(value, list):
-            value = [value]
-        if op == "between" and not (isinstance(value, list) and len(value) == 2):
-            raise QueryProblem("“between” needs two values.")
-        if op in ("is", "is_not") and f.kind == "flag":
-            value = str(value).strip().lower() in ("true", "yes", "1")
-        if f.kind == "choice" and op in ("is", "is_not", "in") and f.choices:
-            wanted = value if isinstance(value, list) else [value]
-            fixed = []
-            for v in wanted:
-                norm = lambda x: re.sub(r"[\s_\-]+", "", str(x or "")).lower()  # noqa: E731
-                match = next((ch for ch in f.choices if norm(ch) == norm(v)), None)
-                if match is None:
-                    raise QueryProblem(f"“{v}” is not a {f.label.lower()}; it can be {', '.join(f.choices[:10])}.")
-                fixed.append(match)
-            value = fixed if isinstance(value, list) else fixed[0]
-        where.append({"field": f.name, "op": op, "value": value})
+        if isinstance(c, dict) and c.get("term"):
+            t = _term(cat, record, c["term"])
+            used_terms[t["name"]] = [_condition(record, x, cf) for x in t.get("where") or []]
+            said[t["name"]] = str(t.get("definition") or "").strip()
+            where.append({"term": t["name"]})
+        else:
+            where.append(_condition(record, c, cf))
 
     period = None
     p = q.get("period")
@@ -252,6 +308,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             window = "all"
         period = {"field": f.name, "window": window, "range": rng}
 
+    compare = _check_compare(q.get("compare"), period, measures, dims, columns)
+
     sort = q.get("sort") if isinstance(q.get("sort"), dict) else None
     keys = {m["key"] for m in measures} | {d["field"] for d in dims} | set(columns)
     if sort and sort.get("by") not in keys:
@@ -264,7 +322,158 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         out["calcs"] = calcs
     if columns:
         out["columns"] = columns
-    return Checked(record, out)
+    if compare:
+        out["compare"] = compare
+    return Checked(record, out, used_terms, said)
+
+
+def _check_compare(raw: Any, period: dict[str, Any] | None, measures: list[dict[str, Any]],
+                   dims: list[dict[str, Any]], columns: list[str]) -> Any:
+    """`"previous_period"`, `"last_year"` or `{"target": n}`, or a QueryProblem saying what it needs."""
+    if raw in (None, "", False):
+        return None
+    if columns or not measures:
+        raise QueryProblem("Only a report that adds things up can be compared; a list of records cannot.")
+    if isinstance(raw, dict) and "target" in raw:
+        try:
+            target = float(raw["target"])
+        except (TypeError, ValueError):
+            raise QueryProblem("A target has to be a number.") from None
+        if dims:
+            raise QueryProblem("A target is compared with one number; take out the grouping, or compare with an earlier period.")
+        if len(measures) != 1:
+            raise QueryProblem("A target is compared with one number; keep one value.")
+        if target != target or abs(target) == float("inf"):
+            raise QueryProblem("A target has to be a number.")
+        return {"target": target}
+    if raw not in COMPARES:
+        raise QueryProblem("Compare with the previous period, the same period last year, or a target.")
+    if not period or (period.get("window") in (None, "all") and not period.get("range")):
+        raise QueryProblem("To compare with an earlier period, say which period this report is for "
+                           "(for example last month).")
+    return raw
+
+
+def _add_months(d: dt.date, n: int) -> dt.date:
+    y, m = divmod(d.year * 12 + d.month - 1 + n, 12)
+    last = (dt.date(y + (m == 11), (m + 1) % 12 + 1, 1) - dt.timedelta(days=1)).day
+    return dt.date(y, m + 1, min(d.day, last))
+
+
+def _date(v: Any) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def current_period(p: dict[str, Any], today: dt.date | None = None) -> tuple[dt.date, dt.date]:
+    """[from, to) a period object stands for; a QueryProblem when it has no start or no end."""
+    lo, hi = window_range(p["window"], today) if p.get("window") else (None, None)
+    rng = p.get("range") or {}
+    lo, hi = _date(rng.get("from")) or lo, _date(rng.get("to")) or hi
+    if lo is None or hi is None or hi <= lo:
+        raise QueryProblem("To compare with an earlier period, the period needs a start and an end.")
+    return lo, hi
+
+
+def comparison_period(p: dict[str, Any], mode: str, today: dt.date | None = None) -> tuple[dt.date, dt.date, str]:
+    """The earlier period to compare with — [from, to) and its name in words — cut to the same number
+    of days when this one is still running, so a half-finished month is not set beside a whole one."""
+    t = today or dt.date.today()
+    lo, hi = current_period(p, t)
+    window = p.get("window") if not (p.get("range") or {}).get("from") and not (p.get("range") or {}).get("to") else None
+    if mode == "last_year":
+        plo, phi = _add_months(lo, -12), _add_months(hi, -12)
+        said = "the same period last year"
+    elif window in ("this_month", "last_month"):
+        plo, phi, said = _add_months(lo, -1), lo, "the month before"
+    elif window == "this_quarter":
+        plo, phi, said = _add_months(lo, -3), lo, "the quarter before"
+    elif window in ("this_year", "last_year"):
+        plo, phi, said = _add_months(lo, -12), lo, "the year before"
+    elif window in ("this_week", "last_week"):
+        plo, phi, said = lo - dt.timedelta(days=7), lo, "the week before"
+    else:
+        span = hi - lo
+        plo, phi, said = lo - span, lo, "the period just before"
+    if hi > t + dt.timedelta(days=1) and lo <= t:      # still running: only as many days as have passed
+        elapsed = (t + dt.timedelta(days=1)) - lo
+        phi = min(phi, plo + elapsed)
+        said += f" ({elapsed.days} day{'s' if elapsed.days != 1 else ''} so far)"
+    return plo, phi, said
+
+
+def _pct(now: Any, before: Any) -> float | None:
+    try:
+        if now is None or before is None or float(before) == 0:
+            return None
+        return round((float(now) - float(before)) / abs(float(before)) * 100, 1)
+    except (TypeError, ValueError):
+        return None
+
+
+def _with_comparison(org_id: Any, cat: Catalogue, checked: "Checked", allowed: Any, cols: list[dict[str, Any]],
+                     rows: list[list[Any]], today: dt.date | None = None) -> tuple[list[dict[str, Any]], list[list[Any]], str]:
+    """The report's columns and rows with the earlier period (or the target) beside each value, and what it was in words."""
+    import duckdb
+
+    cmp_ = checked.q["compare"]
+    measures = [c for c in cols if c["role"] == "measure"]
+    first_m = next(i for i, c in enumerate(cols) if c["role"] == "measure")
+    if isinstance(cmp_, dict):
+        target = cmp_["target"]
+        extra = [{"key": f"{measures[0]['key']}__target", "label": "Target", "kind": measures[0]["kind"], "role": "compare"},
+                 {"key": f"{measures[0]['key']}__change", "label": "Against the target", "kind": "percent", "role": "compare"}]
+        out = [r + [target, _pct(r[first_m], target)] for r in rows]
+        return cols + extra, out, f"compared with a target of {target:,.2f}".rstrip("0").rstrip(".")
+    plo, phi, said = comparison_period(checked.q["period"], cmp_, today)
+    q2 = copy.deepcopy(checked.q)
+    q2["period"] = {"field": checked.q["period"]["field"], "window": None, "range": {"from": plo.isoformat(), "to": phi.isoformat()}}
+    c2 = Checked(checked.record, q2, checked.terms, checked.said)
+    sql, params, _cols2, prep = compile_sql(org_id, cat, c2, allowed)
+    con = duckdb.connect()
+    try:
+        register(con, prep)
+        before = [[_json(v) for v in r] for r in con.execute(sql, params).fetchall()]
+    except duckdb.Error as exc:
+        raise QueryProblem(said_plainly(exc, checked, cat)) from exc
+    finally:
+        con.close()
+    dim_idx = [i for i, c in enumerate(cols) if c["role"] == "dimension"]
+    stepped = any(cols[i].get("bucket") for i in dim_idx)
+    m_idx = [i for i, c in enumerate(cols) if c["role"] == "measure"]
+
+    def group(r: list[Any]) -> tuple:
+        return tuple(r[i] for i in dim_idx if not cols[i].get("bucket"))
+
+    if stepped:   # a series by day or month: the Nth step of this period beside the Nth step of the earlier one
+        seen: dict[tuple, int] = {}
+        prior: dict[tuple, list[list[Any]]] = {}
+        for r in before:
+            prior.setdefault(group(r), []).append(r)
+        match = []
+        for r in rows:
+            g = group(r)
+            n = seen.get(g, 0)
+            seen[g] = n + 1
+            match.append((prior.get(g) or [])[n] if n < len(prior.get(g) or []) else None)
+    else:
+        by_key = {tuple(r[i] for i in dim_idx): r for r in before}
+        match = [by_key.get(tuple(r[i] for i in dim_idx)) for r in rows]
+    extra = []
+    for i in m_idx:
+        extra.append({"key": f"{cols[i]['key']}__prev", "label": f"{cols[i]['label']} ({said})", "kind": cols[i]["kind"], "role": "compare"})
+        extra.append({"key": f"{cols[i]['key']}__change", "label": f"{cols[i]['label']}: change", "kind": "percent", "role": "compare"})
+    out = []
+    for r, m in zip(rows, match):
+        add: list[Any] = []
+        for n, i in enumerate(m_idx):
+            # nothing before: no records, no money, nobody — a count or a total is zero there, an average or a largest is not known
+            prev = m[i] if m else (0 if checked.q["measures"][n]["aggregation"] in ("count", "sum", "distinct") else None)
+            add += [prev, _pct(r[i], prev)]
+        out.append(r + add)
+    return cols + extra, out, f"compared with {said}: {plo:%d %b %Y} to {(phi - dt.timedelta(days=1)):%d %b %Y}"
 
 
 # ── periods ────────────────────────────────────────────────────────────────
@@ -489,7 +698,7 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
         kind = "percent" if m.get("as") == "share" else \
             f.kind if f and m["aggregation"] in ("sum", "avg", "median", "min", "max") else "number"
         cols.append({"key": m["key"], "label": measure_label(r, m, q), "kind": kind, "role": "measure"})
-    conds = [s.cond(c) for c in q["where"]]
+    conds = [s.cond(c) for c in checked.conditions()]
     if q["period"]:
         conds += s.period(q["period"])
     own = s.restrict("t", r)
@@ -526,6 +735,22 @@ def register(con: Any, prep: dict[str, Any]) -> None:
                                "Try again, or bring in a copy instead.") from None
     for name, ids in (prep.get("tables") or {}).items():
         con.register(name, pa.table({"id": pa.array(ids, type=pa.string())}))
+    if not prep.get("setup"):
+        lock_to_the_copy(con)
+
+
+def lock_to_the_copy(con: Any) -> None:
+    """A second wall behind the bound parameters: an answering connection may read the studio folder and nothing
+    else. No file on this server (`read_text('/etc/…')`), no write (`COPY … TO`), no `ATTACH`, no extension — and it
+    cannot be switched back on. (A connection that must reach a bucket or a live source has `setup`, and is not
+    locked: it needs the network. Nothing a person types is ever put in SQL text either way.)"""
+    from pathlib import Path
+
+    here = store.root()
+    allowed = sorted({str(here), str(Path(here).resolve())})
+    con.execute("SET allowed_directories=[" + ", ".join("'" + a.replace("'", "''") + "'" for a in allowed) + "]")
+    con.execute("SET enable_external_access=false")
+    con.execute("SET lock_configuration=true")
 
 
 def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) -> dict[str, Any]:
@@ -544,8 +769,11 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
     finally:
         con.close()
     rows = [[_json(v) for v in row] for row in raw]
+    said = ""
+    if checked.q.get("compare"):
+        cols, rows, said = _with_comparison(org_id, cat, checked, allowed, cols, rows)
     return {"query": checked.q, "columns": cols, "rows": rows,
-            "chart": pick_chart(checked.q, cols, rows), "how": how(checked)}
+            "chart": pick_chart(checked.q, cols, rows), "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
 
 
 _MISSING_COLUMN = re.compile(r'column (?:named )?"([^"]+)"|Referenced column "?([^"\s]+)"? not found', re.I)
@@ -587,12 +815,16 @@ def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[An
     if q.get("show") and q["show"] != "auto":
         return q["show"]
     dims = [c for c in cols if c["role"] == "dimension"]
+    shown = [c for c in cols if c["role"] != "compare"]
     if len([c for c in cols if c["role"] == "measure"]) > 1:
         return "table"
     if not dims:
-        return "number" if len(rows) == 1 and len(cols) == 1 else "table"
+        return "number" if len(rows) == 1 and len(shown) == 1 else "table"
     if dims[0].get("bucket"):
         return "line"
+    if len(dims) == 1 and not dims[0].get("bucket") and 2 <= len(rows) <= 6 \
+            and any(c["role"] == "measure" and c["kind"] == "percent" for c in cols):
+        return "donut"          # parts of a whole (spec §3.4): a share, a few categories
     if len(dims) == 1 and len(rows) <= 25:
         return "bar"
     return "table"
@@ -601,6 +833,8 @@ def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[An
 # ── words ──────────────────────────────────────────────────────────────────
 
 def measure_label(r: RecordType, m: dict[str, Any], q: dict[str, Any] | None = None) -> str:
+    if m.get("term"):
+        return f"{m['term']} (% of all)" if m.get("as") == "share" else str(m["term"])
     f = lookup(r, q or {}, m["field"]) if m.get("field") else None
     name = f.label.lower() if f else ""
     text = {"count": f"Number of {r.label.lower()} records",
@@ -623,6 +857,10 @@ def how(checked: Checked) -> str:
     for m in q["measures"]:
         f = lookup(r, q, m["field"]) if m.get("field") else None
         label = f.label.lower() if f else ""
+        if m.get("term"):
+            verbs.append(f"worked out {m['term']} as your organisation agreed"
+                         + (" as a share of the whole" if m.get("as") == "share" else ""))
+            continue
         verbs.append({"count": "counted the records", "sum": f"added up {label}", "avg": f"averaged {label}",
                       "median": f"took the middle value of {label}",
                       "min": f"took the smallest {label}", "max": f"took the largest {label}",
@@ -635,6 +873,10 @@ def how(checked: Checked) -> str:
         text = "I " + " and ".join(verbs) + f" in {r.label} ({r.app_name})"
     conds = []
     for c in q["where"]:
+        if c.get("term"):
+            meaning = checked.said.get(c["term"])
+            conds.append(f"it is “{c['term']}”" + (f" ({meaning.rstrip('.')})" if meaning else ""))
+            continue
         f = lookup(r, q, c["field"])
         name = f.label.lower()
         conds.append({"is": f"{name} is {_value(c['value'])}", "is_not": f"{name} is not {_value(c['value'])}",

@@ -26,6 +26,8 @@ from database import get_db
 from models.auth import PlatformUser
 from models.org import OrgMemberRole
 from services.data_studio import access as A
+from services.data_studio.aiguard import ai_thread
+from services.data_studio import doorway
 from services.data_studio import ask as AI
 from services.data_studio import explore as E
 from services.data_studio import export as X
@@ -115,7 +117,10 @@ async def overview(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_u
                             "choices": f.choices, "links_to": f.links_to} for f in r.fields],
                 "links": sorted({f.links_to for f in r.fields if f.links_to}),
             })
+        is_app = getattr(a, "kind", "app") == "app"
         apps.append({"short_id": a.short_id, "name": a.name, "kind": getattr(a, "kind", "app"), "records": records,
+                     # whether the app's door is ready (admins only: it says how an app is set up)
+                     "door": doorway.state(a.output_dir) if (is_app and c.who.is_admin) else None,
                      **_freshness(m, a.short_id)})
     return {"apps": apps, "links": [l.__dict__ for l in cat.links],
             "state": "copying" if str(org_id) in _COPYING else m.get("state", "empty"),
@@ -171,6 +176,30 @@ async def refresh(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_us
     await _admin(org_id, user, db)
     start_copy(org_id)
     return {"state": "copying"}
+
+
+@router.post("/apps/{short_id}/prepare")
+async def prepare_app(org_id: uuid.UUID, short_id: str, user: PlatformUser = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Make one app's Data Studio door ready (its key and its route file), so each
+    person's own rows and writes can go through it. Owners and admins."""
+    await _admin(org_id, user, db)
+    cat, found = await O.catalogue_for(db, org_id)
+    project = next((p for p in found if p.short_id == short_id), None)
+    app = next((a for a in cat.apps if a.short_id == short_id and getattr(a, "kind", "app") == "app"), None)
+    if project is None or app is None:
+        raise HTTPException(status_code=404, detail="That app is not in your organisation.")
+    if not project.output_dir:
+        raise HTTPException(status_code=409, detail="This app has no files on this platform yet, so there is nothing to prepare.")
+    doc = O._blueprint(project.output_dir)
+    try:
+        out = await asyncio.to_thread(doorway.prepare, project.output_dir, doc)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    slices.forget(short_id)
+    await I.event(db, org_id, None, user.email, "app_prepared", {"app": short_id, "files": len(out["changed"])})
+    await db.commit()
+    return out
 
 
 class ExploreIn(BaseModel):
@@ -271,7 +300,7 @@ async def formula_in_words(org_id: uuid.UUID, body: FormulaIn, user: PlatformUse
     ctx = await R.context(db, org_id)
     with acting(user=user.email, org=str(org_id)), \
             usage_scope(agent="data_studio_formula", project=f"studio-{org_id}", phase="change", kind="generation"):
-        said = await asyncio.to_thread(AI.formula_from_words, ctx.cat, body.record, body.words, calcs=body.calcs)
+        said = await ai_thread(AI.formula_from_words, ctx.cat, body.record, body.words, calcs=body.calcs)
     if "cannot" in said:
         raise HTTPException(status_code=422, detail=said["cannot"])
     return await _sample(org_id, c, db, body, said["label"], said["expression"])
@@ -297,7 +326,7 @@ async def ask(org_id: uuid.UUID, body: AskIn, user: PlatformUser = Depends(get_c
     terms = await _terms(db, org_id)
     with acting(user=user.email, org=str(org_id)), \
             usage_scope(agent="data_studio_ask", project=f"studio-{org_id}", phase="change", kind="generation"):
-        said = await asyncio.to_thread(AI.ask, ctx.cat, body.question, history=body.history[-3:],
+        said = await ai_thread(AI.ask, ctx.cat, body.question, history=body.history[-3:],
                                        current=body.current, terms=terms)
     if "query" not in said:
         return {"kind": "clarify" if "clarify" in said else "cannot", "question": body.question, **said}
@@ -424,6 +453,9 @@ async def update_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch,
                       user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     c = await _ctx(org_id, user, db)
     item, have = await I.get(db, org_id, item_id, c.who, "editor")
+    if item.kind == "term" and not c.who.is_admin:
+        # A term reaches row rules (`runner.dataset_rows`): who may change one decides what others see.
+        raise HTTPException(status_code=403, detail="Terms are agreed for everyone, so owners and admins change them.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(item.kind, body.body, cat) if body.body is not None else None
     if body.move and body.folder_id:
@@ -461,6 +493,9 @@ async def restore_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RestoreIn,
                        user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     c = await _ctx(org_id, user, db)
     item, have = await I.get(db, org_id, item_id, c.who, "editor")
+    if item.kind == "term" and not c.who.is_admin:
+        # A term reaches row rules (`runner.dataset_rows`): who may change one decides what others see.
+        raise HTTPException(status_code=403, detail="Terms are agreed for everyone, so owners and admins change them.")
     await I.restore(db, item, c.who, body.version)
     await db.commit()
     return I.full(item, have)
@@ -546,7 +581,7 @@ async def draft_board(org_id: uuid.UUID, body: DraftIn, user: PlatformUser = Dep
     terms = await _terms(db, org_id)
     with acting(user=user.email, org=str(org_id)), \
             usage_scope(agent="data_studio_draft", project=f"studio-{org_id}", phase="change", kind="generation"):
-        got = await asyncio.to_thread(AI.draft_board, cat, body.for_whom, terms=terms)
+        got = await ai_thread(AI.draft_board, cat, body.for_whom, terms=terms)
     if "cannot" in got:
         raise HTTPException(status_code=422, detail=got["cannot"])
     item = await I.create(db, org_id, c.who, "board", got["name"], I.clean("board", got["body"]))

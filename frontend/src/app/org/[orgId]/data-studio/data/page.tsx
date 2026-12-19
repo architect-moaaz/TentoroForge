@@ -6,9 +6,31 @@ import { use, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Boxes, Lock, Plus, Search, X } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, show, studio, studio2, type Condition, type StudioRecord } from "@/lib/data-studio";
+import { ago, show, studio, studio2, type Condition, type StudioApp, type StudioRecord } from "@/lib/data-studio";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { Badge, btn, Empty, Facts, Notice, pick, Spinner, StudioPage } from "@/components/data-studio/kit";
+
+/** Owners and admins only: an app that cannot yet act for each person says so, with the one button that fixes it. */
+function PrepareApp({ orgId, app }: { orgId: string; app: StudioApp }) {
+  const qc = useQueryClient();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true); setProblem(null);
+    try { await studio.prepare(orgId, app.short_id); await qc.invalidateQueries({ queryKey: ["studio", orgId] }); }
+    catch (e) { setProblem(e instanceof ApiError ? e.message : "Could not prepare this app."); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="mx-2 space-y-1.5 rounded-lg bg-ds-wash px-2.5 py-2 text-xs text-ds-ink-2" data-testid="door-not-ready">
+      <p>{app.door?.say}</p>
+      <button type="button" onClick={run} disabled={busy} className="font-medium text-ds-act hover:underline disabled:opacity-60">
+        {busy ? "Preparing…" : "Prepare this app"}
+      </button>
+      {problem && <p role="alert" className="text-ds-bad">{problem}</p>}
+    </div>
+  );
+}
 
 function YourData({ orgId }: { orgId: string }) {
   const { data: overview, isLoading } = useOverview(orgId);
@@ -56,6 +78,7 @@ function YourData({ orgId }: { orgId: string }) {
                         : <Badge>Not copied</Badge>}
                     </div>
                     {a.error && <p className="px-2 text-xs text-ds-warn">{a.error}</p>}
+                    {a.kind !== "source" && a.door && !a.door.ready && <PrepareApp orgId={orgId} app={a} />}
                     {shown.map((r) => {
                       const on = picked === r.key;
                       return (

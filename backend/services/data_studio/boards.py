@@ -25,6 +25,12 @@ def _date_field(r: RecordType, q: dict[str, Any]) -> str | None:
     return None
 
 
+def _plain(v: Any) -> bool:
+    """A text, number, yes/no, nothing, or a short list of those — never an object."""
+    one = (str, int, float, bool, type(None))
+    return isinstance(v, one) or (isinstance(v, list) and len(v) <= 200 and all(isinstance(x, one) for x in v))
+
+
 def with_filters(cat: Catalogue, q: dict[str, Any], filters: list[dict[str, Any]], period: str | None,
                  cut: list[dict[str, Any]] | None = None) -> tuple[dict[str, Any], list[str]]:
     """The tile's object with the board's filters (and a link's cut) laid over it,
@@ -36,11 +42,15 @@ def with_filters(cat: Catalogue, q: dict[str, Any], filters: list[dict[str, Any]
         return q, skipped
     where = list(q.get("where") or [])
     for f in filters or []:
+        # Filters can come from a stranger on an editable link: anything that is not a label and a plain value is
+        # not a filter, and is passed over rather than trusted or thrown on.
+        if not isinstance(f, dict) or not isinstance(f.get("label"), str) or not _plain(f.get("value")):
+            continue
         if f.get("value") in (None, "", []):
             continue
-        field = next((x for x in r.fields if x.label.lower() == str(f["label"]).lower() and not x.sensitive), None)
+        field = next((x for x in r.fields if x.label.lower() == f["label"].lower() and not x.sensitive), None)
         if field is None:
-            skipped.append(f["label"])
+            skipped.append(f["label"][:80])
             continue
         where = [w for w in where if w.get("field") != field.name]
         where.append({"field": field.name, "op": "in" if isinstance(f["value"], list) else "is", "value": f["value"]})

@@ -122,3 +122,29 @@ def test_every_kind_has_a_form_and_the_unready_ones_say_why():
         S.adapter("snowflake").test({})
     tables, aside = S.parse_file("x.csv", b"a;b\n1;2\n3;4\n")
     assert tables["x"].num_rows == 2 and tables["x"].column("a").to_pylist() == [1.0, 3.0]
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_upload_is_refused_in_words_and_leaves_nothing_behind(studio):
+    o, b = studio.owner, studio.base
+    s = await o.post(f"{b}/sources", json={"name": "Damaged", "kind": "file"})
+    sid = s.json()["id"]
+    for name, data in (("report.xlsx", b"not a zip at all"), ("rows.parquet", b"PAR1 junk"), ("x.json", b"{oops"), ("a.exe", b"MZ")):
+        r = await o.post(f"{b}/sources/{sid}/upload", files={"file": (name, data, "application/octet-stream")})
+        assert r.status_code == 422, (name, r.status_code, r.text[:120])
+        assert "Traceback" not in r.text and ("could not be read" in r.text or "reads CSV" in r.text)
+    shown = (await o.get(f"{b}/sources/{sid}")).json()
+    assert not shown.get("tables")                                  # nothing half-made from the failures
+    # and a good file still goes in afterwards
+    ok = await o.post(f"{b}/sources/{sid}/upload", files={"file": ("sales.csv", b"region,amount\nRiyadh,100\nRiyadh,50\n", "text/csv")})
+    assert ok.status_code == 200 and ok.json()["tables"][0]["rows"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_column_in_an_uploaded_file_keeps_all_its_data(studio):
+    o, b = studio.owner, studio.base
+    sid = (await o.post(f"{b}/sources", json={"name": "Twice", "kind": "file"})).json()["id"]
+    up = await o.post(f"{b}/sources/{sid}/upload", files={"file": ("t.csv", b"amount,amount\n1,2\n3,4\n", "text/csv")})
+    assert up.status_code == 200, up.text
+    names = [f["name"] for f in up.json()["tables"][0]["fields"]]
+    assert len(names) == 2 and len({n.lower() for n in names}) == 2

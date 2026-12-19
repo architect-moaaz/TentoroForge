@@ -98,6 +98,9 @@ class App:
 class Catalogue:
     apps: list[App]
     links: list[Link]
+    #: The organisation's agreed terms (spec §5.4), by lower-case name:
+    #: `{"name", "definition", "record", "where": [...], "measure": {...} | None}`.
+    terms: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def records(self) -> list[RecordType]:
         return [r for a in self.apps for r in a.records]
