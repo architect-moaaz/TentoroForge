@@ -222,6 +222,21 @@ async def _payments_for(project: Any, side: str, db: AsyncSession,
         return {}, ()
 
 
+async def _with_connections(project: Any, side: str, db: AsyncSession, env: dict[str, str],
+                            remove: tuple[str, ...]) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The app's connections for this side (`services.connections`) added to what goes on last: each chosen
+    connection's keys for THIS side only, and none of the names another connection of its kind would give.
+    An app with no connection rows publishes exactly as before. Never fails a publish."""
+    try:
+        from services.connections.store import env_for_app
+        given, gone = await env_for_app(db, project, side)
+    except Exception:  # noqa: BLE001 — the app publishes on the organisation's older keys
+        log.exception("[publish] connections for %s could not be read", project.id)
+        return env, remove
+    merged = {**env, **given}
+    return merged, tuple(sorted((set(remove) | set(gone)) - set(merged)))
+
+
 # --------------------------------------------------------------------------- #
 # POST /publish — SSE progress stream
 # --------------------------------------------------------------------------- #
@@ -291,9 +306,11 @@ async def publish(
                                output_dir=project.output_dir)
 
         async def address_env(own: AsyncSession, address: str):
-            return await _payments_for(held, side, own, address=address)
+            pay, gone = await _payments_for(held, side, own, address=address)
+            return await _with_connections(held, side, own, pay, gone)
     else:
         payments_env, remove_env = await _payments_for(project, side, db)
+        payments_env, remove_env = await _with_connections(project, side, db, payments_env, remove_env)
         address_env = None
     snapshot = DeploySnapshot(
         project_id=str(project.id),

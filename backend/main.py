@@ -62,6 +62,7 @@ from routers.platform_integrations import router as platform_integrations_router
 from routers.figma_oauth import router as figma_oauth_router
 from routers.msgraph_sign_in import router as msgraph_sign_in_router
 from routers.payment_gateways import router as payment_gateways_router
+from routers.connections import router as connections_router
 from routers.platform_mcp_servers import router as platform_mcp_servers_router
 from routers.skills import router as skills_router
 from routers.preview_proxy import router as preview_proxy_router
@@ -244,6 +245,7 @@ app.include_router(platform_integrations_router)
 app.include_router(figma_oauth_router)
 app.include_router(msgraph_sign_in_router)
 app.include_router(payment_gateways_router)
+app.include_router(connections_router)
 app.include_router(platform_mcp_servers_router)
 app.include_router(skills_router)
 app.include_router(preview_proxy_router)

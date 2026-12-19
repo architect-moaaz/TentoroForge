@@ -287,6 +287,21 @@ async def write_env_local_from_platform(
             else:
                 desired[k] = v
 
+    # THE APP'S CONNECTIONS (`services.connections`), last: for each need the app points at a connection, the
+    # Test side's keys and none of the names another connection of that kind would give. An app with no
+    # connection rows is untouched.
+    connection_names: set[str] = set()
+    try:
+        from services.connections.store import env_for_output_dir
+        given, gone = await env_for_output_dir(db, output_dir, "test")
+    except Exception as exc:  # noqa: BLE001 — the rest of the environment is still written
+        log.warning("[env_writer] connection keys unavailable: %s", exc)
+        given, gone = {}, ()
+    connection_names = set(given) | set(gone)
+    for k in gone:
+        desired.pop(k, None)
+    desired.update(given)
+
     # Read existing .env.local, filter out managed keys, keep everything else.
     existing_lines: list[str] = []
     if env_path.is_file():
@@ -315,7 +330,8 @@ async def write_env_local_from_platform(
             kept.append(line)
             continue
         managed_key = bool(m) and (m.group(1) in known or m.group(1).startswith(_MCP_ENV_PREFIX) or m.group(1) in switches
-                                   or m.group(1) in payment_names or m.group(1) in desired)
+                                   or m.group(1) in payment_names or m.group(1) in connection_names
+                                   or m.group(1) in desired)
         if managed_key or (below and not m):
             # A managed key (above or below the marker), or the old block's
             # own comments and blanks. Dropped — the writer re-appends (or
