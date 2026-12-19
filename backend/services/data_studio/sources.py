@@ -59,7 +59,9 @@ def _ips(host: str) -> list[Any]:
     try:
         found = {a[4][0] for a in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
     except OSError:
-        return []                                  # no such name: the connection will say so, in its own words
+        # NOT FOUND IS NOT ALLOWED: a name that does not resolve now and does at connect time would pass
+        # unchecked (a name whose answers change on purpose). The connection would fail anyway.
+        raise SourceProblem(f"Forge cannot find a server called {host}. Check the address IT gave you.") from None
     out = []
     for a in found:
         try:
@@ -499,6 +501,16 @@ class MySQL(Adapter):
                 f'{alias}."{str(table).replace(chr(34), chr(34) * 2)}"')
 
 
+def _srv_targets(name: str) -> list[str]:
+    """The servers a `mongodb+srv://` name lists (its `_mongodb._tcp` SRV records)."""
+    try:
+        import dns.resolver
+        answers = dns.resolver.resolve(f"_mongodb._tcp.{name}", "SRV", lifetime=10)
+    except Exception as exc:  # noqa: BLE001 — no such record, or DNS down: refused in words
+        raise SourceProblem(f"Forge cannot find the MongoDB servers listed for {name}. Check the connection string.") from exc
+    return [str(r.target).rstrip(".") for r in answers]
+
+
 class Mongo(Adapter):
     kind, title, group = "mongodb", "MongoDB", "Databases"
     fields = [{"key": "uri", "label": "Connection string", "secret": True}, {"key": "database", "label": "Database"}]
@@ -510,6 +522,11 @@ class Mongo(Adapter):
             raise SourceProblem("The connection string must start with mongodb:// (or mongodb+srv://).")
         for node in m.group(1).split(","):
             guard_host(re.sub(r":\d+$", "", node.strip()))
+        if str(cfg["uri"]).strip().startswith("mongodb+srv://"):
+            # A +srv name only says where the servers are listed: the servers pymongo connects to are the
+            # SRV record's targets, and each is checked like any other address.
+            for target in _srv_targets(m.group(1).strip()):
+                guard_host(target)
         import pymongo
         try:
             c = pymongo.MongoClient(cfg["uri"], serverSelectionTimeoutMS=12000)

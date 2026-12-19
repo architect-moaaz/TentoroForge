@@ -453,6 +453,9 @@ async def update_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch,
                       user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     c = await _ctx(org_id, user, db)
     item, have = await I.get(db, org_id, item_id, c.who, "editor")
+    if item.kind == "term" and not c.who.is_admin:
+        # A term reaches row rules (`runner.dataset_rows`): who may change one decides what others see.
+        raise HTTPException(status_code=403, detail="Terms are agreed for everyone, so owners and admins change them.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(item.kind, body.body, cat) if body.body is not None else None
     if body.move and body.folder_id:
@@ -490,6 +493,9 @@ async def restore_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RestoreIn,
                        user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     c = await _ctx(org_id, user, db)
     item, have = await I.get(db, org_id, item_id, c.who, "editor")
+    if item.kind == "term" and not c.who.is_admin:
+        # A term reaches row rules (`runner.dataset_rows`): who may change one decides what others see.
+        raise HTTPException(status_code=403, detail="Terms are agreed for everyone, so owners and admins change them.")
     await I.restore(db, item, c.who, body.version)
     await db.commit()
     return I.full(item, have)

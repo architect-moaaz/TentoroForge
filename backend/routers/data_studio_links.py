@@ -106,9 +106,12 @@ async def _check(link: Any, body: OpenIn) -> None:
     if link.password_hash:
         if L.WRONG_PASSWORDS.spent(me):
             raise _too_many(L.WRONG_PASSWORDS, me)
+        # COUNTED BEFORE THE HASH: the check and the count run together on the event loop, so a burst of
+        # tries sent at once cannot all pass `spent` while the slow hashes run. A right password gives it back.
+        L.WRONG_PASSWORDS.add(me)
         if not await asyncio.to_thread(L.password_ok, link.password_hash, (body.password or "")[:200]):
-            L.WRONG_PASSWORDS.add(me)
             raise HTTPException(status_code=401, detail="That password is not right.")
+        L.WRONG_PASSWORDS.give_back(me)
     if link.email_domain:
         address = f"{me}|{(body.email or '').strip().lower()[:254]}"
         for tries, key in ((L.WRONG_CODES_ADDRESS, address), (L.WRONG_CODES_LINK, me)):

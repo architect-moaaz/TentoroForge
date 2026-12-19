@@ -85,3 +85,18 @@ async def test_two_terms_cannot_share_a_name_and_a_deleted_name_is_free_again(st
     # a deleted term gives its name back
     assert (await o.delete(f"{b}/items/{first.json()['id']}")).status_code == 204
     assert (await o.post(f"{b}/items", json={"kind": "term", "name": "Open claim", "body": TERM})).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_term_shared_for_editing_is_still_changed_only_by_admins(studio):
+    """2026-12-19 review: only admins could create a term, but anyone it was shared with as an editor could change
+    or restore it — and a term reaches row rules, so that member would decide what other people see."""
+    o, m, b = studio.owner, studio.member, studio.base
+    tid = (await o.post(f"{b}/items", json={"kind": "term", "name": "Open claim", "body": TERM})).json()["id"]
+    shared = await o.put(f"{b}/items/{tid}/shares", json={"shares": [{"principal_kind": "member_role", "principal_id": "member", "level": "editor"}]})
+    assert shared.status_code in (200, 204), shared.text
+    wider = {**TERM, "where": [{"field": "status", "op": "is", "value": "Settled"}]}
+    changed = await m.put(f"{b}/items/{tid}", json={"body": wider})
+    assert changed.status_code == 403 and "admins" in changed.json()["detail"]
+    assert (await m.post(f"{b}/items/{tid}/restore", json={"version": 1})).status_code == 403
+    assert (await o.put(f"{b}/items/{tid}", json={"body": wider})).status_code == 200      # the owner still can

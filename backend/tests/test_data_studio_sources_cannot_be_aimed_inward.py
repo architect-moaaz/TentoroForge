@@ -16,6 +16,20 @@ def _no_flag(monkeypatch):
     monkeypatch.delenv("FORGE_STUDIO_ALLOW_PRIVATE_SOURCES", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _stand_in_names(monkeypatch):
+    """The stand-in web answers for `*.example.invalid`; so does a stand-in DNS, with a public address (a name
+    that does not resolve is refused)."""
+    import socket
+    real = socket.getaddrinfo
+
+    def resolve(host, *a, **k):
+        if str(host).endswith(".example.invalid"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real(host, *a, **k)
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
 METADATA = ["169.254.169.254", "169.254.0.1", "fd00:ec2::254", "0.0.0.0", "224.0.0.1", "::ffff:169.254.169.254", "[fe80::1]"]
 PRIVATE = ["127.0.0.1", "localhost", "10.1.2.3", "192.168.0.9", "172.20.0.1", "100.100.100.200", "::1", "::ffff:127.0.0.1"]
 NOT_A_HOST = ["", "  ", "/var/run/postgresql", "/tmp", "db.example.com host=evil", "a,b", "db.example.com:5432",
@@ -198,3 +212,25 @@ def test_the_web_api_adapter_goes_through_the_guard(monkeypatch):
     monkeypatch.setattr(httpx, "Client", lambda *a, **k: pytest.fail("a client was made"))
     with pytest.raises(S.SourceProblem):
         S.WebAPI().test({"url": "http://169.254.169.254/latest/meta-data/"})
+
+
+# ── 2026-12-19 review: a name checked once can answer differently when Forge connects ──
+
+def test_a_name_that_does_not_resolve_is_refused_not_waved_through(monkeypatch):
+    """It passed unchecked: a name with no answer at check time, then a private one at connect time."""
+    import socket
+
+    def nothing(*a, **k):
+        raise socket.gaierror("no such name")
+    monkeypatch.setattr(socket, "getaddrinfo", nothing)
+    with pytest.raises(S.SourceProblem, match="cannot find a server"):
+        S.guard_host("db.example.com")
+
+
+def test_a_mongo_srv_name_has_every_server_it_lists_checked(monkeypatch):
+    """Only the +srv name was checked; the servers pymongo connects to are its SRV record's targets."""
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: [(0, 0, 0, "", ("10.0.0.5" if host == "inside.example.com" else "8.8.8.8", 0))])
+    monkeypatch.setattr(S, "_srv_targets", lambda name: ["shard-00.example.com", "inside.example.com"])
+    with pytest.raises(S.SourceProblem, match="private network"):
+        S.Mongo()._client({"uri": "mongodb+srv://u:p@cluster.example.com/db", "database": "db"})

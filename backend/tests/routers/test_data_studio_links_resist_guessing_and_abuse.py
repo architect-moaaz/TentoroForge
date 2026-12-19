@@ -69,6 +69,31 @@ async def test_guessing_a_password_is_stopped_and_stopped_for_that_link_only(stu
 
 
 @pytest.mark.asyncio
+async def test_a_burst_of_tries_sent_at_once_is_counted_like_tries_sent_one_by_one(studio):
+    """2026-12-19 review: the try was counted after the slow hash, so tries sent together all passed the check."""
+    import asyncio
+    token, _, _ = await _link(studio, password="s3cret")
+    anyone = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    try:
+        got = await asyncio.gather(*[anyone.post(f"/api/studio-links/{token}/open", json={"password": f"guess{i}"}) for i in range(40)])
+        codes = [r.status_code for r in got]
+        assert codes.count(401) <= 20 and codes.count(429) >= 20, codes
+    finally:
+        await anyone.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_right_password_does_not_use_up_a_try(studio):
+    token, _, _ = await _link(studio, password="s3cret")
+    anyone = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    try:
+        for _ in range(25):
+            assert (await anyone.post(f"/api/studio-links/{token}/open", json={"password": "s3cret"})).status_code == 200
+    finally:
+        await anyone.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_few_slips_do_not_lock_out_the_right_person(studio):
     token, _, _ = await _link(studio, password="s3cret")
     anyone = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")

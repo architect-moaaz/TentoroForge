@@ -126,6 +126,12 @@ class Tries:
         """Whether this key has used up its tries for now."""
         return len(self._fresh(key)) >= self.limit
 
+    def give_back(self, key: str) -> None:
+        """Take back the latest try under this key (one counted before it could be judged, then found right)."""
+        q = self._seen.get(key)
+        if q:
+            q.pop()
+
     def add(self, key: str) -> None:
         q = self._fresh(key)
         q.append(self._clock())
