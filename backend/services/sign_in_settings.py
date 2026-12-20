@@ -195,10 +195,36 @@ def _plain(row: Any) -> str:
         return ""
 
 
+async def _connected(db: Any, project: Any, entry_id: str) -> dict[str, Any] | None:
+    """The connection this app signs in with for one entry (Settings → Connections), when it chose one:
+    {label, side, values: {issuer, clientId, clientSecret}} — Live's when set, else Test's. In memory only."""
+    from models.connection import Connection
+    from services.connections import connectors as C
+    from services.connections import store
+    need = f"{C.SIGN_IN}:{entry_id}"
+    row = next((r for r in await store.app_rows(db, project.id) if r.need == need), None)
+    if row is None:
+        return None
+    names = _names(entry_id)
+    for side in (store.LIVE, store.TEST):
+        cid = getattr(row, f"{side}_connection_id")
+        conn = await db.get(Connection, cid) if cid else None
+        connector = C.get(conn.connector) if conn is not None else None
+        if conn is None or conn.deleted_at is not None or connector is None or conn.org_id != project.org_id:
+            continue
+        given = connector.env_for(await store.keys_of(db, conn, side), need)
+        return {"label": conn.label, "side": side, "connectionId": str(conn.id),
+                "values": {field: given.get(name, "") for field, name in names.items()}}
+    return {"label": None, "side": None, "connectionId": None, "values": {}}
+
+
 async def _values(db: Any, project: Any, entry_id: str) -> dict[str, str]:
-    """The values the app is reached with for one entry: its own over the
-    organisation's (by entry, as the env writer and the publish read them)."""
+    """The values the app is reached with for one entry: its connection's, when it chose one; else its own
+    over the organisation's (by entry, as the env writer and the publish read them)."""
     from services.sign_in_keys import overlay
+    connected = await _connected(db, project, entry_id)
+    if connected is not None:
+        return {field: connected["values"].get(field, "") for field in _names(entry_id)}
     names = _names(entry_id)
     org, own = await _rows(db, project, list(names.values()))
     values = overlay({k: _plain(r) for k, r in org.items()}, {k: _plain(r) for k, r in own.items()})
@@ -537,14 +563,22 @@ async def view(db: Any, project: Any) -> dict[str, Any]:
         names = _names(eid)
         org, own = await _rows(db, project, list(names.values()))
         mine = any(n in own for n in names.values())
+        # AN APP THAT CHOSE A CONNECTION FOR THIS SIGN-IN (Settings → Connections) is reached with that
+        # connection's keys and nothing else: the older rows are not what it publishes with.
+        connected = await _connected(db, project, eid)
 
         def held(field: str) -> dict[str, Any]:
+            if connected is not None:
+                return {"set": bool(connected["values"].get(field)), "from": "connection" if connected["values"].get(field) else None}
             n = names[field]
             source = "app" if n in own else ("organisation" if n in org and not mine else None)
             return {"set": source is not None, "from": source}
         keys = {f: held(f) for f in ("clientId", "clientSecret", "issuer")}
-        issuer_row = own.get(names["issuer"]) if mine else org.get(names["issuer"])
-        issuer_set = _plain(issuer_row).rstrip("/") if issuer_row is not None else ""
+        if connected is not None:
+            issuer_set = str(connected["values"].get("issuer") or "").rstrip("/")
+        else:
+            issuer_row = own.get(names["issuer"]) if mine else org.get(names["issuer"])
+            issuer_set = _plain(issuer_row).rstrip("/") if issuer_row is not None else ""
         fixed = _fixed_issuer(provider)
         issuer = issuer_set or fixed
         tenant = None
@@ -575,6 +609,7 @@ async def view(db: Any, project: Any) -> dict[str, Any]:
                           "default": rf.get("default") or None} if rf else None),
             "keys": keys, "issuer": issuer, "issuerFixed": bool(fixed) and not issuer_set, "tenant": tenant,
             "status": status, "check": last,
+            "connection": ({"id": connected["connectionId"], "label": connected["label"]} if connected else None),
             "callbacks": callbacks_for(project.output_dir, eid, project.short_id),
             # The variable names, for the "advanced" disclosure only.
             "names": names,

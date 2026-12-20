@@ -19,6 +19,8 @@
  * See docs/superpowers/specs/2026-07-22-workflow-node-contracts.md.
  */
 
+import { CONNECTOR_ACTION, connectorActionContract } from "./connectorActions";
+
 export type ParamType =
   | "string"
   | "number"
@@ -174,6 +176,18 @@ export const ACTION_CONTRACTS: Record<string, ActionContract> = {
       { name: "sent", type: "boolean", label: "Sent?" },
       { name: "notificationId", type: "uuid", label: "Notification id" },
       { name: "pushed", type: "number", label: "Devices reached" },
+    ],
+  },
+
+  // --- A connected system --------------------------------------------- //
+  // Its inputs and outputs are the chosen action's (connectorActions.ts):
+  // this entry is what the dropdown shows before one is chosen.
+  connector_action: {
+    label: "Use a connected system",
+    inputs: [],
+    outputs: [
+      { name: "ok", type: "boolean", label: "Done" },
+      { name: "status", type: "number", label: "Answer code" },
     ],
   },
 
@@ -523,8 +537,10 @@ export interface OutputMapping {
 // ---------------------------------------------------------------------------
 
 /** Returns the contract for a given actionType, or null if unknown. */
-export function getContract(actionType: string | undefined): ActionContract | null {
+export function getContract(actionType: string | undefined, config?: Record<string, unknown>): ActionContract | null {
   if (!actionType) return null;
+  // A connected system's step: the chosen action's own inputs and outputs.
+  if (actionType === CONNECTOR_ACTION) return connectorActionContract(config);
   return ACTION_CONTRACTS[actionType] ?? null;
 }
 

@@ -2709,6 +2709,20 @@ def _step_config(step: dict, entity: dict, catalog: WorkflowNodeCatalog,
             values[col] = val
         if values:
             config["values"] = values
+    if ntype == "action" and config.get("actionType") == "connector_action":
+        # WHAT THE CONNECTED SYSTEM IS, IN THE STEP. The runtime cannot reach
+        # the platform's connector catalogue; the connector's request
+        # templates, signing, outputs and error dictionary travel with the
+        # step that uses them. Names only: a key never leaves the platform's
+        # store except into this side's environment (`CONN_<CONNECTOR>_<FIELD>`).
+        from services.connections.connectors import get as connector_named
+        connector = connector_named(str(config.get("connector") or ""))
+        if connector is not None:
+            config["connectorSpec"] = connector.runtime_spec()
+        else:
+            config.pop("connectorSpec", None)
+            logger.warning("[projection] %s/%s uses connector %r, which Forge does not know",
+                           wf_id, step.get("key"), config.get("connector"))
     return config
 
 

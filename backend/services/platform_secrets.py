@@ -49,23 +49,8 @@ def keys_set_for(output_dir: str | Path, keys: list[str] | tuple[str, ...]) -> s
         )
 
         async def _set_keys(org_id: object) -> set[str]:
-            from sqlalchemy import select
-
-            from models.platform_integration import PlatformIntegration
-            from services.sign_in_keys import is_scoped, scope_for_output_dir
-
             async with _session_on_this_loop() as db:
-                rows = (await db.execute(
-                    select(PlatformIntegration.provider, PlatformIntegration.key).where(
-                        PlatformIntegration.org_id == org_id,
-                        PlatformIntegration.key.in_(wanted),
-                        PlatformIntegration.value_ct.isnot(None),
-                    )
-                )).all()
-                # ANOTHER APP'S OWN SIGN-IN KEYS are not this one's
-                # (`services.sign_in_keys`): only the organisation's and its own count.
-                own = await scope_for_output_dir(db, output_dir) if any(is_scoped(p) for p, _k in rows) else None
-            return {str(k) for p, k in rows if not is_scoped(p) or p == own}
+                return await names_set(db, org_id, output_dir, wanted)
 
         org_id = _run(_org_for_output_dir(output_dir))
         if org_id is not None:
@@ -76,4 +61,34 @@ def keys_set_for(output_dir: str | Path, keys: list[str] | tuple[str, ...]) -> s
     return found
 
 
-__all__ = ["keys_set_for"]
+async def names_set(db: object, org_id: object, output_dir: str | Path, wanted: list[str]) -> set[str]:
+    """Which of `wanted` the project at `output_dir` holds in the store, by name, on `db`. Nothing is opened."""
+    from sqlalchemy import select
+
+    from models.platform_integration import PlatformIntegration
+    from models.project import Project
+    from services.connections.store import presence_for_app
+    from services.sign_in_keys import is_scoped, scope_for_output_dir
+
+    rows = (await db.execute(
+        select(PlatformIntegration.provider, PlatformIntegration.key).where(
+            PlatformIntegration.org_id == org_id,
+            PlatformIntegration.key.in_(wanted),
+            PlatformIntegration.value_ct.isnot(None),
+        )
+    )).all()
+    # ANOTHER APP'S OWN SIGN-IN KEYS are not this one's
+    # (`services.sign_in_keys`): only the organisation's and its own count.
+    own = await scope_for_output_dir(db, output_dir) if any(is_scoped(p) for p, _k in rows) else None
+    have = {str(k) for p, k in rows if not is_scoped(p) or p == own}
+    # THE APP'S CONNECTIONS (`services.connections`): what they give it counts, and what they keep from it on
+    # every side does not — by name, nothing opened.
+    project = (await db.execute(select(Project).where(
+        Project.output_dir == str(output_dir).rstrip("/")))).scalars().first()
+    if project is not None:
+        given, kept_out = await presence_for_app(db, project)
+        have = (have - kept_out) | (given & set(wanted))
+    return have
+
+
+__all__ = ["keys_set_for", "names_set"]

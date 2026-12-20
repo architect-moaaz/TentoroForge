@@ -86,4 +86,49 @@ def register_saml(tenant: str, app_address: str, entry_id: str, *, metadata_xml:
     return {names["issuerKey"]: bridge_url(env), names["clientIdKey"]: client_id, names["clientSecretKey"]: client_secret}
 
 
-__all__ = ["PRODUCT", "bridge_url", "configured", "connection_body", "register_saml"]
+def external_url(env: dict[str, str] | None = None) -> str:
+    """The bridge's address as the enterprise's identity provider reaches it (where it posts the SAML answer)."""
+    env = env if env is not None else dict(os.environ)
+    return str(env.get("JACKSON_EXTERNAL_URL") or bridge_url(env)).rstrip("/")
+
+
+def service_provider(env: dict[str, str] | None = None) -> dict[str, str]:
+    """What the enterprise's identity provider is told about the bridge: where it sends people back (ACS), the
+    bridge's name (entity ID, Jackson's SAML_AUDIENCE) and its metadata file. Empty when the bridge is not hosted."""
+    env = env if env is not None else dict(os.environ)
+    base = external_url(env)
+    if not base:
+        return {}
+    return {"acs": f"{base}/api/oauth/saml", "entityId": str(env.get("JACKSON_SAML_AUDIENCE") or base),
+            "metadata": f"{base}/.well-known/sp-metadata"}
+
+
+def register_connection(tenant: str, redirects: list[str] | tuple[str, ...], *, metadata_xml: str = "",
+                        metadata_url: str = "", name: str = "", env: dict[str, str] | None = None) -> dict[str, str]:
+    """Register one organisation connection's identity provider, allowing every app address that signs in with
+    it. Registering again with the same provider keeps the client ID and secret (Jackson derives the ID from the
+    tenant, product and the provider's entity ID, and keeps the secret of a connection it already has), so this
+    is also how a new app address is added. Returns {issuer, client_id, client_secret}."""
+    if not configured(env):
+        raise RuntimeError("the SAML bridge is not hosted here: set JACKSON_URL and JACKSON_API_KEY on the platform "
+                           "(docker compose --profile sso)")
+    if not metadata_xml and not metadata_url:
+        raise ValueError("the identity provider's SAML metadata (XML or its URL) is needed")
+    urls = list(dict.fromkeys(str(u) for u in redirects if str(u).strip()))
+    if not urls:
+        raise ValueError("no app signs in with this connection yet")
+    body: dict[str, Any] = {"tenant": tenant, "product": PRODUCT, "name": name or tenant,
+                            "defaultRedirectUrl": urls[0], "redirectUrl": urls}
+    if metadata_xml:
+        body["rawMetadata"] = metadata_xml
+    else:
+        body["metadataUrl"] = metadata_url
+    out = _call("POST", "/api/v1/sso", body, env)
+    client_id = str(out.get("clientID") or out.get("clientId") or "")
+    if not client_id:
+        raise RuntimeError("the SAML bridge registered nothing (no client id came back)")
+    return {"issuer": bridge_url(env), "client_id": client_id, "client_secret": str(out.get("clientSecret") or "")}
+
+
+__all__ = ["PRODUCT", "bridge_url", "configured", "connection_body", "external_url", "register_connection",
+           "register_saml", "service_provider"]

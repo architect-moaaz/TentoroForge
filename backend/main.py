@@ -62,6 +62,9 @@ from routers.platform_integrations import router as platform_integrations_router
 from routers.figma_oauth import router as figma_oauth_router
 from routers.msgraph_sign_in import router as msgraph_sign_in_router
 from routers.payment_gateways import router as payment_gateways_router
+from routers.connections import router as connections_router
+from routers.connections import callback_router as connections_callback_router
+from routers.custom_connectors import router as custom_connectors_router
 from routers.platform_mcp_servers import router as platform_mcp_servers_router
 from routers.skills import router as skills_router
 from routers.preview_proxy import router as preview_proxy_router
@@ -244,6 +247,9 @@ app.include_router(platform_integrations_router)
 app.include_router(figma_oauth_router)
 app.include_router(msgraph_sign_in_router)
 app.include_router(payment_gateways_router)
+app.include_router(connections_router)
+app.include_router(connections_callback_router)
+app.include_router(custom_connectors_router)
 app.include_router(platform_mcp_servers_router)
 app.include_router(skills_router)
 app.include_router(preview_proxy_router)
@@ -481,6 +487,12 @@ async def _start_domain_watch():
     app.state.domain_watch = asyncio.create_task(domain_watch.watch_forever())
 
 
+async def _start_connection_health():
+    """Tests every connection daily and tells the admins when one stops — see `services.connections.health`."""
+    from services.connections import health
+    app.state.connection_health = asyncio.create_task(health.watch_forever())
+
+
 async def _start_studio_clock():
     """Data Studio's scheduled exports and feeds, and old copies refreshed — see `services.data_studio.clock`."""
     from services.data_studio import clock
@@ -529,6 +541,14 @@ async def _beat_for_this_workers_jobs():
 
 
 @app.on_event("startup")
+async def _offer_custom_connectors():
+    """EVERY WORKER offers the connectors made from API documentation, and keeps them in step
+    (`services.connections.custom.reload_forever`)."""
+    from services.connections import custom
+    app.state.custom_connectors = asyncio.create_task(custom.reload_forever())
+
+
+@app.on_event("startup")
 async def _run_the_loops_once():
     """ONE WORKER RUNS THE PLATFORM'S LOOPS (`services.leader`). Every startup
     hook ran in both workers: a due timer fired twice, an Expo build was
@@ -537,7 +557,7 @@ async def _run_the_loops_once():
     app.state.leading = asyncio.create_task(leader.run_when_leading([
         _start_timer_scheduler, _follow_open_mobile_builds, _start_lost_run_watch,
         _start_dev_server_reaper, _start_domain_watch, _start_test_clock, _start_job_recovery,
-        _start_insights_worker, _start_studio_clock,
+        _start_insights_worker, _start_studio_clock, _start_connection_health,
     ]))
 
 

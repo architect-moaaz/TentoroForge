@@ -3699,6 +3699,8 @@ def _workflow_steps_prompt(doc: dict, system: str, subject: str,
         system += "\n\n" + _skills
     from services.blueprint import api_reference as _api_reference
     system += _api_reference.prompt_block(_api_reference.load(output_dir))
+    from services.catalog.connector_steps import prompt_block as _connector_steps
+    system += _connector_steps()
 
     row = declared_workflow(doc, subject) or {"id": subject}
     context = context_for(doc, "workflow")

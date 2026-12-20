@@ -111,6 +111,27 @@ TEMPLATES = {
         <p><a href="{signup_url}">{signup_url}</a></p>
         """,
     },
+    # Connections (services/connections/health.py): one connection stopped working.
+    "connection_failing": {
+        "subject": "{connection} ({side}) has stopped working",
+        "html": """
+        <h2>{connection} has stopped working on {side}</h2>
+        <p>{said}</p>
+        <p><strong>To fix it:</strong> {fix}</p>
+        <p>Apps that use it: {apps}</p>
+        <p><a href="{url}">Open Connections in Tentoro Forge</a></p>
+        """,
+    },
+    "connection_needs_action": {
+        "subject": "{app} is waiting to move to {address}",
+        "html": """
+        <h2>{app} is waiting to move to {address}</h2>
+        <p>Before its main address changes, these need setting at the providers:</p>
+        <p>{items}</p>
+        <p>The app keeps answering at its current address until they are done.</p>
+        <p><a href="{url}">Open Connections in Tentoro Forge</a></p>
+        """,
+    },
     "generation_complete": {
         "subject": "Your app is ready: {project_name}",
         "html": """

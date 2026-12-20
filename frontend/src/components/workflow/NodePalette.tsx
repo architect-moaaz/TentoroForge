@@ -29,6 +29,8 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import { NODE_CATEGORIES, type WorkflowNodeType } from "@/types/workflow";
+import { ConnectedSystemsPalette } from "./ConnectedSystemsPalette";
+import { useConnectedSystems } from "./useConnectedSystems";
 
 const ICONS: Record<string, typeof Zap> = {
   Zap,
@@ -59,7 +61,8 @@ const ICONS: Record<string, typeof Zap> = {
   ClipboardCheck,
 };
 
-export function NodePalette() {
+export function NodePalette({ orgId }: { orgId?: string } = {}) {
+  const { systems, loading } = useConnectedSystems(orgId);
   const onDragStart = (
     event: React.DragEvent,
     nodeType: WorkflowNodeType,
@@ -125,6 +128,7 @@ export function NodePalette() {
           })}
         </div>
       ))}
+      <ConnectedSystemsPalette systems={systems} orgId={orgId} loading={loading && !!orgId} onDragStart={onDragStart} />
     </div>
   );
 }

@@ -32,7 +32,8 @@ Every generated app ships with a standard, pre-built workflow runtime, identical
   state, and persists tasks. You never touch it.
 - **Action library** — the engine already knows how to hit the database and fire side effects
   declaratively. Every state change you need is an action node, NOT code:
-  `db_insert`, `db_update`, `db_delete`, `db_query`, `send_email`, `send_notification`, `http_call`.
+  `db_insert`, `db_update`, `db_delete`, `db_query`, `send_email`, `send_notification`, `http_call`,
+  `connector_action` (an action in a system the organisation connected).
 - **Standard workflow API** (already injected, same for every app):
     - `POST /api/workflows/[id]/execute` — run a workflow by name
     - `POST /api/workflows/event/[event]` — fire an `api_event` trigger
@@ -94,6 +95,8 @@ NOTHING at runtime and will be rejected/regenerated.
 - send_email: `{ actionType, to: "<var>", subject: "...", body: "..." }`
 - send_notification: `{ actionType, recipient: "<userId var>", title: "...", message: "..." }`
 - http_call: `{ actionType, url: "https://...", method: "POST", body: { ... } }`
+- connector_action: `{ actionType, connector: "<system id>", action: "<its action id>", inputs: { <input>: "<var or literal>" } }`
+  — no key and no address: the connection is chosen per app in App settings → Connections.
 Use the REAL table/column names from `src/db/schema/*.ts`. Bad (rejected):
 `{ "actionType": "db_query", "description": "Update Invoice.total" }`.
 

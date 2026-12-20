@@ -113,9 +113,11 @@ export interface WriteResult {
 export interface Updating {
   to: string;
   since: string;
-  state: "building" | "done" | "failed";
+  state: "building" | "waiting" | "done" | "failed";
   reason?: string;
   finishedAt?: string;
+  /** What the app's connections need at a provider before it moves (state "waiting"). */
+  waitingFor?: { connectionId: string; connection: string; where: string; value: string; said?: string }[];
 }
 
 export interface DomainsState {
@@ -161,6 +163,27 @@ function UpdatingBanner({ u }: { u: Updating }) {
         <p>
           <b>Updating the app.</b> Sign-in, email links and the phone app are moving to {to}. Forge is republishing
           the app for it; this usually takes a minute or two, and the app keeps working meanwhile.
+        </p>
+      </div>
+    );
+  }
+  if (u.state === "waiting") {
+    return (
+      <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+        <p>
+          <b>Waiting to move to {to}.</b> The app keeps its current address until these return addresses are added at
+          the sign-in providers, so nobody is locked out:
+        </p>
+        <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+          {(u.waitingFor ?? []).map((w) => (
+            <li key={`${w.connectionId}${w.value}`}>
+              {w.where}: add <span className="select-all font-mono">{w.value}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-1.5">
+          Each is on its connection&apos;s Provider setup list in Settings → Connections. The move goes ahead by
+          itself once they are done.
         </p>
       </div>
     );

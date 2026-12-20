@@ -53,6 +53,7 @@ import { askTuneMessage, messageStepOf, TURNED_OFF_NOTICE, wordsOf } from "./mes
 // The application's say over how its email looks (`src/lib/app-hooks/email.ts`).
 import { askLayoutEmail, designFor, layoutDesigned, plainHtml, type EmailKind } from "./email-layout";
 import { sendThroughGraph } from "./msgraph-mail";
+import { runConnectorAction, type ConnectorSpec } from "./connector-action";
 import type {
   WorkflowDefinition,
   WorkflowExecutionResult,
@@ -2118,6 +2119,27 @@ export function registerDefaultActions(): void {
     }
   });
 
+  // A CONNECTED SYSTEM DOES SOMETHING. The step names the connector and the
+  // action (`connector`, `action`); what to send, how to sign it, what the
+  // answer gives later steps and what its errors mean were written into the
+  // step by the projection (`connectorSpec`), and the keys are this side's own
+  // `CONN_<CONNECTOR>_<FIELD>` variables (src/lib/workflows/connector-action).
+  // Each input is a value or a reference to the run's data, resolved here.
+  registerActionHandler("connector_action", async (config, ctx) => {
+    const spec = (config as any).connectorSpec as ConnectorSpec | undefined;
+    const declared = (config as any).inputs && typeof (config as any).inputs === "object" ? (config as any).inputs : {};
+    const inputs: Record<string, unknown> = {};
+    for (const [name, ref] of Object.entries(declared as Record<string, unknown>)) {
+      const v = _resolveRef(ref, ctx);
+      inputs[name] = v instanceof Date ? v.toISOString() : v;
+    }
+    const result: any = await runConnectorAction(spec, String((config as any).action || ""), inputs,
+      { timeoutMs: Number((config as any).timeoutMs ?? 30_000) || 30_000 });
+    if (result.skipped) return result;
+    if (!result.ok) return { error: result.error, status: result.status, ok: false, said: result.said, fix: result.fix };
+    return result;
+  });
+
   registerActionHandler("http_call", async (config, ctx) => {
     if (!config.url) return null;
     try {
@@ -2638,7 +2660,15 @@ export function registerDefaultActions(): void {
     const sendTo = heldForTest ? "" : to;
     const { getSecret } = await import("@/lib/integrations/resolver");
     const { connectedService } = await import("@/lib/integrations/connected");
-    const service = connectedService("send_email");
+    // THE CONNECTION CHOSEN FOR THE APP'S EMAIL (Settings → Connections) says which sender it is
+    // (FORGE_EMAIL_PROVIDER), over what the Blueprint declared: an app that said Resend, whose organisation
+    // connected its own mail server, sends through the mail server it was pointed at.
+    const declaredMail = connectedService("send_email");
+    const chosenMail = String(process.env.FORGE_EMAIL_PROVIDER ?? "").trim();
+    const service = ["smtp", "msgraph", "resend"].includes(chosenMail) && declaredMail?.provider !== chosenMail
+      ? { ...(declaredMail ?? { keys: [], liveKey: "", fromKey: "FORGE_EMAIL_FROM" }),
+          provider: chosenMail, name: String(process.env.FORGE_EMAIL_PROVIDER_NAME ?? "") || chosenMail } as any
+      : declaredMail;
     const ownFrom = await getSecret("resend", "FORGE_EMAIL_FROM");
     // NO ADDRESS SET, A MAILBOX SIGNED IN: a mail server sends as the account
     // it signed in, and refuses or rewrites any other sender — the stand-in

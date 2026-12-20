@@ -12,6 +12,7 @@ Spec: docs/superpowers/plans/2026-07-23-generated-app-deploy-vercel.md
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -222,6 +223,21 @@ async def _payments_for(project: Any, side: str, db: AsyncSession,
         return {}, ()
 
 
+async def _with_connections(project: Any, side: str, db: AsyncSession, env: dict[str, str],
+                            remove: tuple[str, ...]) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The app's connections for this side (`services.connections`) added to what goes on last: each chosen
+    connection's keys for THIS side only, and none of the names another connection of its kind would give.
+    An app with no connection rows publishes exactly as before. Never fails a publish."""
+    try:
+        from services.connections.store import env_for_app
+        given, gone = await env_for_app(db, project, side)
+    except Exception:  # noqa: BLE001 — the app publishes on the organisation's older keys
+        log.exception("[publish] connections for %s could not be read", project.id)
+        return env, remove
+    merged = {**env, **given}
+    return merged, tuple(sorted((set(remove) | set(gone)) - set(merged)))
+
+
 # --------------------------------------------------------------------------- #
 # POST /publish — SSE progress stream
 # --------------------------------------------------------------------------- #
@@ -291,9 +307,11 @@ async def publish(
                                output_dir=project.output_dir)
 
         async def address_env(own: AsyncSession, address: str):
-            return await _payments_for(held, side, own, address=address)
+            pay, gone = await _payments_for(held, side, own, address=address)
+            return await _with_connections(held, side, own, pay, gone)
     else:
         payments_env, remove_env = await _payments_for(project, side, db)
+        payments_env, remove_env = await _with_connections(project, side, db, payments_env, remove_env)
         address_env = None
     snapshot = DeploySnapshot(
         project_id=str(project.id),
@@ -329,6 +347,11 @@ async def publish(
         async for evt in provider.publish(snapshot):
             went_live = went_live or evt.stage == "done"
             yield evt
+        if went_live:
+            # THE CONNECTIONS THIS SIDE USES ARE TESTED once it is live (`services.connections.health`): a failure
+            # turns the card red and tells the admins. In the background: the publish is done whatever they say.
+            from services.connections import health as connection_health
+            asyncio.create_task(connection_health.after_publish(project.id, side))
         if went_live and side == envs.PRODUCTION:
             # A PWA's phone app is built once, when it first reaches production, and the Mobile tab offers the install.
             # It never fails the publish: the app is live whatever happens here.
