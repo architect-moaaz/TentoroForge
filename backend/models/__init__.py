@@ -51,6 +51,7 @@ from models.person_connection import PersonConnection
 from models.run_job import RunJob
 from models.payment_gateway import PaymentGateway, PaymentGatewayWebhook
 from models.connection import AppConnection, Connection
+from models.custom_connector import CustomConnector
 from models.platform_mcp_server import PlatformMcpServer
 from models.skills import OrgSkill, SkillUse
 from models.mobile_build import MobileBuild
@@ -69,6 +70,7 @@ __all__ = [
     "AppApiKey",
     "AppConnection",
     "Connection",
+    "CustomConnector",
     "Base",
     "PlatformUser",
     "Organization",

@@ -26,7 +26,7 @@ export function useNodeContract(
   appModel: AppModel | null,
 ): ActionContract | null {
   return useMemo(() => {
-    const base = getContract(config.actionType);
+    const base = getContract(config.actionType, config as Record<string, unknown>);
     if (!base) return null;
     if (!base.expandFromTable) return base;
 

@@ -56,7 +56,8 @@ export type ActionType =
   | "connect_account"
   | "invite_account"
   | "set_account_role"
-  | "set_account_access";
+  | "set_account_access"
+  | "connector_action";
 
 export type NodeType =
   | "trigger"

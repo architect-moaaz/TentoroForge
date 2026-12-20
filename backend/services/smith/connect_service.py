@@ -78,17 +78,67 @@ def adapter_lines() -> str:
 
 def run(output_dir: str, *, service: str, reasoning: Any = None) -> dict[str, Any]:
     """Connect `service` through the adapter that carries it; declare it
-    when none does."""
+    when none does. Then the app is pointed at its organisation's connection
+    for it (Settings → Connections), one made when there is none: keys go
+    there, through the connect flow, never through the chat."""
     from services.smith.secrets_scrub import carries_secret
     said = (service or "").strip()
     if said and carries_secret(said):
         return email_connect.run(output_dir, service=said, reasoning=reasoning)   # the same guard, the same words
     for adapter in ADAPTERS:
         if said and adapter.service_for(said) is not None:
-            return adapter.run(output_dir, service=said, reasoning=reasoning)
+            return _with_connection(output_dir, said, adapter, adapter.run(output_dir, service=said, reasoning=reasoning))
     if not said:
         return email_connect.run(output_dir, service=said, reasoning=reasoning)
+    system = _business_system(said)
+    if system is not None:
+        return _system(output_dir, said, system)
     return declare(output_dir, said, reasoning=reasoning)
+
+
+def _business_system(said: str) -> Any | None:
+    """A business system Connections connects (HubSpot, Salesforce, …): its connector, else None."""
+    from services.connections import connectors as C
+    from services.connections.smith_link import connectors_named
+    return next((c for c in connectors_named(said) if c.serves == C.SYSTEM), None)
+
+
+def _with_connection(output_dir: str, said: str, adapter: Any, out: dict[str, Any]) -> dict[str, Any]:
+    """What an adapter did, then the app pointed at the connection that carries it — the connector of the
+    provider the adapter chose (payments are gateways, chosen on the app's Payments page)."""
+    if not out.get("applied") or adapter is payment_connect:
+        return out
+    from services.connections import connectors as C
+    from services.connections.smith_link import link
+    svc = adapter.service_for(said)
+    provider = str(getattr(svc, "provider", "") or "")
+    connector = C.get({"entra": "microsoft"}.get(provider, provider))
+    if connector is None:
+        return out
+    linked = link(output_dir, said, only=(connector.id,))
+    if not linked or not (linked["lines"] or linked["options"]):
+        return out
+    words = " ".join(linked["lines"])
+    return {**out, "diff_summary": f"{out.get('diff_summary') or ''} {words}".strip(),
+            "options": list(out.get("options") or []) + linked["options"], "connections": linked}
+
+
+def _system(output_dir: str, said: str, connector: Any) -> dict[str, Any]:
+    """A business system: no declaration and no key names — the app uses the organisation's connection, and a
+    workflow step "Use a connected system" performs its actions."""
+    from services.connections.smith_link import link
+    linked = link(output_dir, said, only=(connector.id,))
+    acts = ", ".join(a.name.lower() for a in connector.actions) or "its actions"
+    if linked is None:
+        return {"applied": False, "edited_paths": [], "options": [],
+                "reason": (f"{connector.name} is connected in Settings → Connections (Connect a system → {connector.name}); "
+                           f"I could not reach Connections from here to do it for you. Once it is connected, a workflow "
+                           f"step “Use a connected system” can {acts}.")}
+    words = " ".join(linked["lines"]) or f"{connector.name} is ready to connect in Settings → Connections."
+    return {"applied": bool(linked["chose"]), "edited_paths": [], "options": linked["options"],
+            "reason": "" if linked["chose"] else words,
+            "diff_summary": f"{words} A workflow step “Use a connected system” can {acts}.",
+            "connections": linked}
 
 
 def declare(output_dir: str, service: str, *, reasoning: Any = None) -> dict[str, Any]:

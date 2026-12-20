@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ProviderSetup, SideTest, TryAction } from "@/components/connections/ConnectionChecks";
 import {
   SIDE_NAME, SIDES, connectionsApi, connectionsKey,
   type Connection, type Connector, type Side,
@@ -112,6 +113,18 @@ export function ConnectionDialog({ orgId, connection, connector, canChange, onCl
 
           <SideKeys key={`${shownSide}-${connection.updatedAt}`} orgId={orgId} connection={connection} connector={connector}
                     side={shownSide} canChange={canChange} onSaved={refresh} />
+
+          <SideTest orgId={orgId} connection={connection} connector={connector} side={shownSide} canChange={canChange} />
+
+          {connection.status && connection.status.reasons.length > 0 && (
+            <ul data-status-reasons="" className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+              {connection.status.reasons.map((r) => <li key={r}>{r}</li>)}
+            </ul>
+          )}
+
+          <ProviderSetup orgId={orgId} connection={connection} canChange={canChange} />
+
+          {canChange && <TryAction orgId={orgId} connection={connection} connector={connector} side={shownSide} />}
         </div>
 
         <DialogFooter className="items-center sm:justify-between">

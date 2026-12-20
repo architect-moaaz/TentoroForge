@@ -152,3 +152,64 @@ Left for the next steps: Smith's connect verbs picking
 or making a connection; the app's own Sign-in settings still reads and writes the old rows (its status does not
 yet see a connection's keys); SAML entries stay on the old rows; Test buttons, setup checklist, address change,
 error dictionaries, health.
+
+### Phase 1, steps 3–7, and phases 2 and 3 (20 Dec)
+
+**One connector format** (`services/connections/connectors.py`): fields (typed, or `obtained` by a provider sign-in),
+`auth`, `oauth`, a `test` request, `actions` (inputs, request template, outputs, `writes`), `setup` items and an
+`errors` dictionary. Built-in connectors (`builtin.py`): smtp, msgraph, resend; google, microsoft, linkedin, oidc
+sign-in; google_maps, mews; and the six phase 2 systems — Microsoft 365 calendar and Teams, Google Calendar and Meet,
+Salesforce, HubSpot, Twilio (SMS and WhatsApp), DocuSign — each described entirely as data. Documentation-made
+connectors (phase 3) are the same format, stored per organisation (`custom_connectors`), offered to that
+organisation (or every one, when a super admin shares it).
+
+- **Test** (`checks.py`, `POST …/connections/{id}/test/{side}`): a harmless call per kind — a mail server signed in
+  to (no mail sent); Microsoft 365 mail's app and mailbox sign-ins, and "Send as" matched against the signed-in
+  mailbox; sign-in through `sign_in_settings.check_oidc`; Maps geocodes one address; Mews reads the property's
+  configuration; any other connector its own `test` request. Results kept per side, never a key.
+- **Provider sign-in** (`oauth.py`, `POST …/sign-in/{side}`, `GET /api/connections/oauth/callback`): signed state +
+  browser cookie, the admin re-checked at the callback, tokens kept as fields nobody types (Salesforce's
+  `instance_url`, DocuSign's account and its address read after), then tested. One fixed return address,
+  `FORGE_PUBLIC_URL/api/connections/oauth/callback` (or `FORGE_CONNECTIONS_REDIRECT_URI`), listed under Provider setup.
+- **Provider setup** (`setup.py`): each app's sign-in return addresses for Test and Live (from
+  `sign_in_address.callbacks_for`), Forge's return address, SPF / DKIM / DMARC for the "Send as" domain (public DNS),
+  permissions and notes. Return addresses are probed at the provider (its sign-in page says when it does not know
+  one); DNS is read; the rest is ticked. A passing Test counts for permissions.
+- **Card status**: Connected / Needs action / Failing / Not connected, with the reasons (`store.status`).
+- **Address change** (`address.py`, called at the top of `DomainService.follow`): payment webhooks are moved through
+  the gateways' APIs; a sign-in return address the provider does not know yet holds the switch — the live app keeps
+  its address, the domains panel says what to add, the admins are emailed — and the move resumes by itself once the
+  item is ticked or proven (`address.resume`).
+- **Plain-words errors**: every connector's `errors` (AADSTS50011, 535 5.7.139, Salesforce
+  and DocuSign codes, HubSpot scopes, Twilio codes …), plus HTTP and network rules; read by Test, sign-in, "Try an
+  action" and the app's runtime alike.
+- **Health** (`health.py`): every connection tested daily (one worker, `_start_connection_health`), after each publish
+  of an app that uses it, and on demand; a side that newly fails emails the organisation's admins once, with the
+  reason and the fix, and leaves an in-app notice.
+- **Smith** (`connect_service.run` → `smith_link`): "connect it to X" points the app at the organisation's connection
+  for it, makes a keyless one when there is none, and asks which when there are several. A business system is not
+  declared with key names any more. A key typed in chat is still refused before any of this.
+- **The app's Sign-in settings** read the connection the app chose for an entry (`sign_in_settings._connected`).
+- **Mail sender**: a mail connection gives `FORGE_EMAIL_PROVIDER`; the runtime's `send_email` sends through it over
+  what the Blueprint declared (the 6 Nov DITANS fault).
+
+**Phase 2 — connector actions in workflows**: an `action` step with `actionType: "connector_action"`, `connector`,
+`action`, `inputs`. Catalog entry "Use a connected system"; projection puts `connectorSpec` (`runtime_spec()`, no
+key) in the step; runtime `workflows/connector-action.ts` mirrors `runner.py` (same templates, signing, refresh,
+outputs, errors), keys from `CONN_<CONNECTOR>_<FIELD>`; not connected → skipped with a notice. Editor: a "Connected
+systems" palette section and a picker that matches inputs to the run's fields. A test builds every built-in action in
+both runners and finds them identical. The step author's prompt lists the systems and their actions.
+
+**Phase 3 — any other system from its API documentation** (`custom.py`, `routers/custom_connectors.py`,
+`AddSystemDialog`): OpenAPI/Swagger read as it is (servers, security schemes, operations → actions); any other page
+read by the model and parsed into the same format; the analyst's words rank the actions; review, tick, save, connect.
+Addresses must be public, and are checked again when sent.
+
+Tests: `test_a_connection_is_tested_signed_in_and_kept_working.py` (12), `test_any_other_system_is_connected_from_its_api_docs.py`
+(9), `test_a_connected_system_step_sends_what_forge_tested.py` (7), the runtime suite (36 checks), and frontend
+`connection-checks` (4), `add-system` (2), `connected-systems` (6). Neighbouring backend files: 1343 passed; the 10
+failures are Data Studio's (local DuckDB 1.0.0 is below the required 2.0.1) and one that failed before.
+
+Not done: SAML entries stay on the old rows (the SAML bridge registers per app); provider reviews (Google/Microsoft
+verified apps) wait for decision 1; Microsoft and Google return addresses cannot be registered through an API Forge
+may use, so they are checked and held for, not written.

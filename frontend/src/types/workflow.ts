@@ -82,7 +82,8 @@ export type ActionType =
   | "wait_for_event"
   | "custom" | "ocr_document"
   | "create_checkout" | "refund_payment" | "payment_status" | "connect_account"
-  | "invite_account" | "set_account_role" | "set_account_access";
+  | "invite_account" | "set_account_role" | "set_account_access"
+  | "connector_action";
 
 export type ApprovalType = "single" | "sequential" | "parallel_all" | "parallel_any" | "threshold";
 

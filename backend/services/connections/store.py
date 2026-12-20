@@ -198,7 +198,7 @@ def _label(text: Any, fallback: str) -> str:
 
 async def create(db: Any, org_id: Any, connector_id: str, *, label: str = "", shared: bool = False,
                  by: Any = None) -> Connection:
-    connector = C.get(connector_id)
+    connector = next((c for c in C.available_to(org_id) if c.id == connector_id), None)
     if connector is None:
         raise ConnectionError_(f"Forge does not know how to connect to {connector_id!r}.")
     row = Connection(id=uuid.uuid4(), org_id=org_id, connector=connector.id, label=_label(label, connector.name),
@@ -208,7 +208,8 @@ async def create(db: Any, org_id: Any, connector_id: str, *, label: str = "", sh
     return row
 
 
-async def set_keys(db: Any, row: Connection, side: str, values: dict[str, Any], *, by: Any = None) -> Connection:
+async def set_keys(db: Any, row: Connection, side: str, values: dict[str, Any], *, by: Any = None,
+                   obtained: bool = False) -> Connection:
     """Save one side's keys. A field left empty keeps what it had, and a null clears it;
     the whole set is refused when a required field would be empty, or the keys say they are the other side's."""
     if side not in SIDES:
@@ -216,7 +217,9 @@ async def set_keys(db: Any, row: Connection, side: str, values: dict[str, Any], 
     connector = C.get(row.connector)
     if connector is None:
         raise ConnectionError_("This connection's system is no longer offered.", status=409)
-    unknown = sorted(set(values) - {f.name for f in connector.fields})
+    # A value the provider sign-in fills (`obtained`) is never typed: only the sign-in sets it.
+    allowed = connector.fields if obtained else connector.typed_fields()
+    unknown = sorted(set(values) - {f.name for f in allowed})
     if unknown:
         raise ConnectionError_(f"{connector.name} has no field called {', '.join(unknown)}.")
     merged = {**(await keys_of(db, row, side))}
@@ -275,19 +278,64 @@ async def remove(db: Any, row: Connection, *, by: Any = None) -> None:
     await db.flush()
 
 
-def view(row: Connection, *, in_use: int = 0) -> dict[str, Any]:
+def record_check(row: Connection, side: str, result: dict[str, Any]) -> None:
+    """Keep a Test's result on the side it proved (no key is ever in one)."""
+    kept = {k: v for k, v in result.items() if k in ("ok", "said", "fix", "steps", "at")}
+    row.checks = {**(row.checks or {}), _stored_side(row, side): kept}
+
+
+#: What a connection's card says, worst first.
+FAILING, NEEDS_ACTION, CONNECTED, NOT_CONNECTED = "failing", "needs_action", "connected", "not_connected"
+
+
+def status(row: Connection, setup_items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """{state, reasons}: Failing when a side's last Test was refused; Needs action when a side is not signed in,
+    not yet tested, or something at the provider is not set; Connected when every side with keys is proven."""
+    from services.connections.oauth import signed_in
+    connector = C.get(row.connector)
+    sides = [s for s in ((LIVE,) if row.shared else SIDES) if has_keys(row, s) or row.source]
+    if not sides or connector is None:
+        return {"state": NOT_CONNECTED, "reasons": []}
+    reasons: list[str] = []
+    failing = False
+    for side in sides:
+        words = "" if row.shared else (" on Test" if side == TEST else " on Live")
+        check = (row.checks or {}).get(_stored_side(row, side)) or {}
+        if connector.oauth and has_keys(row, side) and not signed_in(connector, set((row.fields_set or {}).get(_stored_side(row, side)) or ())):
+            reasons.append(f"Not signed in{words} yet.")
+        elif check.get("ok") is False:
+            failing = True
+            reasons.append(f"{check.get('said') or 'The last test failed'}{words}.".replace("..", "."))
+        elif not check:
+            reasons.append(f"Not tested{words} yet.")
+    # A permission or a note is proven by a passing Test (the call could not pass without it); an address, a
+    # webhook or a DNS record is not, as the Test does not use them.
+    proven = any(((row.checks or {}).get(_stored_side(row, side)) or {}).get("ok") is True for side in sides)
+    todo = [v for i in (setup_items or []) for v in i.get("values", []) if not v.get("done")
+            and not (proven and i.get("kind") in ("permission", "note"))]
+    if todo:
+        reasons.append(f"{len(todo)} thing{'s' if len(todo) != 1 else ''} to set at the provider.")
+    return {"state": FAILING if failing else NEEDS_ACTION if reasons else CONNECTED, "reasons": reasons}
+
+
+def view(row: Connection, *, in_use: int = 0, setup_items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """A connection as the screens show it. Names of the fields set, never values."""
+    from services.connections.oauth import signed_in
     connector = C.get(row.connector)
     sides: dict[str, Any] = {}
     for side in SIDES:
         own = _own_keys(row, side) if has_keys(row, side) else {}
+        names = set((row.fields_set or {}).get(_stored_side(row, side)) or ())
         sides[side] = {"set": has_keys(row, side) or bool(row.source),
                        "fields": {f.name: (C.mask(own[f.name]) if f.secret else own[f.name])
-                                  for f in (connector.fields if connector else ()) if own.get(f.name)},
+                                  for f in (connector.typed_fields() if connector else ()) if own.get(f.name)},
+                       "signedIn": bool(connector and connector.oauth and signed_in(connector, names)),
                        "check": (row.checks or {}).get(_stored_side(row, side))}
     return {"id": str(row.id), "connector": row.connector, "connectorName": connector.name if connector else row.connector,
             "group": connector.group if connector else "", "serves": connector.serves if connector else "",
             "label": row.label, "shared": bool(row.shared), "broughtOver": bool(row.source), "sides": sides,
+            "signIn": bool(connector and connector.oauth), "status": status(row, setup_items),
+            "setupOpen": sum(1 for i in (setup_items or []) for v in i.get("values", []) if not v.get("done")),
             "inUse": in_use, "updatedAt": row.updated_at.isoformat() if row.updated_at else None}
 
 
@@ -340,7 +388,7 @@ async def env_for_app(db: Any, project: Any, environment: str) -> tuple[dict[str
             continue
         # Every name a connector of this kind could give the app for this need: none of them reaches it
         # unless the chosen connection gives it.
-        for connector in C.serving(kind):
+        for connector in C.serving(kind, app_row.need):
             remove |= connector.names_for(app_row.need)
         chosen_id = getattr(app_row, f"{side}_connection_id")
         conn = await db.get(Connection, chosen_id) if chosen_id else None
@@ -364,7 +412,7 @@ async def presence_for_app(db: Any, project: Any) -> tuple[set[str], set[str]]:
         kind = C.need_kind(app_row.need)
         if not kind:
             continue
-        every = set().union(*(c.names_for(app_row.need) for c in C.serving(kind)))
+        every = set().union(*(c.names_for(app_row.need) for c in C.serving(kind, app_row.need)))
         for side in SIDES:
             removed[side] |= every
             chosen_id = getattr(app_row, f"{side}_connection_id")

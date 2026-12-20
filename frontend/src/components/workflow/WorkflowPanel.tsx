@@ -594,7 +594,7 @@ export function WorkflowPanel({ projectId, orgId }: WorkflowPanelProps) {
           />
         ) : (
           <>
-            <NodePalette />
+            <NodePalette orgId={orgId} />
             <div className="flex-1">
               <RuleChecksContext.Provider value={stepRuleChecks}>
               <WorkflowCanvas

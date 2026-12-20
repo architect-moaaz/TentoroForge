@@ -130,6 +130,10 @@ class WorkflowNodeCatalog:
             if key and group == key:
                 continue  # reported above with the choices
             errors.append(f"config needs one of: {group}")
+        if not errors and ntype == "action" and cfg.get("actionType") == "connector_action":
+            # A connected system's step names a system, one of its actions and its required inputs.
+            from services.catalog.connector_steps import step_errors as connector_step_errors
+            errors.extend(connector_step_errors(step))
         return errors
 
     def workflow_errors(self, body: dict) -> list[str]:

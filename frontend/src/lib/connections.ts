@@ -21,6 +21,25 @@ export interface ConnectorField {
   options: string[];
 }
 
+export interface ConnectorActionInput {
+  name: string;
+  label: string;
+  type: string;
+  required: boolean;
+  help: string;
+  options: string[];
+}
+
+export interface ConnectorAction {
+  id: string;
+  name: string;
+  does: string;
+  /** Changes something at the provider (trying it asks first). */
+  writes: boolean;
+  inputs: ConnectorActionInput[];
+  outputs: string[];
+}
+
 export interface Connector {
   id: string;
   name: string;
@@ -28,14 +47,55 @@ export interface Connector {
   does: string;
   serves: string;
   tags: string[];
+  /** built-in, or custom (made from a system's API documentation). */
+  origin?: string;
+  docsUrl?: string | null;
+  /** Connected by signing in at the provider (after its app's client ID and secret are saved). */
+  signIn?: boolean;
   fields: ConnectorField[];
+  actions?: ConnectorAction[];
+  setup?: { id: string; kind: string; label: string; how: string; helpUrl: string | null }[];
+}
+
+/** What one Test found: proven (true), refused (false), or not provable either way (null). */
+export interface CheckResult {
+  ok?: boolean | null;
+  said?: string;
+  fix?: string;
+  steps?: { step: string; ok: boolean | null; said?: string }[];
+  at?: string;
+}
+
+export type ConnectionState = "connected" | "needs_action" | "failing" | "not_connected";
+
+export interface SetupValue {
+  key: string;
+  side: Side | "both";
+  value: string;
+  app: string | null;
+  done: boolean;
+  ticked: boolean;
+  check: { ok: boolean | null; said: string; at: string } | null;
+}
+
+export interface SetupItem {
+  id: string;
+  kind: "callback" | "webhook" | "dns" | "permission" | "note" | string;
+  label: string;
+  how: string;
+  helpUrl: string | null;
+  checkable: boolean;
+  values: SetupValue[];
+  done: boolean;
 }
 
 export interface SideState {
   set: boolean;
   /** Admins only: each field set, a secret as a mask. */
   fields?: Record<string, string>;
-  check: { ok?: boolean; said?: string; checkedAt?: string } | null;
+  /** A sign-in connector: this side has been signed in at the provider. */
+  signedIn?: boolean;
+  check: CheckResult | null;
 }
 
 export interface Connection {
@@ -48,6 +108,11 @@ export interface Connection {
   shared: boolean;
   broughtOver: boolean;
   sides: Record<Side, SideState>;
+  /** Connected by signing in at the provider. */
+  signIn?: boolean;
+  status?: { state: ConnectionState; reasons: string[] };
+  /** Things still to set at the provider. */
+  setupOpen?: number;
   inUse: number;
   updatedAt: string | null;
 }
@@ -91,11 +156,30 @@ export const connectionsApi = {
   forgetKeys: (orgId: string, id: string, side: Side) => api.delete<Connection>(`${base(orgId)}/${id}/keys/${side}`),
   remove: (orgId: string, id: string) => api.delete<void>(`${base(orgId)}/${id}`),
   bringOver: (orgId: string) => api.post<{ made: Connection[]; pointed: number }>(`${base(orgId)}/bring-over`),
+  test: (orgId: string, id: string, side: Side) =>
+    api.post<Connection & { result: CheckResult }>(`${base(orgId)}/${id}/test/${side}`),
+  signIn: (orgId: string, id: string, side: Side, returnTo: string) =>
+    api.post<{ url: string }>(`${base(orgId)}/${id}/sign-in/${side}`, { returnTo }),
+  setup: (orgId: string, id: string) => api.get<{ items: SetupItem[] }>(`${base(orgId)}/${id}/setup`),
+  checkSetup: (orgId: string, id: string, key?: string) =>
+    api.post<{ items: SetupItem[]; resumed: string[] }>(`${base(orgId)}/${id}/setup/check`, { key: key ?? null }),
+  tickSetup: (orgId: string, id: string, key: string, done: boolean) =>
+    api.put<{ items: SetupItem[]; resumed: string[] }>(`${base(orgId)}/${id}/setup`, { key, done }),
+  tryAction: (orgId: string, id: string, action: string, side: Side, inputs: Record<string, unknown>) =>
+    api.post<{ ok: boolean; status: number | null; outputs: Record<string, unknown>; said: string; fix: string }>(
+      `${base(orgId)}/${id}/actions/${action}/try`, { side, inputs }),
   forApp: (projectId: string) => api.get<AppConnections>(`/api/projects/${projectId}/connections`),
   /** Leave a side out to keep it; null means no connection on that side. */
   choose: (projectId: string, need: string, body: Partial<Record<Side, string | null>>) =>
     api.put<{ need: string; test: string | null; live: string | null }>(
       `/api/projects/${projectId}/connections/${encodeURIComponent(need)}`, body),
+};
+
+export const STATE_WORDS: Record<ConnectionState, string> = {
+  connected: "Connected",
+  needs_action: "Needs action",
+  failing: "Failing",
+  not_connected: "Not connected",
 };
 
 /** Where a connection stands, in a word: both sides ready, only one, or none. */

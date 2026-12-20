@@ -257,7 +257,9 @@ _ACTIONTYPES = {"db_query", "db_insert", "db_update", "db_delete", "http_call",
                 "generate_document", "ocr_document",
                 # R3 event-bus nodes — emit a durable forge_events row /
                 # pause until a matching event arrives.
-                "emit_event", "wait_for_event"}
+                "emit_event", "wait_for_event",
+                # A connected system's action (`services.catalog.connector_steps`).
+                "connector_action"}
 # AI node types that are valid BOTH as a top-level node type and as an action actionType.
 _AI_TYPES = {"ai_generate", "ai_classify", "ai_extract", "ai_decide"}
 _GATEWAYS = {"exclusive_gateway", "condition", "decision"}

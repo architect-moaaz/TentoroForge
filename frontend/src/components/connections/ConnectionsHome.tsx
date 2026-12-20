@@ -19,9 +19,10 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GatewaysSection } from "@/components/payments/GatewaysSection";
 import { ConnectionDialog } from "@/components/connections/ConnectionDialog";
+import { AddSystemDialog } from "@/components/connections/AddSystemDialog";
 import {
-  SIDE_NAME, SIDES, connectionsApi, connectionsKey, matches,
-  type Connection, type Connector,
+  SIDE_NAME, SIDES, STATE_WORDS, connectionsApi, connectionsKey, matches,
+  type Connection, type ConnectionState, type Connector,
 } from "@/lib/connections";
 
 /** The order the groups are shown in; payments sit among them as the gateways. */
@@ -33,6 +34,29 @@ const GROUPS: { id: string; blurb: string; icon: LucideIcon }[] = [
   { id: "Business systems", blurb: "The systems the apps read from and write to.", icon: Hotel },
 ];
 const ICON: Record<string, LucideIcon> = Object.fromEntries(GROUPS.map((g) => [g.id, g.icon]));
+
+/** Every group to show: the known ones in order, then any a system made from API documentation named. */
+function groupsOf(names: string[]): { id: string; blurb: string; icon: LucideIcon }[] {
+  const known = new Set(GROUPS.map((g) => g.id));
+  const more = [...new Set(names.filter((n) => n && !known.has(n)))].sort()
+    .map((id) => ({ id, blurb: "", icon: Plug }));
+  return [...GROUPS, ...more];
+}
+
+const STATE_TONE: Record<ConnectionState, string> = {
+  connected: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/40 dark:text-emerald-300",
+  needs_action: "bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-200",
+  failing: "bg-red-50 text-red-700 ring-red-600/20 dark:bg-red-950/40 dark:text-red-300",
+  not_connected: "bg-slate-100 text-slate-600 ring-slate-500/20 dark:bg-slate-800 dark:text-slate-300",
+};
+
+function StatePill({ state }: { state: ConnectionState }) {
+  return (
+    <span data-state={state} className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STATE_TONE[state]}`}>
+      {STATE_WORDS[state]}
+    </span>
+  );
+}
 
 function SidePill({ name, set }: { name: string; set: boolean }) {
   return (
@@ -58,9 +82,17 @@ function ConnectionCard({ c, onOpen, canChange }: { c: Connection; onOpen: () =>
                     : SIDES.map((s) => <SidePill key={s} name={SIDE_NAME[s]} set={c.sides[s].set} />)}
         </div>
       </div>
-      <h3 className="mt-4 text-[15px] font-semibold text-slate-900 dark:text-white">{c.label}</h3>
+      <div className="mt-4 flex items-center gap-2">
+        <h3 className="text-[15px] font-semibold text-slate-900 dark:text-white">{c.label}</h3>
+        {c.status && <StatePill state={c.status.state} />}
+      </div>
       {c.label !== c.connectorName && <p className="text-sm text-muted-foreground">{c.connectorName}</p>}
       {c.broughtOver && <p className="mt-1 text-xs text-muted-foreground">Keys read from the Integrations page.</p>}
+      {c.status && c.status.reasons.length > 0 && (
+        <p data-reason="" className={`mt-2 text-xs ${c.status.state === "failing" ? "text-red-700 dark:text-red-300" : "text-muted-foreground"}`}>
+          {c.status.reasons[0]}{c.status.reasons.length > 1 ? ` (+${c.status.reasons.length - 1} more)` : ""}
+        </p>
+      )}
       <div className="mt-4 flex flex-1 items-end justify-between gap-3">
         <span data-in-use={c.inUse} className="text-xs text-muted-foreground">
           {c.inUse ? `Used by ${c.inUse} app${c.inUse === 1 ? "" : "s"}` : "Not used by any app yet"}
@@ -75,7 +107,7 @@ function ConnectPicker({ connectors, onPick, onClose, busy }: {
   connectors: Connector[]; onPick: (c: Connector) => void; onClose: () => void; busy: boolean;
 }) {
   const [q, setQ] = useState("");
-  const shown = connectors.filter((c) => matches(q, c.name, c.does, c.group, c.tags));
+  const shown = connectors.filter((c) => matches(q, c.name, c.does, c.group, c.tags, c.actions?.map((a) => a.name)));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-connect-picker="" className="max-h-[90vh] max-w-2xl overflow-y-auto">
@@ -84,7 +116,7 @@ function ConnectPicker({ connectors, onPick, onClose, busy }: {
           <DialogDescription>Choose the system. Its keys come next, for Test and for Live. Payment gateways are added in the Payments group.</DialogDescription>
         </DialogHeader>
         <Input type="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search: a name, or what it does" aria-label="Search systems" />
-        {GROUPS.filter((g) => g.id !== "Payments").map((g) => {
+        {groupsOf(connectors.map((c) => c.group)).filter((g) => g.id !== "Payments").map((g) => {
           const members = shown.filter((c) => c.group === g.id);
           if (!members.length) return null;
           return (
@@ -116,12 +148,17 @@ export function ConnectionsHome({ orgId }: { orgId: string }) {
   });
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 
   const connectors = useMemo(() => data?.connectors ?? [], [data]);
   const connections = useMemo(() => data?.connections ?? [], [data]);
   const canChange = Boolean(data?.canChange);
-  const shown = connections.filter((c) => matches(query, c.label, c.connectorName, c.group));
+  // By name, or by what it does: the system's words, its tags and its actions.
+  const shown = connections.filter((c) => {
+    const k = connectors.find((x) => x.id === c.connector);
+    return matches(query, c.label, c.connectorName, c.group, k?.does, k?.tags, k?.actions?.map((a) => a.name));
+  });
   const opened = connections.find((c) => c.id === open);
 
   const create = useMutation({
@@ -168,6 +205,7 @@ export function ConnectionsHome({ orgId }: { orgId: string }) {
                     title="Make a connection for each set of keys already saved on the Integrations page">
               <ArrowDownToLine className="mr-1.5 h-4 w-4" /> {bringOver.isPending ? "Bringing over…" : "Bring over from Integrations"}
             </Button>
+            <Button variant="outline" onClick={() => setAdding(true)}>Add any other system</Button>
             <Button onClick={() => setPicking(true)}><Plus className="mr-1.5 h-4 w-4" /> Connect a system</Button>
           </div>
         )}
@@ -186,7 +224,7 @@ export function ConnectionsHome({ orgId }: { orgId: string }) {
 
       <div className="relative mb-8 max-w-md">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search connections"
+        <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search: a name, or what it does"
                className="h-10 pl-9" aria-label="Search connections" />
         {query && (
           <button type="button" aria-label="Clear search" onClick={() => setQuery("")}
@@ -204,7 +242,7 @@ export function ConnectionsHome({ orgId }: { orgId: string }) {
       )}
 
       <div className="space-y-10">
-        {GROUPS.map((g) => {
+        {groupsOf(connections.map((c) => c.group)).map((g) => {
           if (g.id === "Payments") return <GatewaysSection key={g.id} orgId={orgId} query={query} />;
           const members = shown.filter((c) => c.group === g.id);
           if (!members.length) return null;
@@ -212,7 +250,7 @@ export function ConnectionsHome({ orgId }: { orgId: string }) {
             <section key={g.id} data-group={g.id}>
               <div className="mb-3">
                 <h2 className="text-base font-semibold">{g.id}</h2>
-                <p className="text-sm text-muted-foreground">{g.blurb}</p>
+                {g.blurb && <p className="text-sm text-muted-foreground">{g.blurb}</p>}
               </div>
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {members.map((c) => <ConnectionCard key={c.id} c={c} canChange={canChange} onOpen={() => setOpen(c.id)} />)}
@@ -222,6 +260,14 @@ export function ConnectionsHome({ orgId }: { orgId: string }) {
         })}
       </div>
 
+      {adding && (
+        <AddSystemDialog orgId={orgId} onClose={() => setAdding(false)}
+                         onSaved={(id) => {
+                           setAdding(false);
+                           void queryClient.invalidateQueries({ queryKey: connectionsKey(orgId) });
+                           create.mutate({ id } as Connector);
+                         }} />
+      )}
       {picking && <ConnectPicker connectors={connectors} busy={create.isPending} onPick={(c) => create.mutate(c)} onClose={() => setPicking(false)} />}
       {opened && (
         <ConnectionDialog orgId={orgId} connection={opened} connector={connectors.find((c) => c.id === opened.connector)}

@@ -287,9 +287,11 @@ async def test_one_set_for_both_sides_and_back(auth_client, org_id, me, tmp_path
     # An optional field is cleared by null, and kept when left empty.
     assert (await auth_client.put(f"{base}/{cid}/keys/live", json={"values": {"FORGE_EMAIL_FROM": "a@clinic.test"}})).status_code == 200
     assert (await auth_client.put(f"{base}/{cid}/keys/live", json={"values": {"RESEND_API_KEY": ""}})).status_code == 200
-    assert (await _env(pid, "production"))[0] == {"RESEND_API_KEY": TEST_KEY, "FORGE_EMAIL_FROM": "a@clinic.test"}
+    # A mail connection also says which sender it is, over what the Blueprint declared.
+    said = {"FORGE_EMAIL_PROVIDER": "resend", "FORGE_EMAIL_PROVIDER_NAME": "Resend"}
+    assert (await _env(pid, "production"))[0] == {"RESEND_API_KEY": TEST_KEY, "FORGE_EMAIL_FROM": "a@clinic.test", **said}
     assert (await auth_client.put(f"{base}/{cid}/keys/live", json={"values": {"FORGE_EMAIL_FROM": None}})).status_code == 200
-    assert (await _env(pid, "production"))[0] == {"RESEND_API_KEY": TEST_KEY}
+    assert (await _env(pid, "production"))[0] == {"RESEND_API_KEY": TEST_KEY, **said}
 
 
 async def test_an_app_pointed_at_a_connection_is_connected_by_name_alone(auth_client, org_id, me, tmp_path, monkeypatch):

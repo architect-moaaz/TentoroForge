@@ -12,6 +12,7 @@ Spec: docs/superpowers/plans/2026-07-23-generated-app-deploy-vercel.md
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -346,6 +347,11 @@ async def publish(
         async for evt in provider.publish(snapshot):
             went_live = went_live or evt.stage == "done"
             yield evt
+        if went_live:
+            # THE CONNECTIONS THIS SIDE USES ARE TESTED once it is live (`services.connections.health`): a failure
+            # turns the card red and tells the admins. In the background: the publish is done whatever they say.
+            from services.connections import health as connection_health
+            asyncio.create_task(connection_health.after_publish(project.id, side))
         if went_live and side == envs.PRODUCTION:
             # A PWA's phone app is built once, when it first reaches production, and the Mobile tab offers the install.
             # It never fails the publish: the app is live whatever happens here.

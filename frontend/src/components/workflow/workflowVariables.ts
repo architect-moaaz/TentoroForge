@@ -93,7 +93,7 @@ export function collectWorkflowVariables(args: {
     // A2-3: `.config` was guarded but `.data` was not. normalizeWorkflowNodes
     // deliberately passes unrecognised nodes through unchanged, so a node with
     // no `data` reaches here and threw — taking down the whole panel.
-    const contract = getContract(n?.data?.config?.actionType);
+    const contract = getContract(n?.data?.config?.actionType, n?.data?.config as Record<string, unknown> | undefined);
     if (contract) {
       for (const o of contract.outputs) {
         out.push({

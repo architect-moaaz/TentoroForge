@@ -970,6 +970,22 @@ class DomainService:
         # same names (its own NEXTAUTH_URL), which a domain change never touches.
         env = {e.get("key"): e for e in await self.client.list_env(pid)
                if "production" in (e.get("target") or ["production"])}
+        # THE APP'S CONNECTIONS MOVE FIRST (`services.connections.address`): payment webhooks are moved through
+        # the gateways' APIs; a sign-in return address the provider does not know yet holds the switch, and the
+        # live app keeps answering where it is until it is added. Only a change of the live address waits.
+        current_url = (env.get("NEXTAUTH_URL") or {}).get("value") or ""
+        if wanted and current_url and wanted.rstrip("/") != current_url.rstrip("/"):
+            from services.connections.address import before_switch
+            moving = await before_switch(self.output_dir, wanted)
+            if moving.get("waiting"):
+                self._set_updating({"to": wanted, "since": _iso(self.now()), "state": "waiting",
+                                    "waitingFor": moving["waiting"]})
+                self._tell(f"The app stays at {current_url} for now: before it moves to {wanted}, "
+                           + "; ".join(f"{w['where']} needs {w['value']} added as a return address"
+                                       for w in moving["waiting"])
+                           + ". Each is on its connection's Provider setup list in Settings → Connections; "
+                             "the move goes ahead once they are done.")
+                return {"pinned": current_url, "redeployed": False, "redirect": None, "waiting": moving["waiting"]}
         changed = False
         for key, value in (("NEXTAUTH_URL", wanted), ("FORGE_ORG_DOMAIN", org_base),
                            ("FORGE_ORG_SIGN_IN_MODE", (self.tenancy().get("addressSignIn") or "shared") if org_base else "")):
@@ -1020,7 +1036,7 @@ class DomainService:
         u = read_ledger(self.output_dir).get("updating")
         if not isinstance(u, dict):
             return None
-        if u.get("state") != "building":
+        if u.get("state") not in ("building", "waiting"):
             done_at = _parse(u.get("finishedAt"))
             if done_at is None or self.now() - done_at > timedelta(minutes=10):
                 return None

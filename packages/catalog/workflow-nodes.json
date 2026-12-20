@@ -189,6 +189,26 @@
           }
         },
         {
+          "key": "connector_action",
+          "label": "Use a connected system",
+          "icon": "Plug",
+          "gradient": "bg-gradient-to-br from-violet-400 to-violet-600",
+          "description": "Do something in a system the organisation connected",
+          "config": {
+            "required": [
+              [
+                "connector"
+              ],
+              [
+                "action"
+              ]
+            ],
+            "defaults": {
+              "inputs": {}
+            }
+          }
+        },
+        {
           "key": "send_email",
           "label": "Send Email",
           "icon": "Mail",

@@ -55,6 +55,9 @@ import { FormFieldEditor } from "./FormFieldEditor";
 import { TriggerMappingEditor } from "./TriggerMappingEditor";
 import { AssignmentStrategyEditor } from "./AssignmentStrategyEditor";
 import { EmailDesignPicker } from "./EmailDesignPicker";
+import { ConnectorActionPicker } from "./ConnectorActionPicker";
+import { CONNECTOR_ACTION, connectorActionContract } from "./connectorActions";
+import { useConnectedSystems } from "./useConnectedSystems";
 import { api } from "@/lib/api";
 import type { AppModel } from "@/types/app-model";
 import type { PageDefinition } from "@/types/ui-editor";
@@ -528,7 +531,13 @@ function ActionProps({
   onUpdate: (c: Partial<WorkflowNodeConfig>) => void;
 }) {
   const actionType = (config.actionType as string) || "custom";
-  const contract = useNodeContract(config, appModel);
+  const nodeContract = useNodeContract(config, appModel);
+  // A connected system's step: its contract is the chosen action's, read each
+  // render so it appears as soon as the organisation's systems have loaded.
+  const { systems } = useConnectedSystems(actionType === CONNECTOR_ACTION ? orgId : undefined);
+  const contract = actionType === CONNECTOR_ACTION
+    ? connectorActionContract(config as Record<string, unknown>)
+    : nodeContract;
   const legacySpec = ACTION_FIELD_SPECS[actionType];
 
   const setInputMappings = (mappings: InputMapping[]) =>
@@ -567,6 +576,16 @@ function ActionProps({
           onChange={(e) => onUpdate({ description: e.target.value })}
         />
       </div>
+
+      {actionType === CONNECTOR_ACTION && (
+        <ConnectorActionPicker
+          config={config as Record<string, unknown>}
+          systems={systems}
+          variables={variables}
+          orgId={orgId}
+          onUpdate={(patch) => onUpdate(patch as Partial<WorkflowNodeConfig>)}
+        />
+      )}
 
       {actionType === "send_email" && projectId && (
         <EmailDesignPicker
