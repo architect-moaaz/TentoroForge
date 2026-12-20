@@ -205,6 +205,10 @@ function SideKeys({ orgId, connection, connector, side, canChange, onSaved }: {
                   <option value="">{mask ? `Keep: ${mask}` : "Choose…"}</option>
                   {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>
+              ) : f.long ? (
+                <textarea id={id} rows={4} value={values[f.name] ?? ""} placeholder={mask ? "(leave blank to keep)" : ""}
+                          onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+                          className="w-full rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs" />
               ) : (
                 <div className="relative flex-1">
                   <Input id={id} type={f.secret && !shown[f.name] ? "password" : "text"} autoComplete="new-password"

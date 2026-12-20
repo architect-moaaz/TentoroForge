@@ -59,6 +59,10 @@ async def test_side(db: Any, row: Any, side: str, *, http: Any = None, alert: bo
     if connector is None:
         return checks.result(False, "This connection's system is no longer offered.")
     before = ((row.checks or {}).get(store._stored_side(row, side)) or {}).get("ok")
+    if any(i.registers == "saml_bridge" for i in connector.setup):
+        # Forge's own SAML bridge allows every address the apps sign in at, before the test reads it back.
+        from services.connections import setup
+        await setup.register(db, row, sides=(side,), only="saml_bridge")
     keys = await store.keys_of(db, row, side)
     result = await checks.run(connector, keys, redirect_uri=await _redirect_for(db, row, side), http=http)
     refreshed = result.pop("refreshed", None)

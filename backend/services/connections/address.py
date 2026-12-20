@@ -7,8 +7,10 @@ old-address setting, a rename).
 What Forge can change itself, it changes through the provider's API: payment webhooks are moved to the new
 address (`services.payments.webhooks.ensure_webhooks`, which creates, reuses or moves each one).
 
-What it cannot — a sign-in provider's list of return addresses (Google, Microsoft, LinkedIn and plain OpenID
-have no API Forge may use for it) — it checks: the provider is asked about the new return address
+A sign-in return address is added by Forge where it can (`setup.register`): at the platform's own SAML bridge
+always, and in the client's Microsoft app registration once the client has granted Forge the permission for it.
+Where it cannot — Google, LinkedIn and plain OpenID have no API for it, Microsoft without the permission — it
+checks: the provider is asked about the new return address
 (`setup.probe_redirect`), and a value already ticked or proven counts. Anything left marks the connection Needs
 action (it is on its Provider setup checklist, with the address to copy), the organisation's admins are emailed,
 and the switch waits: the live app keeps its current address until the last item is done, then the switch
@@ -85,7 +87,19 @@ async def _sign_in_waits(db: Any, project: Any, new: str) -> list[dict[str, Any]
         state = {e.get("key"): e for e in (row.setup or []) if isinstance(e, dict)}
         if setup._done(state.get(key)):
             continue
-        found = await setup.probe_redirect(connector, await store.keys_of(db, row, "live"), url)
+        registrar = next((i.registers for i in connector.setup if i.id == "redirects" and i.registers), "")
+        added: list[dict[str, Any]] = []
+        if registrar:
+            # Forge adds the address itself where the provider lets it (its own SAML bridge; Microsoft once the
+            # client has granted the permission): the move then goes ahead without anyone copying anything.
+            added = await setup.register(db, row, sides=("live",), extra={"live": [url]}, only=registrar)
+            if any(a.get("ok") is True for a in added):
+                continue
+        if registrar == "saml_bridge":
+            found = {"ok": False, "at": setup._now(),
+                     "said": next((a.get("said") for a in added if a.get("said")), "The SAML bridge did not take the address.")}
+        else:
+            found = await setup.probe_redirect(connector, await store.keys_of(db, row, "live"), url)
         setup.mark(row, key, done=False, check=found)
         if found.get("ok") is True:
             continue

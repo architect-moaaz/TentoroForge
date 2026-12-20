@@ -96,6 +96,14 @@ async def items(db: Any, row: Any) -> list[dict[str, Any]]:
         values: list[dict[str, Any]] = []
         if item.id == "forge_redirect":
             values.append({"side": "both", "value": oauth.redirect_uri(), "app": None})
+        elif item.id == "saml_sp":
+            from services.sso.jackson_client import service_provider
+            sp = service_provider()
+            # One thing to do at the identity provider, with several values to copy into it.
+            copies = [{"name": name, "value": sp[k]} for k, name in
+                      (("acs", "ACS URL"), ("entityId", "Entity ID"), ("metadata", "Metadata address")) if sp.get(k)]
+            if copies:
+                values.append({"side": "both", "value": "", "app": None, "copies": copies})
         elif item.kind == "callback":
             for project, app_row, side in apps:
                 entry = app_row.need.partition(":")[2]
@@ -118,8 +126,10 @@ async def items(db: Any, row: Any) -> list[dict[str, Any]]:
             k = key_of(item.id, v["side"], v["value"])
             e = state.get(k) or {}
             rows.append({**v, "key": k, "done": _done(e), "ticked": bool(e.get("done")), "check": e.get("check")})
+        from services.connections.registrars import LABELS
         out.append({"id": item.id, "kind": item.kind, "label": item.label, "how": item.how, "helpUrl": item.help_url,
                     "checkable": item.kind in ("dns",) or item.kind == "callback" and item.id != "forge_redirect",
+                    "registers": item.registers or None, "registerLabel": LABELS.get(item.registers) if item.registers else None,
                     "values": rows, "done": bool(rows) and all(r["done"] for r in rows)})
     return out
 
@@ -230,14 +240,63 @@ async def check(db: Any, row: Any, key: str | None = None) -> list[dict[str, Any
                 continue
             if item["kind"] == "dns":
                 found = await check_dns(connector, item["id"], v["value"])
+            elif item.get("registers") == "saml_bridge":
+                continue  # Forge's own bridge: allowed by registering (below), not asked
             else:
                 side = v["side"] if v["side"] in SIDES else "live"
                 if side not in keys_by_side:
                     keys_by_side[side] = await store.keys_of(db, row, side)
                 found = await probe_redirect(connector, keys_by_side[side], v["value"])
             mark(row, v["key"], done=False, check=found)
+    if any(i.registers == "saml_bridge" for i in connector.setup):
+        await register(db, row, only="saml_bridge")
     await db.flush()
     return await items(db, row)
 
 
-__all__ = ["check", "check_dns", "items", "key_of", "mark", "outstanding", "probe_redirect"]
+# --------------------------------------------------------------------------- #
+# Added by Forge, where the provider lets it
+# --------------------------------------------------------------------------- #
+
+def bridge_tenant(row: Any, side: str) -> str:
+    """The connection side's name at the SAML bridge (one registration per connection and side)."""
+    from services.connections import store
+    return f"connection-{row.id}-{store._stored_side(row, side)}"
+
+
+async def register(db: Any, row: Any, *, sides: tuple[str, ...] | None = None, extra: dict[str, list[str]] | None = None,
+                   only: str | None = None, http: httpx.AsyncClient | None = None) -> list[dict[str, Any]]:
+    """Add every app address (and `extra`, per side) at the provider for each registering item, keep what the
+    provider gave (`obtained`), mark each address with the answer. [{item, side, ok, said, fix}]."""
+    from services.connections import registrars, store
+    connector = C.get(row.connector)
+    if connector is None or connector.origin != "built-in":
+        return []
+    listed = {i["id"]: i for i in await items(db, row)}
+    answers: list[dict[str, Any]] = []
+    for item in connector.setup:
+        if not item.registers or (only and item.registers != only) or item.id not in listed:
+            continue
+        values = listed[item.id]["values"]
+        for side in (("live",) if row.shared else SIDES):
+            if sides and side not in sides and not row.shared:
+                continue
+            if not (store.has_keys(row, side) or row.source):
+                continue
+            mine = [v for v in values if row.shared or v["side"] == side]
+            urls = list(dict.fromkeys([v["value"] for v in mine] + list((extra or {}).get(side) or [])))
+            got = await registrars.register(item.registers, tenant=bridge_tenant(row, side), label=f"{row.label} ({side})",
+                                            keys=await store.keys_of(db, row, side), urls=urls, http=http)
+            obtained = got.pop("obtained", None)
+            if obtained:
+                await store.set_keys(db, row, side, obtained, obtained=True)
+            check = {"ok": got.get("ok"), "said": got.get("said") or "", "at": _now()}
+            for url in urls:
+                if got.get("ok") is True or not _done(_state(row).get(key_of(item.id, side, url))):
+                    mark(row, key_of(item.id, side, url), done=False, check=check)
+            answers.append({"item": item.label, "side": side, **got})
+    await db.flush()
+    return answers
+
+
+__all__ = ["bridge_tenant", "check", "check_dns", "items", "key_of", "mark", "outstanding", "probe_redirect", "register"]

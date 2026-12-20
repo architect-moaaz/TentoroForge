@@ -23,6 +23,10 @@ vi.mock("@/lib/api", () => ({
       if (path.includes("/test/")) return { ...conn(), result: testResult };
       if (path.includes("/sign-in/")) return { url: "https://login.salesforce.com/authorize?x=1" };
       if (path.includes("/try")) return { ok: true, status: 201, outputs: { contact_id: "901" }, said: "", fix: "" };
+      if (path.endsWith("/setup/register")) {
+        return { items: setupItems.map((i) => ({ ...i, values: i.values.map((v: any) => ({ ...v, done: true })), done: true })),
+                 resumed: [], answers: [{ item: setupItems[0].label, side: "live", ok: true, said: "Added 1 address at Microsoft.", fix: "" }] };
+      }
       return {};
     },
     put: async (path: string, body?: any) => {
@@ -127,5 +131,21 @@ describe("a connection's checks", () => {
     await flush();
     expect(calls.some(([, p]) => p === "/api/orgs/o1/connections/c1/actions/create_contact/try")).toBe(true);
     expect(host.querySelector("[data-try-result='ok']")!.textContent).toContain("contact_id: 901");
+  });
+
+  it("adds the addresses at Microsoft when asked, and says what happened", async () => {
+    setupItems = [{
+      id: "redirects", kind: "callback", label: "The apps' sign-in return addresses", how: "", helpUrl: null, checkable: true,
+      registers: "microsoft_graph", registerLabel: "Add them for me at Microsoft", done: false,
+      values: [{ key: "redirects|live|https://app.clinic.test/api/auth/callback/microsoft", side: "live", app: "Clinic",
+                 value: "https://app.clinic.test/api/auth/callback/microsoft", done: false, ticked: false, check: null }],
+    }];
+    await render(<ProviderSetup orgId="o1" connection={conn() as any} canChange />);
+    await act(async () => button("Add them for me at Microsoft").click());
+    await flush();
+    expect(calls.some(([m, p]) => m === "POST" && p === "/api/orgs/o1/connections/c1/setup/register")).toBe(true);
+    expect(host.querySelector("[data-register-answer='true']")!.textContent).toContain("Live: Added 1 address at Microsoft.");
+    expect(host.textContent).toContain("Everything is set at the provider.");
+    expect(button("Add them for me at Microsoft")).toBeUndefined();
   });
 });

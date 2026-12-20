@@ -45,6 +45,8 @@ class Field:
     options: tuple[str, ...] = ()
     #: Filled by the provider sign-in (`oauth`), never typed: a token, an account's address.
     obtained: bool = False
+    #: Several lines (a file's contents pasted in): the screens give it a text area.
+    long: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,9 @@ class SetupItem:
     label: str
     how: str = ""
     help_url: str | None = None
+    #: Who adds these values at the provider when Forge can (`services.connections.registrars`): "" when a person
+    #: does. Only Forge's own connectors name one; a connector read from documentation never does.
+    registers: str = ""
 
 
 @dataclass(frozen=True)
@@ -486,7 +491,7 @@ def card(c: Connector) -> dict[str, Any]:
     return {"id": c.id, "name": c.name, "group": c.group, "does": c.does, "serves": c.serves, "tags": list(c.tags),
             "origin": c.origin, "docsUrl": c.docs_url, "signIn": bool(c.oauth), "testable": True,
             "fields": [{"name": f.name, "label": f.label, "secret": f.secret, "required": f.required, "help": f.help,
-                        "helpUrl": f.help_url, "options": list(f.options)} for f in c.typed_fields()],
+                        "helpUrl": f.help_url, "options": list(f.options), "long": f.long} for f in c.typed_fields()],
             "actions": [{"id": a.id, "name": a.name, "does": a.does, "writes": a.writes,
                          "inputs": [{"name": i.name, "label": i.label, "type": i.type, "required": i.required,
                                      "help": i.help, "options": list(i.options)} for i in a.inputs],

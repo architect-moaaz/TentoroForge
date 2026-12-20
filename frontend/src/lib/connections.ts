@@ -19,6 +19,8 @@ export interface ConnectorField {
   help: string;
   helpUrl: string | null;
   options: string[];
+  /** Several lines: a file's contents pasted in. */
+  long?: boolean;
 }
 
 export interface ConnectorActionInput {
@@ -73,6 +75,8 @@ export interface SetupValue {
   side: Side | "both";
   value: string;
   app: string | null;
+  /** Several values to copy for one thing to do (e.g. the ACS URL and the Entity ID). */
+  copies?: { name: string; value: string }[];
   done: boolean;
   ticked: boolean;
   check: { ok: boolean | null; said: string; at: string } | null;
@@ -85,9 +89,14 @@ export interface SetupItem {
   how: string;
   helpUrl: string | null;
   checkable: boolean;
+  /** Forge can add these values at the provider itself; the button's words. */
+  registers?: string | null;
+  registerLabel?: string | null;
   values: SetupValue[];
   done: boolean;
 }
+
+export interface RegisterAnswer { item: string; side: Side; ok: boolean | null; said: string; fix: string }
 
 export interface SideState {
   set: boolean;
@@ -165,6 +174,8 @@ export const connectionsApi = {
     api.post<{ items: SetupItem[]; resumed: string[] }>(`${base(orgId)}/${id}/setup/check`, { key: key ?? null }),
   tickSetup: (orgId: string, id: string, key: string, done: boolean) =>
     api.put<{ items: SetupItem[]; resumed: string[] }>(`${base(orgId)}/${id}/setup`, { key, done }),
+  registerSetup: (orgId: string, id: string) =>
+    api.post<{ items: SetupItem[]; resumed: string[]; answers: RegisterAnswer[] }>(`${base(orgId)}/${id}/setup/register`),
   tryAction: (orgId: string, id: string, action: string, side: Side, inputs: Record<string, unknown>) =>
     api.post<{ ok: boolean; status: number | null; outputs: Record<string, unknown>; said: string; fix: string }>(
       `${base(orgId)}/${id}/actions/${action}/try`, { side, inputs }),

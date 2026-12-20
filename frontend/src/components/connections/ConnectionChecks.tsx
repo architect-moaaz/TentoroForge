@@ -5,7 +5,7 @@
  * (a harmless call, the answer in plain words and the fix), what to set at the provider (each value with a copy
  * button, checked where Forge can and ticked where it cannot), and trying one of the system's actions once.
  */
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CircleAlert, CircleHelp, Copy, ExternalLink, Loader2, LogIn, Play, RefreshCw } from "lucide-react";
@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   SIDE_NAME, connectionsApi, connectionsKey,
-  type CheckResult, type Connection, type Connector, type SetupItem, type Side,
+  type CheckResult, type Connection, type Connector, type RegisterAnswer, type SetupItem, type Side,
 } from "@/lib/connections";
 
 const failed = (what: string) => (err: unknown) =>
@@ -109,7 +109,7 @@ export function SideTest({ orgId, connection, connector, side, canChange }: {
 function CopyValue({ value }: { value: string }) {
   return (
     <span className="inline-flex max-w-full items-center gap-1">
-      <code className="truncate rounded bg-slate-100 px-1.5 py-0.5 text-xs dark:bg-slate-800">{value}</code>
+      <code className="min-w-0 break-all rounded bg-slate-100 px-1.5 py-0.5 text-xs dark:bg-slate-800">{value}</code>
       <button type="button" aria-label={`Copy ${value}`} title="Copy"
               onClick={() => { void navigator.clipboard?.writeText(value); toast.success("Copied."); }}
               className="text-muted-foreground hover:text-foreground"><Copy className="h-3.5 w-3.5" /></button>
@@ -131,6 +131,12 @@ export function ProviderSetup({ orgId, connection, canChange }: { orgId: string;
                               onError: failed("Not checked") });
   const tick = useMutation({ mutationFn: ({ k, done }: { k: string; done: boolean }) => connectionsApi.tickSetup(orgId, connection.id, k, done),
                              onSuccess: keep, onError: failed("Not ticked") });
+  const [answers, setAnswers] = useState<RegisterAnswer[]>([]);
+  const register = useMutation({
+    mutationFn: () => connectionsApi.registerSetup(orgId, connection.id),
+    onSuccess: (out) => { keep(out); setAnswers(out.answers); },
+    onError: failed("Not added"),
+  });
   const items = data?.items ?? [];
   if (!items.length) return null;
   const open = items.reduce((n, i) => n + i.values.filter((v) => !v.done).length, 0);
@@ -161,6 +167,18 @@ export function ProviderSetup({ orgId, connection, canChange }: { orgId: string;
               )}
             </div>
             {item.how && <p className="text-xs text-muted-foreground">{item.how}</p>}
+            {canChange && item.registerLabel && item.values.some((v) => !v.done) && (
+              <Button type="button" size="sm" variant="outline" disabled={register.isPending} onClick={() => register.mutate()}
+                      data-register={item.registers ?? ""}>
+                {register.isPending ? "Adding…" : item.registerLabel}
+              </Button>
+            )}
+            {answers.filter((a) => a.item === item.label).map((a) => (
+              <p key={a.side} data-register-answer={String(a.ok)}
+                 className={`text-xs ${a.ok === true ? "text-emerald-700 dark:text-emerald-300" : a.ok === false ? "text-red-700 dark:text-red-300" : "text-muted-foreground"}`}>
+                {SIDE_NAME[a.side]}: {a.said}{a.fix ? ` ${a.fix}` : ""}
+              </p>
+            ))}
             {item.values.length === 0 && item.kind === "callback" && (
               <p className="text-xs text-muted-foreground">No app signs in with this connection yet: its addresses appear here once one does.</p>
             )}
@@ -172,6 +190,16 @@ export function ProviderSetup({ orgId, connection, canChange }: { orgId: string;
                          onChange={(e) => tick.mutate({ k: v.key, done: e.target.checked })} />
                   {v.side !== "both" && <span className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">{SIDE_NAME[v.side]}</span>}
                   {v.app && <span className="text-muted-foreground">{v.app}</span>}
+                  {v.copies?.length ? (
+                    <span className="grid min-w-0 basis-full grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-2 gap-y-1 pl-5">
+                      {v.copies.map((c) => (
+                        <React.Fragment key={c.name}>
+                          <span className="text-muted-foreground">{c.name}</span>
+                          <span className="min-w-0"><CopyValue value={c.value} /></span>
+                        </React.Fragment>
+                      ))}
+                    </span>
+                  ) : null}
                   {v.value && <CopyValue value={v.value} />}
                   {v.check?.said && (
                     <span className={v.check.ok === true ? "text-emerald-700 dark:text-emerald-300" : v.check.ok === false ? "text-red-700 dark:text-red-300" : "text-muted-foreground"}>

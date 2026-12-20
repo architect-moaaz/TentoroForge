@@ -210,6 +210,22 @@ Tests: `test_a_connection_is_tested_signed_in_and_kept_working.py` (12), `test_a
 `connection-checks` (4), `add-system` (2), `connected-systems` (6). Neighbouring backend files: 1343 passed; the 10
 failures are Data Studio's (local DuckDB 1.0.0 is below the required 2.0.1) and one that failed before.
 
-Not done: SAML entries stay on the old rows (the SAML bridge registers per app); provider reviews (Google/Microsoft
-verified apps) wait for decision 1; Microsoft and Google return addresses cannot be registered through an API Forge
-may use, so they are checked and held for, not written.
+Not done: provider reviews (Google/Microsoft verified apps) wait for decision 1.
+
+### SAML on connections, and return addresses Forge adds itself (20 Dec)
+
+- **SAML** is a connector ("Your company's SAML sign-in"): the identity provider's metadata address (or the file) is
+  typed; the platform's SAML bridge is registered once per connection and side (`connection-<id>-<side>` at Jackson,
+  `jackson_client.register_connection`), allowing every address the apps sign in at; the client ID and secret it
+  gives are kept as fields nobody types, and the apps read `SSO_<ENTRY>_*` from the connection. Registering again
+  keeps the ID and secret, so Test (and each publish's Test) adds any new app's addresses. Provider setup shows the
+  bridge's ACS URL, Entity ID and metadata address as one thing to set at the identity provider.
+- **Forge adds return addresses itself** where it can (`registrars.py`, `SetupItem.registers`, `POST …/setup/register`,
+  "Add them for me" on Provider setup): at its own SAML bridge always, and in the client's Microsoft app registration
+  through Microsoft Graph once the client grants `Application.ReadWrite.OwnedBy` (app owner of itself) or
+  `Application.ReadWrite.All` — addresses added, never removed; a 403 names the permission. An address change adds the
+  new address this way before deciding to wait, so a SAML or permitted Microsoft sign-in never holds the switch.
+  Google and LinkedIn have no interface for it: checked and ticked as before.
+
+Tests: `test_forge_adds_sign_in_addresses_itself.py` (5), `connection-checks` (5). The screens were looked at in the
+browser from a temporary page with sample data (not committed; nobody signed in).

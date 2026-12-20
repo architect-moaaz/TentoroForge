@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import smtplib
 import ssl
 from datetime import datetime, timezone
@@ -154,6 +155,42 @@ async def _sign_in(connector: C.Connector, keys: dict[str, str], redirect_uri: s
     return result(out.get("ok"), out.get("said", ""), fix, out.get("steps"))
 
 
+async def _saml(connector: C.Connector, keys: dict[str, str], http: httpx.AsyncClient | None) -> dict[str, Any]:
+    """The identity provider's metadata read, and the bridge's registration of it (made just before, by
+    `services.connections.health.test_side`, which keeps the client ID it gives)."""
+    from services.sso import jackson_client
+    steps: list[dict[str, Any]] = []
+    xml, url = str(keys.get("metadata_xml") or "").strip(), str(keys.get("metadata_url") or "").strip()
+    if not xml and not url:
+        return result(False, "Add the identity provider's SAML metadata: its address, or the file.",
+                      "Your identity provider shows it on the SAML application's page (often “federation metadata”).")
+    if not xml:
+        try:
+            async with runner._own(http) as c:
+                r = await c.get(url)
+            xml = r.text if r.status_code == 200 else ""
+        except httpx.HTTPError:
+            xml = ""
+        if not xml:
+            return result(False, f"{url} could not be read.", "Check the metadata address opens in a browser.", steps)
+    entity = re.search(r"entityID\s*=\s*\"([^\"]+)\"", xml)
+    sso_at = re.search(r"SingleSignOnService[^>]*Location\s*=\s*\"([^\"]+)\"", xml)
+    if not entity or not sso_at:
+        e = runner.explain(connector, None, "not SAML")
+        return result(False, e["said"], e["fix"], steps)
+    steps.append({"step": "metadata", "ok": True})
+    if not jackson_client.configured():
+        e = runner.explain(connector, None, "bridge is not hosted")
+        return result(None, f"The metadata names {entity.group(1)}. {e['said']}", e["fix"], steps)
+    if not keys.get("client_id"):
+        return result(None, f"The metadata names {entity.group(1)}. No app signs in with this connection here yet, "
+                            "so the bridge has nothing to allow.",
+                      "Choose it in an app's Connections tab, then press Test again.", steps)
+    steps.append({"step": "bridge", "ok": True})
+    return result(True, f"The metadata names {entity.group(1)}, signing in at {sso_at.group(1)}; the bridge has it. "
+                        "Give your identity provider the values under Provider setup.", steps=steps)
+
+
 async def _maps(connector: C.Connector, keys: dict[str, str], http: httpx.AsyncClient | None) -> dict[str, Any]:
     sent = await runner.send(connector, connector.test, keys, http=http)
     answer = sent.get("answer") if isinstance(sent.get("answer"), dict) else {}
@@ -218,6 +255,8 @@ async def run(connector: C.Connector, keys: dict[str, str], *, redirect_uri: str
             return await _smtp(connector, keys)
         if connector.id == "msgraph":
             return await _msgraph(connector, keys, http)
+        if connector.id == "saml":
+            return await _saml(connector, keys, http)
         if connector.serves == C.SIGN_IN:
             return await _sign_in(connector, keys, redirect_uri, http)
         if connector.id == "google_maps":

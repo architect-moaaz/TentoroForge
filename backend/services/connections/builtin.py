@@ -71,7 +71,7 @@ _HTTP_ERRORS = (
 
 
 def _sign_in(cid: str, name: str, provider: str, console: str, *, asks_issuer: bool = False, tenant: bool = False,
-             errors: tuple[ErrorRule, ...] = ()) -> Connector:
+             errors: tuple[ErrorRule, ...] = (), registers: str = "", how: str = "") -> Connector:
     fields = [Field("client_id", "Client ID", required=True, help=f"From the app you registered with {name}.", help_url=console),
               Field("client_secret", "Client secret", secret=True, required=True, help=f"From the same app at {name}.",
                     help_url=console)]
@@ -84,8 +84,9 @@ def _sign_in(cid: str, name: str, provider: str, console: str, *, asks_issuer: b
         cid, f"{name} sign-in", "Sign-in", f"Lets people sign in with their {name} account.", SIGN_IN, tuple(fields),
         sign_in_provider=provider, tags=("sso", "login", "oauth", "openid"),
         setup=(SetupItem("redirects", "callback", "The apps' sign-in return addresses",
-                         f"Add each address to the app you registered at {name}, as an authorised redirect URI. "
-                         "Each app that signs in with this connection has one for Test and one for Live.", console),),
+                         how or f"Add each address to the app you registered at {name}, as an authorised redirect URI. "
+                         "Each app that signs in with this connection has one for Test and one for Live.", console,
+                         registers=registers),),
         errors=errors + _OAUTH_ERRORS + _NET_ERRORS, docs_url=console)
 
 
@@ -165,13 +166,52 @@ def _sign_ins() -> tuple[Connector, ...]:
                       "In the OAuth consent screen, make the app External, or sign in with that Workspace's accounts."),
         )),
         _sign_in("microsoft", "Microsoft", "microsoft", "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-                 tenant=True, errors=_MS_ERRORS),
+                 tenant=True, errors=_MS_ERRORS, registers="microsoft_graph",
+                 how="Add each address in Entra → App registrations → your app → Authentication, as a Web redirect URI. "
+                     "Or let Forge add them: give the app the Microsoft Graph application permission "
+                     "Application.ReadWrite.OwnedBy (with the app an owner of itself) or Application.ReadWrite.All, grant "
+                     "admin consent, put your directory in the sign-in address, then press “Add them for me”."),
         _sign_in("linkedin", "LinkedIn", "linkedin", "https://www.linkedin.com/developers/apps", errors=(
             ErrorRule(r"unauthorized_scope_error|scope.*not authorized", "LinkedIn has not given the app sign-in.",
                       "In the LinkedIn developer portal → Products, add “Sign In with LinkedIn using OpenID Connect”."),
         )),
         _sign_in("oidc", "Other OpenID", "oidc", "", asks_issuer=True),
+        _saml(),
     )
+
+
+def _saml() -> Connector:
+    """Your organisation's own identity provider over SAML (Okta, Entra, ADFS, Ping, OneLogin …), through the
+    platform's SAML bridge: the identity provider's metadata is typed; the bridge's client ID and secret are
+    obtained by registering it, once for every app that signs in with the connection."""
+    fields = (
+        Field("metadata_url", "Identity provider metadata address",
+              help="The URL of your identity provider's SAML metadata (federation metadata). Or paste the file below."),
+        Field("metadata_xml", "Identity provider metadata (the file's contents)",
+              help="Only when there is no metadata address: paste the whole XML file.", long=True),
+        Field("issuer", "Bridge address", obtained=True),
+        Field("client_id", "Bridge client ID", obtained=True),
+        Field("client_secret", "Bridge client secret", secret=True, obtained=True),
+    )
+    return Connector(
+        "saml", "Your company's SAML sign-in", "Sign-in",
+        "Lets people sign in through your organisation's own identity provider (Okta, Entra, ADFS, Ping, OneLogin …).",
+        SIGN_IN, fields, sign_in_provider="saml", tags=("sso", "saml", "login", "okta", "adfs", "identity provider"),
+        setup=(
+            SetupItem("saml_sp", "address", "Forge's sign-in details, for your identity provider",
+                      "In your identity provider, add an application (SAML) with these values: where people are sent "
+                      "back (ACS URL), and its identifier (Entity ID / audience). Most providers also take the metadata "
+                      "address instead."),
+            SetupItem("redirects", "callback", "The apps' sign-in return addresses",
+                      "Forge allows these at its SAML bridge itself, on every Test and before an address change: "
+                      "nothing to do at your identity provider.", registers="saml_bridge"),
+        ),
+        errors=(
+            ErrorRule(r"no entityID|not SAML", "That is not SAML identity-provider metadata.",
+                      "Copy the identity provider's metadata address again: it ends in .xml or says “federation metadata”."),
+            ErrorRule(r"bridge is not hosted", "This platform does not host its SAML bridge yet.",
+                      "The platform's operator sets JACKSON_URL and JACKSON_API_KEY (docker compose --profile sso)."),
+        ) + _NET_ERRORS)
 
 
 def _maps_and_mews() -> tuple[Connector, ...]:

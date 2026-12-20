@@ -13,6 +13,7 @@
     GET    /api/orgs/{org_id}/connections/{id}/setup           what to set at the provider, with values to copy
     POST   /api/orgs/{org_id}/connections/{id}/setup/check     check what can be checked {key?}
     PUT    /api/orgs/{org_id}/connections/{id}/setup           tick one {key, done}
+    POST   /api/orgs/{org_id}/connections/{id}/setup/register  Forge adds the apps' addresses at the provider, where it can
     POST   /api/orgs/{org_id}/connections/{id}/actions/{action}/try   {side, inputs}: perform one action once
     GET    /api/projects/{project_id}/connections              what the app connects for, and what each side uses
     PUT    /api/projects/{project_id}/connections/{need}       {test?, live?}: a connection id, or null
@@ -440,6 +441,28 @@ async def check_setup(org_id: uuid.UUID, connection_id: str, body: CheckBody, us
     await db.commit()
     resumed = await address.resume(db, row) if not setup.outstanding(listed) else []
     return {"items": listed, "resumed": resumed}
+
+
+@router.post("/api/orgs/{org_id}/connections/{connection_id}/setup/register")
+async def register_setup(org_id: uuid.UUID, connection_id: str, user: PlatformUser = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Add every app's sign-in return address at the provider, where Forge can (its SAML bridge; Microsoft with
+    the permission granted): what each side answered, and the checklist again."""
+    from services.connections import address, setup
+    await _member(org_id, user, db, admin=True)
+    try:
+        row = await S.get(db, org_id, connection_id)
+    except S.ConnectionError_ as exc:
+        raise _refused(exc) from exc
+    answers = await setup.register(db, row)
+    await db.commit()
+    await db.refresh(row)
+    listed = await setup.items(db, row)
+    resumed = await address.resume(db, row) if any(a.get("ok") is True for a in answers) else []
+    if any(a.get("ok") is True for a in answers):
+        await _sync_previews(org_id, db)
+    return {"items": listed, "resumed": resumed,
+            "answers": [{k: a.get(k) for k in ("item", "side", "ok", "said", "fix")} for a in answers]}
 
 
 @router.put("/api/orgs/{org_id}/connections/{connection_id}/setup")
