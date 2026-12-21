@@ -132,6 +132,36 @@ def _flow_child(frame: dict) -> str | None:
     return best[1] if best else None
 
 
+#: A phone screen is drawn this narrow or narrower.
+PHONE_MAX = 500
+#: Room left under a page for its pinned bar beyond the drawn height.
+BAR_SLACK = 24
+#: What a designer calls a bar that stays on screen while the page scrolls.
+_PINNED_NAME = re.compile(r"\b(sticky|fixed|pinned|tab ?bar|bottom ?(bar|nav)|action ?bar|composer)\b", re.I)
+
+
+def pinned_bar(node: dict, screen: dict | None) -> bool:
+    """A bar drawn across the bottom of a phone screen that stays there: the
+    whole width, flush with the bottom edge, no taller than a bar, and named
+    so (or set to stay fixed when scrolling in Figma). Placed where it is
+    drawn, it stood at the frame's height — below a shorter phone's screen,
+    inside a page that clips — and the page's own buttons were out of reach
+    (DITANS CM-15/17, 2026-12-21: "Book this time", "Start assessment kit")."""
+    if not isinstance(node, dict) or not isinstance(screen, dict) or str(node.get("type") or "") == "TEXT":
+        return False
+    box, sbox = _box(node), _box(screen)
+    try:
+        if float(sbox["width"]) > PHONE_MAX or float(box["height"]) > 160:
+            return False
+        full = abs(float(box["x"]) - float(sbox["x"])) <= 1 and abs(float(box["width"]) - float(sbox["width"])) <= 1
+        flush = abs(float(sbox["y"]) + float(sbox["height"]) - float(box["y"]) - float(box["height"])) <= 1
+    except (KeyError, TypeError, ValueError):
+        return False
+    said = str(node.get("scrollBehavior") or "") in ("FIXED", "STICKY_SCROLLS") \
+        or bool(_PINNED_NAME.search(str(node.get("name") or "")))
+    return full and flush and said
+
+
 @dataclass
 class Emitter:
     """One conversion: the assets it found, what it was told to leave out,
@@ -151,6 +181,9 @@ class Emitter:
     #: ``text node -> prop key`` when a text is a prop of the component being
     #: drawn (`components`), else None to write its words.
     text_slot: Callable[[dict], str | None] | None = None
+    #: The frame being drawn (the outermost element): its bottom bars stay
+    #: on screen (`pinned_bar`).
+    _screen: dict | None = field(default=None, init=False, repr=False)
 
     def _own_size(self, node: dict) -> list[str]:
         """A component's root, sized by itself: its user's wrapper places it."""
@@ -264,6 +297,13 @@ class Emitter:
         """How big a node is, in its parent's terms."""
         box = _box(node)
         out: list[str] = []
+        if parent is not None and parent is self._screen and pinned_bar(node, parent):
+            # ON THE SCREEN, NOT ON THE PAGE: it stays at the bottom of the
+            # phone it is shown on, and grows with larger text.
+            out = ["fixed", "inset-x-0", "bottom-0", "z-40"]
+            if box.get("height") is not None:
+                out.append(_arb("min-h", _px(box["height"])))
+            return out
         pmode = str((parent or {}).get("layoutMode") or "")
         absolute = parent is not None and (pmode not in ("HORIZONTAL", "VERTICAL")
                                            or node.get("layoutPositioning") == "ABSOLUTE")
@@ -405,6 +445,8 @@ class Emitter:
                 size = " ".join(self._size_classes(node, parent))
                 return f'{pad}<div className="{size}">{used}</div>\n' if size else f"{pad}{used}\n"
         style: dict[str, str] = {}
+        if parent is None and not own_size:
+            self._screen = node
         sizing = self._own_size(node) if own_size else self._size_classes(node, parent)
         if (parent is not None or own_size) and is_vector_only(node):
             box = _box(node)
@@ -420,8 +462,18 @@ class Emitter:
         layout = self._layout_classes(node)
         # PLACED ABSOLUTELY IS ALREADY A POSITIONED BOX: `relative` beside
         # `absolute` won, and a drawn scrim fell back into the page's flow.
-        if "absolute" in sizing:
+        if "absolute" in sizing or "fixed" in sizing:
             layout = [c for c in layout if c != "relative"]
+        if node is self._screen:
+            # WHAT STAYS ON SCREEN COVERS THE PAGE'S END: the page leaves room
+            # under its last line for the bar laid over it, and a line more —
+            # in the browser's type the bar comes out taller than drawn.
+            bars = [_box(c).get("height") or 0 for c in node.get("children") or []
+                    if isinstance(c, dict) and c.get("visible") is not False
+                    and str(c.get("id")) not in self.skip and pinned_bar(c, node)]
+            if bars:
+                room = float(node.get("paddingBottom") or 0) + float(max(bars)) + BAR_SLACK
+                layout = [c for c in layout if not c.startswith("pb-[")] + [_arb("pb", _px(room))]
         classes = [*layout, *sizing, *self._paint_classes(node, style)]
         if node.get("clipsContent"):
             classes.append("overflow-hidden")

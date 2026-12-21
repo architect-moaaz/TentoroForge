@@ -53,6 +53,23 @@ export interface RunResult {
   error: string | null;
 }
 
+/** `silent` QUIETS SUCCESS, NOT FAILURE — unless the page says the failure
+ *  itself. A page that reads what the run answered (`r.ok`, `r.error`) or
+ *  shows the hook's `error` says it; one that does neither ("Mark all read",
+ *  a background save) gets the toast, so a tap that failed is never a dead
+ *  tap (DITANS, 2026-12-21: 11 of 154 silent runs said nothing on failure).
+ *  The check runs after the caller's own next step. */
+export function unlessRead(outcome: RunResult, shown: () => boolean, say: () => void): RunResult {
+  let read = false;
+  const seen: RunResult = {
+    get ok() { read = true; return outcome.ok; },
+    get result() { read = true; return outcome.result; },
+    get error() { read = true; return outcome.error; },
+  };
+  setTimeout(() => { if (!read && !shown()) say(); }, 0);
+  return seen;
+}
+
 function humanError(result: Json, status: number): string {
   const e = result.error;
   if (typeof e === "string" && e) return e;
@@ -153,6 +170,8 @@ export function useWorkflow<I extends Json>(
   const router = useRouter();
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Whether the page shows `error` itself (it read it while drawing).
+  const shown = React.useRef(false);
 
   const run = React.useCallback(async (input: I): Promise<RunResult> => {
     setPending(true);
@@ -170,10 +189,12 @@ export function useWorkflow<I extends Json>(
         setError(message);
         // REFUSED is the workflow's rules saying no — its end says why, in the
         // person's words, so that sentence IS the toast. Anything else broke.
-        if (!options.silent) {
+        const say = () => {
           if (result.refused === true) toast.error(message);
           else toast.error(`${workflow.name} failed`, { description: message });
-        }
+        };
+        if (!options.silent) say();
+        else return unlessRead({ ok: false, result, error: message }, () => shown.current, say);
         return { ok: false, result, error: message };
       }
       if (!options.silent) toast.success(options.successMessage ?? `${workflow.name} — done`);
@@ -194,14 +215,16 @@ export function useWorkflow<I extends Json>(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
-      if (!options.silent) toast.error(`${workflow.name} failed`, { description: message });
+      const say = () => toast.error(`${workflow.name} failed`, { description: message });
+      if (!options.silent) say();
+      else return unlessRead({ ok: false, result: {}, error: message }, () => shown.current, say);
       return { ok: false, result: {}, error: message };
     } finally {
       setPending(false);
     }
   }, [workflow.id, workflow.name, options.successMessage, options.redirectTo, options.silent, router]);
 
-  return { run, pending, error };
+  return { run, pending, get error() { shown.current = true; return error; } };
 }
 
 // ---------------------------------------------------------------------------
