@@ -286,7 +286,7 @@ def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], rol
     """The wrapper the layout renders: the frame for this page, bound, inside
     `DrawnFrame` — the drawer the sidebar becomes on a narrow screen, and the
     design's words in the chosen language."""
-    imports, frames, table = [], [], []
+    imports, frames, table, menus = [], [], [], []
     for i, (shell, nav) in enumerate(shells):
         imports.append(f'import ShellView{i} from "./drawn/{shell["name"]}";')
         frames.append(
@@ -297,6 +297,7 @@ def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], rol
             "{props.children}</ShellView" + str(i) + ">;\n"
             "}\n")
         table.append(f"  {json.dumps(str(shell['key']))}: Frame{i},")
+        menus.append(f"  {json.dumps(str(shell['key']))}: NAV{i},")
         frames.insert(0, f"const NAV{i} = {json.dumps(nav, indent=2, ensure_ascii=False)};\n")
     return (
         '"use client";\n'
@@ -347,9 +348,18 @@ def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], rol
         "    .sort((a, b) => b[1] - a[1])[0]?.[0];\n"
         "  return entries.map((n, i) => ({ ...n, id: String(i), active: n.href === best }));\n"
         "}\n\n"
+        "// Whether a frame's menu offers this role an entry holding the address.\n"
+        "function navOffers(menu: Entry[] | undefined, role: string | undefined, path: string): boolean {\n"
+        "  return (menu ?? []).some((n) => {\n"
+        "    const route = n.href.split(\"#\")[0].split(\"?\")[0];\n"
+        "    if (!route || route === \"#\" || (role && n.roles?.length && !n.roles.includes(role))) return false;\n"
+        "    return path === route || path.startsWith(route + \"/\");\n"
+        "  });\n"
+        "}\n\n"
         + "\n".join(frames) + "\n"
         "const FRAMES: Record<string, (props: FrameProps) => React.ReactElement> = {\n"
         + "\n".join(table) + "\n};\n"
+        "const MENUS: Record<string, Entry[]> = {\n" + "\n".join(menus) + "\n};\n"
         f"const FIRST = {json.dumps(str(shells[0][0]['key']))};\n"
         f"const ROUTES: [string, string][] = {json.dumps(routes, indent=2)};\n"
         f"const ROLES: Record<string, string> = {json.dumps(roles, indent=2, ensure_ascii=False)};\n"
@@ -366,7 +376,12 @@ def _wrapper(shells: list[tuple[dict, list[dict]]], routes: list[list[str]], rol
         "  const phone = useIsPhone();\n"
         "  if ((phone && PHONE.some((r) => matches(r, path))) || BARE.some((r) => matches(r, path))) return <><DrawnWords />{props.children}</>;\n"
         "  const drawn = ROUTES.find(([r]) => matches(r, path));\n"
-        "  const wanted = drawn ? drawn[1] : ROLES[props.role ?? \"\"] ?? FIRST;\n"
+        "  // A page two portals share opens in the signed-in person's own frame when its menu\n"
+        "  // offers them the page: an agency user's shared recruiter screens kept the recruiter\n"
+        "  // menu, which offered them nothing (wzml1sa6, 2026-12-22).\n"
+        "  const own = ROLES[props.role ?? \"\"];\n"
+        "  const offered = !!own && navOffers(MENUS[own], props.role, path);\n"
+        "  const wanted = offered ? own : drawn ? drawn[1] : own ?? FIRST;\n"
         "  const key = FRAMES[wanted] ? wanted : FIRST;\n"
         "  const Frame = FRAMES[key];\n"
         f"  return <DrawnFrame appName={{{json.dumps(app_name, ensure_ascii=False)}}}>\n"
