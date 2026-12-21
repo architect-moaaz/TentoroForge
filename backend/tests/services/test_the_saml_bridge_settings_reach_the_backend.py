@@ -37,3 +37,9 @@ def test_no_bridge_setting_is_required():
     for name, value in env.items():
         if name.startswith("JACKSON_"):
             assert ":?" not in str(value), name
+
+
+def test_the_bridge_reports_nothing_to_its_vendor():
+    # Jackson sends anonymous analytics to BoxyHQ by default ("Anonymous analytics enabled" at start-up).
+    env = _services()["jackson"]["environment"]
+    assert str(env.get("DO_NOT_TRACK")) == "1" and str(env.get("BOXYHQ_NO_ANALYTICS")) == "1"
