@@ -86,38 +86,43 @@
     max-width: 100%;
   }
   /* A FILL child with what is drawn beside it (a title and its buttons): the
-     rest goes under it once it would be narrower than 160px. */
-  [data-drawn-view] main .flex-row:has(> .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) {
+     rest goes under it once it would be narrower than 160px. Not in a bar
+     fixed to the screen: its buttons stay side by side as drawn, or the bar
+     doubled in height over the page (DITANS CM-15). */
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) {
     flex-wrap: wrap;
     row-gap: 12px;
   }
-  [data-drawn-view] main .flex-row:has(> .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) > .flex-1 {
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) > .flex-1 {
     flex-basis: 160px;
   }
-  [data-drawn-view] main .flex-row:has(> .flex-1 ~ .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])),
-  [data-drawn-view] main .flex-row:has(> .self-stretch[class*="w-["] ~ .flex-1),
-  [data-drawn-view] main .flex-row:has(> .flex-1 ~ .self-stretch[class*="w-["]),
-  [data-drawn-view] main .flex-row.justify-between:not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) {
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .flex-1 ~ .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])),
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .self-stretch[class*="w-["] ~ .flex-1),
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .flex-1 ~ .self-stretch[class*="w-["]),
+  [data-drawn-view] main .flex-row.justify-between:not(.fixed):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) {
     flex-wrap: wrap;
     row-gap: 12px;
   }
-  [data-drawn-view] main .flex-row:has(> .flex-1 ~ .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) > .flex-1,
-  [data-drawn-view] main .flex-row:has(> .self-stretch[class*="w-["] ~ .flex-1) > .flex-1,
-  [data-drawn-view] main .flex-row:has(> .flex-1 ~ .self-stretch[class*="w-["]) > .flex-1,
-  [data-drawn-view] main .flex-row.justify-between > .flex-1 {
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .flex-1 ~ .flex-1):not(:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["])) > .flex-1,
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .self-stretch[class*="w-["] ~ .flex-1) > .flex-1,
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .flex-1 ~ .self-stretch[class*="w-["]) > .flex-1,
+  [data-drawn-view] main .flex-row.justify-between:not(.fixed) > .flex-1 {
     flex-basis: 240px;
   }
-  [data-drawn-view] main .flex-row:has(> .self-stretch[class*="w-["] ~ .flex-1) > .self-stretch[class*="w-["],
-  [data-drawn-view] main .flex-row:has(> .flex-1 ~ .self-stretch[class*="w-["]) > .self-stretch[class*="w-["] {
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .self-stretch[class*="w-["] ~ .flex-1) > .self-stretch[class*="w-["],
+  [data-drawn-view] main .flex-row:not(.fixed):has(> .flex-1 ~ .self-stretch[class*="w-["]) > .self-stretch[class*="w-["] {
     flex-grow: 1;
   }
 
-  /* A table scrolls sideways inside its card. */
-  [data-drawn-view] main .flex-row:has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["]) {
+  /* A table scrolls sideways inside its card. A row that WRAPS is not a
+     table but cards that go under each other: held at the width of all of
+     them side by side, a grid of fixed-width cards ran off the screen
+     (DITANS CM-11, 2026-12-21: 1979px on a 360px phone). */
+  [data-drawn-view] main .flex-row:not(.flex-wrap):has(> .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["]) {
     min-width: max-content;
     overflow: visible;
   }
-  [data-drawn-view] main .flex-col:has(> .flex-row > .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["]) {
+  [data-drawn-view] main .flex-col:has(> .flex-row:not(.flex-wrap) > .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["] ~ .shrink-0[class*="w-["]) {
     overflow-x: auto;
   }
 
