@@ -286,6 +286,9 @@ services:
       NEXTAUTH_ADMIN_CREDENTIALS: ${JACKSON_ADMIN_CREDENTIALS:-}
       SAML_AUDIENCE: ${JACKSON_EXTERNAL_URL}
       CLIENT_SECRET_VERIFIER: ${JACKSON_CLIENT_SECRET_VERIFIER:-dummy}
+      # The bridge reports anonymous usage to BoxyHQ unless told not to; it sees every enterprise sign-in.
+      DO_NOT_TRACK: "1"
+      BOXYHQ_NO_ANALYTICS: "1"
     expose:
       - "5225"
 
