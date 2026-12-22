@@ -5,7 +5,8 @@
 // draws the same here, on a board, on a link and in every export.
 
 import { useState } from "react";
-import { comparison, sayAnswer, show, type Answer, type Column } from "@/lib/data-studio";
+import { comparison, sayAnswer, show, toneOf, type Answer, type ColourRule, type Column } from "@/lib/data-studio";
+import { Combo, Funnel, Kpi, MapDots, Scatter, SeriesLine, Stacked, TONE, TONE_SOFT, Treemap, Waterfall, type Picked } from "@/components/data-studio/charts";
 
 const MAX_BARS = 12;
 
@@ -22,12 +23,28 @@ export function Sentence({ answer, size = "lg" }: { answer: Pick<Answer, "chart"
   );
 }
 
-export function AnswerChart({ chart, columns, rows, compact = false }: { chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean }) {
+export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick }: {
+  chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean; rules?: ColourRule[];
+  /** A bar, slice, block, dot or row was clicked (board click-to-filter, drill). */
+  onPick?: (p: Picked) => void;
+}) {
   const dims = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "dimension");
   const measures = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "measure");
   if (!rows.length) {
     return <p className="py-8 text-sm text-ds-ink-2">Nothing matches. Try a longer period, or fewer conditions.</p>;
   }
+  const one = dims.length === 1 && measures.length === 1;
+  const p = { columns, rows, compact, onPick };
+  if (chart === "map") return <MapDots {...p} />;
+  if (chart === "kpi" && measures.length && !dims.length) return <Kpi columns={columns} rows={rows} rules={rules} compact={compact} />;
+  if ((chart === "line" || chart === "area") && dims.length === 2 && measures.length === 1) return <SeriesLine {...p} area={chart === "area"} />;
+  if (chart === "stacked" && dims.length === 2 && measures.length === 1) return <Stacked {...p} />;
+  if (chart === "heatmap" && dims.length === 2 && measures.length === 1) return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} heat />;
+  if (chart === "combo" && dims.length === 1 && measures.length >= 2) return <Combo {...p} />;
+  if (chart === "scatter" && measures.length >= 2) return <Scatter {...p} />;
+  if (chart === "funnel" && one) return <Funnel {...p} />;
+  if (chart === "treemap" && one) return <Treemap {...p} />;
+  if (chart === "waterfall" && one) return <Waterfall {...p} />;
   if (chart === "number" && measures.length) {
     const [m, i] = measures[0];
     const moved = comparison(columns, rows[0], m.key);
@@ -46,7 +63,7 @@ export function AnswerChart({ chart, columns, rows, compact = false }: { chart: 
       </div>
     );
   }
-  if ((chart === "bar" || chart === "line" || chart === "donut") && dims.length && measures.length) {
+  if ((chart === "bar" || chart === "line" || chart === "area" || chart === "donut") && dims.length && measures.length) {
     const [d, di] = dims[0];
     const [m, mi] = measures[0];
     const before = columns.findIndex((c) => c.role === "compare" && c.key === `${m.key}__prev`);
@@ -55,18 +72,21 @@ export function AnswerChart({ chart, columns, rows, compact = false }: { chart: 
       : <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />;      // too many parts for a ring: bars say it better
     if (chart === "bar") {
       const chg = columns.findIndex((c) => c.role === "compare" && c.key === `${m.key}__change`);
-      return <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} change={chg >= 0 ? chg : undefined} />;
+      const target = columns.findIndex((c) => c.role === "compare" && c.key === `${m.key}__target`);
+      return <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined}
+        change={chg >= 0 && before >= 0 ? chg : undefined} target={target >= 0 ? Number(rows[0][target]) : undefined} rules={rules} onPick={onPick} />;
     }
-    return <Line d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} />;
+    return <Line d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} area={chart === "area"} onPick={onPick} />;
   }
   if (dims.length === 2 && measures.length === 1 && chart === "table") {
     return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} />;
   }
-  return <AnswerTable columns={columns} rows={rows} />;
+  return <AnswerTable columns={columns} rows={rows} rules={rules} onPick={onPick} />;
 }
 
-/** Two groupings and one value as a cross-table: the first down, the second across, totals at the ends. */
-function Pivot({ columns, rows, di, mi }: { columns: Column[]; rows: unknown[][]; di: [number, number]; mi: number }) {
+/** Two groupings and one value as a cross-table: the first down, the second across, totals at the ends. As a heat
+ *  map the cells are coloured strongly enough to read the pattern before the figures. */
+function Pivot({ columns, rows, di, mi, heat = false }: { columns: Column[]; rows: unknown[][]; di: [number, number]; mi: number; heat?: boolean }) {
   const [a, b] = [columns[di[0]], columns[di[1]]];
   const m = columns[mi];
   const key = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -98,8 +118,8 @@ function Pivot({ columns, rows, di, mi }: { columns: Column[]; rows: unknown[][]
                 <tr key={y} className="hover:bg-ds-wash/60">
                   <th scope="row" className="whitespace-nowrap px-3 py-2 text-left font-medium text-ds-ink">{show(y || null, a.kind)}</th>
                   {vals.map((v, i) => (
-                    <td key={i} className="whitespace-nowrap px-3 py-2 text-right text-ds-ink"
-                      style={v ? { backgroundColor: `color-mix(in oklab, var(--ds-act) ${Math.round((v / max) * 22)}%, transparent)` } : undefined}>
+                    <td key={i} className={`whitespace-nowrap px-3 py-2 text-right ${heat && v && v / max > 0.55 ? "text-white" : "text-ds-ink"}`}
+                      style={v ? { backgroundColor: `color-mix(in oklab, var(--ds-act) ${Math.round((v / max) * (heat ? 92 : 22))}%, transparent)` } : undefined}>
                       {v === undefined ? <span className="text-ds-ink-3">—</span> : fig(v)}
                     </td>
                   ))}
@@ -124,11 +144,15 @@ function Pivot({ columns, rows, di, mi }: { columns: Column[]; rows: unknown[][]
   );
 }
 
-function Bars({ d, di, m, mi, rows, compact, before, change }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean; before?: number; change?: number }) {
+function Bars({ d, di, m, mi, rows, compact, before, change, target, rules, onPick }: {
+  d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean; before?: number; change?: number;
+  target?: number; rules?: ColourRule[]; onPick?: (p: Picked) => void;
+}) {
   const [all, setAll] = useState(false);
   const vals = rows.map((r) => Number(r[mi]) || 0);
   const earlier = before === undefined ? [] : rows.map((r) => (typeof r[before] === "number" ? (r[before] as number) : null));
-  const max = Math.max(1, ...vals, ...earlier.map((v) => v ?? 0));
+  const hasTarget = target !== undefined && Number.isFinite(target);
+  const max = Math.max(1, ...vals, ...earlier.map((v) => v ?? 0), hasTarget ? target! : 0);
   // the leaders are lit; when every bar is level, all of them are
   const best = Math.max(...vals);
   const level = vals.every((v) => v === best);
@@ -144,10 +168,17 @@ function Bars({ d, di, m, mi, rows, compact, before, change }: { d: Column; di: 
             <div key={k} className={`grid items-center gap-3 text-sm ${before === undefined
               ? (compact ? "grid-cols-[minmax(0,110px)_minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,180px)_minmax(0,1fr)_auto]")
               : (compact ? "grid-cols-[minmax(0,110px)_minmax(0,1fr)_auto_auto]" : "grid-cols-[minmax(0,180px)_minmax(0,1fr)_auto_auto]")}`}>
-              <span className={`truncate ${lead ? "font-medium text-ds-ink" : "text-ds-ink-2"}`} title={String(r[di] ?? "")}>{show(r[di], d.kind)}</span>
-              <div className={`relative ${compact ? "h-4" : "h-6"} overflow-hidden rounded-md bg-ds-wash`}>
+              {onPick ? (
+                <button type="button" onClick={() => onPick({ column: d, value: r[di], row: r })} title={String(r[di] ?? "")}
+                  className={`truncate text-left hover:text-ds-act hover:underline ${lead ? "font-medium text-ds-ink" : "text-ds-ink-2"}`}>{show(r[di], d.kind)}</button>
+              ) : <span className={`truncate ${lead ? "font-medium text-ds-ink" : "text-ds-ink-2"}`} title={String(r[di] ?? "")}>{show(r[di], d.kind)}</span>}
+              <div className={`relative ${compact ? "h-4" : "h-6"} overflow-hidden rounded-md bg-ds-wash ${onPick ? "cursor-pointer" : ""}`}
+                onClick={onPick ? () => onPick({ column: d, value: r[di], row: r }) : undefined}>
                 <div className={`ds-grow h-full rounded-md ${lead || level ? "bg-ds-act" : "bg-ds-rest"}`}
-                  style={{ width: `${Math.max(1.5, (vals[k] / max) * 100)}%`, animationDelay: `${Math.min(k, 10) * 35}ms` }} />
+                  style={{ width: `${Math.max(1.5, (vals[k] / max) * 100)}%`, animationDelay: `${Math.min(k, 10) * 35}ms`,
+                    ...(toneOf(rules, m.key, r[mi]) ? { background: TONE[toneOf(rules, m.key, r[mi])!] } : {}) }} />
+                {hasTarget && <span aria-hidden="true" data-testid="target-mark" className="absolute inset-y-0 border-l-2 border-dashed border-ds-ink"
+                  style={{ left: `${Math.min(100, (target! / max) * 100)}%` }} />}
                 {was !== null && was !== undefined && (
                   <span aria-hidden="true" data-testid="earlier-mark" title={`Before: ${show(was, m.kind)}`}
                     className="absolute inset-y-0 w-0.5 bg-ds-ink" style={{ left: `calc(${Math.min(100, (was / max) * 100)}% - 1px)` }} />
@@ -166,6 +197,7 @@ function Bars({ d, di, m, mi, rows, compact, before, change }: { d: Column; di: 
       <figcaption className="flex flex-wrap items-center gap-3 pt-1 text-xs text-ds-ink-3">
         <span>{m.label} by {d.label.toLowerCase()}</span>
         {before !== undefined && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-3 w-0.5 bg-ds-ink" />the earlier period</span>}
+        {hasTarget && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-3 border-l-2 border-dashed border-ds-ink" />target {show(target, m.kind)}, met by {vals.filter((v) => v >= target!).length} of {vals.length}</span>}
         {rows.length > MAX_BARS && (
           <button type="button" onClick={() => setAll(!all)} className="font-medium text-ds-act hover:underline">
             {all ? "Show the top 12" : `Show all ${rows.length}`}
@@ -216,7 +248,9 @@ function Donut({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Colu
   );
 }
 
-function Line({ d, di, m, mi, rows, compact, before }: { d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean; before?: number }) {
+function Line({ d, di, m, mi, rows, compact, before, area = false, onPick }: {
+  d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean; before?: number; area?: boolean; onPick?: (p: Picked) => void;
+}) {
   const vals = rows.map((r) => Number(r[mi]) || 0);
   const earlier = before === undefined ? [] : rows.map((r) => (typeof r[before] === "number" ? (r[before] as number) : null));
   const w = 640, h = compact ? 160 : 240, padX = 6, padY = 14;
@@ -226,7 +260,7 @@ function Line({ d, di, m, mi, rows, compact, before }: { d: Column; di: number; 
   const y = (v: number) => h - padY - (v / max) * (h - padY * 2);
   const pts = vals.map((v, k) => `${x(k)},${y(v)}`).join(" ");
   const earlierPts = earlier.map((v, k) => (v === null ? null : `${x(k)},${y(v)}`)).filter(Boolean).join(" ");
-  const area = `${x(0)},${h - padY} ${pts} ${x(vals.length - 1)},${h - padY}`;
+  const shape = `${x(0)},${h - padY} ${pts} ${x(vals.length - 1)},${h - padY}`;
   const last = vals.length - 1;
   const mid = Math.floor(last / 2);
   return (
@@ -236,11 +270,12 @@ function Line({ d, di, m, mi, rows, compact, before }: { d: Column; di: number; 
         {[0.25, 0.5, 0.75].map((f) => (
           <line key={f} x1={0} x2={w} y1={y(max * f)} y2={y(max * f)} className="stroke-ds-line" strokeWidth={1} vectorEffect="non-scaling-stroke" />
         ))}
-        <polygon points={area} className="fill-ds-act/10" />
+        <polygon points={shape} className={area ? "fill-ds-act/40" : "fill-ds-act/10"} />
         {earlierPts && <polyline points={earlierPts} fill="none" className="stroke-ds-ink-3" strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" vectorEffect="non-scaling-stroke" data-testid="earlier-line" />}
         <polyline points={pts} fill="none" className="stroke-ds-act" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         {vals.map((v, k) => (
-          <circle key={k} cx={x(k)} cy={y(v)} r={k === last ? 4.5 : 2.5} className={k === last ? "fill-ds-act" : "fill-ds-paper stroke-ds-act"} strokeWidth={1.5} vectorEffect="non-scaling-stroke">
+          <circle key={k} cx={x(k)} cy={y(v)} r={k === last ? 4.5 : 2.5} className={`${k === last ? "fill-ds-act" : "fill-ds-paper stroke-ds-act"} ${onPick ? "cursor-pointer" : ""}`}
+            strokeWidth={1.5} vectorEffect="non-scaling-stroke" onClick={onPick ? () => onPick({ column: d, value: rows[k][di], row: rows[k] }) : undefined}>
             <title>{`${show(rows[k][di], d.kind)}: ${show(rows[k][mi], m.kind)}`}</title>
           </circle>
         ))}
@@ -258,7 +293,7 @@ function Line({ d, di, m, mi, rows, compact, before }: { d: Column; di: number; 
   );
 }
 
-export function AnswerTable({ columns, rows }: { columns: Column[]; rows: unknown[][] }) {
+export function AnswerTable({ columns, rows, rules, onPick }: { columns: Column[]; rows: unknown[][]; rules?: ColourRule[]; onPick?: (p: Picked) => void }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-ds-line">
       <table className="w-full text-sm tabular-nums">
@@ -272,9 +307,17 @@ export function AnswerTable({ columns, rows }: { columns: Column[]; rows: unknow
         <tbody className="divide-y divide-ds-line">
           {rows.map((r, k) => (
             <tr key={k} className="hover:bg-ds-wash/60">
-              {r.map((v, i) => (
-                <td key={i} className="whitespace-nowrap px-3 py-2 text-ds-ink">{show(v, columns[i]?.kind)}</td>
-              ))}
+              {r.map((v, i) => {
+                const tone = columns[i]?.role === "measure" ? toneOf(rules, columns[i].key, v) : null;
+                const pickable = onPick && columns[i] && (columns[i].role === "dimension" || columns[i].role === "column") && v !== null && v !== undefined && v !== "";
+                return (
+                  <td key={i} className="whitespace-nowrap px-3 py-2 text-ds-ink"
+                    style={tone ? { background: TONE_SOFT[tone], color: TONE[tone], fontWeight: 600 } : undefined}>
+                    {pickable ? <button type="button" onClick={() => onPick!({ column: columns[i], value: v, row: r })} className="hover:text-ds-act hover:underline">{show(v, columns[i]?.kind)}</button>
+                      : show(v, columns[i]?.kind)}
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>

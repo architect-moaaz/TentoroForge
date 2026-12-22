@@ -68,13 +68,49 @@ export interface Freshness {
   error?: string | null;
 }
 
+/** Every way an answer can be drawn (backend query.SHOWS). The engine says which fit each answer (`fits`). */
+export type ChartKind = "number" | "kpi" | "bar" | "line" | "area" | "donut" | "table" | "stacked" | "combo" | "scatter"
+  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map";
+export const CHART_WORDS: Record<ChartKind, string> = {
+  number: "Number", kpi: "Against target", bar: "Bars", line: "Line", area: "Area", donut: "Ring", table: "Table",
+  stacked: "Stacked bars", combo: "Bars and line", scatter: "Dots", funnel: "Funnel", treemap: "Blocks",
+  waterfall: "Waterfall", heatmap: "Heat map", map: "Map",
+};
+
+/** A value above or below a figure shown good, as a warning, or bad (backend query._check_rules). */
+export interface ColourRule { measure: string; op: "gt" | "gte" | "lt" | "lte"; value: number; tone: "good" | "warn" | "bad" }
+
+/** The first rule a value meets: its tone (backend query.tone_of). */
+export function toneOf(rules: ColourRule[] | undefined, measure: string, v: unknown): ColourRule["tone"] | null {
+  if (typeof v !== "number") return null;
+  for (const r of rules ?? []) {
+    if (r.measure !== measure) continue;
+    if ((r.op === "gt" && v > r.value) || (r.op === "gte" && v >= r.value) || (r.op === "lt" && v < r.value) || (r.op === "lte" && v <= r.value)) return r.tone;
+  }
+  return null;
+}
+
+const LAT = /^(lat|latitude)$|(^|[ _])lat(itude)?$/i;
+const LNG = /^(lng|lon|long|longitude)$|(^|[ _])(lng|lon|long|longitude)$/i;
+/** Which two columns are a latitude and a longitude, by their names (backend query.lat_lng). */
+export function latLng(columns: Column[]): [number, number] | null {
+  const find = (rx: RegExp) => columns.findIndex((c) => (c.kind === "number" || c.kind === "money" || c.role === "measure")
+    && (rx.test(c.key) || rx.test(c.label.split(" (")[0]) || rx.test(c.label.replace(/^(Average|Middle|Smallest|Largest) /, ""))));
+  const a = find(LAT), b = find(LNG);
+  return a >= 0 && b >= 0 && a !== b ? [a, b] : null;
+}
+
 export interface Answer extends Freshness {
   kind: "answer";
   question: string;
   query: Record<string, unknown>;
   columns: Column[];
   rows: unknown[][];
-  chart: "number" | "bar" | "line" | "donut" | "table";
+  chart: ChartKind;
+  /** The ways this answer can be drawn so the picture says something, the best first. */
+  fits?: ChartKind[];
+  /** Said when a way of drawing that was asked for no longer fits. */
+  note?: string;
   how: string;
 }
 
@@ -178,7 +214,7 @@ export interface ItemSummary {
   owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
-    chart?: "number" | "bar" | "line" | "donut" | "table"; record?: string | null;
+    chart?: ChartKind; record?: string | null;
     tiles?: [number, number, string][];
     from?: string | null; to?: string | null; to_kind?: string; side?: string | null; paused?: boolean;
     source_kind?: string; tables?: number;
@@ -226,7 +262,7 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
   query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
-  error?: string; note?: string;
+  error?: string; note?: string; rules?: ColourRule[];
 }
 export interface RunResult {
   tiles: Tile[]; filters: { label: string; value: unknown }[]; period: string | null; fresh: string; notes: string[];

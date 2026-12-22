@@ -312,12 +312,28 @@ def to_pptx(title: str, result: dict[str, Any], *, foot: str, lines: dict[str, s
     return buf.getvalue()
 
 
+#: A still page (PDF, picture, Excel, PowerPoint) draws each way of showing as the nearest it can, and says so.
+STILL = {"kpi": "number", "area": "line", "combo": "bar", "waterfall": "bar", "funnel": "bar", "treemap": "bar",
+         "stacked": "table", "heatmap": "table", "scatter": "table", "map": "table"}
+
+
+def still(t: dict[str, Any]) -> dict[str, Any]:
+    """The tile as a still page draws it, with a line saying what it was drawn as on screen."""
+    from services.data_studio.query import SHOW_WORDS
+    to = STILL.get(str(t.get("chart") or ""))
+    if not to:
+        return t
+    said = f"On screen this is {SHOW_WORDS.get(t['chart'], t['chart'])}; here it is {SHOW_WORDS.get(to, to)}."
+    return {**t, "chart": to, "how": ((t.get("how") or "") + " " + said).strip()}
+
+
 def make(fmt: str, title: str, result: dict[str, Any], *, who: str, fresh: str, filters_text: str,
          tile_id: str | None = None, complete: Callable[..., str] | None = None) -> bytes:
     """One file in `fmt` for a board's (or one report's) result."""
     if fmt not in FORMATS:
         raise ValueError(f"Data Studio cannot export {fmt}.")
     foot = footer(who, fresh)
+    result = {**result, "tiles": [still(t) for t in result.get("tiles") or []]}
     if tile_id:
         result = {**result, "tiles": [t for t in result.get("tiles") or [] if t.get("id") == tile_id]}
     if fmt == "csv":

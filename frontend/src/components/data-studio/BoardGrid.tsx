@@ -74,7 +74,7 @@ export function BoardGrid({ tiles, editing, onChange }: {
               {t.chart !== "number" && t.chart !== "table" && t.w >= 2 && (
                 <Sentence size="sm" answer={{ chart: t.chart ?? "table", columns: t.columns, rows: t.rows, query: t.query ?? {} }} />
               )}
-              <div className="min-h-0 flex-1 overflow-auto"><AnswerChart compact chart={t.chart ?? "table"} columns={t.columns} rows={t.rows} /></div>
+              <div className="min-h-0 flex-1 overflow-auto"><AnswerChart compact chart={t.chart ?? "table"} columns={t.columns} rows={t.rows} rules={t.rules} /></div>
               {t.note && <p className="text-xs text-ds-warn">{t.note}</p>}
               {t.how && !editing && <p className="line-clamp-2 text-xs text-ds-ink-3" title={t.how}>{t.how}</p>}
             </>

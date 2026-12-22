@@ -7,11 +7,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  BarChart3, Calendar, CheckSquare, ChevronDown, Coins, FunctionSquare, GripVertical, Hash, Link2, List, ListChecks,
-  Pencil, PieChart, Play, Plus, Rows3, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, X,
+  AreaChart, BarChart3, Calendar, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
+  Gauge, Grid3x3, GripVertical, Hash, LayoutGrid, Link2, List, ListChecks, Map as MapIcon, Palette, Pencil, PieChart, Play, Plus,
+  Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, Waves, X,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, studio2, WINDOWS, type Answer, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
+import { ago, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
 import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
 import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
 import { btn, Busy, Notice } from "@/components/data-studio/kit";
@@ -23,8 +24,10 @@ export type Query = {
   dimensions?: { field: string; bucket?: string | null }[];
   where?: { field: string; op: string; value?: unknown }[];
   period?: { field: string; window?: string | null } | null;
-  /** Beside an earlier period, or a target (one number only): the engine adds the columns. */
+  /** Beside an earlier period, or a target (one value, one grouping at most): the engine adds the columns. */
   compare?: "previous_period" | "last_year" | { target: number } | null;
+  /** A value above or below a figure shown good, as a warning, or bad. */
+  rules?: ColourRule[];
   calcs?: Calc[];
   columns?: string[];
   sort?: { by: string; order: "asc" | "desc" } | null;
@@ -44,11 +47,13 @@ const OPS = [{ id: "is", w: "is" }, { id: "is_not", w: "is not" }, { id: "gt", w
 const KIND_ICON: Record<string, typeof Hash> = {
   money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type,
 };
-const SHOWS = [
-  { id: "auto", label: "Best fit", Icon: Sparkles }, { id: "bar", label: "Bars", Icon: BarChart3 }, { id: "line", label: "Line", Icon: TrendingUp },
-  { id: "donut", label: "Donut", Icon: PieChart },
-  { id: "number", label: "Number", Icon: Hash }, { id: "table", label: "Table", Icon: Table2 },
-];
+const SHOW_ICON: Record<ChartKind, typeof Hash> = {
+  number: Hash, kpi: Gauge, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
+  stacked: ChartBarStacked, combo: ChartNoAxesCombined, scatter: ScatterChart, funnel: Filter, treemap: LayoutGrid,
+  waterfall: Waves, heatmap: Grid3x3, map: MapIcon,
+};
+/** Offered before the first answer, and whenever the engine hasn't said what fits yet. */
+const FIRST_SHOWS: ChartKind[] = ["bar", "line", "donut", "number", "table"];
 const isNum = (k: string) => k === "money" || k === "number";
 const isDate = (k: string) => k === "date" || k === "time";
 const LIMITS = { rows: 2, values: 6, columns: 25 } as const;
@@ -60,7 +65,7 @@ export function consistent(q: Query): Query {
   if (!c) return q;
   const listLike = !!q.columns?.length || q.measures.length === 0;
   const hasPeriod = !!q.period && !!q.period.window && q.period.window !== "all";
-  const keep = !listLike && (typeof c === "string" ? hasPeriod : !(q.dimensions ?? []).length && q.measures.length === 1);
+  const keep = !listLike && (typeof c === "string" ? hasPeriod : (q.dimensions ?? []).length <= 1 && q.measures.length === 1);
   return keep ? q : { ...q, compare: null };
 }
 
@@ -346,14 +351,25 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
             )}
             {!listMode && <CompareWith query={query} onChange={(compare) => set({ compare })} />}
             <SortPicker query={query} byName={byName} onSort={(sort) => set({ sort })} listMode={listMode} />
-            {!listMode && (
-              <div role="group" aria-label="Show as" className="ml-auto flex rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
-                {SHOWS.map(({ id, label, Icon }) => (
-                  <button key={id} type="button" onClick={() => set({ show: id })} aria-pressed={(query.show ?? "auto") === id} title={label}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${(query.show ?? "auto") === id ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden xl:inline">{label}</span>
-                  </button>
-                ))}
+            {!listMode && measures.length > 0 && (
+              <ColourRules rules={query.rules ?? []} values={measures.map((m) => ({ key: m.key, label: valueLabel(m, byName) }))}
+                onChange={(rules) => set({ rules: rules.length ? rules : undefined })} />
+            )}
+            {(!listMode || answer?.fits?.includes("map")) && (
+              // only the ways this answer can be drawn so the picture says something (backend query.fits)
+              <div role="group" aria-label="Show as" className="ml-auto flex flex-wrap rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
+                {(["auto", ...(answer?.fits ?? FIRST_SHOWS)] as ("auto" | ChartKind)[])
+                  .concat(query.show && query.show !== "auto" && !(answer?.fits ?? FIRST_SHOWS).includes(query.show as ChartKind) ? [query.show as ChartKind] : [])
+                  .map((id) => {
+                    const Icon = id === "auto" ? Sparkles : SHOW_ICON[id];
+                    const label = id === "auto" ? "Best fit" : CHART_WORDS[id];
+                    return (
+                      <button key={id} type="button" onClick={() => set({ show: id })} aria-pressed={(query.show ?? "auto") === id} title={label}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${(query.show ?? "auto") === id ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden xl:inline">{label}</span>
+                      </button>
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -481,7 +497,7 @@ function Chip({ label, kind, index, zone, onMove, onRemove, lead, children }: {
  *  periods need a period to be earlier than; a target is for one number with nothing grouped. */
 function CompareWith({ query, onChange }: { query: Query; onChange: (c: Query["compare"]) => void }) {
   const hasPeriod = !!query.period && !!query.period.window && query.period.window !== "all";
-  const oneNumber = !(query.dimensions ?? []).length && query.measures.length === 1;
+  const oneNumber = (query.dimensions ?? []).length <= 1 && query.measures.length === 1;
   const now = typeof query.compare === "string" ? query.compare : query.compare ? "target" : "none";
   const options = [
     { value: "none", label: "nothing" },
@@ -498,6 +514,55 @@ function CompareWith({ query, onChange }: { query: Query; onChange: (c: Query["c
         <input type="number" aria-label="Target" value={Number.isFinite(query.compare.target) ? query.compare.target : 0}
           onChange={(e) => onChange({ target: Number(e.target.value) })}
           className="h-8 w-28 rounded-md border border-ds-line bg-ds-paper px-2 text-sm tabular-nums text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act" />
+      )}
+    </span>
+  );
+}
+
+function valueLabel(m: Measure, byName: (n?: string | null) => Item | undefined): string {
+  const f = FUNCS.find((x) => x.id === m.aggregation)?.w ?? m.aggregation;
+  return m.aggregation === "count" ? "Count" : `${f} of ${byName(m.field)?.label ?? m.field ?? ""}`;
+}
+
+const RULE_OPS: { id: ColourRule["op"]; w: string }[] = [{ id: "gte", w: "is at least" }, { id: "gt", w: "is over" }, { id: "lte", w: "is at most" }, { id: "lt", w: "is under" }];
+const TONES: { id: ColourRule["tone"]; w: string; dot: string }[] = [
+  { id: "good", w: "good", dot: "bg-ds-good" }, { id: "warn", w: "a warning", dot: "bg-ds-warn" }, { id: "bad", w: "bad", dot: "bg-ds-bad" },
+];
+
+/** Colour rules: "when Sum of amount is under 1,000, show it as bad". Bars, table cells and target numbers take them. */
+function ColourRules({ rules, values, onChange }: { rules: ColourRule[]; values: { key: string; label: string }[]; onChange: (r: ColourRule[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const put = (i: number, patch: Partial<ColourRule>) => onChange(rules.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  return (
+    <span className="relative">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] text-ds-ink-2 hover:bg-ds-wash hover:text-ds-ink">
+        <Palette className="h-3.5 w-3.5" aria-hidden="true" />Colours{rules.length ? ` (${rules.length})` : ""}
+      </button>
+      {open && (
+        <div className="absolute left-0 top-9 z-20 w-[min(92vw,560px)] space-y-2 rounded-xl border border-ds-line bg-ds-paper p-3 shadow-lg">
+          {rules.map((r, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-1.5 text-sm text-ds-ink-2">
+              When
+              <InlineSelect label="Value" value={r.measure} boxed options={values.map((v) => ({ value: v.key, label: v.label }))} onChange={(v) => put(i, { measure: v })} />
+              <InlineSelect label="Above or below" value={r.op} boxed options={RULE_OPS.map((o) => ({ value: o.id, label: o.w }))} onChange={(v) => put(i, { op: v as ColourRule["op"] })} />
+              <input type="number" aria-label="Figure" value={Number.isFinite(r.value) ? r.value : 0} onChange={(e) => put(i, { value: Number(e.target.value) })}
+                className="h-8 w-24 rounded-md border border-ds-line bg-ds-paper px-2 tabular-nums text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act" />
+              show it as
+              <InlineSelect label="Colour" value={r.tone} boxed options={TONES.map((t) => ({ value: t.id, label: t.w }))} onChange={(v) => put(i, { tone: v as ColourRule["tone"] })} />
+              <button type="button" aria-label="Remove this rule" onClick={() => onChange(rules.filter((_, k) => k !== i))} className="rounded p-1 text-ds-ink-3 hover:text-ds-bad">
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+          {rules.length < 6 && (
+            <button type="button" onClick={() => onChange([...rules, { measure: values[0]?.key ?? "m1", op: "lt", value: 0, tone: "bad" }])}
+              className="inline-flex items-center gap-1 text-[13px] font-medium text-ds-act hover:underline">
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add a colour rule
+            </button>
+          )}
+          <p className="text-xs text-ds-ink-3">The first rule a value meets gives its colour.</p>
+        </div>
       )}
     </span>
   );
@@ -591,7 +656,8 @@ function Result({ answer, error, loading, stale, onGenerate, listMode }: {
         {error ? <Notice tone="warn">{error instanceof ApiError ? error.message : "This report can’t be worked out as it stands. Change something above."}</Notice>
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
-            <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} />
+            <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules} />
+            {answer.note && <Notice tone="warn">{answer.note}</Notice>}
             {(answer as Answer & { notes?: string[] }).notes?.map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
             <p className="border-t border-ds-line pt-4 text-[13px] leading-relaxed text-ds-ink-2"><span className="font-medium text-ds-ink">How I got this: </span>{answer.how}</p>
           </>) : loading ? <div className="h-40 animate-pulse rounded-xl bg-ds-wash" />

@@ -105,8 +105,12 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
             res = Q.run(org_id, cat, q2, allowed=allowed)
             out.update({"columns": res["columns"], "rows": res["rows"], "chart": res["chart"], "how": res["how"],
                         "title": t.get("title") or res["columns"][-1]["label"] if res["columns"] else t.get("title")})
-            if skipped:
-                out["note"] = "Not filtered by " + ", ".join(skipped) + " — this report has no such field."
+            if res["query"].get("rules"):
+                out["rules"] = res["query"]["rules"]
+            notes = ([res["note"]] if res.get("note") else []) + \
+                (["Not filtered by " + ", ".join(skipped) + " — this report has no such field."] if skipped else [])
+            if notes:
+                out["note"] = " ".join(notes)
         except Q.QueryProblem as exc:
             out["error"] = str(exc)
         tiles.append(out)
