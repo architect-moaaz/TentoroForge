@@ -76,6 +76,26 @@ class StudioLink(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class StudioKey(Base):
+    """A read-only key an outside tool reads chosen items with (`services.data_studio.keys`). Only its digest is kept."""
+    __tablename__ = "studio_keys"
+    id: Mapped[uuid.UUID] = _id()
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    last4: Mapped[str] = mapped_column(String(4))
+    #: The reports, boards and datasets (source or feed items) it may read: [item id, …].
+    items: Mapped[list] = mapped_column(JSONB, default=list)
+    #: Whose rows it reads: the tool sees what this person sees.
+    acts_as: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class StudioRun(Base):
     __tablename__ = "studio_runs"
     id: Mapped[uuid.UUID] = _id()

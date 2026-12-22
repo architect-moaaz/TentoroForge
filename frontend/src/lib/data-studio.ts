@@ -281,6 +281,10 @@ export const studio2 = {
   checkAlert: (orgId: string, sid: string) => api.post<{ state: AlertState; said: string; value?: number | null }>(`${b2(orgId)}/alerts/${sid}/check`),
   alertHistory: (orgId: string, sid: string) => api.get<AlertCheck[]>(`${b2(orgId)}/alerts/${sid}/history`),
   channels: (orgId: string) => api.get<Channel[]>(`${b2(orgId)}/channels`),
+  keys: (orgId: string) => api.get<StudioKey[]>(`${b2(orgId)}/keys`),
+  makeKey: (orgId: string, body: { name: string; items: string[]; acts_as?: string; expires_in_days?: number }) =>
+    api.post<StudioKey & { key: string }>(`${b2(orgId)}/keys`, body),
+  revokeKey: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/keys/${id}`),
   health: (orgId: string) => api.get<Health>(`${b2(orgId)}/health`),
   appCharts: (orgId: string) => api.get<{ apps: AppWithCharts[]; can_change: boolean }>(`${b2(orgId)}/app-charts`),
   saveAppChart: (orgId: string, app: string, widgetId: string, body: { query?: Record<string, unknown> | null; label?: string }) =>
@@ -492,3 +496,20 @@ export type Health = {
   ask: { usd: number; calls: number };
   boards: { most: { id: string; name: string; opens_30d: number }[]; unused: { id: string; name: string; opens_30d: number }[] };
 };
+
+// ── Studio keys (plan 2026-12-22, part 4) ───────────────────────────────────
+
+export type StudioKey = {
+  id: string; name: string; last4: string; items: { id: string; name: string | null }[]; acts_as: string;
+  expires_at: string | null; revoked_at: string | null; last_used_at: string | null; uses: number; created_at: string | null;
+};
+
+/** Where an outside tool reads, by the platform's own address. */
+export function feedUrls(orgId: string, origin: string) {
+  const root = `${origin}/api/studio-feeds/${orgId}`;
+  return {
+    odata: `${root}/odata`,
+    csv: (id: string) => `${root}/items/${id}.csv`,
+    json: (id: string) => `${root}/items/${id}.json`,
+  };
+}

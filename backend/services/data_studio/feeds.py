@@ -298,8 +298,8 @@ def workflows_that_fire(doc: dict[str, Any] | None, dest: C.RecordType) -> dict[
 def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dict[str, Any]:
     """What a run would do, row by row, against the destination's latest copy."""
     to = body.get("to") or {}
-    if to.get("kind") == "dataset":
-        return {"new": arrow.num_rows, "changed": 0, "removed": 0, "refused": [], "rows": [], "to": "dataset"}
+    if to.get("kind") in ("dataset", "outside"):
+        return {"new": arrow.num_rows, "changed": 0, "removed": 0, "refused": [], "rows": [], "to": to.get("kind")}
     dest = cat.record(str(to.get("record") or ""))
     if dest is None:
         raise FeedProblem("Pick where the rows go.")

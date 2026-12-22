@@ -334,6 +334,55 @@ class Adapter:
         """Statements that let DuckDB reach the table in place, and the table reference."""
         raise SourceProblem(f"{self.title} cannot be read live; bring in a copy instead.")
 
+    #: Whether a feed can send its rows here (plan 2026-12-22 part 4).
+    receives = False
+
+    def write(self, cfg: dict[str, Any], table: str, arrow: Any) -> int:
+        """Replace `table` there with these rows; how many were written. Only a table Data Studio made itself is
+        ever replaced: one it finds that it did not make is refused, never overwritten."""
+        raise SourceProblem(f"{self.title} can't receive a feed's rows yet; send them to a database or a bucket.")
+
+
+#: How Data Studio marks what it writes into someone's database or bucket, so it replaces only its own.
+WRITTEN_BY = "Written by Forge Data Studio"
+
+
+def out_name(table: Any) -> str:
+    """A destination table's name: letters, digits and _, starting with a letter."""
+    n = re.sub(r"[^0-9a-z_]+", "_", str(table or "").strip().lower()).strip("_")[:60]
+    if not n or not n[0].isalpha():
+        raise SourceProblem("Name the table the rows go to, starting with a letter (for example studio_claims).")
+    return n
+
+
+def _pg_type(t: Any) -> str:
+    import pyarrow.types as T
+    if T.is_boolean(t):
+        return "BOOLEAN"
+    if T.is_integer(t):
+        return "BIGINT"
+    if T.is_floating(t) or T.is_decimal(t):
+        return "DOUBLE PRECISION"
+    if T.is_date(t):
+        return "DATE"
+    if T.is_timestamp(t):
+        return "TIMESTAMPTZ"
+    return "TEXT"
+
+
+def pg_write_plan(schema: str, table: str, arrow: Any) -> tuple[list[tuple[str, tuple]], str, list[str]]:
+    """The statements that replace a Studio-made table: (statement, params) to run first, the insert template, and
+    the column names. Names are quoted identifiers, values bound parameters."""
+    from psycopg2 import sql
+    ident = sql.Identifier(schema), sql.Identifier(table)
+    cols = [f.name for f in arrow.schema]
+    create = sql.SQL("CREATE TABLE {}.{} (").format(*ident) + sql.SQL(", ").join(
+        sql.SQL("{} " + _pg_type(f.type)).format(sql.Identifier(f.name)) for f in arrow.schema) + sql.SQL(")")
+    steps = [(sql.SQL("DROP TABLE IF EXISTS {}.{}").format(*ident), ()), (create, ()),
+             (sql.SQL("COMMENT ON TABLE {}.{} IS %s").format(*ident), (WRITTEN_BY,))]
+    insert = sql.SQL("INSERT INTO {}.{} (").format(*ident) + sql.SQL(", ").join(map(sql.Identifier, cols)) + sql.SQL(") VALUES %s")
+    return steps, insert, cols
+
 
 def _need(cfg: dict[str, Any], *keys: str) -> None:
     missing = [k for k in keys if not str(cfg.get(k) or "").strip()]
@@ -424,6 +473,43 @@ class Postgres(Adapter):
             raise
         except Exception as exc:  # noqa: BLE001
             raise _network_words(exc, f"The table {table}") from exc
+        finally:
+            con.close()
+
+    receives = True
+
+    def write(self, cfg, table, arrow):
+        import psycopg2
+        from psycopg2.extras import execute_values
+
+        name, schema = out_name(table), str(cfg.get("schema") or "public")
+        try:
+            con = psycopg2.connect(self._dsn(cfg), connect_timeout=12)
+        except Exception as exc:  # noqa: BLE001
+            raise _network_words(exc, f"The {self.title} database at {cfg.get('host')}") from exc
+        try:
+            with con.cursor() as cur:
+                cur.execute("""SELECT obj_description(c.oid, 'pg_class') FROM pg_class c
+                               JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname = %s""",
+                            (schema, name))
+                found = cur.fetchone()
+                if found is not None and (found[0] or "") != WRITTEN_BY:
+                    raise SourceProblem(f"A table called {name} is already there and Data Studio did not make it, so "
+                                        "it was left alone. Pick another name.")
+                steps, insert, cols = pg_write_plan(schema, name, arrow)
+                for st, params in steps:
+                    cur.execute(st, params or None)
+                rows = [tuple(r.get(c) for c in cols) for r in arrow.to_pylist()]
+                if rows:
+                    execute_values(cur, insert, rows, page_size=1000)
+            con.commit()
+            return len(rows)
+        except SourceProblem:
+            con.rollback()
+            raise
+        except Exception as exc:  # noqa: BLE001
+            con.rollback()
+            raise _network_words(exc, f"The table {name}") from exc
         finally:
             con.close()
 
@@ -612,6 +698,34 @@ class Bucket(Adapter):
         if not parts:
             raise SourceProblem(f"Nothing readable at {table}.")
         return pa.concat_tables(parts, promote_options="default") if len(parts) > 1 else parts[0], aside
+
+    receives = True
+
+    def write(self, cfg, table, arrow):
+        """The rows as one Parquet file, <folder>/<table>/data.parquet — a folder of Parquet is a table to every lake
+        tool. Only a file Data Studio wrote is replaced."""
+        import pyarrow.parquet as pq
+        name = out_name(table)
+        key = "/".join(p for p in (str(cfg.get("prefix") or "").strip("/"), name, "data.parquet") if p)
+        s3 = self._s3(cfg)
+        try:
+            head = s3.head_object(Bucket=cfg["bucket"], Key=key)
+        except Exception as exc:  # noqa: BLE001 — not there (404) is the usual answer
+            code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", "")) if hasattr(exc, "response") else ""
+            if code not in ("404", "NoSuchKey", "NotFound"):
+                raise _network_words(exc, f"The bucket {cfg.get('bucket')}") from exc
+            head = None
+        if head is not None and (head.get("Metadata") or {}).get("written-by") != "forge-data-studio":
+            raise SourceProblem(f"{key} is already in the bucket and Data Studio did not write it, so it was left "
+                                "alone. Pick another name.")
+        buf = io.BytesIO()
+        pq.write_table(arrow, buf)
+        try:
+            s3.put_object(Bucket=cfg["bucket"], Key=key, Body=buf.getvalue(), ContentType="application/vnd.apache.parquet",
+                          Metadata={"written-by": "forge-data-studio"})
+        except Exception as exc:  # noqa: BLE001
+            raise _network_words(exc, f"The bucket {cfg.get('bucket')}") from exc
+        return arrow.num_rows
 
     def duck(self, cfg, table, alias):
         _need(cfg, "bucket", "access_key_id", "secret_access_key")

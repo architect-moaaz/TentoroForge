@@ -847,6 +847,38 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
             "chart": pick_chart(checked.q, cols, rows), "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
 
 
+def records(org_id: Any, cat: Catalogue, record_key: str, *, allowed: Any = None, skip: int = 0,
+            top: int = 1000) -> dict[str, Any]:
+    """One record type's rows as an outside tool reads them (Studio keys, plan 2026-12-22 part 4): every field but the
+    sensitive ones, a page at a time in a steady order, only the rows `allowed` lets the reader see."""
+    import duckdb
+
+    r = cat.record(record_key)
+    if r is None:
+        raise QueryProblem("That kind of record is not in Data Studio any more.")
+    s = _Sql(org_id, cat, r, allowed)
+    fields = [f for f in r.fields if not f.sensitive]
+    if not fields:
+        raise QueryProblem(f"{r.label} has no fields an outside tool may read.")
+    top = max(1, min(int(top), 5000))
+    sql = f"SELECT {', '.join('t.' + _q(f.name) for f in fields)} FROM {s.source(r)} AS t"
+    own = s.restrict("t", r)
+    if own:
+        sql += " WHERE " + own
+    order = "t.\"id\"" if any(f.name == "id" for f in r.fields) else "1"
+    sql += f" ORDER BY {order} LIMIT {top + 1} OFFSET {max(0, int(skip))}"
+    con = duckdb.connect()
+    try:
+        register(con, {"tables": s.tables, "setup": s.setup})
+        raw = con.execute(sql).fetchall()
+    except duckdb.Error as exc:
+        raise QueryProblem("Something this reads has not been copied yet — press “Refresh data”.") from exc
+    finally:
+        con.close()
+    return {"record": r, "fields": [{"name": f.name, "label": f.label, "kind": f.kind} for f in fields],
+            "rows": [{f.name: _json(v) for f, v in zip(fields, row)} for row in raw[:top]], "more": len(raw) > top}
+
+
 _MISSING_COLUMN = re.compile(r'column (?:named )?"([^"]+)"|Referenced column "?([^"\s]+)"? not found', re.I)
 
 
