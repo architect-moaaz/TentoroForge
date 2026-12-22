@@ -149,3 +149,10 @@ def test_why_needs_a_period_and_a_number_that_adds_up(copied):
 def test_no_change_is_said_plainly(copied):
     out = AN.explain(ORG, _cat(), {**CLAIMS, "where": [{"field": "status", "op": "is", "value": "Settled"}]})
     assert out["change"] == 0 and out["said"] == "Number of claim records didn't change against the period just before: 1 both times."
+
+
+def test_no_trend_is_said_only_when_the_trend_was_asked_for():
+    rows = [["2026-01", 10], ["2026-02", 30], ["2026-03", 10], ["2026-04", 30], ["2026-05", 10]]
+    assert AN.analyse(MONTHLY, _cols(), rows, today=D(2026, 12, 22))["said"] == []
+    asked = AN.analyse({**MONTHLY, "analyse": {"trend": True}}, _cols(), rows, today=D(2026, 12, 22))
+    assert asked["said"] == ["Count has no steady rise or fall."]

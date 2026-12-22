@@ -161,7 +161,8 @@ def analyse(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]
         if t["r2"] >= 0.3 and abs(t["slope"]) > 0:
             way = "rising" if t["slope"] > 0 else "falling"
             out["said"].append(f"{m['label']} is {way} by about {_fig(abs(t['slope']), kind)} a {bucket}.")
-        else:
+        elif (q.get("analyse") or {}).get("trend"):
+            # said only when someone asked for the trend: on every tile it would be noise
             out["said"].append(f"{m['label']} has no steady rise or fall.")
     odd = unusual(ys)
     out["unusual"] = [{"at": pts[u["i"]][0], "value": ys[u["i"]], "usual": u["usual"],

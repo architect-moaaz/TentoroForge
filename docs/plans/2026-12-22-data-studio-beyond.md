@@ -65,3 +65,22 @@ Branch `claude/data-studio-beyond`, from smithv5 0f3b6300; one commit per part, 
 - Routes: as owner, member and link (a link's cut still holds through drill and filters).
 - Frontend: `tsc`.
 - A browser pass is not possible here, because 6500/6501 serve the main checkout. That is said in the PR.
+
+## What was built (2026-12-22, branch claude/data-studio-beyond)
+| Part | Commit | Tests |
+|---|---|---|
+| Power BI taken out | 1afb9cd7 | — |
+| A: more ways to draw | 4fbe762d | `test_data_studio_draws_more_ways.py` |
+| B+C: click, drill, filters | ca60eee2 | `test_data_studio_drills_and_filters.py`, `routers/test_data_studio_drill_routes.py` |
+| D: trend, forecast, unusual, why | 3bab862f | `test_data_studio_says_what_the_numbers_do.py` |
+| E: pages, free layout, looks, phones, views | 1baa56a0 | `test_data_studio_board_layouts.py` |
+
+Where the build differs from the plan, or did not get to:
+- A board answers only the page on screen; an export, a link and an app page take every page, each under its name.
+- Your own saved views are kept in the browser. Views for everyone are kept in the board and set by its editors.
+- A shared link and an app-page frame are now sent the board's layout without its tiles' report definitions.
+  Before this, each tile's raw query (conditions included) reached anonymous link viewers.
+- The link page (`/s/[token]`) shows pages and looks, but clicks on it do not filter or drill yet. The backend
+  allows a drill for an editable link and refuses it for a view-only one.
+- "No steady rise or fall" is said only when someone asked for the trend.
+- No browser pass yet (see Tests).
