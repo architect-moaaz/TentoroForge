@@ -41,7 +41,8 @@ def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
     filters = []
     for f in body.get("filters") or []:
         if isinstance(f, dict) and f.get("label"):
-            filters.append({"label": str(f["label"])[:80], "value": f.get("value")})
+            op = f.get("op") if f.get("op") in ("is", "in", "between", "gte", "lte", "contains") else None
+            filters.append({"label": str(f["label"])[:80], "value": f.get("value"), **({"op": op} if op else {})})
     period = body.get("period") if body.get("period") in (None, "all", "today", "this_week", "last_week", "this_month",
                                                           "last_month", "last_7_days", "last_30_days", "last_90_days",
                                                           "this_quarter", "this_year", "last_year") else None

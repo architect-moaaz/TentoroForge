@@ -146,7 +146,8 @@ async def test_a_board_runs_its_tiles_under_one_filter_bar(studio):
     tiles = {t["title"]: t for t in out["tiles"]}
     assert dict(tiles["By status"]["rows"]) == {"Settled": 3}
     assert tiles["Paid"]["rows"] == [[3900.0]] and tiles["Note"]["kind"] == "text"
-    assert {"label": "Status", "choices": ["Open", "Settled"]} in out["filter_options"]
+    status = next(o for o in out["filter_options"] if o["label"] == "Status")
+    assert status["choices"] == ["Open", "Settled"] and status["kind"] == "choice" and status["shown"]
 
 
 @pytest.mark.asyncio

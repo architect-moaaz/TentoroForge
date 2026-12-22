@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from services.data_studio import items as I
 from services.data_studio import links as L
+from services.data_studio import query as Q
 from services.data_studio import runner as R
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,8 @@ class OpenIn(BaseModel):
     code: str | None = None
     filters: list[dict[str, Any]] | None = None
     period: str | None = None
+    #: an editable link may drill down a tile (never into the owner's records: runner.run_item refuses)
+    drill: dict[str, Any] | None = None
 
 
 def _too_many(tries: Any, key: str) -> HTTPException:
@@ -127,8 +130,13 @@ async def _check(link: Any, body: OpenIn) -> None:
 async def open_link(token: str, body: OpenIn, request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     link, item = await _link(db, token)
     await _check(link, body)
-    result = await R.run_item(db, item.org_id, item, viewer=None, filters=body.filters if link.mode == "edit" else None,
-                              period=body.period if link.mode == "edit" else None, cut=link.cut or [])
+    if body.drill and link.mode != "edit":
+        raise HTTPException(status_code=403, detail="This link shows a fixed view, so it can't be drilled into.")
+    try:
+        result = await R.run_item(db, item.org_id, item, viewer=None, filters=body.filters if link.mode == "edit" else None,
+                                  period=body.period if link.mode == "edit" else None, cut=link.cut or [], drill=body.drill)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     link.opens = (link.opens or 0) + 1
     await I.event(db, item.org_id, item.id, f"link …{link.last4}", "link_opened",
                   {"from": request.client.host if request.client else None, "email": (body.email or "")[:254] or None})

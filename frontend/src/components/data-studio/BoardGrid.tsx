@@ -5,14 +5,17 @@
 import { useState } from "react";
 import { ChevronsUpDown, GripVertical, Trash2 } from "lucide-react";
 import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
+import type { Picked } from "@/components/data-studio/charts";
 import type { Tile } from "@/lib/data-studio";
 
 const SPAN: Record<number, string> = { 1: "lg:col-span-1", 2: "lg:col-span-2", 3: "lg:col-span-3", 4: "lg:col-span-4" };
 const HEIGHT: Record<number, string> = { 1: "min-h-[200px]", 2: "min-h-[340px]", 3: "min-h-[480px]" };
 const WIDTHS = [{ w: 1, label: "Quarter" }, { w: 2, label: "Half" }, { w: 3, label: "Three quarters" }, { w: 4, label: "Full width" }];
 
-export function BoardGrid({ tiles, editing, onChange }: {
+export function BoardGrid({ tiles, editing, onChange, onPick }: {
   tiles: Tile[]; editing?: boolean; onChange?: (tiles: Tile[]) => void;
+  /** A bar, slice, block, dot or row of a tile was clicked: filter the board by it, or drill. */
+  onPick?: (tile: Tile, p: Picked) => void;
 }) {
   const [dragging, setDragging] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -74,7 +77,8 @@ export function BoardGrid({ tiles, editing, onChange }: {
               {t.chart !== "number" && t.chart !== "table" && t.w >= 2 && (
                 <Sentence size="sm" answer={{ chart: t.chart ?? "table", columns: t.columns, rows: t.rows, query: t.query ?? {} }} />
               )}
-              <div className="min-h-0 flex-1 overflow-auto"><AnswerChart compact chart={t.chart ?? "table"} columns={t.columns} rows={t.rows} rules={t.rules} /></div>
+              <div className="min-h-0 flex-1 overflow-auto"><AnswerChart compact chart={t.chart ?? "table"} columns={t.columns} rows={t.rows} rules={t.rules}
+                onPick={!editing && onPick ? (p) => onPick(t, p) : undefined} /></div>
               {t.note && <p className="text-xs text-ds-warn">{t.note}</p>}
               {t.how && !editing && <p className="line-clamp-2 text-xs text-ds-ink-3" title={t.how}>{t.how}</p>}
             </>

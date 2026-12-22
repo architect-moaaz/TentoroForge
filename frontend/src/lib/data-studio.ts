@@ -262,11 +262,64 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
   query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
-  error?: string; note?: string; rules?: ColourRule[];
+  error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
+  /** What a drilled tile is, in words ("Status Settled, by carrier"). */
+  drilled?: string;
 }
+
+/** A board filter: a pick (is / in), a range (between, at least, at most) or a search (contains), by field label
+ *  (backend boards.with_filters). */
+export interface BoardFilter { label: string; op?: "is" | "in" | "between" | "gte" | "lte" | "contains"; value: unknown }
+export interface FilterOption {
+  label: string; kind: "choice" | "flag" | "number" | "date" | "text"; choices: string[];
+  /** On the bar at once (choices, yes/no); the rest are added from "More filters". */
+  shown: boolean; tiles: number;
+}
+export interface DrillStep { at: { field: string; value: unknown }[]; to: "down" | "records" }
+export interface Drill { tile: string; steps: DrillStep[] }
+
 export interface RunResult {
-  tiles: Tile[]; filters: { label: string; value: unknown }[]; period: string | null; fresh: string; notes: string[];
-  rows_mode: "own" | "same" | "link"; filter_options: { label: string; choices: string[] }[];
+  tiles: Tile[]; filters: BoardFilter[]; period: string | null; fresh: string; notes: string[];
+  rows_mode: "own" | "same" | "link"; filter_options: FilterOption[];
+}
+
+const FINER: Record<string, string> = { year: "quarter", quarter: "month", month: "day", week: "day" };
+
+/** [from, to] (both days included) of one date group as the engine writes it (backend query.bucket_range). */
+export function bucketRange(bucket: string, value: unknown): [string, string] | null {
+  const v = String(value ?? "");
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const day = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d));
+  let lo: Date | null = null, hi: Date | null = null;
+  if (bucket === "year" && /^\d{4}$/.test(v)) { lo = day(+v, 0, 1); hi = day(+v + 1, 0, 1); }
+  const q = /^(\d{4})-Q([1-4])$/.exec(v);
+  if (bucket === "quarter" && q) { lo = day(+q[1], 3 * (+q[2] - 1), 1); hi = day(+q[1], 3 * +q[2], 1); }
+  const m = /^(\d{4})-(\d{2})$/.exec(v);
+  if (bucket === "month" && m && +m[2] >= 1 && +m[2] <= 12) { lo = day(+m[1], +m[2] - 1, 1); hi = day(+m[1], +m[2], 1); }
+  if ((bucket === "week" || bucket === "day") && /^\d{4}-\d{2}-\d{2}/.test(v)) {
+    lo = new Date(`${v.slice(0, 10)}T00:00:00Z`);
+    hi = new Date(lo.getTime() + (bucket === "week" ? 7 : 1) * 86400000);
+  }
+  if (!lo || !hi || Number.isNaN(lo.getTime())) return null;
+  return [iso(lo), iso(new Date(hi.getTime() - 86400000))];
+}
+
+/** Whether a clicked group can be drilled down (a date to finer groups, a first grouping into its second). */
+export function canDrillDown(columns: Column[], at: Column): boolean {
+  const dims = columns.filter((c) => c.role === "dimension");
+  if (at.role !== "dimension") return false;
+  if (dims.length === 2) return dims[0].key === at.key;
+  return !!at.bucket && at.bucket in FINER;
+}
+
+/** The board filter a click stands for: the value picked, or the dates of the clicked date group. */
+export function filterFor(at: Column, value: unknown): BoardFilter | null {
+  if (at.bucket) {
+    const r = bucketRange(at.bucket, value);
+    return r ? { label: at.label, op: "between", value: r } : null;
+  }
+  if (value === null || value === undefined || value === "" || value === "(none)") return null;
+  return { label: at.label, value };
 }
 export interface Share { principal_kind: "user" | "member_role" | "role" | "team"; principal_id: string; level: "editor" | "viewer" }
 export interface Principal { kind: Share["principal_kind"]; id: string; name: string; email?: string }
@@ -338,8 +391,10 @@ export const studio2 = {
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
-  run: (orgId: string, id: string, body: { filters?: { label: string; value: unknown }[] | null; period?: string | null } = {}) =>
+  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
+  drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>
+    api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to }),
   query: (orgId: string, query: Record<string, unknown>) => api.post<Answer>(`${b2(orgId)}/query`, { query }),
   functions: (orgId: string) => api.get<{ functions: { name: string; group: string; usage: string; about: string; example: string }[]; operators: { symbol: string; about: string }[] }>(`${b2(orgId)}/functions`),
   checkFormula: (orgId: string, body: { record: string; label?: string; expression: string; calcs?: unknown[] }) =>

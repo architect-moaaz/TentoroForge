@@ -923,6 +923,129 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
     return out
 
 
+# ── drilling (plan 2026-12-22-data-studio-beyond.md part B) ────────────────
+
+#: A date grouping drills to the next finer one. A week drills to its days.
+FINER = {"year": "quarter", "quarter": "month", "month": "day", "week": "day"}
+DRILLS = ("down", "records")
+#: Drill-through shows the record's name, what the report grouped and added up, then a few more, at most this many.
+RECORD_COLUMNS = 10
+
+
+def bucket_range(bucket: str, value: Any) -> tuple[dt.date, dt.date] | None:
+    """[from, to) of one date group as the engine writes it ("2026", "2026-Q1", "2026-03", "2026-03-09")."""
+    v = str(value or "")
+    try:
+        if bucket == "year" and re.fullmatch(r"\d{4}", v):
+            y = int(v)
+            return dt.date(y, 1, 1), dt.date(y + 1, 1, 1)
+        if bucket == "quarter":
+            m = re.fullmatch(r"(\d{4})-Q([1-4])", v)
+            if m:
+                lo = dt.date(int(m[1]), 3 * (int(m[2]) - 1) + 1, 1)
+                return lo, _add_months(lo, 3)
+        if bucket == "month" and re.fullmatch(r"\d{4}-\d{2}", v):
+            lo = dt.date.fromisoformat(v + "-01")
+            return lo, _add_months(lo, 1)
+        if bucket in ("week", "day"):
+            lo = dt.date.fromisoformat(v[:10])
+            return lo, lo + dt.timedelta(days=7 if bucket == "week" else 1)
+    except ValueError:
+        return None
+    return None
+
+
+def _picked(record: RecordType, q: dict[str, Any], at: Any) -> list[tuple[dict[str, Any], Any]]:
+    """The groups a person clicked, each matched to the report's own grouping, or a QueryProblem."""
+    if not isinstance(at, list) or not at or len(at) > 2:
+        raise QueryProblem("Click a bar, a slice or a cell to drill into it.")
+    out = []
+    for a in at:
+        a = a if isinstance(a, dict) else {}
+        d = next((x for x in q["dimensions"] if x["field"] == a.get("field")), None)
+        if d is None:
+            raise QueryProblem("That point is not one of this report's groups.")
+        v = a.get("value")
+        if v is not None and not isinstance(v, (str, int, float, bool)):
+            raise QueryProblem("That point is not one of this report's groups.")
+        out.append((d, v))
+    return out
+
+
+def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]:
+    """The report a click drills to: `down` into the clicked group (a date to its finer groups, a first grouping to
+    its second), or `records`, the records behind it. Conditions are only ever added, so a drill never shows more
+    than the report it came from (a link's cut and a board's filters hold). Returns the checked report and its words."""
+    if to not in DRILLS:
+        raise QueryProblem("Drill down, or see the records behind it.")
+    checked = check(cat, q)
+    cq, r = checked.q, checked.record
+    if cq.get("columns"):
+        raise QueryProblem("This is already a list of records.")
+    picked = _picked(r, cq, at)
+    adds: list[dict[str, Any]] = []
+    words: list[str] = []
+    for d, v in picked:
+        f = lookup(r, cq, d["field"])
+        if d.get("bucket"):
+            rng = bucket_range(d["bucket"], v)
+            if rng is None:
+                raise QueryProblem("That date group can't be read, so it can't be drilled into.")
+            adds += [{"field": d["field"], "op": "gte", "value": rng[0].isoformat()},
+                     {"field": d["field"], "op": "lt", "value": rng[1].isoformat()}]
+        elif v is None or v == "" or (getattr(f, "kind", "") == "link" and v == "(none)"):
+            adds.append({"field": d["field"], "op": "empty"})
+        else:
+            adds.append({"field": d["field"], "op": "is", "value": v})
+        words.append(f"{f.label if f else d['field']} {v if v not in (None, '') else '(none)'}")
+    where = list(cq["where"]) + adds
+    said = ", ".join(words)
+    base = {"from": cq["from"], "where": where, "period": cq["period"]}
+    if cq.get("calcs"):
+        base["calcs"] = cq["calcs"]
+    if to == "down":
+        dims = cq["dimensions"]
+        clicked = {d["field"] for d, _ in picked}
+        if len(dims) == 2 and clicked == {dims[0]["field"]}:
+            new_dims = [dims[1]]                                    # the clicked first group, broken down by the second
+        elif len(dims) == 1 and dims[0].get("bucket") in FINER:
+            new_dims = [{"field": dims[0]["field"], "bucket": FINER[dims[0]["bucket"]]}]
+        elif len(dims) == 2 and len(clicked) == 2 and dims[0].get("bucket") in FINER:
+            new_dims = [{"field": dims[0]["field"], "bucket": FINER[dims[0]["bucket"]]}]
+        else:
+            raise QueryProblem("There is nothing finer to break this into. See the records behind it instead.")
+        keys = {m["key"] for m in cq["measures"]} | {d["field"] for d in new_dims}
+        out = {**base, "measures": cq["measures"], "dimensions": new_dims,
+               "sort": cq["sort"] if cq.get("sort") and cq["sort"].get("by") in keys else None,
+               "limit": MAX_LIMIT, "show": "auto"}
+        if cq.get("compare") and not (isinstance(cq["compare"], dict) and len(new_dims) > 1):
+            out["compare"] = cq["compare"]
+        if cq.get("rules"):
+            out["rules"] = cq["rules"]
+        new = check(cat, out).q
+        d = new["dimensions"][0]
+        nf = lookup(r, cq, d["field"])
+        return {"query": new, "said": f"{said}, by {d['bucket'] if d.get('bucket') else (nf.label.lower() if nf else d['field'])}"}
+    # the records behind it: the conditions of a number term stand too (its "Revenue" counts only paid orders)
+    for m in cq["measures"][:1]:
+        where += checked.measure_where.get(m["key"]) or []
+    names: list[str] = []
+    lab = label_field(r)
+    for n in ([lab.name] if lab else []) + [d["field"] for d in cq["dimensions"]] + \
+             [m["field"] for m in cq["measures"] if m.get("field")]:
+        if n and n not in names:
+            names.append(n)
+    for f in r.fields:
+        if len(names) >= RECORD_COLUMNS:
+            break
+        if not f.sensitive and f.kind not in ("id", "file") and f.name not in names and f.name != "id":
+            names.append(f.name)
+    date = next((n for n in names if getattr(lookup(r, cq, n), "kind", "") in _DATES), None)
+    out = {**base, "where": where, "columns": names[:RECORD_COLUMNS], "show": "table",
+           "sort": {"by": date, "order": "desc"} if date else None}
+    return {"query": check(cat, out).q, "said": f"The records behind {said}"}
+
+
 def records(org_id: Any, cat: Catalogue, record_key: str, *, allowed: Any = None, skip: int = 0,
             top: int = 1000) -> dict[str, Any]:
     """One record type's rows as an outside tool reads them (Studio keys, plan 2026-12-22 part 4): every field but the

@@ -249,6 +249,28 @@ async def run_query(org_id: uuid.UUID, body: QueryIn, user: PlatformUser = Depen
     return {**out, **_freshness(ctx.manifest, record.app if record else ""), "notes": allowed.notes}
 
 
+class DrillIn(BaseModel):
+    query: dict[str, Any]
+    at: list[dict[str, Any]]
+    to: str
+
+
+@router.post("/drill")
+async def drill(org_id: uuid.UUID, body: DrillIn, user: PlatformUser = Depends(get_current_user),
+                db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A report on screen drilled into a clicked group: down a level, or the records behind it (the viewer's rows)."""
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    try:
+        d = Q.drill(ctx.cat, body.query, body.at, body.to)
+        allowed = await R.slice_for(db, ctx, c.reader, [d["query"]])
+        out = await asyncio.to_thread(Q.run, org_id, ctx.cat, d["query"], allowed=allowed)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record = ctx.cat.record(out["query"]["from"]["record"])
+    return {**out, "drilled": d["said"], **_freshness(ctx.manifest, record.app if record else ""), "notes": allowed.notes}
+
+
 # ── the report builder's functions and calculations ─────────────────────────
 
 @router.get("/functions")
@@ -704,6 +726,8 @@ async def trust(org_id: uuid.UUID, item_id: uuid.UUID, body: TrustIn, user: Plat
 class RunIn(BaseModel):
     filters: list[dict[str, Any]] | None = None
     period: str | None = None
+    #: {"tile": id, "at": [{"field", "value"}], "to": "down" | "records"}: one tile, drilled
+    drill: dict[str, Any] | None = None
 
 
 @router.post("/items/{item_id}/run")
@@ -714,7 +738,10 @@ async def run_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RunIn, user: Pla
     item, _ = await I.get(db, org_id, item_id, c.who)
     if item.kind not in ("report", "board"):
         raise HTTPException(status_code=422, detail="Only reports and boards have answers.")
-    return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period)
+    try:
+        return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 class DraftIn(BaseModel):

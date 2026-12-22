@@ -163,8 +163,10 @@ async def reports_of(db: AsyncSession, org_id: uuid.UUID, body: dict[str, Any]) 
 
 async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Reader | None,
                    filters: list[dict[str, Any]] | None = None, period: str | None = None,
-                   cut: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """A report's or a board's answer, as a board-shaped result ({"tiles": [...]})."""
+                   cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A report's or a board's answer, as a board-shaped result ({"tiles": [...]}). With `drill`, only the drilled
+    tile. The records behind a number are shown only when the rows are the viewer's own: a board that shows its
+    owner's numbers, or a link, shares numbers, not the owner's records."""
     ctx = await context(db, org_id)
     body = item.body or {}
     if item.kind == "report":
@@ -177,9 +179,12 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
     queries = [q for q in queries if q]
     same = cut is not None or board.get("rows") == "same" or viewer is None
     reader = await reader_for_user(db, org_id, item.owner_id) if same else viewer
+    if drill and same and any(s.get("to") == "records" for s in B.drill_steps(drill)):
+        raise Q.QueryProblem("This shows its owner's numbers, so the records behind them aren't shown here. "
+                             "Drill down instead, or ask the owner.")
     allowed = await slice_for(db, ctx, reader, queries)
     result = await asyncio.to_thread(B.run, org_id, ctx.cat, board, reports, allowed=allowed,
-                                     filters=filters, period=period, cut=cut)
+                                     filters=filters, period=period, cut=cut, drill=drill)
     apps = {r.app for r in (ctx.cat.record(((q.get("from") or {}).get("record")) or "") for q in queries) if r}
     result["fresh"] = fresh_text(ctx, apps)
     result["notes"] = list(dict.fromkeys(allowed.notes))

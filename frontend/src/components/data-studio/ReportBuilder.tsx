@@ -5,16 +5,18 @@
 // report object Ask writes (backend services/data_studio/query.py).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AreaChart, BarChart3, Calendar, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
   Gauge, Grid3x3, GripVertical, Hash, LayoutGrid, Link2, List, ListChecks, Map as MapIcon, Palette, Pencil, PieChart, Play, Plus,
   Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, Waves, X,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
+import { ago, bucketRange, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
 import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
 import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
+import type { Picked } from "@/components/data-studio/charts";
+import { PickBar } from "@/components/data-studio/Drill";
 import { btn, Busy, Notice } from "@/components/data-studio/kit";
 
 export type Measure = { key: string; aggregation: string; field?: string | null; as?: "share" | null };
@@ -112,6 +114,34 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const generate = () => { if (generated && JSON.stringify(generated) === key) refetch(); else setGenerated(query); };
   const stale = !!generated && JSON.stringify(generated) !== key;
   useEffect(() => { if (!generated && record) setGenerated(query); }, [record]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── clicking the answer: keep only that, drill down, or the records behind it (plan …-beyond.md part B) ──
+  const qc = useQueryClient();
+  const [pick, setPick] = useState<Picked | null>(null);
+  const [back, setBack] = useState<{ query: Query; said: string }[]>([]);
+  const drill = useMutation({
+    mutationFn: ({ p, to }: { p: Picked; to: "down" | "records" }) =>
+      studio2.drill(orgId, (generated ?? query) as unknown as Record<string, unknown>, [{ field: p.column.key, value: p.value }], to),
+    onSuccess: (a) => {
+      const q = a.query as unknown as Query;
+      setBack((b) => [...b, { query: generated ?? query, said: a.drilled }]);
+      qc.setQueryData(["studio-q", orgId, JSON.stringify(q)], a);      // already answered: no second trip
+      onQuery(q); setGenerated(q); setPick(null);
+    },
+  });
+  const keepOnly = (p: Picked) => {
+    const r = p.column.bucket ? bucketRange(p.column.bucket, p.value) : null;
+    const adds = r ? [{ field: p.column.key, op: "gte", value: r[0] }, { field: p.column.key, op: "lte", value: r[1] }]
+      : p.value === null || p.value === undefined || p.value === "" ? [{ field: p.column.key, op: "empty" }]
+      : [{ field: p.column.key, op: "is", value: p.value }];
+    set({ where: [...where.filter((w) => r || w.field !== p.column.key || w.op !== "is"), ...adds] });
+    setPick(null);
+  };
+  const goBack = () => {
+    const last = back[back.length - 1];
+    if (!last) return;
+    setBack(back.slice(0, -1)); onQuery(last.query); setGenerated(last.query);
+  };
 
   const change = useMutation({
     mutationFn: () => studio2.change(orgId, words, query as unknown as Record<string, unknown>),
@@ -392,7 +422,20 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
           {change.isError && <Notice tone="bad">{change.error instanceof ApiError ? change.error.message : "That change could not be made. Try dragging the fields instead."}</Notice>}
         </section>
 
-        <Result answer={answer} error={error} loading={isFetching} stale={stale} onGenerate={generate} listMode={listMode} />
+        {back.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-ds-ink-2">
+            <button type="button" onClick={goBack} className={btn("secondary", "sm")}>Back</button>
+            <span className="truncate">Drilled: {back.map((b) => b.said).join(" → ")}</span>
+          </div>
+        )}
+        {pick && answer && (
+          <PickBar picked={pick} columns={answer.columns} recordsOk filterLabel="Keep only this" onClose={() => setPick(null)}
+            onFilter={pick.column.role === "dimension" ? () => keepOnly(pick) : undefined}
+            onDrill={(to) => drill.mutate({ p: pick, to })} />
+        )}
+        {drill.isError && <Notice tone="warn">{drill.error instanceof ApiError ? drill.error.message : "That can’t be drilled into."}</Notice>}
+        <Result answer={answer} error={error} loading={isFetching || drill.isPending} stale={stale} onGenerate={generate} listMode={listMode}
+          onPick={stale ? undefined : (p) => { if (p.column.role === "dimension") setPick(p); }} />
       </div>
 
       {calcOpen && record && (
@@ -632,8 +675,9 @@ function Condition({ cond, it, fields, onChange, onRemove }: {
   );
 }
 
-function Result({ answer, error, loading, stale, onGenerate, listMode }: {
+function Result({ answer, error, loading, stale, onGenerate, listMode, onPick }: {
   answer?: Answer; error: unknown; loading: boolean; stale: boolean; onGenerate: () => void; listMode: boolean;
+  onPick?: (p: Picked) => void;
 }) {
   const dims = answer?.columns.filter((c) => c.role === "dimension").length ?? 0;
   const values = answer?.columns.filter((c) => c.role === "measure").length ?? 0;
@@ -656,7 +700,8 @@ function Result({ answer, error, loading, stale, onGenerate, listMode }: {
         {error ? <Notice tone="warn">{error instanceof ApiError ? error.message : "This report can’t be worked out as it stands. Change something above."}</Notice>
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
-            <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules} />
+            <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
+              onPick={listMode ? undefined : onPick} />
             {answer.note && <Notice tone="warn">{answer.note}</Notice>}
             {(answer as Answer & { notes?: string[] }).notes?.map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
             <p className="border-t border-ds-line pt-4 text-[13px] leading-relaxed text-ds-ink-2"><span className="font-medium text-ds-ink">How I got this: </span>{answer.how}</p>
