@@ -281,6 +281,10 @@ export const studio2 = {
   checkAlert: (orgId: string, sid: string) => api.post<{ state: AlertState; said: string; value?: number | null }>(`${b2(orgId)}/alerts/${sid}/check`),
   alertHistory: (orgId: string, sid: string) => api.get<AlertCheck[]>(`${b2(orgId)}/alerts/${sid}/history`),
   channels: (orgId: string) => api.get<Channel[]>(`${b2(orgId)}/channels`),
+  embeds: (orgId: string, itemId: string) => api.get<Embed[]>(`${b2(orgId)}/items/${itemId}/embeds`),
+  embed: (orgId: string, itemId: string, body: { app: string; page_id?: string }) =>
+    api.post<Embed & { placed?: { in_code: boolean; says?: string }; note: string; door: { ready: boolean } }>(`${b2(orgId)}/items/${itemId}/embeds`, body),
+  embedOff: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/embeds/${id}`),
   keys: (orgId: string) => api.get<StudioKey[]>(`${b2(orgId)}/keys`),
   makeKey: (orgId: string, body: { name: string; items: string[]; acts_as?: string; expires_in_days?: number }) =>
     api.post<StudioKey & { key: string }>(`${b2(orgId)}/keys`, body),
@@ -513,3 +517,10 @@ export function feedUrls(orgId: string, origin: string) {
     json: (id: string) => `${root}/items/${id}.json`,
   };
 }
+
+// ── A board on an app page (plan 2026-12-22, §4.4) ──────────────────────────
+
+export type Embed = {
+  id: string; item_id: string; item_name: string | null; app: string; page_id: string | null; on: boolean;
+  opens: number; last_opened_at: string | null; created_at: string | null; snippet: string;
+};

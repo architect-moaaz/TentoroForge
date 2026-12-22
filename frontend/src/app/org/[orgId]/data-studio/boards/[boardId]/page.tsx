@@ -6,11 +6,12 @@ import { Suspense, use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, BarChart3, BellRing, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
+import { AppWindow, BadgeCheck, BarChart3, BellRing, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { show, studio2, WINDOWS, type Tile } from "@/lib/data-studio";
 import { ItemFacts } from "@/components/data-studio/ItemFacts";
 import { AlertMe } from "@/components/data-studio/AlertMe";
+import { EmbedOnApp } from "@/components/data-studio/EmbedOnApp";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { BoardGrid } from "@/components/data-studio/BoardGrid";
 import { ShareDialog } from "@/components/data-studio/ShareDialog";
@@ -29,7 +30,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const [editing, setEditing] = useState(search.get("edit") === "1");
   const [draft, setDraft] = useState<Tile[] | null>(null);
   const [name, setName] = useState("");
-  const [panel, setPanel] = useState<"share" | "export" | "versions" | "add" | "alert" | null>(null);
+  const [panel, setPanel] = useState<"share" | "export" | "versions" | "add" | "alert" | "embed" | null>(null);
   useEffect(() => { if (item && !name) setName(item.name); }, [item, name]);
   useEffect(() => { if (editing && item && draft === null) setDraft((item.body?.tiles as Tile[]) ?? []); }, [editing, item, draft]);
 
@@ -84,6 +85,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
               <More>{(close) => (<>
                 <MenuItem onClick={() => { close(); setPanel("versions"); }}><History className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Earlier versions</MenuItem>
                 <MenuItem onClick={() => { close(); setPanel("alert"); }}><BellRing className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Alert me</MenuItem>
+                {canEdit && <MenuItem onClick={() => { close(); setPanel("embed"); }}><AppWindow className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Put on an app page</MenuItem>}
                 {(overview?.me?.is_data_owner ?? overview?.me?.is_admin) && <MenuItem onClick={() => { close(); trust.mutate(!item.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
                 {item.level === "owner" && <MenuItem danger onClick={() => { close(); if (confirm("Delete this board for everyone it is shared with?")) remove.mutate(); }}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete board</MenuItem>}
               </>)}</More>
@@ -139,6 +141,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
       {panel === "export" && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} filters={filters} period={period}
         canSchedule={canEdit} onClose={() => setPanel(null)} />}
       {panel === "alert" && <AlertMe orgId={orgId} item={item} onClose={() => setPanel(null)} />}
+      {panel === "embed" && <EmbedOnApp orgId={orgId} boardId={boardId} onClose={() => setPanel(null)} />}
       {panel === "versions" && <Versions orgId={orgId} itemId={item.id} canEdit={canEdit}
         onRestored={(saved) => { setName(saved.name); setPanel(null); }} onClose={() => setPanel(null)} />}
     </StudioPage>

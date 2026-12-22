@@ -71,7 +71,8 @@ async def app(studio, tmp_path, monkeypatch):
     gate = RA.router.dependencies[0].dependency
     api.dependency_overrides[gate] = lambda: None
     try:
-        yield SimpleNamespace(**vars(studio), project=project, widget=w, base_charts=f"{studio.base}/app-charts")
+        yield SimpleNamespace(**vars(studio), project=project, widget=w, base_charts=f"{studio.base}/app-charts",
+                              where=str(where))
     finally:
         api.dependency_overrides.pop(gate, None)
 

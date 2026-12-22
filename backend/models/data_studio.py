@@ -96,6 +96,23 @@ class StudioKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class StudioEmbed(Base):
+    """A board on one of the organisation's app pages (`services.data_studio.embeds`). The app says who is signed in,
+    signed with its own Data Studio key; each person sees their own rows."""
+    __tablename__ = "studio_embeds"
+    id: Mapped[uuid.UUID] = _id()
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    #: The app's short id: only that app's signature opens it.
+    app: Mapped[str] = mapped_column(String(32))
+    page_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    opens: Mapped[int] = mapped_column(Integer, default=0)
+    last_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class StudioRun(Base):
     __tablename__ = "studio_runs"
     id: Mapped[uuid.UUID] = _id()
