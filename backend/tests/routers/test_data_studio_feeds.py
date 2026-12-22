@@ -216,3 +216,23 @@ async def test_an_answer_the_copy_cannot_hold_is_said_honestly(studio, app_door,
     monkeypatch.setattr(F, "_append_copy", lambda *a, **k: False)
     r = (await studio.owner.post(f"{studio.base}/explore/rows", json={"record": "ab12.claims", "rows": [{"claimNumber": "Z"}]})).json()
     assert r["added"] == 1 and r["shown"] is False and "next “Refresh data”" in r["note"]
+
+
+@pytest.mark.asyncio
+async def test_trying_a_feed_says_exactly_what_would_change_row_by_row_and_writes_nothing(studio, app_door):
+    o, b = studio.owner, studio.base
+    _, body = await _feed(studio)
+    pv = (await o.post(f"{b}/feeds/preview", json={"body": body, "suggest": False})).json()
+    changes = pv["plan"]["changes"]
+    assert [c["action"] for c in changes] == ["update", "create"] or sorted(c["action"] for c in changes) == ["create", "update"]
+    update = next(c for c in changes if c["action"] == "update")
+    paid = next(f for f in update["fields"] if f["field"] == "Approved payout amount")
+    assert paid["before"] != paid["after"] and paid["after"] == 110.0           # the label a person reads, from → to
+    create = next(c for c in changes if c["action"] == "create")
+    assert {"field": "Claim number", "after": "CL-9"} in create["fields"]
+    assert pv["plan"]["changes_more"] == 0
+
+    fid = (await o.post(f"{b}/feeds", json={"name": "F", "body": body})).json()["id"]
+    tried = (await o.post(f"{b}/feeds/{fid}/run", json={"dry_run": True})).json()
+    assert tried["dry_run"] and len(tried["changes"]) == 2 and "Nothing was written" in tried["message"]
+    assert not [c for c in app_door if c["op"] in ("create", "update", "delete")]

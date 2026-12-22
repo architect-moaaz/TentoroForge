@@ -368,6 +368,25 @@ def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dic
             "to": dest.key, "warnings": warnings}
 
 
+def sample_changes(dest: C.RecordType, p: dict[str, Any], limit: int = 25) -> dict[str, Any]:
+    """The first rows of a plan as a person reads them: which record, and each field from what it is now to what it
+    would become. Nothing is written; this is the plan, said row by row."""
+    def label(name: str) -> str:
+        f = dest.field(name)
+        return f.label if f else name
+
+    out = []
+    for r in (p.get("rows") or [])[:limit]:
+        if r["action"] == "create":
+            out.append({"action": "create", "fields": [{"field": label(k), "after": v} for k, v in (r.get("data") or {}).items()]})
+        elif r["action"] == "update":
+            out.append({"action": "update", "fields": [{"field": label(k), "before": (r.get("before") or {}).get(k), "after": v}
+                                                       for k, v in (r.get("data") or {}).items()]})
+        else:
+            out.append({"action": "delete", "fields": [{"field": label(k), "before": v} for k, v in (r.get("before") or {}).items()]})
+    return {"changes": out, "changes_more": max(0, len(p.get("rows") or []) - limit)}
+
+
 async def write(db: Any, org_id: Any, project: Any, dest: C.RecordType, side: str, email: str, plan_: dict[str, Any],
                 run: Any) -> dict[str, Any]:
     """Each planned row through the app's door, as `email`; batches kept for Undo."""

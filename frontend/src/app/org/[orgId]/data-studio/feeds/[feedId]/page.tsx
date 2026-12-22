@@ -255,6 +255,26 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
               <ul className="space-y-1">{pv.plan.refused_rows.slice(0, 5).map((r: any, i: number) => <li key={i}><b>{r.reason}</b> <span className="opacity-80">{JSON.stringify(r.row).slice(0, 140)}</span></li>)}</ul>
             </div>
           )}
+          {pv.plan?.changes?.length > 0 && (
+            <details className="rounded-xl border border-ds-line bg-ds-paper p-3.5 text-[13px] text-ds-ink-2" data-testid="exact-changes">
+              <summary className="cursor-pointer font-medium text-ds-ink">Exactly what would change ({pv.plan.changes.length}{pv.plan.changes_more ? ` of ${pv.plan.changes.length + pv.plan.changes_more}` : ""} shown)</summary>
+              <p className="mt-1.5">Nothing is written by looking at this. The app’s own rules and workflows run only when the feed really runs.</p>
+              <ul className="mt-2 space-y-2.5">
+                {pv.plan.changes.map((c: any, i: number) => (
+                  <li key={i}>
+                    <b className="text-ds-ink">{c.action === "create" ? "New record" : c.action === "update" ? "Changed record" : "Removed record"}</b>
+                    <ul className="mt-0.5 space-y-0.5">
+                      {c.fields.map((f: any, j: number) => (
+                        <li key={j}>{f.field}: {c.action === "create" ? <span className="text-ds-good">{String(f.after ?? "—")}</span>
+                          : c.action === "delete" ? <span className="text-ds-bad">{String(f.before ?? "—")}</span>
+                          : <><span className="line-through opacity-70">{String(f.before ?? "—")}</span> → <span className="text-ds-ink">{String(f.after ?? "—")}</span></>}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {pv.workflows && (pv.workflows.created?.length || pv.workflows.updated?.length) ? (
             <p className="text-[13px] text-ds-ink-2">The app’s workflows that will run: {[...(pv.workflows.created ?? []).map((w: string) => `${w} (for each new record)`), ...(pv.workflows.updated ?? []).map((w: string) => `${w} (for each change)`)].join("; ")}.</p>
           ) : null}

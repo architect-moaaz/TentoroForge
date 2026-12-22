@@ -146,7 +146,7 @@ async def preview(org_id: uuid.UUID, body: PreviewIn, user: PlatformUser = Depen
                 p = await asyncio.to_thread(F.plan, org_id, ctx.cat, b, out)
                 result["plan"] = {"new": p["new"], "changed": p["changed"], "removed": p["removed"],
                                   "refused": len(p["refused"]), "refused_rows": p["refused"][:20],
-                                  "warnings": p.get("warnings") or []}
+                                  "warnings": p.get("warnings") or [], **F.sample_changes(dest, p)}
             except F.FeedProblem as exc:
                 result["plan_problem"] = str(exc)
     return result
@@ -269,7 +269,7 @@ async def run_feed(db: AsyncSession, org_id: uuid.UUID, item: Any, *, by_user_id
         run.rows_new, run.rows_changed, run.rows_removed = p["new"], p["changed"], p["removed"]
         return await finish("done", f"If it ran: {p['new']:,} new, {p['changed']:,} changed, {p['removed']:,} removed, "
                                     f"{len(p['refused']):,} refused. Nothing was written.",
-                            {"workflows": workflows, "refused_rows": p["refused"][:20]})
+                            {"workflows": workflows, "refused_rows": p["refused"][:20], **F.sample_changes(dest, p)})
     project = ctx.projects.get(dest.app)
     if project is None:
         return await finish("failed", "That app is not in this organisation any more.")
