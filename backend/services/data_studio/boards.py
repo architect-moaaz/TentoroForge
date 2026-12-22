@@ -25,6 +25,67 @@ def _date_field(r: RecordType, q: dict[str, Any]) -> str | None:
     return None
 
 
+#: How a board's filter compares (plan 2026-12-22-data-studio-beyond.md part C).
+FILTER_OPS = ("is", "in", "between", "gte", "lte", "contains")
+
+
+def filter_kind(f: Any) -> str | None:
+    """What sort of filter a field takes: a pick from its choices, yes/no, a range of numbers or dates, or a search."""
+    k = getattr(f, "kind", "")
+    if k == "choice":
+        return "choice"
+    if k == "flag":
+        return "flag"
+    if k in ("money", "number"):
+        return "number"
+    if k in ("date", "time"):
+        return "date"
+    if k in ("text", "link"):
+        return "text"
+    return None
+
+
+def _range_value(kind: str, v: Any) -> Any:
+    """A range end as the engine takes it, or None when it is not one."""
+    if v in (None, ""):
+        return None
+    if kind == "number":
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return None
+        return x if x == x and abs(x) != float("inf") else None
+    s = str(v)[:10]
+    try:
+        import datetime as dt
+        dt.date.fromisoformat(s)
+    except ValueError:
+        return None
+    return s
+
+
+def _filter_conditions(field: Any, op: str, value: Any) -> list[dict[str, Any]] | None:
+    """The conditions one filter stands for, or None when it doesn't fit the field (said as not filtered)."""
+    kind = filter_kind(field)
+    if op in ("is", "in"):
+        return [{"field": field.name, "op": "in" if isinstance(value, list) else "is", "value": value}]
+    if op == "contains":
+        if kind not in ("text", "choice") or not isinstance(value, str) or not value.strip():
+            return None
+        return [{"field": field.name, "op": "contains", "value": value.strip()[:100]}]
+    if kind not in ("number", "date"):
+        return None
+    if op == "between":
+        if not isinstance(value, list) or len(value) != 2:
+            return None
+        lo, hi = _range_value(kind, value[0]), _range_value(kind, value[1])
+    else:
+        lo, hi = (_range_value(kind, value), None) if op == "gte" else (None, _range_value(kind, value))
+    out = ([{"field": field.name, "op": "gte", "value": lo}] if lo is not None else []) + \
+          ([{"field": field.name, "op": "lte", "value": hi}] if hi is not None else [])
+    return out or None
+
+
 def _plain(v: Any) -> bool:
     """A text, number, yes/no, nothing, or a short list of those — never an object."""
     one = (str, int, float, bool, type(None))
@@ -48,12 +109,18 @@ def with_filters(cat: Catalogue, q: dict[str, Any], filters: list[dict[str, Any]
             continue
         if f.get("value") in (None, "", []):
             continue
+        op = f.get("op") or ("in" if isinstance(f["value"], list) else "is")
+        if op not in FILTER_OPS:
+            continue
         field = next((x for x in r.fields if x.label.lower() == f["label"].lower() and not x.sensitive), None)
-        if field is None:
+        conds = _filter_conditions(field, op, f["value"]) if field is not None else None
+        if conds is None:
             skipped.append(f["label"][:80])
             continue
-        where = [w for w in where if w.get("field") != field.name]
-        where.append({"field": field.name, "op": "in" if isinstance(f["value"], list) else "is", "value": f["value"]})
+        if op in ("is", "in"):
+            # picking a value stands in for the tile's own pick on that field; a range or a search narrows it further
+            where = [w for w in where if w.get("field") != field.name]
+        where.extend(conds)
     for c in cut or []:
         field = next((x for x in r.fields if x.label.lower() == str(c.get("label", "")).lower()
                       or x.name == c.get("field")), None)
@@ -74,6 +141,17 @@ def with_filters(cat: Catalogue, q: dict[str, Any], filters: list[dict[str, Any]
     return q, skipped
 
 
+MAX_DRILLS = 6
+
+
+def drill_steps(drill: dict[str, Any]) -> list[dict[str, Any]]:
+    """A drill's steps, in order: one (`at`, `to`), or several to drill again from a drill."""
+    steps = drill.get("steps") if isinstance(drill.get("steps"), list) else [{"at": drill.get("at"), "to": drill.get("to")}]
+    if not steps or len(steps) > MAX_DRILLS:
+        raise Q.QueryProblem(f"A drill goes at most {MAX_DRILLS} levels deep.")
+    return [s if isinstance(s, dict) else {} for s in steps]
+
+
 def tile_query(tile: dict[str, Any], reports: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     if tile.get("query"):
         return tile["query"]
@@ -83,50 +161,89 @@ def tile_query(tile: dict[str, Any], reports: dict[str, dict[str, Any]]) -> dict
 
 def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, dict[str, Any]], *,
         allowed: Any = None, filters: list[dict[str, Any]] | None = None, period: str | None = None,
-        cut: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None,
+        page: str | None = None) -> dict[str, Any]:
     """Every tile's answer. `filters`/`period` override the board's own (the
-    viewer's choices in the filter bar); `cut` is a link's fixed cut."""
+    viewer's choices in the filter bar); `cut` is a link's fixed cut. `drill`
+    ({"tile", "at", "to"}, or {"tile", "steps": [{"at", "to"}, ...]} to drill
+    again from a drill) answers that one tile drilled, after the filters and the
+    cut are laid over it, so a drill never shows more than the tile did.
+    `page` answers only that page's tiles (a board with pages); None, all of them."""
     use_filters = filters if filters is not None else body.get("filters") or []
     use_period = period if period is not None else body.get("period")
     tiles = []
+    pages = [p["id"] for p in body.get("pages") or [] if isinstance(p, dict)]
+    on = page if page in pages else None
     for t in body.get("tiles") or []:
+        if drill and t.get("id") != drill.get("tile"):
+            continue
+        if on and not drill and (t.get("page") or pages[0]) != on:
+            continue
+        place = {k: t[k] for k in ("page", "pos", "phone") if k in t}      # where it sits; never what it reads
         if t.get("kind") == "text":
             tiles.append({"id": t["id"], "kind": "text", "title": t.get("title"), "text": t.get("text"),
-                          "w": t.get("w", 2), "h": t.get("h", 1)})
-            continue
-        if t.get("kind") == "powerbi":
-            # Its address is filled in by the runner, which can read the connection (`runner.run_item`).
-            tiles.append({"id": t["id"], "kind": "powerbi", "title": t.get("title"), "w": t.get("w", 2), "h": t.get("h", 1),
-                          "connection": t.get("connection"), "report": t.get("report")})
+                          "w": t.get("w", 2), "h": t.get("h", 1), **place})
             continue
         q = tile_query(t, reports)
         out: dict[str, Any] = {"id": t["id"], "kind": "report", "title": t.get("title"), "w": t.get("w", 2),
-                               "h": t.get("h", 1), "report_id": t.get("report_id")}
+                               "h": t.get("h", 1), "report_id": t.get("report_id"), **place}
         if not q:
             tiles.append({**out, "error": "This report was deleted or you cannot open it."})
             continue
         q2, skipped = with_filters(cat, q, use_filters, use_period, cut)
         try:
+            if drill:
+                said = []
+                for step in drill_steps(drill):
+                    d = Q.drill(cat, q2, step.get("at"), str(step.get("to") or ""))
+                    q2 = d["query"]
+                    said.append(d["said"])
+                out["drilled"] = "; then ".join(said)
             res = Q.run(org_id, cat, q2, allowed=allowed)
             out.update({"columns": res["columns"], "rows": res["rows"], "chart": res["chart"], "how": res["how"],
+                        "fits": res["fits"],
                         "title": t.get("title") or res["columns"][-1]["label"] if res["columns"] else t.get("title")})
-            if skipped:
-                out["note"] = "Not filtered by " + ", ".join(skipped) + " — this report has no such field."
+            if res["query"].get("rules"):
+                out["rules"] = res["query"]["rules"]
+            if res.get("analysis"):
+                out["analysis"] = res["analysis"]
+                out["analyse"] = res["query"].get("analyse")
+            notes = ([res["note"]] if res.get("note") else []) + \
+                (["Not filtered by " + ", ".join(skipped) + " — this report has no such field."] if skipped else [])
+            if notes:
+                out["note"] = " ".join(notes)
         except Q.QueryProblem as exc:
+            if drill:
+                raise                   # a drill that can't be made is said to the person who clicked, not drawn as a tile
             out["error"] = str(exc)
         tiles.append(out)
-    return {"tiles": tiles, "filters": use_filters, "period": use_period}
+    if drill and not tiles:
+        raise Q.QueryProblem("That tile is not on this board.")
+    return {"tiles": tiles, "filters": use_filters, "period": use_period, **({"page": on} if on else {})}
 
 
 def filter_options(cat: Catalogue, body: dict[str, Any], reports: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """The fields a board's filter bar can offer: choice fields the tiles' record types share, by label."""
-    seen: dict[str, set[str]] = {}
+    """The fields a board's filter bar can offer, by the label people see: each with the kind of filter it takes
+    (choice, flag, number, date, text), its choices, and how many tiles it reaches. Choice fields and yes/no are
+    shown at once (`shown`); the rest a viewer adds from "More filters". A label two record types use differently
+    (a date in one, words in the other) is offered as the kind most tiles have."""
+    seen: dict[str, dict[str, Any]] = {}
     for t in body.get("tiles") or []:
-        q = tile_query(t, reports) if t.get("kind") == "report" else None
+        q = tile_query(t, reports) if t.get("kind") != "text" else None
         r = cat.record(((q or {}).get("from") or {}).get("record") or "") if q else None
         if r is None:
             continue
         for f in r.fields:
-            if f.kind == "choice" and not f.sensitive and f.choices:
-                seen.setdefault(f.label, set()).update(f.choices)
-    return [{"label": k, "choices": sorted(v)} for k, v in sorted(seen.items())]
+            kind = filter_kind(f)
+            if f.sensitive or kind is None or f.name == "id" or (kind == "choice" and not f.choices):
+                continue
+            o = seen.setdefault(f.label, {"label": f.label, "kinds": {}, "choices": set(), "tiles": set()})
+            o["kinds"][kind] = o["kinds"].get(kind, 0) + 1
+            o["choices"].update(f.choices or ())
+            o["tiles"].add(t.get("id"))
+    out = []
+    for label, o in sorted(seen.items()):
+        kind = max(o["kinds"].items(), key=lambda kv: kv[1])[0]
+        out.append({"label": label, "kind": kind, "choices": sorted(o["choices"]) if kind == "choice" else [],
+                    "shown": kind in ("choice", "flag"), "tiles": len(o["tiles"])})
+    return out

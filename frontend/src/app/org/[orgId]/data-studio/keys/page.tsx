@@ -1,5 +1,5 @@
 "use client";
-// Data Studio — Keys, for data owners: a read-only key per outside tool (Power BI, Excel, Tableau, a script), limited
+// Data Studio — Keys, for data owners: a read-only key per outside tool (Excel, Google Sheets, a script, any tool that reads OData), limited
 // to chosen reports, boards and datasets. The tool reads exactly what the key's person sees, as CSV, JSON or OData.
 // A key is shown once; it can expire and be revoked, and when it was last used is kept.
 
@@ -34,7 +34,7 @@ function MakeKey({ orgId, onClose }: { orgId: string; onClose: () => void }) {
     queryKey: ["studio-key-items", orgId],
     queryFn: async () => (await Promise.all(["report", "board", "source", "feed"].map((k) => studio2.items(orgId, k)))).flat(),
   });
-  const [name, setName] = useState("Power BI");
+  const [name, setName] = useState("Excel");
   const [chosen, setChosen] = useState<string[]>([]);
   const [days, setDays] = useState<string>("365");
   const make = useMutation({
@@ -57,7 +57,7 @@ function MakeKey({ orgId, onClose }: { orgId: string; onClose: () => void }) {
         <div className="space-y-3">
           <Notice tone="warn">This is the only time the key is shown. Put it in the tool now; if it is lost, revoke it and make another.</Notice>
           <CopyLine label="Key" value={make.data.key} />
-          <CopyLine label="OData feed (Power BI, Excel, Tableau: “OData feed”, sign in with Basic and the key as the password)" value={urls.odata} />
+          <CopyLine label="OData feed (Excel: Data → Get Data → OData feed; sign in with Basic and the key as the password)" value={urls.odata} />
           {make.data.items.map((i) => <CopyLine key={i.id} label={`${i.name} as CSV`} value={urls.csv(i.id)} />)}
         </div>
       ) : (
@@ -104,7 +104,7 @@ export default function KeysPage({ params }: { params: Promise<{ orgId: string }
   return (
     <StudioPage orgId={orgId}>
       <PageHead title="Keys for outside tools"
-        lead="Power BI, Excel, Tableau and any tool that reads OData or CSV can read Data Studio’s agreed numbers with a key. Each key reads only what you choose."
+        lead="Excel, Google Sheets and any tool that reads OData or CSV can read Data Studio’s agreed numbers with a key. Each key reads only what you choose."
         actions={owner && <button type="button" className={btn("primary")} onClick={() => setMaking(true)}>Make a key</button>} />
       {!owner ? <Notice>Keys are made by the organisation’s data owners.</Notice> : isLoading ? <Spinner /> : error ? (
         <Notice tone="bad">{(error as any)?.message}</Notice>

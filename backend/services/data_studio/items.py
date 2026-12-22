@@ -19,38 +19,91 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.data_studio import StudioEvent, StudioItem, StudioItemVersion, StudioShare
 from services.data_studio import access as A
 
-#: A Power BI report shown in a board (plan 2026-12-22 §6.2): Power BI decides who sees what in it.
-TILE_KINDS = ("report", "text", "powerbi")
+TILE_KINDS = ("report", "text")
 ROW_MODES = ("own", "same")
+# plan 2026-12-22-data-studio-beyond.md part E: pages, free layout, a look, phone, saved views
+LAYOUTS = ("flow", "free")
+THEMES = ("studio", "ocean", "forest", "sunset", "berry", "mono", "contrast")
+DENSITIES = ("comfortable", "compact")
+GRID = 12               # a free layout's columns
+MAX_PAGES, MAX_VIEWS = 12, 20
+
+
+def _int(v: Any, lo: int, hi: int, default: int) -> int:
+    try:
+        return max(lo, min(int(v), hi))
+    except (TypeError, ValueError):
+        return default
+
+
+def _pos(p: Any) -> dict[str, int] | None:
+    """A tile's place on a free layout: column, row, width and height in grid cells."""
+    if not isinstance(p, dict):
+        return None
+    w = _int(p.get("w"), 1, GRID, 4)
+    return {"x": _int(p.get("x"), 0, GRID - w, 0), "y": _int(p.get("y"), 0, 400, 0), "w": w, "h": _int(p.get("h"), 1, 12, 3)}
+
+
+def _clean_filters(raw: Any, limit: int = 8) -> list[dict[str, Any]]:
+    out = []
+    for f in raw or []:
+        if isinstance(f, dict) and f.get("label"):
+            op = f.get("op") if f.get("op") in ("is", "in", "between", "gte", "lte", "contains") else None
+            out.append({"label": str(f["label"])[:80], "value": f.get("value"), **({"op": op} if op else {})})
+    return out[:limit]
 
 
 def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
+    pages = []
+    for i, pg in enumerate(body.get("pages") or []):
+        if isinstance(pg, dict) and len(pages) < MAX_PAGES:
+            pid = str(pg.get("id") or f"p{i + 1}")[:40]
+            if pid not in {x["id"] for x in pages}:
+                pages.append({"id": pid, "name": str(pg.get("name") or f"Page {len(pages) + 1}")[:60]})
+    page_ids = [p["id"] for p in pages]
     tiles = []
     for i, t in enumerate(body.get("tiles") or []):
         if not isinstance(t, dict) or t.get("kind", "report") not in TILE_KINDS:
             continue
-        tiles.append({
+        extra: dict[str, Any] = {}
+        if page_ids:
+            extra["page"] = str(t.get("page")) if str(t.get("page")) in page_ids else page_ids[0]
+        if _pos(t.get("pos")):
+            extra["pos"] = _pos(t.get("pos"))
+        if t.get("phone") is False:
+            extra["phone"] = False
+        tiles.append({**extra,
             "id": str(t.get("id") or f"t{i + 1}")[:40],
             "kind": t.get("kind", "report"),
             "report_id": str(t["report_id"]) if t.get("report_id") else None,
             "query": t.get("query") if isinstance(t.get("query"), dict) else None,
             "title": str(t.get("title") or "")[:160],
             "text": str(t.get("text") or "")[:4000],
-            **({"connection": str(t.get("connection") or "")[:40], "report": str(t.get("report") or "")[:40]}
-               if t.get("kind") == "powerbi" else {}),
             "w": max(1, min(int(t.get("w") or 2), 4)),
             "h": max(1, min(int(t.get("h") or 1), 3)),
         })
-    filters = []
-    for f in body.get("filters") or []:
-        if isinstance(f, dict) and f.get("label"):
-            filters.append({"label": str(f["label"])[:80], "value": f.get("value")})
+    filters = _clean_filters(body.get("filters"))
+    views = []
+    for i, v in enumerate(body.get("views") or []):
+        if isinstance(v, dict) and str(v.get("name") or "").strip() and len(views) < MAX_VIEWS:
+            views.append({"id": str(v.get("id") or f"v{i + 1}")[:40], "name": str(v["name"]).strip()[:60],
+                          "filters": _clean_filters(v.get("filters"), 12),
+                          "period": v.get("period") if isinstance(v.get("period"), str) else None,
+                          "page": str(v.get("page")) if str(v.get("page")) in page_ids else None})
     period = body.get("period") if body.get("period") in (None, "all", "today", "this_week", "last_week", "this_month",
                                                           "last_month", "last_7_days", "last_30_days", "last_90_days",
                                                           "this_quarter", "this_year", "last_year") else None
-    return {"tiles": tiles[:40], "filters": filters[:8], "period": period,
-            "rows": body.get("rows") if body.get("rows") in ROW_MODES else "own",
-            "description": str(body.get("description") or "")[:500]}
+    out = {"tiles": tiles[:40], "filters": filters[:8], "period": period,
+           "rows": body.get("rows") if body.get("rows") in ROW_MODES else "own",
+           "description": str(body.get("description") or "")[:500]}
+    for k, allowed in (("layout", LAYOUTS), ("theme", THEMES), ("density", DENSITIES)):
+        if body.get(k) in allowed and body.get(k) != allowed[0]:
+            out[k] = body[k]
+    if pages:
+        out["pages"] = pages
+    if views:
+        out["views"] = views
+    return out
 
 
 def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, Any]:
@@ -123,7 +176,7 @@ AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved"
                      "exported", "scheduled", "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone",
                      "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down",
                      "app_chart_changed", "app_chart_placed", "alert_made", "alert_firing", "alert_ok",
-                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off", "tool_changed"})
+                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 

@@ -8,7 +8,22 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, BadgeCheck, BarChart3, BellRing, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { show, studio2, WINDOWS, type Tile } from "@/lib/data-studio";
+import { filterFor, studio2, type BoardFilter, type BoardLook, type DrillStep, type Tile } from "@/lib/data-studio";
+import { LookControls, PageTabs, themeStyle, Views } from "@/components/data-studio/BoardLook";
+
+/** What a board keeps of a tile: where it is and what it reads, never an answer drawn on it. */
+const KEEP = ["id", "kind", "report_id", "query", "title", "text", "w", "h", "page", "pos", "phone"] as const;
+const kept = (t: Tile) => Object.fromEntries(KEEP.filter((k) => t[k] !== undefined).map((k) => [k, t[k]])) as unknown as Tile;
+
+/** All tiles, with one page's tiles replaced by `next` in the places they held (a tile moved to another page stays). */
+function mergePage(all: Tile[], onPage: (t: Tile) => boolean, next: Tile[]): Tile[] {
+  const byId = new Map(next.map((t) => [t.id, t]));
+  const out = all.filter((t) => !onPage(t) || byId.has(t.id)).map((t) => byId.get(t.id) ?? t);
+  return [...out, ...next.filter((t) => !all.some((a) => a.id === t.id))];
+}
+import type { Picked } from "@/components/data-studio/charts";
+import { DrillView, PickBar } from "@/components/data-studio/Drill";
+import { FilterBar } from "@/components/data-studio/FilterBar";
 import { ItemFacts } from "@/components/data-studio/ItemFacts";
 import { AlertMe } from "@/components/data-studio/AlertMe";
 import { EmbedOnApp } from "@/components/data-studio/EmbedOnApp";
@@ -25,7 +40,11 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const qc = useQueryClient();
   const { data: overview } = useOverview(orgId);
   const { data: item } = useQuery({ queryKey: ["studio-item", orgId, boardId], queryFn: () => studio2.item(orgId, boardId) });
-  const [filters, setFilters] = useState<{ label: string; value: unknown }[] | null>(null);
+  const [filters, setFilters] = useState<BoardFilter[] | null>(null);
+  const [picked, setPicked] = useState<{ tile: Tile; p: Picked } | null>(null);
+  const [drill, setDrill] = useState<{ tile: Tile; steps: DrillStep[] } | null>(null);
+  const [lookDraft, setLookDraft] = useState<BoardLook | null>(null);
+  const [page, setPage] = useState<string | null>(null);
   const [period, setPeriod] = useState<string | null>(null);
   const [editing, setEditing] = useState(search.get("edit") === "1");
   const [draft, setDraft] = useState<Tile[] | null>(null);
@@ -33,15 +52,31 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const [panel, setPanel] = useState<"share" | "export" | "versions" | "add" | "alert" | "embed" | null>(null);
   useEffect(() => { if (item && !name) setName(item.name); }, [item, name]);
   useEffect(() => { if (editing && item && draft === null) setDraft((item.body?.tiles as Tile[]) ?? []); }, [editing, item, draft]);
+  const saved = (item?.body ?? {}) as BoardLook;
+  const look: BoardLook = lookDraft ?? saved;
+  const pages = look.pages ?? [];
+  const onPageId = page && pages.some((p) => p.id === page) ? page : pages[0]?.id ?? null;
+  // a tile on no page, or on one just taken away, is on the first page (as the backend keeps it)
+  const onPage = (t: Tile) => !onPageId || (pages.some((p) => p.id === t.page) ? t.page : pages[0]?.id) === onPageId;
 
   const { data: result, isFetching, error } = useQuery({
-    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period],
-    queryFn: () => studio2.run(orgId, boardId, { filters, period }),
+    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period, editing ? null : onPageId],
+    // a board with pages answers the page on screen; in edit mode every page, so a tile moved shows its answer
+    queryFn: () => studio2.run(orgId, boardId, { filters, period, ...(onPageId && !editing ? { page: onPageId } : {}) }),
     enabled: !!item,
   });
+  const drilled = useQuery({
+    queryKey: ["studio-drill", orgId, boardId, item?.version, JSON.stringify(filters), period, JSON.stringify(drill && { t: drill.tile.id, s: drill.steps })],
+    queryFn: () => studio2.run(orgId, boardId, { filters, period, drill: { tile: drill!.tile.id, steps: drill!.steps } }),
+    enabled: !!item && !!drill && drill.steps.length > 0, retry: false,
+  });
   const save = useMutation({
-    mutationFn: () => studio2.save(orgId, boardId, { name, body: { ...(item?.body ?? {}), tiles: (draft ?? []).map(({ columns, rows, chart, how, error: _e, note, ...t }) => t) } }),
-    onSuccess: (saved) => { qc.setQueryData(["studio-item", orgId, boardId], saved); setEditing(false); setDraft(null); },
+    mutationFn: () => studio2.save(orgId, boardId, { name, body: { ...(item?.body ?? {}), ...look, tiles: (draft ?? []).map(kept) } }),
+    onSuccess: (saved) => { qc.setQueryData(["studio-item", orgId, boardId], saved); setEditing(false); setDraft(null); setLookDraft(null); },
+  });
+  const shareViews = useMutation({
+    mutationFn: (views: BoardLook["views"]) => studio2.save(orgId, boardId, { name: item!.name, body: { ...(item?.body ?? {}), views } }),
+    onSuccess: (s) => qc.setQueryData(["studio-item", orgId, boardId], s),
   });
   const trust = useMutation({ mutationFn: (t: boolean) => studio2.trust(orgId, boardId, t), onSuccess: (s) => qc.setQueryData(["studio-item", orgId, boardId], s) });
   const remove = useMutation({ mutationFn: () => studio2.remove(orgId, boardId), onSuccess: () => router.replace(`/org/${orgId}/data-studio/boards`) });
@@ -49,10 +84,14 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const canEdit = item?.level === "owner" || item?.level === "editor";
   // in edit mode the tiles come from the saved layout, carrying the answers already drawn
   const answered = new Map((result?.tiles ?? []).map((t) => [t.id, t]));
-  const layout: Tile[] = (draft ?? (item?.body?.tiles as Tile[] | undefined) ?? []).map((t) => ({ ...t, ...(answered.get(t.id) ?? {}), w: t.w, h: t.h, title: t.title }));
+  const all: Tile[] = (draft ?? (item?.body?.tiles as Tile[] | undefined) ?? []).map((t) => ({ ...t, ...(answered.get(t.id) ?? {}), w: t.w, h: t.h, title: t.title,
+    page: t.page, pos: t.pos, phone: t.phone }));
+  const layout = all.filter(onPage);
   const options = result?.filter_options ?? [];
-  const valueOf = (label: string) => String((filters ?? result?.filters ?? []).find((f) => f.label === label)?.value ?? "");
-  const startEditing = () => { setEditing(true); setDraft((item?.body?.tiles as Tile[]) ?? []); };
+  const current = filters ?? result?.filters ?? [];
+  const recordsOk = result?.rows_mode === "own";
+  const drillTile = drilled.data?.tiles[0];
+  const startEditing = () => { setEditing(true); setDraft((item?.body?.tiles as Tile[]) ?? []); setLookDraft(saved); };
 
   if (!item) return <StudioPage orgId={orgId} wide><Spinner label="Opening the board" /></StudioPage>;
   return (
@@ -97,9 +136,10 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
       {editing && (
         <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ds-ink px-5 py-3 text-ds-paper shadow-lg">
           <span className="text-sm">Editing. Drag tiles to move them, and use each tile’s controls to resize or remove it.</span>
+          <LookControls look={look} tiles={all} onLook={setLookDraft} onTiles={(t) => setDraft(t.map(kept))} />
           <span className="flex flex-wrap gap-2">
             <button type="button" onClick={() => setPanel("add")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-sm font-semibold hover:bg-white/20"><Plus className="h-4 w-4" aria-hidden="true" />Add a tile</button>
-            <button type="button" onClick={() => { setEditing(false); setDraft(null); setName(item.name); }} className="inline-flex h-9 items-center rounded-lg px-3 text-sm font-semibold hover:bg-white/10">Cancel</button>
+            <button type="button" onClick={() => { setEditing(false); setDraft(null); setLookDraft(null); setName(item.name); }} className="inline-flex h-9 items-center rounded-lg px-3 text-sm font-semibold hover:bg-white/10">Cancel</button>
             <button type="button" onClick={() => save.mutate()} disabled={save.isPending} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-ds-paper px-4 text-sm font-semibold text-ds-ink hover:opacity-90 disabled:opacity-60">
               <Busy on={save.isPending} />Save board
             </button>
@@ -107,18 +147,26 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
         </div>
       )}
 
+      <div className="space-y-4" style={themeStyle(look.theme)}>
+      <PageTabs pages={pages} current={onPageId ?? ""} onPick={setPage} editing={editing} onPages={(p) => setLookDraft({ ...look, pages: p })} />
       {!editing && (
         <div className="flex flex-wrap items-center gap-2">
-          <FilterPill label="Period" value={period ?? result?.period ?? "all"} onChange={(v) => setPeriod(v)}
-            options={WINDOWS.map((w) => ({ value: w.id, label: w.label }))} />
-          {options.map((o) => (
-            <FilterPill key={o.label} label={o.label} value={valueOf(o.label)} onChange={(v) => {
-              const rest = (filters ?? result?.filters ?? []).filter((f) => f.label !== o.label);
-              setFilters(v ? [...rest, { label: o.label, value: v }] : rest);
-            }} options={[{ value: "", label: "All" }, ...o.choices.map((c) => ({ value: c, label: show(c, "choice") }))]} />
-          ))}
-          <span className="text-[13px] text-ds-ink-3">{isFetching ? "Updating…" : "These apply to every tile."}</span>
+          <Views boardId={boardId} shared={saved.views ?? []} canShare={canEdit}
+            now={{ filters: current, period: period ?? result?.period ?? null, page: onPageId }}
+            onApply={(v) => { setFilters(v.filters); setPeriod(v.period ?? "all"); if (v.page) setPage(v.page); }}
+            onShare={(views) => shareViews.mutate(views)} />
+          <FilterBar options={options} filters={current} period={period ?? result?.period ?? "all"} onPeriod={setPeriod}
+            onFilters={setFilters} status={isFetching ? "Updating…" : "These apply to every tile. Click any bar or row to filter by it or drill in."} />
         </div>
+      )}
+      {picked && !editing && (
+        <PickBar picked={picked.p} columns={picked.tile.columns ?? []} recordsOk={recordsOk} onClose={() => setPicked(null)}
+          onFilter={filterFor(picked.p.column, picked.p.value) ? () => {
+            const f = filterFor(picked.p.column, picked.p.value)!;
+            setFilters([...current.filter((x) => x.label !== f.label), f]);
+            setPicked(null);
+          } : undefined}
+          onDrill={(to) => { setDrill({ tile: picked.tile, steps: [{ at: [{ field: picked.p.column.key, value: picked.p.value }], to }] }); setPicked(null); }} />
       )}
       {(result?.notes ?? []).map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
       {error && <Notice tone="bad">{error instanceof ApiError ? error.message : "This board could not be opened."}</Notice>}
@@ -133,10 +181,25 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
           className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ds-line text-sm font-medium text-ds-ink-2 hover:border-ds-act hover:text-ds-act">
           <Plus className="h-5 w-5" aria-hidden="true" />Add the first tile
         </button>
-      ) : <BoardGrid tiles={layout} editing={editing} onChange={setDraft} />}
+      ) : <BoardGrid tiles={layout} editing={editing} layout={look.layout} density={look.density} pages={editing ? pages : undefined}
+            onChange={(next) => setDraft(mergePage(all, onPage, next).map(kept))} onPick={(tile, p) => setPicked({ tile, p })} />}
+      </div>
+      {drill && (
+        <DrillView title={drill.tile.title ?? "Drilled"} said={drillTile?.drilled} columns={drillTile?.columns} rows={drillTile?.rows}
+          chart={drillTile?.chart} loading={drilled.isFetching} error={drilled.error} depth={drill.steps.length} recordsOk={recordsOk}
+          onDrill={(at, to) => setDrill({ ...drill, steps: [...drill.steps, { at, to }] })}
+          onBack={() => setDrill(drill.steps.length > 1 ? { ...drill, steps: drill.steps.slice(0, -1) } : null)}
+          onClose={() => setDrill(null)} />
+      )}
 
-      {panel === "add" && <AddTile orgId={orgId} onAdd={(t) => { setDraft([...(draft ?? (item.body?.tiles as Tile[]) ?? []), t]); setPanel(null); }} onClose={() => setPanel(null)} />}
-      {panel === "share" && <ShareDialog orgId={orgId} itemId={item.id} kind="board" name={item.name} filterOptions={options}
+      {panel === "add" && <AddTile orgId={orgId} onAdd={(t) => {
+        const base = draft ?? (item.body?.tiles as Tile[]) ?? [];
+        // a new tile goes on the page on screen, below everything on a free layout
+        const bottom = Math.max(0, ...base.filter(onPage).map((x) => (x.pos ? x.pos.y + x.pos.h : 0)));
+        setDraft([...base, { ...t, ...(onPageId ? { page: onPageId } : {}), ...(look.layout === "free" ? { pos: { x: 0, y: bottom, w: 6, h: 4 } } : {}) }]);
+        setPanel(null);
+      }} onClose={() => setPanel(null)} />}
+      {panel === "share" && <ShareDialog orgId={orgId} itemId={item.id} kind="board" name={item.name} filterOptions={options.filter((o) => o.kind === "choice")}
         linksAllowed={!!overview?.me?.links_allowed} onClose={() => setPanel(null)} />}
       {panel === "export" && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} filters={filters} period={period}
         canSchedule={canEdit} onClose={() => setPanel(null)} />}
@@ -145,22 +208,6 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
       {panel === "versions" && <Versions orgId={orgId} itemId={item.id} canEdit={canEdit}
         onRestored={(saved) => { setName(saved.name); setPanel(null); }} onClose={() => setPanel(null)} />}
     </StudioPage>
-  );
-}
-
-/** A filter that reads as "Status: All ▾". */
-function FilterPill({ label, value, options, onChange }: {
-  label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void;
-}) {
-  const on = value !== "" && value !== "all";
-  return (
-    <label className={`relative inline-flex items-center gap-1 rounded-full py-1.5 pl-3.5 pr-3 text-[13px] ring-1 ring-inset transition-colors ${on ? "bg-ds-act-soft text-ds-ink ring-ds-act/30" : "bg-ds-paper text-ds-ink-2 ring-ds-line hover:ring-ds-ink-3"}`}>
-      <span>{label}:</span>
-      <span className="font-semibold text-ds-ink">{options.find((o) => o.value === value)?.label ?? "All"}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="absolute inset-0 cursor-pointer opacity-0">
-        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-    </label>
   );
 }
 

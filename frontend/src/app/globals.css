@@ -265,6 +265,10 @@ button, a, input, select, textarea {
   --ds-warn-soft: #fff3dc;
   --ds-bad: #b42318;
   --ds-bad-soft: #fdecea;
+  /* Series, for answers drawn in several colours (stacked bars, blocks, a line each). Told apart by people who
+     don't see red and green apart; a board's theme may set its own. */
+  --ds-s1: #444ce7; --ds-s2: #0e9384; --ds-s3: #e2702b; --ds-s4: #c11574;
+  --ds-s5: #2e90fa; --ds-s6: #7a8b1f; --ds-s7: #8e44ad; --ds-s8: #667085;
 }
 .dark {
   --ds-ink: #e7ecf5;
@@ -283,6 +287,8 @@ button, a, input, select, textarea {
   --ds-warn-soft: #2e2210;
   --ds-bad: #f59a91;
   --ds-bad-soft: #351513;
+  --ds-s1: #8098f9; --ds-s2: #2ed3b7; --ds-s3: #f7a157; --ds-s4: #f670c7;
+  --ds-s5: #84caff; --ds-s6: #c3d65a; --ds-s7: #c39bd3; --ds-s8: #98a2b3;
 }
 /* An answer's bars grow in once, when it arrives — not for anyone who asked for less motion. */
 @keyframes ds-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }

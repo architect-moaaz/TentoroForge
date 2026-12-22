@@ -27,6 +27,7 @@ from routers import data_studio_app_charts as RA
 from routers.data_studio_app_charts import _editor, _may_change
 from services.data_studio import embeds as E
 from services.data_studio import items as I
+from services.data_studio import query as Q
 from services.data_studio import runner as R
 from services.features import feature_gate
 
@@ -195,6 +196,8 @@ class RunIn(BaseModel):
     grant: str
     filters: list[dict[str, Any]] | None = None
     period: str | None = None
+    drill: dict[str, Any] | None = None
+    page: str | None = None
 
 
 @frame.post("/{embed_id}/run")
@@ -205,10 +208,15 @@ async def run_frame(embed_id: uuid.UUID, body: RunIn, db: AsyncSession = Depends
     except E.Refused as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     who = await E.reader(db, e.org_id, email)
-    result = await R.run_item(db, e.org_id, item, viewer=who, filters=body.filters, period=body.period)
+    try:
+        result = await R.run_item(db, e.org_id, item, viewer=who, filters=body.filters, period=body.period, drill=body.drill,
+                                  page=body.page)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     e.opens = (e.opens or 0) + 1
     e.last_opened_at = dt.datetime.now(dt.timezone.utc)
     await db.commit()
-    return {"name": item.name, "kind": item.kind, "who": email, "layout": {"tiles": (item.body or {}).get("tiles") or []},
+    from routers.data_studio_links import _layout
+    return {"name": item.name, "kind": item.kind, "who": email, "layout": _layout(item.body or {}),
             **result}
 

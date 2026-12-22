@@ -32,8 +32,11 @@ WINDOW_FROM_APP = {"week": "this_week", "month": "this_month", "year": "this_yea
 #: Conditions the app's `where` takes (the same words as Studio's).
 APP_OPS = Q.OPS
 #: Studio's chart choices → the app's marks; the app's marks → Studio's.
-SHOW_TO_MARK = {"bar": "bar", "line": "line", "donut": "donut", "auto": "bar", "table": "bar"}
-MARK_TO_SHOW = {"bar": "bar", "line": "line", "area": "line", "pie": "donut", "donut": "donut"}
+SHOW_TO_MARK = {"bar": "bar", "line": "line", "donut": "donut", "auto": "bar", "table": "bar", "area": "area",
+                "stacked": "bar", "combo": "bar", "waterfall": "bar", "funnel": "funnel", "treemap": "treemap",
+                "heatmap": "heatmap", "scatter": "scatter"}
+MARK_TO_SHOW = {"bar": "bar", "line": "line", "area": "area", "pie": "donut", "donut": "donut", "funnel": "funnel",
+                "treemap": "treemap", "heatmap": "heatmap", "scatter": "scatter"}
 
 
 class NotForAnApp(Exception):

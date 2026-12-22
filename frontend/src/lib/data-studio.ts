@@ -68,13 +68,63 @@ export interface Freshness {
   error?: string | null;
 }
 
+/** Every way an answer can be drawn (backend query.SHOWS). The engine says which fit each answer (`fits`). */
+export type ChartKind = "number" | "kpi" | "bar" | "line" | "area" | "donut" | "table" | "stacked" | "combo" | "scatter"
+  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map";
+export const CHART_WORDS: Record<ChartKind, string> = {
+  number: "Number", kpi: "Against target", bar: "Bars", line: "Line", area: "Area", donut: "Ring", table: "Table",
+  stacked: "Stacked bars", combo: "Bars and line", scatter: "Dots", funnel: "Funnel", treemap: "Blocks",
+  waterfall: "Waterfall", heatmap: "Heat map", map: "Map",
+};
+
+/** A value above or below a figure shown good, as a warning, or bad (backend query._check_rules). */
+export interface ColourRule { measure: string; op: "gt" | "gte" | "lt" | "lte"; value: number; tone: "good" | "warn" | "bad" }
+
+/** The first rule a value meets: its tone (backend query.tone_of). */
+export function toneOf(rules: ColourRule[] | undefined, measure: string, v: unknown): ColourRule["tone"] | null {
+  if (typeof v !== "number") return null;
+  for (const r of rules ?? []) {
+    if (r.measure !== measure) continue;
+    if ((r.op === "gt" && v > r.value) || (r.op === "gte" && v >= r.value) || (r.op === "lt" && v < r.value) || (r.op === "lte" && v <= r.value)) return r.tone;
+  }
+  return null;
+}
+
+const LAT = /^(lat|latitude)$|(^|[ _])lat(itude)?$/i;
+const LNG = /^(lng|lon|long|longitude)$|(^|[ _])(lng|lon|long|longitude)$/i;
+/** Which two columns are a latitude and a longitude, by their names (backend query.lat_lng). */
+export function latLng(columns: Column[]): [number, number] | null {
+  const find = (rx: RegExp) => columns.findIndex((c) => (c.kind === "number" || c.kind === "money" || c.role === "measure")
+    && (rx.test(c.key) || rx.test(c.label.split(" (")[0]) || rx.test(c.label.replace(/^(Average|Middle|Smallest|Largest) /, ""))));
+  const a = find(LAT), b = find(LNG);
+  return a >= 0 && b >= 0 && a !== b ? [a, b] : null;
+}
+
+/** What an answer over time says beyond its points (backend analysis.analyse). */
+export interface Analysis {
+  periods: string[]; notes: string[]; said: string[];
+  trend?: { start: number; end: number; slope: number; r2: number };
+  unusual: { at: string; value: number; usual: number; high: boolean }[];
+  forecast?: { at: string; value: number; lo: number; hi: number }[];
+}
+/** Why a number moved against an earlier period (backend analysis.explain). */
+export interface Explanation {
+  label: string; kind: FieldKind; now: number; before: number; change: number; pct: number | null; against: string; said: string;
+  splits: { label: string; share: number; top: unknown[]; groups: { group: unknown; now: number; before: number; change: number }[] }[];
+}
+
 export interface Answer extends Freshness {
   kind: "answer";
   question: string;
   query: Record<string, unknown>;
   columns: Column[];
   rows: unknown[][];
-  chart: "number" | "bar" | "line" | "donut" | "table";
+  chart: ChartKind;
+  /** The ways this answer can be drawn so the picture says something, the best first. */
+  fits?: ChartKind[];
+  /** Said when a way of drawing that was asked for no longer fits. */
+  note?: string;
+  analysis?: Analysis;
   how: string;
 }
 
@@ -178,7 +228,7 @@ export interface ItemSummary {
   owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
-    chart?: "number" | "bar" | "line" | "donut" | "table"; record?: string | null;
+    chart?: ChartKind; record?: string | null;
     tiles?: [number, number, string][];
     from?: string | null; to?: string | null; to_kind?: string; side?: string | null; paused?: boolean;
     source_kind?: string; tables?: number;
@@ -224,15 +274,126 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 }
 
 export interface Tile {
-  id: string; kind: "report" | "text" | "powerbi"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
-  /** A Power BI tile (plan 2026-12-22 §6.2): the connection and report it shows, and Power BI's secure-embed address. */
-  connection?: string; report?: string; embed_url?: string;
+  id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
   query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
-  error?: string; note?: string;
+  error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
+  /** What a drilled tile is, in words ("Status Settled, by carrier"). */
+  drilled?: string;
+  analysis?: Analysis; analyse?: { trend?: boolean; forecast?: number } | null;
+  /** Board layout (plan …-beyond.md part E): the page it is on, its place on a free layout, hidden on phones. */
+  page?: string; pos?: TilePos; phone?: boolean;
 }
+export interface TilePos { x: number; y: number; w: number; h: number }
+export interface BoardPage { id: string; name: string }
+export interface BoardView { id: string; name: string; filters: BoardFilter[]; period: string | null; page: string | null }
+/** How a board is laid out and looks, kept in its body beside the tiles (backend items._clean_board). */
+export interface BoardLook {
+  pages?: BoardPage[]; layout?: "flow" | "free"; theme?: ThemeId; density?: "comfortable" | "compact"; views?: BoardView[];
+}
+
+export type ThemeId = "studio" | "ocean" | "forest" | "sunset" | "berry" | "mono" | "contrast";
+/** A board's look: its accent and series colours, mid-tones that read on light and dark paper alike. */
+export const THEMES: Record<ThemeId, { name: string; vars: Record<string, string> }> = {
+  studio: { name: "Studio", vars: {} },
+  ocean: { name: "Ocean", vars: { "--ds-act": "#0b84b5", "--ds-rest": "#9fd3ea", "--ds-s1": "#0b84b5", "--ds-s2": "#14a89a", "--ds-s3": "#5b6ee1",
+    "--ds-s4": "#38a3e8", "--ds-s5": "#0f766e", "--ds-s6": "#8a63d2", "--ds-s7": "#7cc4e4", "--ds-s8": "#64748b" } },
+  forest: { name: "Forest", vars: { "--ds-act": "#2f8f4e", "--ds-rest": "#b2dcbf", "--ds-s1": "#2f8f4e", "--ds-s2": "#a3a637", "--ds-s3": "#c0762c",
+    "--ds-s4": "#3f9fa8", "--ds-s5": "#6b8e23", "--ds-s6": "#8c6d46", "--ds-s7": "#74c08b", "--ds-s8": "#6b7280" } },
+  sunset: { name: "Sunset", vars: { "--ds-act": "#e0602a", "--ds-rest": "#f5c4a8", "--ds-s1": "#e0602a", "--ds-s2": "#d4a017", "--ds-s3": "#c2366b",
+    "--ds-s4": "#8f4fc1", "--ds-s5": "#f08c5a", "--ds-s6": "#2f8fb5", "--ds-s7": "#b5651d", "--ds-s8": "#78716c" } },
+  berry: { name: "Berry", vars: { "--ds-act": "#b0367e", "--ds-rest": "#e9b6d3", "--ds-s1": "#b0367e", "--ds-s2": "#6d4fc2", "--ds-s3": "#d9643a",
+    "--ds-s4": "#2d8fb0", "--ds-s5": "#d44f9c", "--ds-s6": "#4e9a6a", "--ds-s7": "#9a7fe0", "--ds-s8": "#71717a" } },
+  mono: { name: "Quiet", vars: { "--ds-act": "#5b6b82", "--ds-rest": "#c3cad6", "--ds-s1": "#4b5a70", "--ds-s2": "#7d8ba0", "--ds-s3": "#a4afbf",
+    "--ds-s4": "#334155", "--ds-s5": "#94a3b8", "--ds-s6": "#64748b", "--ds-s7": "#cbd5e1", "--ds-s8": "#1e293b" } },
+  contrast: { name: "High contrast", vars: { "--ds-act": "#1f5fd1", "--ds-rest": "#8fb0ec", "--ds-s1": "#1f5fd1", "--ds-s2": "#d9480f", "--ds-s3": "#0b8a3e",
+    "--ds-s4": "#b8139a", "--ds-s5": "#a87b00", "--ds-s6": "#0e7c86", "--ds-s7": "#6741d9", "--ds-s8": "#495057" } },
+};
+
+const GRID = 12;
+const overlaps = (a: TilePos, b: TilePos) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** A free layout with no two tiles on top of each other: each pushed down past any it lands on, then pulled up as
+ *  far as it can go. `fixed` (the tile just moved) keeps its place. */
+export function settle(tiles: Tile[], fixed?: string): Tile[] {
+  const order = [...tiles].sort((a, b) => (a.id === fixed ? -1 : b.id === fixed ? 1 : 0) || (a.pos!.y - b.pos!.y) || (a.pos!.x - b.pos!.x));
+  const placed: Tile[] = [];
+  for (const t of order) {
+    const p = { ...t.pos! };
+    p.w = Math.max(1, Math.min(GRID, p.w)); p.x = Math.max(0, Math.min(GRID - p.w, p.x)); p.y = Math.max(0, p.y);
+    if (t.id !== fixed) {
+      while (placed.some((o) => overlaps(p, o.pos!))) p.y++;
+      while (p.y > 0 && !placed.some((o) => overlaps({ ...p, y: p.y - 1 }, o.pos!))) p.y--;
+    }
+    placed.push({ ...t, pos: p });
+  }
+  return tiles.map((t) => placed.find((x) => x.id === t.id)!);
+}
+
+/** The flow layout's tiles placed on the free grid in the order they read: quarters become three columns. */
+export function toFree(tiles: Tile[]): Tile[] {
+  let x = 0, y = 0, rowH = 0;
+  return tiles.map((t) => {
+    const w = Math.max(1, Math.min(4, t.w)) * 3, h = (t.h ?? 1) * 3;
+    if (x + w > GRID) { x = 0; y += rowH; rowH = 0; }
+    const pos = { x, y, w, h };
+    x += w; rowH = Math.max(rowH, h);
+    return { ...t, pos };
+  });
+}
+
+/** A board filter: a pick (is / in), a range (between, at least, at most) or a search (contains), by field label
+ *  (backend boards.with_filters). */
+export interface BoardFilter { label: string; op?: "is" | "in" | "between" | "gte" | "lte" | "contains"; value: unknown }
+export interface FilterOption {
+  label: string; kind: "choice" | "flag" | "number" | "date" | "text"; choices: string[];
+  /** On the bar at once (choices, yes/no); the rest are added from "More filters". */
+  shown: boolean; tiles: number;
+}
+export interface DrillStep { at: { field: string; value: unknown }[]; to: "down" | "records" }
+export interface Drill { tile: string; steps: DrillStep[] }
+
 export interface RunResult {
-  tiles: Tile[]; filters: { label: string; value: unknown }[]; period: string | null; fresh: string; notes: string[];
-  rows_mode: "own" | "same" | "link"; filter_options: { label: string; choices: string[] }[];
+  tiles: Tile[]; filters: BoardFilter[]; period: string | null; fresh: string; notes: string[];
+  rows_mode: "own" | "same" | "link"; filter_options: FilterOption[];
+}
+
+const FINER: Record<string, string> = { year: "quarter", quarter: "month", month: "day", week: "day" };
+
+/** [from, to] (both days included) of one date group as the engine writes it (backend query.bucket_range). */
+export function bucketRange(bucket: string, value: unknown): [string, string] | null {
+  const v = String(value ?? "");
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const day = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d));
+  let lo: Date | null = null, hi: Date | null = null;
+  if (bucket === "year" && /^\d{4}$/.test(v)) { lo = day(+v, 0, 1); hi = day(+v + 1, 0, 1); }
+  const q = /^(\d{4})-Q([1-4])$/.exec(v);
+  if (bucket === "quarter" && q) { lo = day(+q[1], 3 * (+q[2] - 1), 1); hi = day(+q[1], 3 * +q[2], 1); }
+  const m = /^(\d{4})-(\d{2})$/.exec(v);
+  if (bucket === "month" && m && +m[2] >= 1 && +m[2] <= 12) { lo = day(+m[1], +m[2] - 1, 1); hi = day(+m[1], +m[2], 1); }
+  if ((bucket === "week" || bucket === "day") && /^\d{4}-\d{2}-\d{2}/.test(v)) {
+    lo = new Date(`${v.slice(0, 10)}T00:00:00Z`);
+    hi = new Date(lo.getTime() + (bucket === "week" ? 7 : 1) * 86400000);
+  }
+  if (!lo || !hi || Number.isNaN(lo.getTime())) return null;
+  return [iso(lo), iso(new Date(hi.getTime() - 86400000))];
+}
+
+/** Whether a clicked group can be drilled down (a date to finer groups, a first grouping into its second). */
+export function canDrillDown(columns: Column[], at: Column): boolean {
+  const dims = columns.filter((c) => c.role === "dimension");
+  if (at.role !== "dimension") return false;
+  if (dims.length === 2) return dims[0].key === at.key;
+  return !!at.bucket && at.bucket in FINER;
+}
+
+/** The board filter a click stands for: the value picked, or the dates of the clicked date group. */
+export function filterFor(at: Column, value: unknown): BoardFilter | null {
+  if (at.bucket) {
+    const r = bucketRange(at.bucket, value);
+    return r ? { label: at.label, op: "between", value: r } : null;
+  }
+  if (value === null || value === undefined || value === "" || value === "(none)") return null;
+  return { label: at.label, value };
 }
 export interface Share { principal_kind: "user" | "member_role" | "role" | "team"; principal_id: string; level: "editor" | "viewer" }
 export interface Principal { kind: Share["principal_kind"]; id: string; name: string; email?: string }
@@ -287,13 +448,6 @@ export const studio2 = {
   embed: (orgId: string, itemId: string, body: { app: string; page_id?: string }) =>
     api.post<Embed & { placed?: { in_code: boolean; says?: string }; note: string; door: { ready: boolean } }>(`${b2(orgId)}/items/${itemId}/embeds`, body),
   embedOff: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/embeds/${id}`),
-  tools: (orgId: string) => api.get<{ powerbi: PowerBIConnection[]; untried: string }>(`${b2(orgId)}/tools`),
-  chooseRefresh: (orgId: string, connectionId: string, models: { id: string; name: string }[]) =>
-    api.put<{ refresh_after_copy: string[] }>(`${b2(orgId)}/tools/${connectionId}`, { models }),
-  refreshModel: (orgId: string, connectionId: string, modelId: string, name: string) =>
-    api.post<{ run_id: string; status: string; said: string }>(`${b2(orgId)}/tools/${connectionId}/models/${encodeURIComponent(modelId)}/refresh?name=${encodeURIComponent(name)}`, {}),
-  powerbiToBoard: (orgId: string, connectionId: string, body: { board_id: string; report_id: string; title: string }) =>
-    api.post<{ board_id: string; tile_id: string }>(`${b2(orgId)}/tools/${connectionId}/to-board`, body),
   keys: (orgId: string) => api.get<StudioKey[]>(`${b2(orgId)}/keys`),
   makeKey: (orgId: string, body: { name: string; items: string[]; acts_as?: string; expires_in_days?: number }) =>
     api.post<StudioKey & { key: string }>(`${b2(orgId)}/keys`, body),
@@ -311,8 +465,11 @@ export const studio2 = {
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
-  run: (orgId: string, id: string, body: { filters?: { label: string; value: unknown }[] | null; period?: string | null } = {}) =>
+  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
+  explain: (orgId: string, query: Record<string, unknown>) => api.post<Explanation>(`${b2(orgId)}/explain`, { query }),
+  drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>
+    api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to }),
   query: (orgId: string, query: Record<string, unknown>) => api.post<Answer>(`${b2(orgId)}/query`, { query }),
   functions: (orgId: string) => api.get<{ functions: { name: string; group: string; usage: string; about: string; example: string }[]; operators: { symbol: string; about: string }[] }>(`${b2(orgId)}/functions`),
   checkFormula: (orgId: string, body: { record: string; label?: string; expression: string; calcs?: unknown[] }) =>
@@ -508,19 +665,6 @@ export type Health = {
   schedules: Alert[];
   ask: { usd: number; calls: number };
   boards: { most: { id: string; name: string; opens_30d: number }[]; unused: { id: string; name: string; opens_30d: number }[] };
-  tools?: ToolRun[];
-};
-
-// ── Outside BI tools: Power BI (plan 2026-12-22, §6.2) ──────────────────────
-
-export type ToolRun = { connection: string; model: string; name: string | null; status: string; said: string | null;
-                        started_at: string | null; ended_at: string | null; why: string | null };
-export type PowerBIConnection = {
-  id: string; label: string; error?: string; refresh_after_copy: string[]; runs: ToolRun[];
-  workspace?: { id: string; name: string };
-  reports?: { id: string; name: string; model: string | null; web_url: string | null; embed_url: string }[];
-  models?: { id: string; name: string; set_up_by: string | null; refreshable: boolean; web_url: string | null;
-             last_refresh: null | { status: string; started?: string | null; ended?: string | null; said?: string | null } }[];
 };
 
 // ── Studio keys (plan 2026-12-22, part 4) ───────────────────────────────────

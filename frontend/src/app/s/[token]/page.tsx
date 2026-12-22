@@ -5,7 +5,8 @@
 import { use, useCallback, useEffect, useState } from "react";
 import { Download, Loader2, LockKeyhole } from "lucide-react";
 import { BoardGrid } from "@/components/data-studio/BoardGrid";
-import { FORMATS, type RunResult } from "@/lib/data-studio";
+import { FORMATS, type BoardLook, type RunResult } from "@/lib/data-studio";
+import { themeStyle } from "@/components/data-studio/BoardLook";
 import { Badge, btn, Busy, field, Label, Notice } from "@/components/data-studio/kit";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
@@ -30,7 +31,7 @@ function Opened({ token }: { token: string }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
-  const [data, setData] = useState<(RunResult & { name: string }) | null>(null);
+  const [data, setData] = useState<(RunResult & { name: string; layout?: BoardLook | null }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState<string | null>(null);
 
@@ -114,7 +115,9 @@ function Opened({ token }: { token: string }) {
               )}
             </header>
             {error && <Notice tone="bad">{error}</Notice>}
-            <BoardGrid tiles={data.tiles} />
+            <div style={themeStyle(data.layout?.theme)}>
+              <BoardGrid tiles={data.tiles} layout={data.layout?.layout} density={data.layout?.density} pages={data.layout?.pages} sections />
+            </div>
           </>
         )}
       </div>

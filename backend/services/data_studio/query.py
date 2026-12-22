@@ -42,7 +42,15 @@ BUCKETS = ("day", "week", "month", "quarter", "year")
 OPS = ("is", "is_not", "in", "gt", "gte", "lt", "lte", "between", "contains", "empty", "not_empty")
 WINDOWS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month", "last_7_days",
            "last_30_days", "last_90_days", "this_quarter", "this_year", "last_year", "all")
-SHOWS = ("auto", "number", "bar", "line", "donut", "table")
+SHOWS = ("auto", "number", "bar", "line", "donut", "table",
+         # plan 2026-12-22-data-studio-beyond.md part A: offered only where they fit the answer (`fits`)
+         "kpi", "area", "stacked", "combo", "scatter", "funnel", "treemap", "waterfall", "heatmap", "map")
+#: A colour rule on a value: above or below a figure is good, a warning or bad.
+RULE_OPS = ("gt", "gte", "lt", "lte")
+TONES = ("good", "warn", "bad")
+MAX_RULES = 6
+_LAT = re.compile(r"^(lat|latitude)$|(^|[ _])lat(itude)?$", re.I)
+_LNG = re.compile(r"^(lng|lon|long|longitude)$|(^|[ _])(lng|lon|long|longitude)$", re.I)
 COMPARES = ("previous_period", "last_year")
 MAX_LIMIT = 1000
 _NUMERIC = ("money", "number")
@@ -359,9 +367,19 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     if sort and sort.get("by") not in keys:
         sort = None
     limit = max(1, min(int(q.get("limit") or (LIST_LIMIT if columns else MAX_LIMIT if dims else 1)), MAX_LIMIT))
-    show = "table" if columns else q.get("show") if q.get("show") in SHOWS else "auto"
+    show = "table" if columns and q.get("show") != "map" else q.get("show") if q.get("show") in SHOWS else "auto"
     out = {"from": {"record": record.key}, "measures": measures, "dimensions": dims,
            "where": where, "period": period, "sort": sort, "limit": limit, "show": show}
+    rules = _check_rules(q.get("rules"), measures)
+    if rules:
+        out["rules"] = rules
+    an = q.get("analyse")
+    if isinstance(an, dict) and (an.get("trend") or an.get("forecast")):
+        try:
+            steps = max(0, min(int(an.get("forecast") or 0), 12))
+        except (TypeError, ValueError):
+            raise QueryProblem("A forecast is for a number of periods ahead, like 3.") from None
+        out["analyse"] = {"trend": bool(an.get("trend")), "forecast": steps}
     if calcs:
         out["calcs"] = calcs
     if columns:
@@ -383,6 +401,59 @@ def _rate_specs(cat: Catalogue, record: RecordType, t: dict[str, Any], cf: dict[
     return out[0], out[1]
 
 
+def _figure(raw: Any) -> float | None:
+    """A plain figure a person typed, or None; anything else is a QueryProblem."""
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise QueryProblem("A colour rule's figure is a number, like 50000.")
+    try:
+        v = float(raw)
+    except ValueError:
+        raise QueryProblem(f"“{raw}” is not a figure.") from None
+    if v != v or v in (float("inf"), float("-inf")):
+        raise QueryProblem("A colour rule's figure is a number, like 50000.")
+    return v
+
+
+def _check_rules(raw: Any, measures: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Colour rules: a value above or below a figure is shown good, as a warning, or bad."""
+    if not raw:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_RULES:
+        raise QueryProblem(f"A report has at most {MAX_RULES} colour rules.")
+    keys = [m["key"] for m in measures]
+    out = []
+    for r in raw:
+        r = r if isinstance(r, dict) else {}
+        m = r.get("measure") or (keys[0] if keys else None)
+        if m not in keys:
+            raise QueryProblem("A colour rule colours one of the report's values.")
+        if r.get("op") not in RULE_OPS:
+            raise QueryProblem("A colour rule says above or below a figure.")
+        if r.get("tone") not in TONES:
+            raise QueryProblem("A colour rule shows a value as good, a warning or bad.")
+        v = _figure(r.get("value"))
+        if v is None:
+            raise QueryProblem("A colour rule needs a figure.")
+        out.append({"measure": m, "op": r["op"], "value": v, "tone": r["tone"]})
+    return out
+
+
+def tone_of(rules: list[dict[str, Any]], measure: str, v: Any) -> str | None:
+    """The first rule a value meets: its tone."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return None
+    for r in rules or []:
+        if r["measure"] != measure:
+            continue
+        x = r["value"]
+        if (r["op"] == "gt" and v > x) or (r["op"] == "gte" and v >= x) or (r["op"] == "lt" and v < x) \
+                or (r["op"] == "lte" and v <= x):
+            return r["tone"]
+    return None
+
+
 def _check_compare(raw: Any, period: dict[str, Any] | None, measures: list[dict[str, Any]],
                    dims: list[dict[str, Any]], columns: list[str]) -> Any:
     """`"previous_period"`, `"last_year"` or `{"target": n}`, or a QueryProblem saying what it needs."""
@@ -395,10 +466,11 @@ def _check_compare(raw: Any, period: dict[str, Any] | None, measures: list[dict[
             target = float(raw["target"])
         except (TypeError, ValueError):
             raise QueryProblem("A target has to be a number.") from None
-        if dims:
-            raise QueryProblem("A target is compared with one number; take out the grouping, or compare with an earlier period.")
+        if len(dims) > 1:
+            # each group is measured against the same figure: with two groupings there is no one line to draw it as
+            raise QueryProblem("A target is drawn against one grouping at most; take out the second grouping.")
         if len(measures) != 1:
-            raise QueryProblem("A target is compared with one number; keep one value.")
+            raise QueryProblem("A target is compared with one value; keep one value.")
         if target != target or abs(target) == float("inf"):
             raise QueryProblem("A target has to be a number.")
         return {"target": target}
@@ -843,8 +915,146 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
     said = ""
     if checked.q.get("compare"):
         cols, rows, said = _with_comparison(org_id, cat, checked, allowed, cols, rows)
-    return {"query": checked.q, "columns": cols, "rows": rows,
-            "chart": pick_chart(checked.q, cols, rows), "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    can = fits(checked.q, cols, rows)
+    chart = pick_chart(checked.q, cols, rows)
+    note = None
+    if chart not in can:
+        if checked.q.get("show") not in (None, "auto"):
+            # asked for a way of drawing this answer can't be drawn in (its shape changed since): the one it fits, said
+            note = f"It can't be drawn as {SHOW_WORDS.get(chart, chart)} now, so it is shown as {SHOW_WORDS.get(can[0], can[0])}."
+        chart = can[0]
+    out = {"query": checked.q, "columns": cols, "rows": rows, "chart": chart, "fits": can,
+           "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    from services.data_studio import analysis as AN
+    seen = AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
+    if seen:
+        out["analysis"] = seen
+    if note:
+        out["note"] = note
+    return out
+
+
+# ── drilling (plan 2026-12-22-data-studio-beyond.md part B) ────────────────
+
+#: A date grouping drills to the next finer one. A week drills to its days.
+FINER = {"year": "quarter", "quarter": "month", "month": "day", "week": "day"}
+DRILLS = ("down", "records")
+#: Drill-through shows the record's name, what the report grouped and added up, then a few more, at most this many.
+RECORD_COLUMNS = 10
+
+
+def bucket_range(bucket: str, value: Any) -> tuple[dt.date, dt.date] | None:
+    """[from, to) of one date group as the engine writes it ("2026", "2026-Q1", "2026-03", "2026-03-09")."""
+    v = str(value or "")
+    try:
+        if bucket == "year" and re.fullmatch(r"\d{4}", v):
+            y = int(v)
+            return dt.date(y, 1, 1), dt.date(y + 1, 1, 1)
+        if bucket == "quarter":
+            m = re.fullmatch(r"(\d{4})-Q([1-4])", v)
+            if m:
+                lo = dt.date(int(m[1]), 3 * (int(m[2]) - 1) + 1, 1)
+                return lo, _add_months(lo, 3)
+        if bucket == "month" and re.fullmatch(r"\d{4}-\d{2}", v):
+            lo = dt.date.fromisoformat(v + "-01")
+            return lo, _add_months(lo, 1)
+        if bucket in ("week", "day"):
+            lo = dt.date.fromisoformat(v[:10])
+            return lo, lo + dt.timedelta(days=7 if bucket == "week" else 1)
+    except ValueError:
+        return None
+    return None
+
+
+def _picked(record: RecordType, q: dict[str, Any], at: Any) -> list[tuple[dict[str, Any], Any]]:
+    """The groups a person clicked, each matched to the report's own grouping, or a QueryProblem."""
+    if not isinstance(at, list) or not at or len(at) > 2:
+        raise QueryProblem("Click a bar, a slice or a cell to drill into it.")
+    out = []
+    for a in at:
+        a = a if isinstance(a, dict) else {}
+        d = next((x for x in q["dimensions"] if x["field"] == a.get("field")), None)
+        if d is None:
+            raise QueryProblem("That point is not one of this report's groups.")
+        v = a.get("value")
+        if v is not None and not isinstance(v, (str, int, float, bool)):
+            raise QueryProblem("That point is not one of this report's groups.")
+        out.append((d, v))
+    return out
+
+
+def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]:
+    """The report a click drills to: `down` into the clicked group (a date to its finer groups, a first grouping to
+    its second), or `records`, the records behind it. Conditions are only ever added, so a drill never shows more
+    than the report it came from (a link's cut and a board's filters hold). Returns the checked report and its words."""
+    if to not in DRILLS:
+        raise QueryProblem("Drill down, or see the records behind it.")
+    checked = check(cat, q)
+    cq, r = checked.q, checked.record
+    if cq.get("columns"):
+        raise QueryProblem("This is already a list of records.")
+    picked = _picked(r, cq, at)
+    adds: list[dict[str, Any]] = []
+    words: list[str] = []
+    for d, v in picked:
+        f = lookup(r, cq, d["field"])
+        if d.get("bucket"):
+            rng = bucket_range(d["bucket"], v)
+            if rng is None:
+                raise QueryProblem("That date group can't be read, so it can't be drilled into.")
+            adds += [{"field": d["field"], "op": "gte", "value": rng[0].isoformat()},
+                     {"field": d["field"], "op": "lt", "value": rng[1].isoformat()}]
+        elif v is None or v == "" or (getattr(f, "kind", "") == "link" and v == "(none)"):
+            adds.append({"field": d["field"], "op": "empty"})
+        else:
+            adds.append({"field": d["field"], "op": "is", "value": v})
+        words.append(f"{f.label if f else d['field']} {v if v not in (None, '') else '(none)'}")
+    where = list(cq["where"]) + adds
+    said = ", ".join(words)
+    base = {"from": cq["from"], "where": where, "period": cq["period"]}
+    if cq.get("calcs"):
+        base["calcs"] = cq["calcs"]
+    if to == "down":
+        dims = cq["dimensions"]
+        clicked = {d["field"] for d, _ in picked}
+        if len(dims) == 2 and clicked == {dims[0]["field"]}:
+            new_dims = [dims[1]]                                    # the clicked first group, broken down by the second
+        elif len(dims) == 1 and dims[0].get("bucket") in FINER:
+            new_dims = [{"field": dims[0]["field"], "bucket": FINER[dims[0]["bucket"]]}]
+        elif len(dims) == 2 and len(clicked) == 2 and dims[0].get("bucket") in FINER:
+            new_dims = [{"field": dims[0]["field"], "bucket": FINER[dims[0]["bucket"]]}]
+        else:
+            raise QueryProblem("There is nothing finer to break this into. See the records behind it instead.")
+        keys = {m["key"] for m in cq["measures"]} | {d["field"] for d in new_dims}
+        out = {**base, "measures": cq["measures"], "dimensions": new_dims,
+               "sort": cq["sort"] if cq.get("sort") and cq["sort"].get("by") in keys else None,
+               "limit": MAX_LIMIT, "show": "auto"}
+        if cq.get("compare") and not (isinstance(cq["compare"], dict) and len(new_dims) > 1):
+            out["compare"] = cq["compare"]
+        if cq.get("rules"):
+            out["rules"] = cq["rules"]
+        new = check(cat, out).q
+        d = new["dimensions"][0]
+        nf = lookup(r, cq, d["field"])
+        return {"query": new, "said": f"{said}, by {d['bucket'] if d.get('bucket') else (nf.label.lower() if nf else d['field'])}"}
+    # the records behind it: the conditions of a number term stand too (its "Revenue" counts only paid orders)
+    for m in cq["measures"][:1]:
+        where += checked.measure_where.get(m["key"]) or []
+    names: list[str] = []
+    lab = label_field(r)
+    for n in ([lab.name] if lab else []) + [d["field"] for d in cq["dimensions"]] + \
+             [m["field"] for m in cq["measures"] if m.get("field")]:
+        if n and n not in names:
+            names.append(n)
+    for f in r.fields:
+        if len(names) >= RECORD_COLUMNS:
+            break
+        if not f.sensitive and f.kind not in ("id", "file") and f.name not in names and f.name != "id":
+            names.append(f.name)
+    date = next((n for n in names if getattr(lookup(r, cq, n), "kind", "") in _DATES), None)
+    out = {**base, "where": where, "columns": names[:RECORD_COLUMNS], "show": "table",
+           "sort": {"by": date, "order": "desc"} if date else None}
+    return {"query": check(cat, out).q, "said": f"The records behind {said}"}
 
 
 def records(org_id: Any, cat: Catalogue, record_key: str, *, allowed: Any = None, skip: int = 0,
@@ -911,10 +1121,66 @@ def _json(v: Any) -> Any:
     return v
 
 
+SHOW_WORDS = {"number": "one number", "kpi": "a number against its target", "bar": "bars", "line": "a line",
+              "area": "an area", "donut": "a ring", "table": "a table", "stacked": "stacked bars",
+              "combo": "bars with a line", "scatter": "dots", "funnel": "a funnel", "treemap": "blocks",
+              "waterfall": "a waterfall", "heatmap": "a heat map", "map": "a map"}
+
+
+def lat_lng(cols: list[dict[str, Any]]) -> tuple[int, int] | None:
+    """Which two columns are a latitude and a longitude, by their names."""
+    def find(rx: re.Pattern) -> int | None:
+        for i, c in enumerate(cols):
+            if c.get("kind") in ("number", "money") or c.get("role") == "measure":
+                if rx.search(str(c.get("field") or c.get("key") or "")) or rx.search(str(c.get("label") or "").split(" (")[0]) \
+                        or rx.search(re.sub(r"^(Average|Middle|Smallest|Largest) ", "", str(c.get("label") or ""))):
+                    return i
+        return None
+    a, b = find(_LAT), find(_LNG)
+    return (a, b) if a is not None and b is not None and a != b else None
+
+
+def fits(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -> list[str]:
+    """Every way this answer can be drawn so that the picture says something, the best first. A person is offered only
+    these, so no one picks a ring of forty slices or a line through names."""
+    dims = [c for c in cols if c.get("role") == "dimension"]
+    meas = [c for c in cols if c.get("role") == "measure"]
+    n = len(rows)
+    out: list[str] = []
+    if q.get("columns"):
+        return (["map", "table"] if lat_lng(cols) else ["table"])
+    if not dims:
+        if n == 1 and meas:
+            out += ["number", "kpi"] if len(meas) == 1 else ["kpi"]
+        return out + ["table"]
+    timed = bool(dims[0].get("bucket"))
+    if len(dims) == 1:
+        if len(meas) == 1:
+            if timed:
+                out += ["line", "area", "bar", "waterfall"]
+            else:
+                out += ["bar"]
+                if 2 <= n <= 6:
+                    out.append("donut")
+                if 2 <= n <= 12:
+                    out.append("funnel")
+                if n >= 2:
+                    out += ["treemap", "waterfall"]
+        elif len(meas) >= 2:
+            out += ["combo"] + (["scatter"] if n >= 3 else [])
+            if lat_lng(cols):
+                out.append("map")
+    elif len(dims) == 2 and len(meas) == 1:
+        # the second grouping is the series: a line (or a band) each over time, else a stack per bar
+        out += ["line", "area", "stacked", "heatmap"] if timed else ["stacked", "heatmap"]
+    out.append("table")
+    return list(dict.fromkeys(out))
+
+
 def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -> str:
     """The chart for the shape (spec §3.4), unless the object asks for one."""
     if q.get("columns"):
-        return "table"
+        return "map" if q.get("show") == "map" else "table"
     if q.get("show") and q["show"] != "auto":
         return q["show"]
     dims = [c for c in cols if c["role"] == "dimension"]

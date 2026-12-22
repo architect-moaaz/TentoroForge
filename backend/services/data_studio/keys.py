@@ -1,4 +1,4 @@
-"""Data Studio keys (plan 2026-12-22-data-studio-bi.md, part 4): how an outside tool — Power BI, Excel, Tableau,
+"""Data Studio keys (plan 2026-12-22-data-studio-bi.md, part 4): how an outside tool — Excel, Google Sheets,
 Looker, a script — reads Studio's agreed numbers without per-tool code.
 
 A key is read-only, made by a data owner, limited to chosen reports, boards and datasets, and reads as one person:
@@ -7,7 +7,7 @@ digest is stored; the key is shown once.
 
 What a tool reads, the same three ways for every item:
 - CSV and JSON — a report's answer, a board tile's answer, or a dataset's records;
-- OData v4 — one entity set per report, board tile and dataset table, which Power BI, Excel and Tableau connect to
+- OData v4 — one entity set per report, board tile and dataset table, which Excel and most BI tools connect to
   natively (and refresh). `$top`, `$skip` and `$select` are honoured; a query option Studio does not answer
   (`$filter`, `$orderby`, `$expand`…) is refused in words rather than ignored, since ignoring one would hand back
   rows the tool believes were filtered.
@@ -62,7 +62,7 @@ def view(key: Any, names: dict[str, str] | None = None) -> dict[str, Any]:
 
 def token_from(headers: Any, query: Any) -> str | None:
     """The key, from wherever the tool puts it: `Authorization: Bearer …`, Basic (as the user name or the password —
-    Excel and Power BI ask for both), `X-Studio-Key`, or `?key=` (a tool that can only take an address)."""
+    Excel asks for both), `X-Studio-Key`, or `?key=` (a tool that can only take an address)."""
     import base64
 
     auth = str(headers.get("authorization") or "")
@@ -100,7 +100,7 @@ def sets_for(cat: Any, items: list[Any], reports: dict[str, dict[str, dict[str, 
             out.append({"name": set_name(it.name, short), "item": it, "kind": "answer", "title": it.name})
         elif it.kind == "board":
             for t in (it.body or {}).get("tiles") or []:
-                if t.get("kind") in ("text", "powerbi") or not B.tile_query(t, reports.get(str(it.id)) or {}):
+                if t.get("kind") == "text" or not B.tile_query(t, reports.get(str(it.id)) or {}):
                     continue
                 out.append({"name": set_name(it.name, t.get("title") or str(t.get("id")), short), "item": it,
                             "kind": "answer", "tile": str(t.get("id")), "title": f"{it.name}: {t.get('title') or 'tile'}"})
