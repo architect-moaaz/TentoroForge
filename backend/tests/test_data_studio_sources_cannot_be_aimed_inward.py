@@ -174,7 +174,8 @@ def test_a_redirect_to_an_inward_address_is_stopped_at_the_hop():
     import httpx
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "data.example.invalid":
+        # the request goes to the address that was checked; the site's own name stays in the Host header
+        if request.headers["host"] == "data.example.invalid":
             return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
         pytest.fail(f"followed to {request.url}")
 
@@ -234,3 +235,35 @@ def test_a_mongo_srv_name_has_every_server_it_lists_checked(monkeypatch):
     monkeypatch.setattr(S, "_srv_targets", lambda name: ["shard-00.example.com", "inside.example.com"])
     with pytest.raises(S.SourceProblem, match="private network"):
         S.Mongo()._client({"uri": "mongodb+srv://u:p@cluster.example.com/db", "database": "db"})
+
+
+# ── DNS rebinding: the address that was checked is the address that is used ─────────────────────
+
+def test_a_name_that_turns_private_after_the_first_look_is_refused(monkeypatch):
+    import httpx
+
+    answers = iter(["93.184.216.34", "127.0.0.1", "127.0.0.1"])  # public first, then the machine itself
+    monkeypatch.setattr(S.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", (next(answers), 0))])
+    with pytest.raises(S.SourceProblem):
+        S.http_get("https://rebind.example/feed", transport=_mock(lambda r: pytest.fail("a request was made")))
+
+
+def test_a_web_fetch_connects_by_the_checked_address_and_keeps_the_sites_name(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(S.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))])
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.host, request.headers["host"], request.extensions.get("sni_hostname")))
+        return httpx.Response(200, content=b"ok")
+
+    assert S.http_get("https://site.example/feed", transport=_mock(handler)).status_code == 200
+    assert seen == [("93.184.216.34", "site.example", "site.example")]
+
+
+def test_a_database_is_reached_by_the_address_that_was_checked(monkeypatch):
+    monkeypatch.setattr(S.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))])
+    assert S.pinned("db.example.com") == "93.184.216.34"
+    dsn = S.Postgres()._dsn({"host": "db.example.com", "database": "d", "user": "u", "password": "p"})
+    assert "hostaddr=93.184.216.34" in dsn and "host=db.example.com" in dsn
