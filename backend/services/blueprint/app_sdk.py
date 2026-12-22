@@ -507,6 +507,8 @@ def widget_query(doc: dict, widget: dict) -> dict | None:
         for k in ("timeField", "window", "sort", "limit"):
             if src.get(k) is not None:
                 out[k] = src[k]
+        if src.get("where"):
+            out["where"] = [dict(c) for c in src["where"] if isinstance(c, dict)]
         return out
     if op == "aggregate":
         return {"op": "query", "entity": name, "filter": filt, "dimensions": [],

@@ -504,4 +504,63 @@ def _systems() -> tuple[Connector, ...]:
     return (microsoft365, google_calendar, salesforce, hubspot, twilio, docusign)
 
 
-BUILT_IN: tuple[Connector, ...] = _mail() + _sign_ins() + _maps_and_mews() + _systems()
+def _channels() -> tuple[Connector, ...]:
+    """A Teams or Slack channel Forge posts into (Data Studio alerts), by the channel's incoming-webhook address.
+    The address is the key: anyone holding it can post there, so it is sealed like a password. Its test posts one
+    short message, the only harmless call a webhook has."""
+    teams_card = {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": {
+        "type": "AdaptiveCard", "version": "1.4", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "body": [{"type": "TextBlock", "text": "{{in.text}}", "wrap": True}]}}]}
+    hook = ErrorRule(r"404|not found|invalid_token|no_service|channel_not_found",
+                     "The channel no longer takes messages at that address.",
+                     "Make a new incoming webhook for the channel and paste its address here.")
+    teams = Connector(
+        "teams_channel", "Teams channel", "Messages", "Posts Data Studio alerts into a Microsoft Teams channel.", SYSTEM,
+        (Field("webhook_url", "Webhook address", secret=True, required=True,
+               help="In Teams: the channel → Workflows → “Post to a channel when a webhook request is received”; "
+                    "copy the address it gives."),),
+        tags=("teams", "microsoft", "alert", "channel"), base_url="{{key.webhook_url}}",
+        test=Request("POST", "", body={**teams_card, "attachments": [{**teams_card["attachments"][0], "content": {
+            **teams_card["attachments"][0]["content"], "body": [{"type": "TextBlock", "text": "Forge is connected to this channel."}]}}]}),
+        actions=(Action("post_message", "Post a message", "Posts a message in the channel.",
+                        (Input("text", "Message", "long_text", True),), Request("POST", "", body=teams_card)),),
+        errors=(hook,))
+    slack = Connector(
+        "slack_channel", "Slack channel", "Messages", "Posts Data Studio alerts into a Slack channel.", SYSTEM,
+        (Field("webhook_url", "Webhook address", secret=True, required=True,
+               help="In Slack: your app → Incoming Webhooks → Add New Webhook to Workspace, pick the channel, "
+                    "copy the address.", help_url="https://api.slack.com/messaging/webhooks"),),
+        tags=("slack", "alert", "channel"), base_url="{{key.webhook_url}}",
+        test=Request("POST", "", body={"text": "Forge is connected to this channel."}),
+        actions=(Action("post_message", "Post a message", "Posts a message in the channel.",
+                        (Input("text", "Message", "long_text", True),), Request("POST", "", body={"text": "{{in.text}}"})),),
+        errors=(hook,))
+    return (teams, slack)
+
+
+#: Where a channel's webhook may point: the provider's own hosts, never an address someone typed to reach elsewhere.
+CHANNEL_HOSTS = {"slack_channel": ("hooks.slack.com",),
+                 "teams_channel": (".webhook.office.com", ".logic.azure.com", ".environment.api.powerplatform.com")}
+
+
+def _bi_tools() -> tuple[Connector, ...]:
+    """Outside BI tools Data Studio manages (`services.data_studio.powerbi`). Their calls are the adapter's own, not
+    actions: what they do is decided in Data Studio's Tools page, never by a workflow."""
+    powerbi = Connector(
+        "powerbi", "Power BI", "BI tools",
+        "Lets Data Studio list a Power BI workspace's reports and models, refresh them after each copy, and show its "
+        "reports on boards.", SYSTEM,
+        (Field("tenant_id", "Tenant (directory) ID", required=True,
+               help="Microsoft Entra admin center → the app registration → Overview."),
+         Field("client_id", "App (client) ID", required=True),
+         Field("client_secret", "Client secret", secret=True, required=True,
+               help="The app registration → Certificates & secrets → New client secret; copy its Value."),
+         Field("workspace_id", "Workspace ID", required=True,
+               help="Open the workspace in Power BI: the id is in the address, app.powerbi.com/groups/<id>/…")),
+        tags=("power bi", "powerbi", "microsoft", "bi", "fabric"),
+        setup=(),
+        docs_url="https://learn.microsoft.com/power-bi/developer/embedded/embed-service-principal")
+    return (powerbi,)
+
+
+BUILT_IN: tuple[Connector, ...] = _mail() + _sign_ins() + _maps_and_mews() + _systems() + _channels() + _bi_tools()

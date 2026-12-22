@@ -12,6 +12,7 @@
 
 import { db } from "@/db";
 import { eq, isNull, ilike, or, and, desc, asc, count, countDistinct, sum, avg, min, max, gte, lt, inArray, sql, getTableName, getTableColumns, type SQL } from "drizzle-orm";
+import { ne, gt, lte, isNotNull } from "drizzle-orm";
 // FK-role authority — decides which columns to auto-fill from the current user.
 // A `domain` FK (target != users) is NEVER user-filled; only `actor` columns are.
 // Absent-table (registry-less app) → legacy name-based fallback below.
@@ -20,6 +21,7 @@ import type { PgTableWithColumns } from "drizzle-orm/pg-core";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { windowStart, priorWindow } from "./data-engine/aggregate-window";
+import { windowEnd } from "./data-engine/aggregate-window";
 // Slice-4 encrypt-at-rest. sensitiveColumnsFor() returns {} for entities
 // with no sensitive columns, so every helper below is a no-op fast-path on
 // non-sensitive entities — zero overhead for plain CRUD.
@@ -284,6 +286,11 @@ function _fold(fn: string, values: unknown[]): number | null {
   if (fn === "sum") return nums.reduce((a, b) => a + b, 0);
   if (!nums.length) return null;
   if (fn === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
+  if (fn === "median") {
+    const sorted = [...nums].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
   return fn === "min" ? Math.min(...nums) : Math.max(...nums);
 }
 
@@ -2284,9 +2291,12 @@ export type QuerySource = {
   measures: QueryMeasure[];
   dimensions?: QueryDimension[];
   filter?: Record<string, unknown>;
+  /** Conditions beyond equality, every one of which a row meets — Data Studio's words (QueryCondition). */
+  where?: QueryCondition[];
   timeField?: string;
   /** The period the widget always reads on `timeField` — "today", "week",
-   *  "month", "last_7_days", "last_30_days", "year". Applied with `range`. */
+   *  "month", "last_7_days", "last_30_days", "year", or one of Data Studio's
+   *  names ("last_month", "this_quarter"…). Applied with `range`. */
   window?: string;
   range?: { from?: string | Date | null; to?: string | Date | null };
   sort?: { by: string; order?: "asc" | "desc" };
@@ -2294,6 +2304,71 @@ export type QuerySource = {
 };
 
 export type QueryRow = Record<string, string | number | boolean | null>;
+
+export type QueryCondition = {
+  field: string;
+  op: "is" | "is_not" | "in" | "gt" | "gte" | "lt" | "lte" | "between" | "contains" | "empty" | "not_empty";
+  value?: unknown;
+};
+
+/** A column that keeps dates or moments: its bounds are compared as dates. */
+function _isDateColumn(col: any): boolean {
+  const t = String(col?.columnType ?? "");
+  return col?.dataType === "date" || /^PgDate|^PgTimestamp/i.test(t);
+}
+
+/** A column that keeps text: compared without regard to capitals, as Data Studio does. */
+function _isTextColumn(col: any): boolean {
+  return col?.dataType === "string" && !_isDateColumn(col);
+}
+
+/**
+ * One condition as SQL, on the entity's own column. A value names the reader as
+ * a filter does ("$user.id"). An unknown op or a value of the wrong shape adds
+ * a condition that matches nothing — never one that quietly matches everything.
+ */
+export function conditionSql(c: QueryCondition, cols: Record<string, any>, ctx: DataEngineContext = {}): SQL | null {
+  const col = cols[c.field];
+  if (col === undefined) return null;
+  const nothing = sql`false`;
+  const own = (v: unknown) => (withReader({ [c.field]: v }, ctx, cols) as Record<string, unknown>)[c.field];
+  const bound = (v: unknown) => {
+    const x = own(v);
+    if (_isDateColumn(col) && (typeof x === "string" || x instanceof Date)) {
+      const d = asDate(x as any);
+      return d ? dateBound(col, d) : x;
+    }
+    return x;
+  };
+  const text = _isTextColumn(col);
+  switch (c.op) {
+    case "empty": return or(isNull(col), sql`${col}::text = ''`) as SQL;
+    case "not_empty": return and(isNotNull(col), sql`${col}::text <> ''`) as SQL;
+    case "contains": return c.value === undefined || c.value === null ? nothing : ilike(sql`${col}::text` as any, `%${String(own(c.value))}%`);
+    case "in": {
+      if (!Array.isArray(c.value) || !c.value.length) return nothing;
+      const vals = c.value.map(own);
+      return text ? inArray(sql`lower(${col}::text)` as any, vals.map((v) => String(v).toLowerCase())) : inArray(col, vals as any[]);
+    }
+    case "between": {
+      if (!Array.isArray(c.value) || c.value.length !== 2) return nothing;
+      return and(gte(col, bound(c.value[0]) as any), lte(col, bound(c.value[1]) as any)) as SQL;
+    }
+    case "is": case "is_not": {
+      if (c.value === undefined) return nothing;
+      const v = own(c.value);
+      if (text && typeof v === "string") {
+        return c.op === "is" ? sql`lower(${col}::text) = lower(${v})` : sql`lower(${col}::text) <> lower(${v})`;
+      }
+      return c.op === "is" ? eq(col, v as any) : ne(col, v as any);
+    }
+    case "gt": return c.value === undefined ? nothing : gt(col, bound(c.value) as any);
+    case "gte": return c.value === undefined ? nothing : gte(col, bound(c.value) as any);
+    case "lt": return c.value === undefined ? nothing : lt(col, bound(c.value) as any);
+    case "lte": return c.value === undefined ? nothing : lte(col, bound(c.value) as any);
+  }
+  return nothing;
+}
 
 const _QUERY_BUCKETS = new Set(["day", "week", "month", "quarter", "year"]);
 const _QUERY_MAX_ROWS = 1000;
@@ -2403,6 +2478,7 @@ export async function resolveQuery(
       m.aggregation === "sum" ? sum(c) :
       m.aggregation === "avg" ? avg(c) :
       m.aggregation === "min" ? min(c) :
+      m.aggregation === "median" ? sql`percentile_cont(0.5) within group (order by ${c})` :
                                 max(c);
   });
 
@@ -2410,6 +2486,12 @@ export async function resolveQuery(
     if (cols[k] === undefined || v === undefined) continue;
     if (Array.isArray(v)) { if (v.length) conds.push(inArray(cols[k], v as any[])); }
     else conds.push(eq(cols[k], v as any));
+  }
+  // Conditions beyond equality (a Studio report's): a condition on a column the entity lacks is a chart that
+  // cannot be right, so it reads nothing rather than everything.
+  for (const c of source.where || []) {
+    const cond = c && cols[c.field] !== undefined ? conditionSql(c, cols, ctx) : sql`false`;
+    if (cond) conds.push(cond);
   }
   const timeField = source.timeField && cols[source.timeField] !== undefined
     ? source.timeField
@@ -2424,6 +2506,8 @@ export async function resolveQuery(
   // Today" counted every drink ever logged without it (m1dck85j).
   const windowFrom = timeField ? windowStart(source.window) : null;
   if (windowFrom) conds.push(gte(cols[timeField!], dateBound(cols[timeField!], windowFrom) as any));
+  const windowTo = timeField ? windowEnd(source.window) : null;
+  if (windowTo) conds.push(lt(cols[timeField!], dateBound(cols[timeField!], windowTo) as any));
 
   // Sort: an explicit measure key or dimension field; else chronological on a
   // bucketed axis; else the first measure, largest first (a ranking).

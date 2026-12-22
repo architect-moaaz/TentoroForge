@@ -263,6 +263,9 @@ async def run(connector: C.Connector, keys: dict[str, str], *, redirect_uri: str
             return await _maps(connector, keys, http)
         if connector.id == "mews":
             return await _mews(connector, keys, http)
+        if connector.id == "powerbi":
+            from services.data_studio import powerbi
+            return await powerbi.check(keys)
         return await _call(connector, keys, http)
     except Exception as exc:  # noqa: BLE001 — a check that broke is said, never a 500
         logger.exception("[connections] testing %s failed", connector.id)

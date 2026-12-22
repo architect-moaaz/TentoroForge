@@ -167,7 +167,11 @@ export function suggestions(o: Overview | undefined): string[] {
 
 export type Level = "owner" | "editor" | "viewer";
 
-export interface Me { user_id: string; is_admin: boolean; can_create: boolean; can_connect: boolean; can_write: boolean; links_allowed: boolean }
+export interface Me {
+  user_id: string; email?: string; is_admin: boolean; can_create: boolean; can_connect: boolean; can_write: boolean; links_allowed: boolean;
+  /** Agrees terms and marks items Trusted: owners, admins and whoever the organisation added. */
+  is_data_owner?: boolean;
+}
 
 export interface ItemSummary {
   id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed"; name: string; folder_id: string | null;
@@ -180,12 +184,49 @@ export interface ItemSummary {
     source_kind?: string; tables?: number;
     /** A term: what it is about, in its author's words, and whether it works out a number. */
     means?: string; number?: boolean;
+    term_kind?: TermKind; status?: "agreed" | "proposed"; proposal?: boolean;
   };
 }
 export interface Item extends ItemSummary { body: Record<string, any> }
 
+/** What a term is: picks records, works out a number, divides one agreed number by another, or only words. */
+export type TermKind = "records" | "number" | "rate" | "words";
+export interface TermProposal { body: Record<string, any>; name: string | null; by: string; at: string; note: string }
+export interface ItemRef { id?: string; kind: string; name: string; trusted?: boolean; via?: string; missing?: boolean }
+export interface Lineage { uses: ItemRef[]; used_by: ItemRef[]; hidden: number }
+export interface Usage { opens_30d: number; people_30d: number; opens_90d: number; people_90d: number; last_opened: string | null }
+export type ImpactSide = { number?: unknown } | { rows: number; total: number | null } | { cannot: string };
+export interface Impact {
+  reports: (ItemRef & { label: string; before?: ImpactSide; after?: ImpactSide; changes?: boolean })[];
+  /** own_rows: the numbers are only the rows this person may see (an admin's are every row). */
+  row_rules: (ItemRef & { says: string })[]; more: number; own_rows: boolean; notes?: string[]; hidden?: number; nothing_waiting?: boolean;
+}
+
+/** One of an app's own charts (a Blueprint widget), as Data Studio lists it. */
+export interface AppChart {
+  app: string; app_name: string; id: string; key: string | null; label: string; kind: string; mark: string | null; description: string;
+  page: { id: string; name: string; route: string; access: string };
+  terms: string[]; older_terms: { name: string; was?: number; now?: number; gone?: boolean }[]; by_studio: boolean;
+  report: Record<string, any> | null; cannot?: string;
+  studio_changed_at: string | null; not_on_test: boolean; not_on_production: boolean;
+}
+export interface AppPage { id: string; name: string; route: string; access: string; coded: boolean }
+export interface AppWithCharts {
+  short_id: string; name: string; project_id: string; charts: AppChart[]; pages: AppPage[];
+  live: { design_version?: number | string; test: { version: string | null; at: string | null } | null; production: { version: string | null; at: string | null } | null };
+}
+
+export function termKind(body: Record<string, any> | undefined): TermKind {
+  if (body?.rate) return "rate";
+  if (body?.measure) return "number";
+  if (body?.where?.length) return "records";
+  return "words";
+}
+
 export interface Tile {
-  id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
+  id: string; kind: "report" | "text" | "powerbi"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
+  /** A Power BI tile (plan 2026-12-22 §6.2): the connection and report it shows, and Power BI's secure-embed address. */
+  connection?: string; report?: string; embed_url?: string;
   query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
   error?: string; note?: string;
 }
@@ -230,7 +271,43 @@ export const studio2 = {
   item: (orgId: string, id: string) => api.get<Item>(`${b2(orgId)}/items/${id}`),
   create: (orgId: string, body: { kind: string; name: string; body: Record<string, unknown>; folder_id?: string | null }) =>
     api.post<Item>(`${b2(orgId)}/items`, body),
-  save: (orgId: string, id: string, body: { name?: string; body?: Record<string, unknown> }) => api.put<Item>(`${b2(orgId)}/items/${id}`, body),
+  save: (orgId: string, id: string, body: { name?: string; body?: Record<string, unknown>; note?: string }) => api.put<Item>(`${b2(orgId)}/items/${id}`, body),
+  acceptTerm: (orgId: string, id: string) => api.post<Item>(`${b2(orgId)}/terms/${id}/accept`),
+  turnDownTerm: (orgId: string, id: string) => api.post<{ removed: boolean; item?: Item }>(`${b2(orgId)}/terms/${id}/turn-down`),
+  impact: (orgId: string, id: string) => api.get<Impact>(`${b2(orgId)}/terms/${id}/impact`),
+  addAlert: (orgId: string, id: string, body: Record<string, unknown>) => api.post<Alert>(`${b2(orgId)}/items/${id}/alerts`, body),
+  alerts: (orgId: string) => api.get<{ alerts: Alert[]; is_data_owner: boolean }>(`${b2(orgId)}/alerts`),
+  itemAlerts: (orgId: string, id: string) => api.get<Alert[]>(`${b2(orgId)}/items/${id}/alerts`),
+  changeSchedule: (orgId: string, sid: string, body: Record<string, unknown>) => api.patch<Alert>(`${b2(orgId)}/schedules/${sid}`, body),
+  deleteSchedule: (orgId: string, sid: string) => api.delete<void>(`${b2(orgId)}/schedules/${sid}`),
+  checkAlert: (orgId: string, sid: string) => api.post<{ state: AlertState; said: string; value?: number | null }>(`${b2(orgId)}/alerts/${sid}/check`),
+  alertHistory: (orgId: string, sid: string) => api.get<AlertCheck[]>(`${b2(orgId)}/alerts/${sid}/history`),
+  channels: (orgId: string) => api.get<Channel[]>(`${b2(orgId)}/channels`),
+  embeds: (orgId: string, itemId: string) => api.get<Embed[]>(`${b2(orgId)}/items/${itemId}/embeds`),
+  embed: (orgId: string, itemId: string, body: { app: string; page_id?: string }) =>
+    api.post<Embed & { placed?: { in_code: boolean; says?: string }; note: string; door: { ready: boolean } }>(`${b2(orgId)}/items/${itemId}/embeds`, body),
+  embedOff: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/embeds/${id}`),
+  tools: (orgId: string) => api.get<{ powerbi: PowerBIConnection[]; untried: string }>(`${b2(orgId)}/tools`),
+  chooseRefresh: (orgId: string, connectionId: string, models: { id: string; name: string }[]) =>
+    api.put<{ refresh_after_copy: string[] }>(`${b2(orgId)}/tools/${connectionId}`, { models }),
+  refreshModel: (orgId: string, connectionId: string, modelId: string, name: string) =>
+    api.post<{ run_id: string; status: string; said: string }>(`${b2(orgId)}/tools/${connectionId}/models/${encodeURIComponent(modelId)}/refresh?name=${encodeURIComponent(name)}`, {}),
+  powerbiToBoard: (orgId: string, connectionId: string, body: { board_id: string; report_id: string; title: string }) =>
+    api.post<{ board_id: string; tile_id: string }>(`${b2(orgId)}/tools/${connectionId}/to-board`, body),
+  keys: (orgId: string) => api.get<StudioKey[]>(`${b2(orgId)}/keys`),
+  makeKey: (orgId: string, body: { name: string; items: string[]; acts_as?: string; expires_in_days?: number }) =>
+    api.post<StudioKey & { key: string }>(`${b2(orgId)}/keys`, body),
+  revokeKey: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/keys/${id}`),
+  health: (orgId: string) => api.get<Health>(`${b2(orgId)}/health`),
+  appCharts: (orgId: string) => api.get<{ apps: AppWithCharts[]; can_change: boolean }>(`${b2(orgId)}/app-charts`),
+  saveAppChart: (orgId: string, app: string, widgetId: string, body: { query?: Record<string, unknown> | null; label?: string }) =>
+    api.put<{ widget: { id: string; key: string; label: string }; renamed?: unknown }>(`${b2(orgId)}/app-charts/${app}/${widgetId}`, body),
+  placeAppChart: (orgId: string, app: string, body: { page_id: string; query: Record<string, unknown>; label: string }) =>
+    api.post<{ widget: { id: string; key: string; label: string }; placed: { in_code: boolean; says?: string } }>(`${b2(orgId)}/app-charts/${app}`, body),
+  checkAppChart: (orgId: string, app: string, widgetId: string, body: { query: Record<string, unknown>; label?: string }) =>
+    api.post<{ ok: boolean; cannot?: string; cannot_run?: string; answer?: Answer }>(`${b2(orgId)}/app-charts/${app}/${widgetId}/check`, body),
+  lineage: (orgId: string, id: string) => api.get<Lineage>(`${b2(orgId)}/items/${id}/lineage`),
+  usage: (orgId: string, id: string) => api.get<Usage>(`${b2(orgId)}/items/${id}/usage`),
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
@@ -400,3 +477,72 @@ export function sayAnswer(a: Pick<Answer, "chart" | "columns" | "rows" | "query"
 export function sayText(a: Pick<Answer, "chart" | "columns" | "rows" | "query">): string {
   return sayAnswer(a).map((p) => (typeof p === "string" ? p : p.n)).join("");
 }
+
+
+// ── alerts and Health (plan 2026-12-22, part 3) ─────────────────────────────
+
+export type AlertState = "ok" | "firing" | null;
+export type AlertWhen =
+  | { kind: "above" | "below"; value: number }
+  | { kind: "change"; percent: number }
+  | { kind: "stale"; hours: number; field?: string };
+
+/** Any schedule (an export, a feed or an alert) as the schedules routes give it. */
+export type Alert = {
+  id: string; what: "alert" | "export" | "feed"; item_id: string;
+  item: { id: string; name: string; kind: string } | null;
+  name: string | null; words: string | null; check: string; every: Record<string, unknown>;
+  rule: { when?: AlertWhen; repeat?: "once" | "every"; email?: boolean; channels?: string[]; check?: string;
+          watch?: { name: string; tile?: string | null; measure?: string } } | null;
+  state: AlertState; enabled: boolean; deliver: { emails?: string[]; principals?: unknown[] };
+  snoozed_until: string | null; next_at: string | null; last_at: string | null;
+  last_result: string | null; stopped_why: string | null; created_by: string;
+};
+export type AlertCheck = { at: string | null; state: AlertState; said: string; value: unknown; told: number | null; snoozed: boolean | null };
+export type Channel = { id: string; label: string; kind: "teams_channel" | "slack_channel"; ready: boolean };
+export type Health = {
+  copy: { state?: string; finished_at: string | null; refresh_minutes: number; old: boolean };
+  apps: { short_id: string; name: string; copied_at: string | null; from?: string; rows: number; tables: number;
+          failed: { table: string; said: string }[]; error?: string | null }[];
+  feeds: { id: string; name: string; kind: string; last: null | { status: string; at: string | null; rows_in: number; set_aside: number; said: string | null } }[];
+  schedules: Alert[];
+  ask: { usd: number; calls: number };
+  boards: { most: { id: string; name: string; opens_30d: number }[]; unused: { id: string; name: string; opens_30d: number }[] };
+  tools?: ToolRun[];
+};
+
+// ── Outside BI tools: Power BI (plan 2026-12-22, §6.2) ──────────────────────
+
+export type ToolRun = { connection: string; model: string; name: string | null; status: string; said: string | null;
+                        started_at: string | null; ended_at: string | null; why: string | null };
+export type PowerBIConnection = {
+  id: string; label: string; error?: string; refresh_after_copy: string[]; runs: ToolRun[];
+  workspace?: { id: string; name: string };
+  reports?: { id: string; name: string; model: string | null; web_url: string | null; embed_url: string }[];
+  models?: { id: string; name: string; set_up_by: string | null; refreshable: boolean; web_url: string | null;
+             last_refresh: null | { status: string; started?: string | null; ended?: string | null; said?: string | null } }[];
+};
+
+// ── Studio keys (plan 2026-12-22, part 4) ───────────────────────────────────
+
+export type StudioKey = {
+  id: string; name: string; last4: string; items: { id: string; name: string | null }[]; acts_as: string;
+  expires_at: string | null; revoked_at: string | null; last_used_at: string | null; uses: number; created_at: string | null;
+};
+
+/** Where an outside tool reads, by the platform's own address. */
+export function feedUrls(orgId: string, origin: string) {
+  const root = `${origin}/api/studio-feeds/${orgId}`;
+  return {
+    odata: `${root}/odata`,
+    csv: (id: string) => `${root}/items/${id}.csv`,
+    json: (id: string) => `${root}/items/${id}.json`,
+  };
+}
+
+// ── A board on an app page (plan 2026-12-22, §4.4) ──────────────────────────
+
+export type Embed = {
+  id: string; item_id: string; item_name: string | null; app: string; page_id: string | null; on: boolean;
+  opens: number; last_opened_at: string | null; created_at: string | null; snippet: string;
+};

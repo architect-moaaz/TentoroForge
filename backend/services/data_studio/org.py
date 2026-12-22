@@ -69,7 +69,8 @@ async def catalogue_for(db: AsyncSession, org_id: uuid.UUID, *, as_copied: bool 
                         for x in b["output_fields"]])]))
     terms = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "term",
                                                        StudioItem.deleted_at.is_(None)))).scalars().all()
-    cat.terms = {t.name.strip().lower(): {"name": t.name.strip(), **(t.body or {})} for t in terms if t.name.strip()}
+    from services.data_studio import terms as T
+    cat.terms = T.for_catalogue(list(terms))           # agreed only: a proposal changes no number until it is accepted
     if as_copied:
         from services.data_studio import store
         only_what_was_copied(cat, store.manifest(org_id))

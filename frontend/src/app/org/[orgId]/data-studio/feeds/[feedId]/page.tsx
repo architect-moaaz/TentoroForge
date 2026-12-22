@@ -52,6 +52,10 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
   const [words, setWords] = useState("");
   const [picked, setPicked] = useState<number | null>(null);
   const [result, setResult] = useState<any>(null);
+  // Databases and buckets brought in as sources can receive a feed's rows (data owners only; plan 2026-12-22 part 4).
+  const { data: sourceItems } = useQuery({ queryKey: ["studio-items", orgId, "source"], queryFn: () => studio2.items(orgId, "source") });
+  const receivers = (sourceItems ?? []).filter((x) => ["postgres", "redshift", "s3", "gcs"].includes(x.glance?.source_kind ?? ""));
+  const isOwner = !!(overview?.me?.is_data_owner ?? overview?.me?.is_admin);
   useEffect(() => {
     if (body) return;
     if (item) { setBody(item.body as Body); setName(item.name); return; }
@@ -184,12 +188,22 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
           {addStep.isError && <Notice tone="bad">{addStep.error instanceof ApiError ? addStep.error.message : "That step couldn’t be worked out. Try saying it another way."}</Notice>}
         </Stage>
         <Stage n={3} title="Where they go">
-          <select aria-label="Where the rows go" value={body.to.kind === "dataset" ? "__dataset" : body.to.record ?? ""} onChange={(e) =>
-            setBody({ ...body, mapping: {}, to: e.target.value === "__dataset" ? { kind: "dataset", name: `${name} output` } : { kind: "app", record: e.target.value, side: "test", match_on: "" } })} className={field}>
+          <select aria-label="Where the rows go"
+            value={body.to.kind === "dataset" ? "__dataset" : body.to.kind === "outside" ? `__out:${body.to.source}` : body.to.record ?? ""} onChange={(e) => {
+              const v = e.target.value;
+              setBody({ ...body, mapping: {}, to: v === "__dataset" ? { kind: "dataset", name: `${name} output` }
+                : v.startsWith("__out:") ? { kind: "outside", source: v.slice(6), table: body.to.table || "studio_" + name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") }
+                : { kind: "app", record: v, side: "test", match_on: "" } });
+            }} className={field}>
             <option value="">Pick where</option>
             <option value="__dataset">A new dataset in Data Studio</option>
             {appRecords.map((r) => <option key={r.key} value={r.key}>{r.appName}: {r.name}</option>)}
+            {isOwner && receivers.map((x) => <option key={x.id} value={`__out:${x.id}`}>Out to {x.name} (a table there)</option>)}
           </select>
+          {body.to.kind === "outside" && <>
+            <input aria-label="Table name there" value={body.to.table ?? ""} onChange={(e) => setTo({ table: e.target.value })} className={field} />
+            <p className="text-[13px] leading-relaxed text-ds-ink-2">Each run replaces this table with the feed’s rows, so tools that read that database or bucket see Data Studio’s numbers. Data Studio only ever replaces a table it made: if one with this name is already there, the run stops and says so.</p>
+          </>}
           {body.to.kind === "dataset" && <input aria-label="Dataset name" value={body.to.name ?? ""} onChange={(e) => setTo({ name: e.target.value })} className={field} />}
           {toApp && body.to.record && <>
             <p className="text-[13px] leading-relaxed text-ds-ink-2">{side === "production"

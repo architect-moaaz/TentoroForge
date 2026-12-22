@@ -27,7 +27,12 @@ from services.react_editor.service import EditorError, Project, _live, load_blue
 logger = logging.getLogger(__name__)
 
 MARKS = ("bar", "line", "area", "pie", "donut", "funnel", "radar", "scatter", "heatmap", "treemap", "sunburst", "graph", "map")
-AGGREGATIONS = ("count", "count_distinct", "sum", "avg", "min", "max")
+AGGREGATIONS = ("count", "count_distinct", "sum", "avg", "min", "max", "median")
+#: Conditions beyond equality (`QueryCondition`), the words Data Studio's reports use.
+CONDITION_OPS = ("is", "is_not", "in", "gt", "gte", "lt", "lte", "between", "contains", "empty", "not_empty")
+#: The periods a chart counts back over (`QueryWindow`).
+WINDOWS = ("today", "week", "month", "last_7_days", "last_30_days", "year", "yesterday", "this_week", "last_week",
+           "this_month", "last_month", "last_90_days", "this_quarter", "this_year", "last_year")
 BUCKETS = ("day", "week", "month", "quarter", "year")
 UNITS = ("number", "currency", "percent", "duration", "date", "text")
 SIZES = ("sm", "md", "lg", "full")
@@ -149,6 +154,34 @@ def _from_spec(doc: dict, page_id: str, spec: dict[str, Any], base: dict | None 
                 continue
             filt[str(k)] = [str(x) for x in v] if isinstance(v, list) else v
         src["filter"] = filt
+    if "where" in spec:
+        conds = []
+        for c in spec.get("where") or []:
+            if not isinstance(c, dict) or not c.get("field"):
+                continue
+            if c.get("op") not in CONDITION_OPS:
+                raise EditorError(422, "bad-condition", f"“{c.get('op')}” is not a condition a chart knows.")
+            row = {"field": str(c["field"]), "op": c["op"]}
+            if c["op"] not in ("empty", "not_empty"):
+                if c["op"] == "between" and not (isinstance(c.get("value"), list) and len(c["value"]) == 2):
+                    raise EditorError(422, "bad-condition", "“Between” needs two ends.")
+                if c["op"] == "in" and not isinstance(c.get("value"), list):
+                    raise EditorError(422, "bad-condition", "“Is one of” needs a list.")
+                row["value"] = c.get("value")
+            conds.append(row)
+        if len(conds) > 20:
+            raise EditorError(422, "bad-condition", "A chart takes at most twenty conditions.")
+        if conds:
+            src["where"] = conds
+        else:
+            src.pop("where", None)
+    if "window" in spec:
+        if spec["window"] in (None, ""):
+            src.pop("window", None)
+        elif spec["window"] not in WINDOWS:
+            raise EditorError(422, "bad-window", f"“{spec['window']}” is not a period a chart knows.")
+        else:
+            src["window"] = spec["window"]
     for k in ("timeField", "sort", "limit"):
         if k in spec:
             if spec[k] in (None, "", {}):
@@ -161,6 +194,14 @@ def _from_spec(doc: dict, page_id: str, spec: dict[str, Any], base: dict | None 
         except (TypeError, ValueError):
             src.pop("limit")
     w["dataSource"] = src
+    if "studio" in spec:
+        # written from Data Studio: the report it was made from and the Terms written in (Widget.studio)
+        if isinstance(spec["studio"], dict) and isinstance(spec["studio"].get("query"), dict):
+            w["studio"] = {"query": spec["studio"]["query"],
+                           "terms": [{"name": str(t.get("name")), "version": int(t.get("version") or 1)}
+                                     for t in spec["studio"].get("terms") or [] if isinstance(t, dict) and t.get("name")]}
+        else:
+            w.pop("studio", None)
     if w.get("kind") == "chart":
         chart = dict(w.get("chart") or {})
         if "mark" in spec:

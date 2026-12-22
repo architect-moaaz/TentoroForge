@@ -59,6 +59,10 @@ def _clean_body(body: dict[str, Any]) -> dict[str, Any]:
         to["kind"] = "app"
         to["side"] = to.get("side") if to.get("side") in SIDES else "test"
         to["remove_missing"] = bool(to.get("remove_missing"))
+    elif to.get("kind") == "outside":
+        # Out of Studio, into a database or bucket the organisation brought in as a source (plan 2026-12-22 part 4):
+        # Looker, Metabase, Superset and the rest then read the agreed numbers where they already look.
+        to = {"kind": "outside", "source": str(to.get("source") or ""), "table": str(to.get("table") or "")[:60]}
     else:
         to = {"kind": "dataset", "name": str(to.get("name") or "Feed output")[:120]}
     steps = [s for s in body.get("steps") or [] if isinstance(s, dict) and s.get("kind") in F.STEP_KINDS][:40]
@@ -141,9 +145,37 @@ class FeedIn(BaseModel):
     body: dict[str, Any]
 
 
-async def _may_write(c: Any, b: dict[str, Any]) -> None:
+async def _may_write(c: Any, b: dict[str, Any], db: AsyncSession | None = None, org_id: Any = None) -> None:
     if b["to"]["kind"] == "app" and not A.allowed_to(c.who, c.settings, "writers"):
         raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins write into apps.")
+    if b["to"]["kind"] == "outside":
+        if not A.is_data_owner(c.who, c.settings):
+            raise HTTPException(status_code=403, detail="Only the organisation's data owners send rows out of Data Studio.")
+        try:
+            sources.out_name(b["to"]["table"])
+        except sources.SourceProblem as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if db is not None:
+            await _destination(db, org_id, b["to"])
+
+
+async def _destination(db: AsyncSession, org_id: Any, to: dict[str, Any]) -> tuple[Any, Any]:
+    """The source a feed sends its rows out to, and its adapter; or why it can't."""
+    from models.data_studio import StudioItem
+    try:
+        src = await db.get(StudioItem, uuid.UUID(str(to.get("source") or "")))
+    except ValueError:
+        src = None
+    if src is None or src.org_id != org_id or src.kind != "source" or src.deleted_at is not None:
+        raise HTTPException(status_code=422, detail="Pick a database or bucket your organisation brought in as a source.")
+    try:
+        ad = sources.adapter(str((src.body or {}).get("kind") or ""))
+    except sources.SourceProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not ad.receives:
+        raise HTTPException(status_code=422, detail=f"{ad.title} can't receive a feed's rows yet; send them to Postgres, "
+                                                    "Redshift, Amazon S3 or Google Cloud Storage.")
+    return src, ad
 
 
 @router.post("/feeds", status_code=201)
@@ -153,7 +185,7 @@ async def create_feed(org_id: uuid.UUID, body: FeedIn, user: PlatformUser = Depe
     if not A.allowed_to(c.who, c.settings, "creators"):
         raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio.")
     b = _clean_body(body.body)
-    await _may_write(c, b)
+    await _may_write(c, b, db, org_id)
     if b["to"]["kind"] == "app":
         b["to"]["side"] = "test" if b["to"]["side"] == "production" else b["to"]["side"]   # a new feed writes to Test first
     item = await I.create(db, org_id, c.who, "feed", body.name, b)
@@ -167,7 +199,7 @@ async def update_feed(org_id: uuid.UUID, feed_id: uuid.UUID, body: FeedIn, user:
     c = await _ctx(org_id, user, db)
     item, have = await I.get(db, org_id, feed_id, c.who, "editor", kind="feed")
     b = _clean_body(body.body)
-    await _may_write(c, b)
+    await _may_write(c, b, db, org_id)
     old = item.body or {}
     if b["to"]["kind"] == "app" and b["to"]["side"] == "production" and not old.get("promoted"):
         b["to"]["side"] = (old.get("to") or {}).get("side") or "test"      # Production only by promoting
@@ -218,6 +250,28 @@ async def run_feed(db: AsyncSession, org_id: uuid.UUID, item: Any, *, by_user_id
         db.add(StudioSetAside(run_id=run.id, row=r["row"], reason=r["reason"]))
     run.rows_set_aside = len(p["refused"])
     to = b.get("to") or {}
+    if to.get("kind") == "outside":
+        settings = A.settings(await _org(db, org_id))
+        if owner.who is None or not A.is_data_owner(owner.who, settings):
+            b["paused"] = True
+            item.body = b
+            return await finish("paused", "Paused: the feed's owner is no longer a data owner, and only data owners "
+                                          "send rows out of Data Studio.")
+        try:
+            src, ad = await _destination(db, org_id, to)
+            name = sources.out_name(to.get("table"))
+        except (HTTPException, sources.SourceProblem) as exc:
+            return await finish("failed", getattr(exc, "detail", None) or str(exc))
+        if dry_run:
+            run.rows_new = out.num_rows
+            return await finish("done", f"Would replace {name} in {src.name} with {out.num_rows:,} rows.")
+        from services.data_studio import datasets
+        try:
+            n = await asyncio.to_thread(ad.write, datasets.config(src), name, out)
+        except sources.SourceProblem as exc:
+            return await finish("failed", str(exc))
+        run.rows_new = n
+        return await finish("done", f"{n:,} rows written to {name} in {src.name}.")
     if to.get("kind") == "dataset":
         if dry_run:
             run.rows_new = out.num_rows

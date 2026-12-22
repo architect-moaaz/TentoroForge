@@ -1831,7 +1831,7 @@ export const SeriesSource = z.object({
 /** What a query measure computes. `count_distinct` counts the distinct values
  *  of `field` (customers who ordered, not orders). `ratio` is not here: a ratio
  *  is two measures, and the page divides them where it can say what over what. */
-export const QueryAggregation = z.enum(["count", "count_distinct", "sum", "avg", "min", "max"]);
+export const QueryAggregation = z.enum(["count", "count_distinct", "sum", "avg", "min", "max", "median"]);
 
 export const QueryMeasure = z.object({
   /** The column this number arrives under in each row — `count`, `revenue`. */
@@ -1868,6 +1868,26 @@ export const QueryDimension = z.object({
 });
 
 /**
+ * One condition a query's rows must meet — the words Data Studio's reports use,
+ * so a Studio report becomes an app chart unchanged (2026-12-22). `in` takes a
+ * list, `between` a pair, `empty`/`not_empty` nothing; text compares without
+ * regard to capitals, as in Studio.
+ */
+export const QueryCondition = z.object({
+  field: z.string(),
+  op: z.enum(["is", "is_not", "in", "gt", "gte", "lt", "lte", "between", "contains", "empty", "not_empty"]),
+  value: z.unknown().optional(),
+});
+
+/** The periods a query counts back over. The first six are the app's own;
+ *  the rest are Data Studio's names (weeks start on Monday). */
+export const QueryWindow = z.enum([
+  "today", "week", "month", "last_7_days", "last_30_days", "year",
+  "yesterday", "this_week", "last_week", "this_month", "last_month", "last_90_days",
+  "this_quarter", "this_year", "last_year",
+]);
+
+/**
  * Measures by dimensions — the query every analytic reads.
  *
  * One row per combination of dimension values, one column per measure: a
@@ -1883,6 +1903,8 @@ export const QuerySource = z.object({
   /** At most two: the axis, and the split (series, stack or heatmap row). */
   dimensions: z.array(QueryDimension).max(2).default([]),
   filter: z.record(z.string(), z.unknown()).default({}),
+  /** Conditions beyond equality, all of which a row must meet (with `filter`). */
+  where: z.array(QueryCondition).max(20).optional(),
   /** The date column a dashboard's date range narrows. Defaults to the
    *  bucketed dimension when there is one. */
   timeField: z.string().optional(),
@@ -1893,7 +1915,7 @@ export const QuerySource = z.object({
    * AquaTrack's "Entries Logged Today" counted every drink ever logged, and
    * Today's Log showed 7 entries above a list of none (m1dck85j, 2026-10-12).
    */
-  window: z.enum(["today", "week", "month", "last_7_days", "last_30_days", "year"]).optional(),
+  window: QueryWindow.optional(),
   /** A measure key or a dimension field; the default is chronological for a
    *  bucketed axis and the first measure, largest first, otherwise. */
   sort: z.object({
@@ -1975,6 +1997,16 @@ export const Widget = z.object({
   size: z.enum(["sm", "md", "lg", "full"]).optional(),
   /** Its position among the page's widgets, lowest first. */
   order: z.number().int().optional(),
+  /**
+   * Written from Data Studio: the Studio report it was made from, and the
+   * agreed Terms in it with the version written in (their conditions are in
+   * `dataSource`, since the app runs without Studio). A Term changed since
+   * shows as "uses an older …" until someone updates the chart.
+   */
+  studio: z.object({
+    query: z.record(z.string(), z.unknown()),
+    terms: z.array(z.object({ name: z.string(), version: z.number().int() })).default([]),
+  }).optional(),
   ...artifactBase,
 });
 

@@ -76,6 +76,43 @@ class StudioLink(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class StudioKey(Base):
+    """A read-only key an outside tool reads chosen items with (`services.data_studio.keys`). Only its digest is kept."""
+    __tablename__ = "studio_keys"
+    id: Mapped[uuid.UUID] = _id()
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    last4: Mapped[str] = mapped_column(String(4))
+    #: The reports, boards and datasets (source or feed items) it may read: [item id, …].
+    items: Mapped[list] = mapped_column(JSONB, default=list)
+    #: Whose rows it reads: the tool sees what this person sees.
+    acts_as: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class StudioEmbed(Base):
+    """A board on one of the organisation's app pages (`services.data_studio.embeds`). The app says who is signed in,
+    signed with its own Data Studio key; each person sees their own rows."""
+    __tablename__ = "studio_embeds"
+    id: Mapped[uuid.UUID] = _id()
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    #: The app's short id: only that app's signature opens it.
+    app: Mapped[str] = mapped_column(String(32))
+    page_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    opens: Mapped[int] = mapped_column(Integer, default=0)
+    last_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class StudioRun(Base):
     __tablename__ = "studio_runs"
     id: Mapped[uuid.UUID] = _id()
@@ -137,6 +174,13 @@ class StudioSchedule(Base):
     last_result: Mapped[str | None] = mapped_column(Text, nullable=True)
     failures: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    #: An alert's rule (`services.data_studio.alerts`): what number it watches, when it fires, how it tells.
+    rule: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    #: An alert's state: ok | firing (None before its first check).
+    state: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Why a schedule turned itself off, in words (its owner was told).
+    stopped_why: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class StudioEvent(Base):

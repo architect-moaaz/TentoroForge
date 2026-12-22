@@ -6,7 +6,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, Settings2 } from "lucide-react";
+import { RefreshCw, Settings2, X } from "lucide-react";
 import { ago, studio, studio2, type Overview } from "@/lib/data-studio";
 import { btn, Dialog } from "@/components/data-studio/kit";
 
@@ -41,8 +41,11 @@ export function StudioHeader({ orgId }: { orgId: string }) {
     { href: `${root}/reports`, label: "Reports" },
     { href: `${root}/boards`, label: "Boards" },
     { href: `${root}/terms`, label: "Terms" },
+    { href: `${root}/app-charts`, label: "App charts" },
     { href: `${root}/sources`, label: "Sources" },
     { href: `${root}/feeds`, label: "Feeds" },
+    { href: `${root}/alerts`, label: "Alerts" },
+    ...((data?.me?.is_data_owner ?? data?.me?.is_admin) ? [{ href: `${root}/health`, label: "Health" }, { href: `${root}/keys`, label: "Keys" }, { href: `${root}/tools`, label: "Tools" }] : []),
   ];
   const stale = data?.updated_at ? Date.now() / 1000 - data.updated_at > 6 * 3600 : true;
   const state = copying ? "Copying your apps’ data" : data?.updated_at ? `Data from ${ago(data.updated_at)}` : "Not copied yet";
@@ -124,8 +127,49 @@ function SettingsPanel({ orgId, onClose }: { orgId: string; onClose: () => void 
           </span>
           <input type="checkbox" className="h-4 w-4 accent-[var(--ds-act)]" checked={!!data?.links} onChange={(e) => save.mutate({ links: e.target.checked })} />
         </label>
+        <DataOwners orgId={orgId} owners={data?.data_owners ?? []} onChange={(data_owners) => save.mutate({ data_owners })} />
       </div>
       <p className="text-[13px] text-ds-ink-2">Everyone in the organisation can open Data Studio. The rows each person sees follow their access in each app.</p>
     </Dialog>
+  );
+}
+
+type Owner = { principal_kind: "user" | "role" | "team"; principal_id: string };
+
+/** Who agrees terms and marks things Trusted, besides owners and admins: people, roles or teams. */
+function DataOwners({ orgId, owners, onChange }: { orgId: string; owners: Owner[]; onChange: (o: Owner[]) => void }) {
+  const { data: people } = useQuery({ queryKey: ["studio-people", orgId], queryFn: () => studio2.people(orgId) });
+  const choices = [
+    ...(people?.people ?? []).map((p) => ({ kind: "user" as const, id: p.id, name: p.name || p.email || p.id, group: "People" })),
+    ...(people?.roles ?? []).map((p) => ({ kind: "role" as const, id: p.id, name: p.name, group: "Roles" })),
+    ...(people?.teams ?? []).map((p) => ({ kind: "team" as const, id: p.id, name: p.name, group: "Teams" })),
+  ];
+  const nameOf = (o: Owner) => choices.find((c) => c.kind === o.principal_kind && c.id === o.principal_id)?.name ?? "Someone who left";
+  const free = choices.filter((c) => !owners.some((o) => o.principal_kind === c.kind && o.principal_id === c.id));
+  return (
+    <div className="space-y-2 py-3.5">
+      <div>
+        <p className="text-sm font-medium text-ds-ink">Data owners</p>
+        <p className="text-[13px] text-ds-ink-2">They agree terms and changes to them, and mark reports and boards Trusted. Owners and admins always can.</p>
+      </div>
+      {!!owners.length && (
+        <ul className="flex flex-wrap gap-1.5">
+          {owners.map((o) => (
+            <li key={`${o.principal_kind}:${o.principal_id}`} className="inline-flex items-center gap-1 rounded-full bg-ds-wash py-0.5 pl-2.5 pr-1 text-[13px] text-ds-ink ring-1 ring-inset ring-ds-line">
+              {nameOf(o)}
+              <button type="button" aria-label={`Remove ${nameOf(o)}`} className="rounded-full p-0.5 text-ds-ink-3 hover:text-ds-bad"
+                onClick={() => onChange(owners.filter((x) => x !== o))}><X className="h-3.5 w-3.5" /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <select aria-label="Add a data owner" className="h-9 rounded-lg border border-ds-line bg-ds-paper px-2 text-sm text-ds-ink" value=""
+        onChange={(e) => { const c = free.find((x) => `${x.kind}:${x.id}` === e.target.value); if (c) onChange([...owners, { principal_kind: c.kind, principal_id: c.id }]); }}>
+        <option value="">Add a person, role or team…</option>
+        {(["People", "Roles", "Teams"] as const).map((g) => free.some((c) => c.group === g) && (
+          <optgroup key={g} label={g}>{free.filter((c) => c.group === g).map((c) => <option key={`${c.kind}:${c.id}`} value={`${c.kind}:${c.id}`}>{c.name}</option>)}</optgroup>
+        ))}
+      </select>
+    </div>
   );
 }

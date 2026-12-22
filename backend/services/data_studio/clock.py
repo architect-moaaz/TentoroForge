@@ -1,5 +1,5 @@
-"""Data Studio's clock: scheduled exports go out, scheduled feeds run, and
-each organisation's copy is refreshed when it grows old.
+"""Data Studio's clock: scheduled exports go out, scheduled feeds run, alerts
+are checked, and each organisation's copy is refreshed when it grows old.
 
 Runs on the leading worker only (`services.leader`), once a minute. A
 delivery that fails is tried again on the next tick, up to three times; then
@@ -76,10 +76,12 @@ async def deliver(db: Any, sched: Any) -> str:
     creator = await R.reader_for_user(db, sched.org_id, sched.created_by)
     if creator.who is None:
         # It goes out as the person who set it up, with only what they may see. Someone who is no longer in the
-        # organisation (or never accepted) has no standing to send anything, so it stops and says why.
-        sched.enabled = False
-        await I.event(db, sched.org_id, item.id, "Data Studio", "schedule_stopped", {"why": "creator_left"})
-        return "Stopped: the person who set this up is no longer in the organisation. An owner or admin can schedule it again."
+        # organisation (or never accepted) has no standing to send anything, so it stops, says why, and the
+        # organisation's admins are told.
+        from services.data_studio import alerts
+        await alerts.stop(db, sched, "The person who set this up is no longer in the organisation. "
+                                     "An owner or admin can schedule it again.", tell_admins=True)
+        return sched.last_result
     result = await R.run_item(db, sched.org_id, item, viewer=creator)
     data = await asyncio.to_thread(X.make, sched.format or "pdf", item.name, result, who="Data Studio (scheduled)",
                                    fresh=result.get("fresh") or "", filters_text=_filters_text(result),
@@ -103,6 +105,7 @@ async def deliver(db: Any, sched: Any) -> str:
 async def due_schedules() -> None:
     from database import async_session
     from models.data_studio import StudioSchedule
+    from services.data_studio import alerts
     from services.data_studio import schedules as S
 
     now = dt.datetime.now(dt.timezone.utc)
@@ -111,6 +114,14 @@ async def due_schedules() -> None:
                                                              StudioSchedule.next_at <= now).limit(20))).scalars().all()
         for sched in due:
             try:
+                if sched.what == "alert":
+                    got = await alerts.check(db, sched, now=now)
+                    if not got.get("skipped") and sched.enabled:
+                        sched.failures = 0
+                    sched.next_at = alerts.next_check(sched.every, now)
+                    sched.last_at = now if not got.get("skipped") else sched.last_at
+                    await db.commit()
+                    continue
                 if sched.what == "feed":
                     from services.data_studio import feeds
                     sched.last_result = await feeds.run_scheduled(db, sched)
@@ -123,8 +134,7 @@ async def due_schedules() -> None:
                 sched.failures = (sched.failures or 0) + 1
                 sched.last_result = f"Failed: {str(exc)[:200]}"
                 if sched.failures >= MAX_FAILURES:
-                    sched.enabled = False
-                    sched.last_result += " — stopped after three tries; turn it back on when fixed."
+                    await alerts.stop(db, sched, f"It failed three times in a row; the last time: {str(exc)[:200]}")
                 else:
                     sched.next_at = now + dt.timedelta(minutes=5 * sched.failures)
             sched.last_at = now
@@ -160,7 +170,8 @@ async def old_copies() -> None:
 
 async def watch_forever() -> None:
     while True:
-        for step in (due_schedules, old_copies):
+        from services.data_studio import tools
+        for step in (due_schedules, old_copies, tools.after_copy):
             try:
                 await step()
             except Exception:  # noqa: BLE001 — the clock keeps ticking
