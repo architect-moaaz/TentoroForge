@@ -75,6 +75,8 @@ class Provider:
     payment_methods: str = ""
     #: Holds a recurring plan (a subscription). Tamara takes one-time payments only.
     subscriptions: bool = True
+    #: Keeps a card to charge later with the payer away (`save_payment_method`).
+    saves_cards: bool = False
 
 
 # Currencies each gateway can charge in, for an app's own currency. Stripe's
@@ -119,6 +121,7 @@ PROVIDERS: dict[str, Provider] = {
         keys_url={TEST: "https://dashboard.stripe.com/test/apikeys", LIVE: "https://dashboard.stripe.com/apikeys"},
         webhooks="auto",
         payment_methods="Cards, Apple Pay, Google Pay, Link",
+        saves_cards=True,
     ),
     "paypal": Provider(
         id="paypal", name="PayPal",
@@ -184,7 +187,7 @@ def catalog() -> list[dict[str, Any]]:
             "id": p.id, "name": p.name, "tagline": p.tagline, "coverage": p.coverage, "homeCountry": p.home_country,
             "currencies": list(p.currencies), "defaultCurrencies": list(p.default_currencies),
             "testName": p.test_name, "keysUrl": dict(p.keys_url), "webhooks": p.webhooks,
-            "paymentMethods": p.payment_methods, "subscriptions": p.subscriptions,
+            "paymentMethods": p.payment_methods, "subscriptions": p.subscriptions, "savesCards": p.saves_cards,
             "fields": [{"key": f.key, "label": f.label, "secret": f.secret, "required": f.required,
                         "prefix": {m: list(v) for m, v in (f.prefix or {}).items()}, "help": f.help} for f in p.fields],
         })

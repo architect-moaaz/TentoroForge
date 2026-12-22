@@ -82,6 +82,7 @@ export type ActionType =
   | "wait_for_event"
   | "custom" | "ocr_document"
   | "create_checkout" | "refund_payment" | "payment_status" | "connect_account"
+  | "save_payment_method" | "charge_payment_method" | "remove_payment_method"
   | "invite_account" | "set_account_role" | "set_account_access"
   | "connector_action";
 

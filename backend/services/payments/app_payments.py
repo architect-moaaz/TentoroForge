@@ -58,7 +58,9 @@ ALL_ENV = sorted({n for m in FIELD_ENV.values() for n in m.values()} | set(WEBHO
 WEBHOOK_EVENTS: dict[str, list[str]] = {
     "stripe": ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
                "checkout.session.expired", "charge.refunded", "customer.subscription.created", "customer.subscription.updated",
-               "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed", "invoice.payment_action_required"],
+               "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed", "invoice.payment_action_required",
+               # A saved card's charge that settles after its call (`charge_payment_method`).
+               "payment_intent.succeeded", "payment_intent.payment_failed"],
     "razorpay": ["payment.captured", "payment.failed", "order.paid", "refund.processed", "subscription.authenticated",
                  "subscription.activated", "subscription.charged", "subscription.pending", "subscription.halted",
                  "subscription.cancelled", "subscription.completed", "subscription.paused", "subscription.resumed"],
@@ -72,6 +74,9 @@ WEBHOOK_EVENTS: dict[str, list[str]] = {
 }
 
 _RETIRED = ("DEPRECATED", "REMOVED", "SUPERSEDED", "REJECTED")
+
+#: What a gateway that keeps cards tells the app about one (`save_payment_method`).
+METHOD_EVENTS = ["payment_method.saved", "payment_method.failed", "payment_method.removed"]
 
 
 def section(doc: dict) -> dict:
@@ -138,8 +143,8 @@ def agent_note(doc: dict, node: str) -> str:
                 "integration yourself; the platform adds the gateways the owner chooses, and a stand-in takes payments until then.")
     if node in ("workflows", "workflow_steps"):
         if not needed:
-            return ("PAYMENTS: this application takes no money. Write no `create_checkout`, `refund_payment` or "
-                    "`connect_account` step.")
+            return ("PAYMENTS: this application takes no money. Write no `create_checkout`, `refund_payment`, "
+                    "`connect_account`, `save_payment_method` or `charge_payment_method` step.")
         parts = []
         if "one_time" in models:
             parts.append("ONE-TIME PAYMENTS: where a person pays for something (an order, a booking, a fee), the process "
@@ -153,6 +158,16 @@ def agent_note(doc: dict, node: str) -> str:
                              "step names it: where a person may pay that way, the page offers it as its own choice, and "
                              f"that process's `create_checkout` has `provider: \"{g.get('provider')}\"`, `customerName` and "
                              "`customerPhone` (the payer's mobile number) from the person's record.")
+            parts.append("A CARD KEPT TO CHARGE LATER: where the payer saves a card now to be charged later (a fee "
+                         "charged when it falls due, an invoice paid from the card on file), the process ends with "
+                         "`save_payment_method` (`reference`: the record the card is for) and its end redirects to "
+                         "`{{<step>.url}}`; a second process, triggered by `webhook` on the payment integration's "
+                         "`payment_method.saved`, records what the payload says of the card (`methodId`, `brand`, "
+                         "`last4`, `expMonth`, `expYear`) on that record. `charge_payment_method` (`reference` or "
+                         "`methodId`, `amount`) charges it with the payer away and answers `status`: `succeeded`, "
+                         "`failed` (with `reason`), `needs_payer` (the bank wants the payer there: send them to "
+                         "`create_checkout`) or `no_method`; a charge is told as `payment.succeeded` like a checkout. "
+                         "`remove_payment_method` forgets it. Never store card numbers in records.")
         else:
             parts.append("Write no `create_checkout` step: nothing here is a one-time purchase.")
         if "subscription" in models:
@@ -386,7 +401,9 @@ def _sync_integrations(svc: Any) -> None:
                          and r.get("provider") == g["provider"] and str(r.get("status") or "") not in _RETIRED), None)
         body = {"name": svc_info.name, "kind": "payment", "provider": svc_info.provider, "secretRefs": list(svc_info.keys),
                 "serves": SERVES, "status": "APPROVED",
-                "inbound": {"events": list(EVENTS) + ["subscription.updated"], "verify": "provider",
+                "inbound": {"events": list(EVENTS) + ["subscription.updated"]
+                            + (METHOD_EVENTS if P.PROVIDERS.get(g["provider"]) and P.PROVIDERS[g["provider"]].saves_cards else []),
+                            "verify": "provider",
                             "signingSecretRef": svc_info.webhook_secret}}
         if existing is not None:
             existing.update({k: v for k, v in body.items() if k != "name"})
@@ -457,6 +474,7 @@ RUNTIME_FILES: tuple[tuple[str, str], ...] = (
     ("api-pay/return/route.ts", "src/app/api/pay/return/route.ts"),
     ("api-pay/confirm/route.ts", "src/app/api/pay/confirm/route.ts"),
     ("api-pay/status/route.ts", "src/app/api/pay/status/route.ts"),
+    ("api-pay/method-return/route.ts", "src/app/api/pay/method-return/route.ts"),
     ("pages/pay/stand-in/page.tsx", "src/app/pay/stand-in/page.tsx"),
     ("pages/pay/confirming/page.tsx", "src/app/pay/confirming/page.tsx"),
     ("pages/pay/confirming/ConfirmingPayment.tsx", "src/app/pay/confirming/ConfirmingPayment.tsx"),
@@ -465,6 +483,7 @@ RUNTIME_FILES: tuple[tuple[str, str], ...] = (
     ("pages/billing/page.tsx", "src/app/(dashboard)/billing/page.tsx"),
     ("pages/billing/BillingClient.tsx", "src/app/(dashboard)/billing/BillingClient.tsx"),
     ("db/forge-payments.schema.ts", "src/db/schema/_forge_payments.ts"),
+    ("db/forge-payment-methods.schema.ts", "src/db/schema/_forge_payment_methods.ts"),
     ("db/forge-billing.schema.ts", "src/db/schema/_forge_billing.ts"),
     # Where the gateways' signed events land, and how each is verified. A build
     # writes both; an app from before them would answer the webhook publish
@@ -473,6 +492,7 @@ RUNTIME_FILES: tuple[tuple[str, str], ...] = (
     ("api-webhooks/route.ts", "src/app/api/webhooks/[integration]/route.ts"),
 )
 _BARREL = {"_forge_payments": "export { forgePayments } from \"./_forge_payments\";",
+           "_forge_payment_methods": "export { forgePaymentMethods } from \"./_forge_payment_methods\";",
            "_forge_billing": "export { forgeSubscriptions, forgePlanRefs } from \"./_forge_billing\";"}
 
 
@@ -689,7 +709,7 @@ def env_for_side(doc: dict, rows: Iterable[Any], side: str, *, webhooks: dict[st
     return out
 
 
-__all__ = ["ALL_ENV", "ChoiceError", "FIELD_ENV", "GATE_FREE", "RUNTIME_FILES", "SERVES", "WEBHOOK_ENV", "WEBHOOK_EVENTS",
+__all__ = ["ALL_ENV", "ChoiceError", "FIELD_ENV", "GATE_FREE", "METHOD_EVENTS", "RUNTIME_FILES", "SERVES", "WEBHOOK_ENV", "WEBHOOK_EVENTS",
            "agent_note", "choose", "config_text", "decide_and_record", "relies_on_older_stripe", "env_for_side", "readiness", "install_runtime", "integration_slug",
            "middleware_gate", "project_config", "project_into", "section", "sells_plans", "state", "summarise", "takes_money"]
 

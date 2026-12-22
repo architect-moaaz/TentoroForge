@@ -522,6 +522,56 @@
           }
         },
         {
+          "key": "save_payment_method",
+          "label": "Save a card",
+          "icon": "WalletCards",
+          "gradient": "bg-gradient-to-br from-emerald-500 to-emerald-700",
+          "description": "Send the payer to save a card with the payment service, to be charged later; the run's end redirects to the page where they type it",
+          "config": {
+            "required": [
+              [
+                "reference"
+              ]
+            ],
+            "defaults": {}
+          }
+        },
+        {
+          "key": "charge_payment_method",
+          "label": "Charge a saved card",
+          "icon": "CreditCard",
+          "gradient": "bg-gradient-to-br from-emerald-500 to-emerald-700",
+          "description": "Charge a card on file with the payer away; answers succeeded, failed, needs_payer or no_method",
+          "config": {
+            "required": [
+              [
+                "methodId",
+                "reference"
+              ],
+              [
+                "amount"
+              ]
+            ],
+            "defaults": {}
+          }
+        },
+        {
+          "key": "remove_payment_method",
+          "label": "Remove a saved card",
+          "icon": "Trash2",
+          "gradient": "bg-gradient-to-br from-emerald-500 to-emerald-700",
+          "description": "Forget a card on file, at the payment service too",
+          "config": {
+            "required": [
+              [
+                "methodId",
+                "reference"
+              ]
+            ],
+            "defaults": {}
+          }
+        },
+        {
           "key": "invite_account",
           "label": "Invite a person",
           "icon": "UserPlus",

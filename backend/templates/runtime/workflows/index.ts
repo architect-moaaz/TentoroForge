@@ -2406,6 +2406,88 @@ export function registerDefaultActions(): void {
     }
   });
 
+  // ─── A card kept to charge later ──────────────────────────────────────
+  // `save_payment_method` opens the gateway's page where the payer types the
+  // card (the run's end redirects to `{{<step>.url}}`); the return — or the
+  // gateway's event — keeps it as the record's card on file and tells the
+  // application `<integration>.payment_method.saved`. `charge_payment_method`
+  // charges it with the payer away; its outcome is also told as a checkout's
+  // (`payment.succeeded` / `payment.failed`). The run never sees the card.
+  const _cardRecord = (cfg: any, ctx: any) => {
+    const ref = cfg.reference && typeof cfg.reference === "object" ? _resolveValueMap(cfg.reference, ctx) as any : {};
+    return { entity: ref?.entity ? String(ref.entity) : null, entityId: ref?.id != null && String(ref.id) !== "" ? String(ref.id) : null };
+  };
+  registerActionHandler("save_payment_method", async (config, ctx) => {
+    try {
+      const methods = await import("../payments/methods");
+      const cfg = config as any;
+      const { entity, entityId } = _cardRecord(cfg, ctx);
+      if (!entity || !entityId) return { error: "save_payment_method: name the record the card is for (reference: {entity, id})" };
+      const origin = String((ctx.variables as any).__origin ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+      const base = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
+      const inApp = (p: unknown, fallback: string) => { const v = String(p ?? ""); return v.startsWith("/") && !v.startsWith("//") ? v : fallback; };
+      const successPath = inApp(_resolveRef(cfg.successPage, ctx), "/");
+      const cancelPath = inApp(_resolveRef(cfg.cancelPage, ctx), successPath);
+      const user = (ctx as any)?.user;
+      const named = cfg.provider ? String(_resolveRef(cfg.provider, ctx) ?? "").trim().toLowerCase() : "";
+      const out = await methods.startSave({ entity, entityId, actorId: user?.id ? String(user.id) : null,
+        customerEmail: cfg.customerEmail ? String(_resolveRef(cfg.customerEmail, ctx) ?? "") : (user?.email ? String(user.email) : undefined),
+        customerName: cfg.customerName ? String(_resolveRef(cfg.customerName, ctx) ?? "") : (user?.name ? String(user.name) : undefined),
+        currency: cfg.currency ? String(_resolveRef(cfg.currency, ctx) ?? "").toUpperCase() || undefined : undefined,
+        country: (ctx.variables as any).__country ? String((ctx.variables as any).__country) : null,
+        ...(named ? { provider: named } : {}),
+        origin, successUrl: `${origin}${base}${successPath}`, cancelUrl: `${origin}${base}${cancelPath}` });
+      return { url: out.url, methodId: out.methodId, provider: out.provider, live: out.live,
+        ...(out.notice ? { notice: out.notice, standIn: true } : {}) };
+    } catch (err) {
+      if ((err as Error)?.name === "PaymentsNotReady") return { error: (err as Error).message };
+      console.error("[workflow] save_payment_method failed:", err);
+      return { error: String((err as Error)?.message ?? err) };
+    }
+  });
+
+  registerActionHandler("charge_payment_method", async (config, ctx) => {
+    try {
+      const pay = await import("../payments");
+      const methods = await import("../payments/methods");
+      const cfg = config as any;
+      const methodId = cfg.methodId != null ? String(_resolveRef(cfg.methodId, ctx) ?? "").trim() : "";
+      const { entity, entityId } = _cardRecord(cfg, ctx);
+      if (!methodId && (!entity || !entityId)) return { error: "charge_payment_method: name the card (methodId) or the record whose card it is (reference: {entity, id})" };
+      const currency = String(_resolveRef(cfg.currency, ctx) ?? "").toUpperCase() || (await pay.currencyOf());
+      // AN AMOUNT THAT CANNOT BE READ IS NOT CHARGED: no "whole" to fall back to.
+      const amount = Number(_resolveRef(cfg.amount, ctx));
+      if (!Number.isFinite(amount) || amount <= 0) return { error: `charge_payment_method: the amount is not a number above zero (${String(cfg.amount)})` };
+      const amountMinor = pay.toMinor(amount, currency);
+      const forRef = cfg.for && typeof cfg.for === "object" ? _resolveValueMap(cfg.for, ctx) as any : {};
+      const user = (ctx as any)?.user;
+      const key = cfg.idempotencyKey != null ? String(_resolveRef(cfg.idempotencyKey, ctx) ?? "").trim() : "";
+      const out = await methods.chargeMethod({ methodId: methodId || undefined, entity, entityId, amountMinor, currency,
+        description: cfg.description ? String(_resolveRef(cfg.description, ctx) ?? "") : null,
+        forEntity: forRef?.entity ? String(forRef.entity) : null, forId: forRef?.id != null ? String(forRef.id) : null,
+        actorId: user?.id ? String(user.id) : null, workflowId: String((ctx as any)?.workflowId ?? ""), ...(key ? { key } : {}) });
+      return { ...out };
+    } catch (err) {
+      if ((err as Error)?.name === "PaymentsNotReady") return { error: (err as Error).message };
+      console.error("[workflow] charge_payment_method failed:", err);
+      return { error: String((err as Error)?.message ?? err) };
+    }
+  });
+
+  registerActionHandler("remove_payment_method", async (config, ctx) => {
+    try {
+      const methods = await import("../payments/methods");
+      const cfg = config as any;
+      const methodId = cfg.methodId != null ? String(_resolveRef(cfg.methodId, ctx) ?? "").trim() : "";
+      const { entity, entityId } = _cardRecord(cfg, ctx);
+      if (!methodId && (!entity || !entityId)) return { error: "remove_payment_method: name the card (methodId) or the record whose card it is (reference: {entity, id})" };
+      return await methods.removeMethod({ methodId: methodId || undefined, entity, entityId });
+    } catch (err) {
+      console.error("[workflow] remove_payment_method failed:", err);
+      return { error: String((err as Error)?.message ?? err) };
+    }
+  });
+
   registerActionHandler("send_notification", async (config, ctx) => {
     let title = String(_resolveRef((config as any).title ?? (config as any).subject ?? "Notification", ctx) ?? "Notification");
     let message = String(_resolveRef((config as any).message ?? (config as any).body ?? "", ctx) ?? "");

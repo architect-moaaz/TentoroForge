@@ -57,7 +57,8 @@ BASE = os.environ.get("EMULATOR_BASE", "http://127.0.0.1:6599")
 # counted from 1000, an id from before a restart named another subscription,
 # and an app holding the old one read the new one into it.
 _ids = itertools.count(int(time.time() * 1000))
-S: dict[str, dict[str, Any]] = {"sessions": {}, "subs": {}, "prices": {}, "hooks": {}, "rz_orders": {}, "rz_payments": {},
+S: dict[str, dict[str, Any]] = {"sessions": {}, "subs": {}, "prices": {}, "hooks": {}, "customers": {}, "setup_intents": {},
+                                 "pms": {}, "pis": {}, "pi_keys": {}, "rz_orders": {}, "rz_payments": {},
                                  "rz_plans": {}, "rz_subs": {}, "pp_orders": {}, "pp_products": {}, "pp_plans": {}, "pp_subs": {},
                                  "sent": {}, "rz_keys": {}, "tm_orders": {}}
 LOG: list[dict] = []
@@ -220,6 +221,9 @@ async def st_session(request: Request):
                                            "message": f"No such price: '{b.get('line_items[0][price]')}'"}}, 400)
         price = S["prices"][b["line_items[0][price]"]]
         amount, currency = price["unit_amount"], price["currency"]
+    elif mode == "setup":
+        # As Stripe: a card saved for later charges nothing, and is kept under the customer given.
+        amount, currency = 0, b.get("currency", "usd")
     else:
         amount = sum(int(v) * int(b.get(k.replace("[price_data][unit_amount]", "[quantity]"), 1))
                      for k, v in b.items() if k.endswith("[price_data][unit_amount]"))
@@ -230,9 +234,11 @@ async def st_session(request: Request):
                          "amount_total": amount, "currency": currency, "metadata": meta, "client_reference_id": b.get("client_reference_id"),
                          "success_url": b["success_url"], "cancel_url": b["cancel_url"], "subscription": None, "payment_intent": None,
                          "price": b.get("line_items[0][price]"), "sub_meta": sub_meta,
-                         "trial": int(b.get("subscription_data[trial_period_days]", 0) or 0), "url": f"{BASE}/stripe/pay/{cs}"}
+                         "trial": int(b.get("subscription_data[trial_period_days]", 0) or 0), "url": f"{BASE}/stripe/pay/{cs}",
+                         "customer": b.get("customer"), "setup_intent": None,
+                         "setup_meta": {k[len("setup_intent_data[metadata]["):-1]: v for k, v in b.items() if k.startswith("setup_intent_data[metadata][")}}
     record("stripe.session", id=cs, mode=mode, amount=amount, currency=currency)
-    return {k: v for k, v in S["sessions"][cs].items() if k not in ("price", "sub_meta", "trial")}
+    return _session_view(S["sessions"][cs])
 
 
 @app.post("/stripe/v1/checkout/sessions/{cs}/expire")
@@ -247,12 +253,121 @@ async def st_expire_session(cs: str):
     return {k: v for k, v in s.items() if k not in ("price", "sub_meta", "trial")}
 
 
+def _session_view(s: dict, expand: list[str] | None = None) -> dict:
+    out = {k: v for k, v in s.items() if k not in ("price", "sub_meta", "trial", "setup_meta")}
+    if out.get("setup_intent") and "setup_intent" in "".join(expand or []):
+        si = dict(S["setup_intents"][out["setup_intent"]])
+        if "setup_intent.payment_method" in (expand or []) and si.get("payment_method"):
+            si["payment_method"] = _pm_view(si["payment_method"])
+        out["setup_intent"] = si
+    return out
+
+
 @app.get("/stripe/v1/checkout/sessions/{cs}")
-async def st_get_session(cs: str):
+async def st_get_session(cs: str, request: Request):
     s = S["sessions"].get(cs)
     if not s:
         return JSONResponse({"error": {"message": "No such checkout.session"}}, 404)
-    return {k: v for k, v in s.items() if k not in ("price", "sub_meta", "trial")}
+    return _session_view(s, request.query_params.getlist("expand[]"))
+
+
+# ---- A card kept to charge later: Customers, SetupIntents, PaymentMethods, off-session PaymentIntents ----
+
+@app.post("/stripe/v1/customers")
+async def st_customer(request: Request):
+    if refused(request):
+        return deny("stripe")
+    b = await body_of(request)
+    key = request.headers.get("idempotency-key")
+    if key and key in S["pi_keys"]:
+        return S["customers"][S["pi_keys"][key]]
+    cid = nid("cus_")
+    S["customers"][cid] = {"id": cid, "object": "customer", "email": b.get("email"), "name": b.get("name"),
+                           "metadata": {k[len("metadata["):-1]: v for k, v in b.items() if k.startswith("metadata[")}}
+    if key:
+        S["pi_keys"][key] = cid
+    return S["customers"][cid]
+
+
+def _pm_view(pm_id: str) -> dict:
+    return {k: v for k, v in S["pms"][pm_id].items() if k != "number"}
+
+
+@app.get("/stripe/v1/setup_intents/{si}")
+async def st_get_setup_intent(si: str, request: Request):
+    if si not in S["setup_intents"]:
+        return JSONResponse({"error": {"message": "No such setupintent"}}, 404)
+    out = dict(S["setup_intents"][si])
+    if "payment_method" in request.query_params.getlist("expand[]") and out.get("payment_method"):
+        out["payment_method"] = _pm_view(out["payment_method"])
+    return out
+
+
+@app.get("/stripe/v1/payment_methods/{pm}")
+async def st_get_pm(pm: str):
+    if pm not in S["pms"]:
+        return JSONResponse({"error": {"message": f"No such PaymentMethod: '{pm}'"}}, 404)
+    return _pm_view(pm)
+
+
+@app.post("/stripe/v1/payment_methods/{pm}/detach")
+async def st_detach_pm(pm: str):
+    if pm not in S["pms"] or not S["pms"][pm].get("customer"):
+        return JSONResponse({"error": {"type": "invalid_request_error", "message": "The payment method is not attached to a customer."}}, 400)
+    S["pms"][pm]["customer"] = None
+    return _pm_view(pm)
+
+
+#: Stripe's off-session test cards: saved, then every charge declined — or the bank wants the payer there.
+TEST_CARDS_SAVE_THEN = {"4000000000000341": ("card_declined", "Your card was declined."),
+                        "4000002760003184": ("authentication_required", "Your card was declined. This transaction requires authentication.")}
+
+
+@app.post("/stripe/v1/payment_intents")
+async def st_payment_intent(request: Request):
+    if refused(request):
+        return deny("stripe")
+    b = await body_of(request)
+    key = request.headers.get("idempotency-key")
+    if key and key in S["pi_keys"] and S["pi_keys"][key] in S["pis"]:
+        return S["pis"][S["pi_keys"][key]]
+    pm = S["pms"].get(b.get("payment_method", ""))
+    if not pm:
+        return JSONResponse({"error": {"type": "invalid_request_error", "message": f"No such PaymentMethod: '{b.get('payment_method')}'"}}, 400)
+    if pm.get("customer") != b.get("customer"):
+        return JSONResponse({"error": {"type": "invalid_request_error",
+                                       "message": "The provided PaymentMethod was previously used with a PaymentIntent without Customer attachment, "
+                                                  "shared with a connected account without Customer attachment, or was detached from a Customer."}}, 400)
+    pid = nid("pi_")
+    meta = {k[len("metadata["):-1]: v for k, v in b.items() if k.startswith("metadata[")}
+    pi = {"id": pid, "object": "payment_intent", "amount": int(b["amount"]), "amount_received": 0, "currency": b.get("currency", "usd"),
+          "customer": b.get("customer"), "payment_method": pm["id"], "metadata": meta, "status": "requires_payment_method",
+          "description": b.get("description")}
+    S["pis"][pid] = pi
+    if key:
+        S["pi_keys"][key] = pid
+    refusal = TEST_CARDS_SAVE_THEN.get(pm["number"])
+    if refusal:
+        code, message = refusal
+        pi["last_payment_error"] = {"code": code, "message": message, **({"decline_code": "generic_decline"} if code == "card_declined" else {})}
+        if code == "authentication_required":
+            pi["status"] = "requires_payment_method"
+        record("stripe.offsession_refused", id=pid, code=code)
+        deliver("stripe", {"id": nid("evt_"), "type": "payment_intent.payment_failed", "data": {"object": pi}})
+        return JSONResponse({"error": {"type": "card_error", "code": code, "message": message,
+                                       **({"decline_code": "generic_decline"} if code == "card_declined" else {}),
+                                       "payment_intent": {"id": pid, "status": pi["status"]}}}, 402)
+    pi["status"], pi["amount_received"] = "succeeded", pi["amount"]
+    record("stripe.offsession_paid", id=pid, amount=pi["amount"])
+    deliver("stripe", {"id": nid("evt_"), "type": "payment_intent.succeeded", "data": {"object": pi}})
+    return pi
+
+
+@app.get("/stripe/v1/payment_intents/{pid}")
+async def st_get_payment_intent(pid: str):
+    if pid not in S["pis"]:
+        return JSONResponse({"error": {"message": f"No such payment_intent: '{pid}'"}}, 404)
+    return S["pis"][pid]
 
 
 def _sub_view(sid: str) -> dict:
@@ -355,7 +470,8 @@ def card_problem(form: dict) -> str | None:
 def st_page_html(cs: str, error: str = "", form: dict | None = None) -> str:
     s = S["sessions"][cs]
     form = form or {}
-    what = f"{s['amount_total'] / 100:.2f} {s['currency'].upper()}" + (" / subscription" if s["mode"] == "subscription" else "")
+    what = ("Save a card to be charged later" if s["mode"] == "setup"
+            else f"{s['amount_total'] / 100:.2f} {s['currency'].upper()}" + (" / subscription" if s["mode"] == "subscription" else ""))
     err = f'<p id="error" role="alert" style="color:#b42318">{error}</p>' if error else ""
     field = 'style="display:block;width:100%;padding:10px;margin:4px 0 12px;font-size:15px;box-sizing:border-box"'
     return f"""<html><body style="font-family:sans-serif;max-width:420px;margin:60px auto" data-emulator="stripe">
@@ -367,7 +483,7 @@ def st_page_html(cs: str, error: str = "", form: dict | None = None) -> str:
         {err}
         <button name="outcome" value="paid" id="pay">Pay</button>
         <button name="outcome" value="cancel" id="cancel">Cancel</button></form>
-      <p style="color:#666;font-size:13px">Test cards: 4242 4242 4242 4242 pays; 4000 0000 0000 0002 is declined; 4000 0000 0000 9995 has insufficient funds. Any future expiry, any CVC.</p>
+      <p style="color:#666;font-size:13px">Test cards: 4242 4242 4242 4242 pays; 4000 0000 0000 0002 is declined; 4000 0000 0000 9995 has insufficient funds. Saved for later: 4000 0000 0000 0341 is then declined, 4000 0027 6000 3184 then needs the payer. Any future expiry, any CVC.</p>
       </body></html>"""
 
 
@@ -385,11 +501,26 @@ async def st_pay(cs: str, request: Request):
         return RedirectResponse(s["cancel_url"], 303)
     if s.get("status") != "open":
         return JSONResponse({"error": {"message": "This Checkout Session is no longer active."}}, 400)
-    problem = card_problem(form)
+    problem = None if "".join(ch for ch in str(form.get("card") or "") if ch.isdigit()) in TEST_CARDS_SAVE_THEN else card_problem(form)
     if problem:
         # As Stripe Checkout: the payer stays on the page, told why, and the session stays open.
         record("stripe.declined", id=cs, reason=problem)
         return HTMLResponse(st_page_html(cs, problem, {k: form.get(k, "") for k in ("card", "exp", "cvc")}), 402)
+    if s["mode"] == "setup":
+        # The card is kept under the session's customer; nothing is charged.
+        number = "".join(ch for ch in str(form.get("card") or "") if ch.isdigit()) or "4242424242424242"
+        brand = {"4": "visa", "5": "mastercard", "2": "mastercard", "3": "amex", "6": "discover"}.get(number[:1], "visa")
+        exp = "".join(ch for ch in str(form.get("exp") or "") if ch.isdigit()) or "1234"
+        pm_id, si_id = nid("pm_"), nid("seti_")
+        S["pms"][pm_id] = {"id": pm_id, "object": "payment_method", "type": "card", "customer": s.get("customer"), "number": number,
+                           "card": {"brand": brand, "last4": number[-4:], "exp_month": int(exp[:2]),
+                                    "exp_year": int(exp[2:]) + (2000 if len(exp) == 4 else 0)}}
+        S["setup_intents"][si_id] = {"id": si_id, "object": "setup_intent", "status": "succeeded", "customer": s.get("customer"),
+                                     "payment_method": pm_id, "metadata": s.get("setup_meta") or {}}
+        s["status"], s["payment_status"], s["setup_intent"] = "complete", "no_payment_required", si_id
+        deliver("stripe", {"id": nid("evt_"), "type": "checkout.session.completed", "data": {"object": _session_view(s)}})
+        record("stripe.saved", id=cs, pm=pm_id)
+        return RedirectResponse(s["success_url"], 303)
     s["status"], s["payment_status"] = "complete", "paid"
     if s["mode"] == "subscription":
         sid = nid("sub_")

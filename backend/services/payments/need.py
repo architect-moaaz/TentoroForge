@@ -109,7 +109,8 @@ def signals(doc: dict) -> dict[str, Any]:
                            "declined": ""}
     for w in _live(doc.get("workflows")):
         for st in w.get("steps") or []:
-            if isinstance(st, dict) and str((st.get("config") or {}).get("actionType") or "") == "create_checkout":
+            if isinstance(st, dict) and str((st.get("config") or {}).get("actionType") or "") in (
+                    "create_checkout", "save_payment_method", "charge_payment_method"):
                 out["checkout"].append(str(w.get("name") or w.get("id")))
                 break
     for e in _live((doc.get("data") or {}).get("entities")):

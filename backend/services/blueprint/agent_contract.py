@@ -832,6 +832,25 @@ def check_workflow_triggers(result: "AgentResult", doc: dict | None = None) -> N
                         or flags.get("endSessions") not in (None, False)):
                     problems.append(f"{name}/{key}: `set_account_access` says what changes — `active` (true or false), "
                                     "`resetAuthenticator: true` or `endSessions: true`")
+            if str(cfg.get("actionType") or "") == "save_payment_method":
+                ref = cfg.get("reference")
+                if not (isinstance(ref, dict) and ref.get("entity") and ref.get("id") is not None):
+                    problems.append(f"{name}/{key}: `save_payment_method` names the record the card is for as "
+                                    "`reference: {entity, id}`")
+                if not [i for i in live_integrations if str(i.get("serves") or "") == "take_payment"]:
+                    problems.append(f"{name}/{key}: no integration `serves: take_payment`; declare the payment service first")
+                elif not [w for w in (doc.get("workflows") or []) + [p.body for p in proposals]
+                          if isinstance(w, dict) and str((w.get("trigger") or {}).get("kind") or "") == "webhook"
+                          and str((w.get("trigger") or {}).get("event") or "") == "payment_method.saved"]:
+                    problems.append(f"{name}/{key}: nothing listens for `payment_method.saved` — declare a workflow with a "
+                                    "`webhook` trigger on it that records the card on file (methodId, brand, last4) on the record")
+            if str(cfg.get("actionType") or "") == "charge_payment_method":
+                ref = cfg.get("reference")
+                if not cfg.get("methodId") and not (isinstance(ref, dict) and ref.get("entity") and ref.get("id") is not None):
+                    problems.append(f"{name}/{key}: `charge_payment_method` names the card (`methodId`) or the record whose "
+                                    "card on file it charges (`reference: {entity, id}`)")
+                if cfg.get("amount") is None:
+                    problems.append(f"{name}/{key}: `charge_payment_method` says how much: `amount` (major units)")
             if str(cfg.get("actionType") or "") == "create_checkout":
                 ref = cfg.get("reference")
                 if not (isinstance(ref, dict) and ref.get("entity") and ref.get("id") is not None):

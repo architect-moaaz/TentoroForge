@@ -26,10 +26,14 @@ export default async function StandInCheckout({ searchParams }: { searchParams: 
   const base = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
   const session = one("session");
   const subscription = one("subscription");
+  const method = one("method");
   let row: any = null;
-  let kind: "payment" | "subscription" = "payment";
+  let kind: "payment" | "subscription" | "card" = "payment";
   try {
-    if (subscription && /^[0-9a-f-]{36}$/i.test(subscription)) {
+    if (method && /^[0-9a-f-]{36}$/i.test(method)) {
+      kind = "card";
+      row = rows(await db.execute(sql`SELECT id, status FROM forge_payment_methods WHERE id = ${method}::uuid AND provider = 'stand_in' LIMIT 1`))[0] ?? null;
+    } else if (subscription && /^[0-9a-f-]{36}$/i.test(subscription)) {
       kind = "subscription";
       row = rows(await db.execute(sql`SELECT id, plan_id, amount_minor, currency, interval, status FROM forge_subscriptions WHERE id = ${subscription}::uuid AND provider = 'stand_in' LIMIT 1`))[0] ?? null;
     } else {
@@ -40,10 +44,13 @@ export default async function StandInCheckout({ searchParams }: { searchParams: 
     }
   } catch { row = null; }
   const waiting = row && (kind === "subscription" ? row.status === "incomplete" : row.status === "pending");
+  const field = kind === "subscription" ? "subscription" : kind === "card" ? "method" : "session";
+  const value = kind === "subscription" ? subscription : kind === "card" ? method : session;
   const live = liveSide();
   // What the person reads, in words: "succeeded" is the ledger's.
   const STATE: Record<string, string> = { succeeded: "paid", active: "active", trialing: "active", cancelled: "cancelled",
-    failed: "not paid", expired: "ended", refunded: "refunded", partially_refunded: "partly refunded" };
+    failed: "not paid", expired: "ended", refunded: "refunded", partially_refunded: "partly refunded",
+    replaced: "replaced by a newer card", removed: "removed" };
   return (
     <main className="flex min-h-screen items-center justify-center p-6">
       <div className="w-full max-w-md rounded-lg border border-border p-6 shadow-sm" data-stand-in={kind}>
@@ -53,7 +60,19 @@ export default async function StandInCheckout({ searchParams }: { searchParams: 
         ) : !row ? (
           <p>There is nothing to pay here.</p>
         ) : !waiting ? (
-          <p>This {kind} is {STATE[String(row.status)] ?? String(row.status)} already.</p>
+          <p>This {kind} is {kind === "card" && row.status === "active" ? "saved" : kind === "card" && row.status === "failed" ? "not saved" : STATE[String(row.status)] ?? String(row.status)} already.</p>
+        ) : kind === "card" ? (
+          <>
+            <h1 className="mb-1 text-2xl font-semibold">Save a card</h1>
+            <p className="mb-6 text-sm text-muted-foreground">Kept to be charged later, without the payer here.</p>
+            <p className="mb-4 text-sm">No payment gateway is connected where this copy runs, so no card is kept. Choose what the real page would have answered.</p>
+            <form method="post" action={`${base}/api/pay/stand-in`} className="flex flex-wrap gap-2">
+              <input type="hidden" name="method" value={method} />
+              <button name="outcome" value="saved" className="rounded bg-primary px-4 py-2 text-primary-foreground">Card saved</button>
+              <button name="outcome" value="declines" className="rounded border border-border px-4 py-2">Saved — charges are declined</button>
+              <button name="outcome" value="failed" className="rounded border border-border px-4 py-2">Failed</button>
+            </form>
+          </>
         ) : (
           <>
             <h1 className="mb-1 text-2xl font-semibold">{shown(Number(row.amount_minor), String(row.currency))}
@@ -61,7 +80,7 @@ export default async function StandInCheckout({ searchParams }: { searchParams: 
             <p className="mb-6 text-sm text-muted-foreground">{kind === "subscription" ? `Subscription to ${row.plan_id}` : row.description || "Payment"}</p>
             <p className="mb-4 text-sm">No payment gateway is connected where this copy runs, so nothing is charged. Choose what the real checkout would have answered.</p>
             <form method="post" action={`${base}/api/pay/stand-in`} className="flex gap-2">
-              <input type="hidden" name={kind === "subscription" ? "subscription" : "session"} value={kind === "subscription" ? subscription : session} />
+              <input type="hidden" name={field} value={value} />
               <button name="outcome" value="paid" className="rounded bg-primary px-4 py-2 text-primary-foreground">{kind === "subscription" ? "Subscribed" : "Paid"}</button>
               <button name="outcome" value="failed" className="rounded border border-border px-4 py-2">Failed</button>
             </form>

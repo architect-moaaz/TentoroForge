@@ -234,6 +234,10 @@ export async function ledgerMove(id: string, to: PaymentStatus, providerRef?: st
 }
 
 /** The integration slugs a payment outcome is told under: every payment gateway's, so a process listening on any of them hears it. */
+export function eventSlugs(integrationSlug: string): string[] {
+  return slugsFor(integrationSlug);
+}
+
 function slugsFor(integrationSlug: string): string[] {
   // A PROCESS WRITTEN BEFORE THE GATEWAYS WERE CHOSEN listens under the name its
   // payment integration had then (`licensing-fee-payments.payment.succeeded`);
@@ -384,6 +388,17 @@ export async function onProviderCall(provider: string, integrationSlug: string, 
       const { onSubscriptionEvent } = await import("./billing");
       const out = await onSubscriptionEvent(provider, ev);
       return { ok: true, status: 200, body: { accepted: true, ...out, eventId: v.eventId ?? null } };
+    }
+    if (ev.type === "method.saved") {
+      // A CARD SAVED, OR ITS PAGE EXPIRED: the session is read from the
+      // gateway, as the payer's return reads it. Only the session the row
+      // was opened on settles it.
+      const { confirmMethod, methodGet } = await import("./methods");
+      const row = (ev.metadata?.methodId ? await methodGet(ev.metadata.methodId) : null) ?? await methodGet(ev.providerRef);
+      if (!row || row.provider !== provider || row.setup_ref !== ev.providerRef) return { ok: true, status: 200, body: { ignored: true, eventId: v.eventId ?? null } };
+      const out = await confirmMethod(row.id);
+      if (out.error) return { ok: false, status: 500, body: { error: "the saved card could not be read from the gateway yet" } };
+      return { ok: true, status: 200, body: { accepted: true, methodId: row.id, status: out.status, eventId: v.eventId ?? null } };
     }
     const out = await settle(integrationSlug, ev);
     // Settled but not yet told: 500, so the gateway sends it again and the

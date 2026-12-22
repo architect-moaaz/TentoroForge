@@ -4,11 +4,13 @@
  * page; a signed event (`Stripe-Signature: t=<unix>,v1=<hmac>` over
  * `<t>.<body>`) or a read of the session when the payer returns says what
  * happened; the Billing Portal is where a subscriber manages their card;
- * Connect Express accounts receive split payouts.
+ * Connect Express accounts receive split payouts. A card kept to charge later
+ * is saved through Checkout in setup mode (under a Customer) and charged with
+ * a PaymentIntent confirmed off-session.
  */
 import crypto from "node:crypto";
 import { apiBase, call as http, GatewayError } from "./http";
-import type { CheckoutInput, NormalizedEvent, PaymentAdapter, PaymentStatus, PlanSpec, Secrets, SubSnapshot, SubscriptionStatus } from "./types";
+import type { ChargeOutcome, CheckoutInput, NormalizedEvent, PaymentAdapter, PaymentStatus, PlanSpec, Secrets, SubSnapshot, SubscriptionStatus } from "./types";
 
 const TOLERANCE_S = 300;
 
@@ -44,6 +46,30 @@ function statusOf(session: any): PaymentStatus {
   if (String(session?.status) === "expired") return "cancelled";
   return "pending";
 }
+
+/** A PaymentIntent (an off-session charge) as a payment's status. */
+function intentStatus(pi: any): PaymentStatus {
+  const st = String(pi?.status ?? "");
+  if (st === "succeeded") return "succeeded";
+  if (st === "canceled" || st === "requires_payment_method") return "failed";
+  return "pending";
+}
+
+/** What an off-session charge came to. */
+function chargeOutcome(pi: any): ChargeOutcome {
+  const st = String(pi?.status ?? "");
+  const providerRef = pi?.id ? String(pi.id) : undefined;
+  if (st === "succeeded") return { status: "succeeded", providerRef };
+  if (st === "processing") return { status: "pending", providerRef };
+  if (st === "requires_action" || st === "requires_confirmation") {
+    return { status: "needs_payer", providerRef, code: "authentication_required", reason: "The bank wants the payer to confirm this payment." };
+  }
+  const err = pi?.last_payment_error ?? {};
+  return { status: "failed", providerRef, reason: err.message ? String(err.message) : "The card was not charged.",
+    code: String(err.decline_code ?? err.code ?? st) };
+}
+
+const isIntent = (ref: string | null | undefined) => String(ref ?? "").startsWith("pi_");
 
 function subStatus(s: string): SubscriptionStatus {
   if (s === "active") return "active";
@@ -117,6 +143,11 @@ export const stripeAdapter: PaymentAdapter = {
   },
 
   async confirm(row, _params, secrets) {
+    if (isIntent(row.providerRef)) {
+      const pi = await call("GET", `/payment_intents/${encodeURIComponent(String(row.providerRef))}`, secrets.secret);
+      return { status: intentStatus(pi), providerRef: String(pi.id), amountMinor: Number(pi.amount_received || pi.amount || 0),
+        currency: String(pi.currency ?? "").toUpperCase(), metadata: { paymentIntent: String(pi.id) } };
+    }
     const session = await call("GET", `/checkout/sessions/${encodeURIComponent(String(row.providerRef))}`, secrets.secret);
     return { status: statusOf(session), providerRef: String(session.id), amountMinor: Number(session.amount_total ?? 0),
       currency: String(session.currency ?? "").toUpperCase(),
@@ -124,7 +155,7 @@ export const stripeAdapter: PaymentAdapter = {
   },
 
   async refund(input, secrets) {
-    let intent = String((input.metadata as any)?.paymentIntent ?? "");
+    let intent = String((input.metadata as any)?.paymentIntent ?? "") || (isIntent(input.providerRef) ? input.providerRef : "");
     if (!intent) {
       const session = await call("GET", `/checkout/sessions/${encodeURIComponent(input.providerRef)}`, secrets.secret);
       intent = String(session?.payment_intent ?? "");
@@ -137,6 +168,11 @@ export const stripeAdapter: PaymentAdapter = {
   },
 
   async retrieve(providerRef, secrets) {
+    if (isIntent(providerRef)) {
+      const pi = await call("GET", `/payment_intents/${encodeURIComponent(providerRef)}?expand[]=latest_charge`, secrets.secret);
+      return { status: intentStatus(pi), amountMinor: Number(pi.amount ?? 0), currency: String(pi.currency ?? "").toUpperCase(),
+        refundedMinor: Number(pi.latest_charge?.amount_refunded ?? 0) };
+    }
     const session = await call("GET", `/checkout/sessions/${encodeURIComponent(providerRef)}`, secrets.secret);
     return { status: statusOf(session), amountMinor: Number(session.amount_total ?? 0), currency: String(session.currency ?? "").toUpperCase() };
   },
@@ -166,6 +202,22 @@ export const stripeAdapter: PaymentAdapter = {
     const obj = ev?.data?.object ?? {};
     const meta: Record<string, string> = Object.fromEntries(Object.entries(obj?.metadata ?? {}).map(([k, v]) => [k, String(v)]));
     const common = { paymentId: meta.paymentId, metadata: meta };
+    // A CARD SAVED (or its page left to expire): the app reads the session
+    // itself, as the payer's return does, and keeps what Stripe says.
+    if (type.startsWith("checkout.session.") && String(obj.mode) === "setup") {
+      if (type !== "checkout.session.completed" && type !== "checkout.session.expired") return null;
+      const methodId = meta.methodId ?? (obj.client_reference_id ? String(obj.client_reference_id) : "");
+      return { type: "method.saved" as NormalizedEvent, providerRef: String(obj.id), metadata: methodId ? { ...meta, methodId } : meta };
+    }
+    // A CHARGE OF A SAVED CARD, settled later than its call (a bank that took
+    // a while). Only the app's own off-session charges: a checkout's intent
+    // carries the payment's id too, and that payment is the session's.
+    if ((type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") && meta.offSession === "1") {
+      const paid = type === "payment_intent.succeeded";
+      return { type: (paid ? "payment.succeeded" : "payment.failed") as NormalizedEvent, providerRef: String(obj.id),
+        ...(paid ? { amountMinor: Number(obj.amount_received ?? obj.amount ?? 0), currency: String(obj.currency ?? "").toUpperCase() } : {}),
+        paymentId: meta.paymentId, metadata: { ...meta, paymentIntent: String(obj.id) } };
+    }
     if (type.startsWith("checkout.session.") && String(obj.mode) === "subscription") {
       if (!obj.subscription) return null;
       return { type: "subscription.updated" as NormalizedEvent, providerRef: String(typeof obj.subscription === "object" ? obj.subscription.id : obj.subscription),
@@ -265,6 +317,71 @@ export const stripeAdapter: PaymentAdapter = {
         // No portal configured in this Stripe account's dashboard: the app's own page manages it.
         return null;
       }
+    },
+  },
+
+  methods: {
+    async start(input, secrets) {
+      // THE CARD IS KEPT UNDER A CUSTOMER: in setup mode Checkout attaches the
+      // card to the customer it is given, and charges later name both. A
+      // record replacing its card keeps its customer.
+      let customer = String(input.customerRef ?? "");
+      if (!customer) {
+        const c = await call("POST", "/customers", secrets.secret, {
+          ...(input.customerEmail ? { email: input.customerEmail } : {}), ...(input.customerName ? { name: input.customerName } : {}),
+          metadata: { ...input.metadata, methodId: input.methodId } }, `cus-${input.methodId}`);
+        customer = String(c.id);
+      }
+      const session = await call("POST", "/checkout/sessions", secrets.secret, {
+        mode: "setup",
+        customer,
+        payment_method_types: ["card"],
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        client_reference_id: input.methodId,
+        metadata: { ...input.metadata, methodId: input.methodId },
+        setup_intent_data: { metadata: { ...input.metadata, methodId: input.methodId } },
+      }, `setup-${input.methodId}`);
+      return { url: String(session.url), providerRef: String(session.id), customerRef: customer };
+    },
+    async confirm(row, secrets) {
+      const session = await call("GET", `/checkout/sessions/${encodeURIComponent(row.providerRef)}?expand[]=setup_intent.payment_method`, secrets.secret);
+      if (String(session?.status) === "expired") return { status: "failed" };
+      let si = session?.setup_intent;
+      if (si && typeof si !== "object") si = await call("GET", `/setup_intents/${encodeURIComponent(String(si))}?expand[]=payment_method`, secrets.secret);
+      if (String(session?.status) !== "complete" || !si || String(si.status) !== "succeeded") return { status: "pending" };
+      let pm = si.payment_method;
+      if (pm && typeof pm !== "object") pm = await call("GET", `/payment_methods/${encodeURIComponent(String(pm))}`, secrets.secret);
+      if (!pm?.id) return { status: "pending" };
+      const card = pm.card ?? {};
+      const cust = session.customer ?? si.customer ?? pm.customer ?? row.customerRef;
+      return { status: "active", methodRef: String(pm.id), customerRef: cust ? String(typeof cust === "object" ? cust.id : cust) : undefined,
+        brand: card.brand ? String(card.brand) : undefined, last4: card.last4 ? String(card.last4) : undefined,
+        expMonth: card.exp_month ? Number(card.exp_month) : undefined, expYear: card.exp_year ? Number(card.exp_year) : undefined };
+    },
+    async charge(input, secrets) {
+      try {
+        const pi = await call("POST", "/payment_intents", secrets.secret, {
+          amount: input.amountMinor, currency: input.currency.toLowerCase(), customer: input.customerRef, payment_method: input.methodRef,
+          off_session: true, confirm: true, ...(input.description ? { description: input.description } : {}),
+          metadata: { ...input.metadata, paymentId: input.paymentId, offSession: "1" },
+        }, input.idempotencyKey);
+        return chargeOutcome(pi);
+      } catch (err: any) {
+        // A REFUSED CARD IS AN ANSWER, not a fault: Stripe says 402 with the
+        // intent it made and why (declined, or the bank wants the payer there).
+        const e = err?.body?.error;
+        if (Number(err?.status) !== 402 || !e) throw err;
+        const providerRef = e.payment_intent?.id ? String(e.payment_intent.id) : undefined;
+        if (e.code === "authentication_required" || e.payment_intent?.status === "requires_action") {
+          return { status: "needs_payer", providerRef, code: "authentication_required", reason: String(e.message ?? "The bank wants the payer to confirm this payment.") };
+        }
+        return { status: "failed", providerRef, reason: String(e.message ?? "The card was declined."), code: String(e.decline_code ?? e.code ?? "card_declined") };
+      }
+    },
+    async detach(methodRef, secrets) {
+      try { await call("POST", `/payment_methods/${encodeURIComponent(methodRef)}/detach`, secrets.secret, {}); }
+      catch (err: any) { if (![400, 404].includes(Number(err?.status))) throw err; }
     },
   },
 

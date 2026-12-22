@@ -321,3 +321,22 @@ not looked in.
 Checked on 7 December 2026 against Tamara's real sandbox (UAE merchant): a payer approved and paid the
 first instalment, the return to the app was blocked, Tamara held the order `approved`; the next tick
 authorised and captured it (`fully_captured`) and the licensing fee was marked paid.
+
+## A card kept to charge later (22 Dec 2026)
+
+Some apps take a card once and charge it later without the payer present: a fee when it falls due, an invoice paid from the card on file. Three workflow steps do this. They are catalog nodes like `create_checkout`.
+
+- **`save_payment_method`**: `reference: {entity, id}` names the record the card is for. The run's end redirects to `{{<step>.url}}`, the gateway's own page, where the payer types the card. At Stripe this is Checkout in setup mode under a Customer; a record that replaces its card keeps the same Customer. The payer comes back through `/api/pay/method-return`, which asks the gateway what became of the card. A payer who closes the tab is covered by Stripe's `checkout.session.completed` / `expired` event for a setup session, which is read the same way. The app keeps one `forge_payment_methods` row per card. The row holds the gateway's references plus the brand, last four digits and expiry. The newest active card for a record replaces the older one. The app is told `<integration>.payment_method.saved` with `methodId`, `brand`, `last4`, `expMonth`, `expYear`, `entity` and `entityId`. A process with a `webhook` trigger on that event records the card on file on its own record. `payment_method.failed` and `payment_method.removed` follow the same pattern.
+- **`charge_payment_method`**: takes `methodId`, or `reference` for the record's card on file, and `amount` in major units. Optional fields are `currency`, `description`, `for: {entity, id}` (the record the money is for) and `idempotencyKey`. The charge is one `forge_payments` row and, at Stripe, one PaymentIntent confirmed off-session. The step answers with a `status`:
+  - `succeeded`
+  - `failed`, with the gateway's `reason`
+  - `needs_payer`: the bank wants the payer present (3-D Secure) and nothing was taken. The process sends the payer to `create_checkout`.
+  - `pending`: the payment is still clearing. Stripe's `payment_intent.*` event settles it later.
+  - `no_method`
+
+  The outcome is told as `payment.succeeded` / `payment.failed`, exactly as a checkout's. An amount that cannot be read is refused and nothing is charged. A retried step with the same `idempotencyKey` is charged once.
+- **`remove_payment_method`**: detaches the card at the gateway and marks the row removed.
+
+Only a gateway with `saves_cards` (Stripe) keeps cards. Its payment integration declares the `payment_method.*` events. Before keys are set, the stand-in's page offers "Card saved", "Saved — charges are declined" and "Failed", so a process's declined path can be tried. The live app never saves or charges through the stand-in.
+
+The emulator handles Stripe's side: Customers, setup-mode Checkout, SetupIntents, PaymentMethods (including detach) and off-session PaymentIntents. Test card 4000 0000 0000 0341 saves, then every charge is declined. Test card 4000 0027 6000 3184 saves, then every charge needs the payer. Tests: `__tests__/a-saved-card-is-charged-only-as-stripe-says.test.mts`, `__tests__/the-saved-card-steps-check-what-they-are-given.test.mts`, `tests/services/test_a_card_is_kept_to_charge_later.py`.
