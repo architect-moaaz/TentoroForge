@@ -248,3 +248,47 @@ test suite, since they reach every app on its next publish.
 3. **Data owners:** default org owners and admins, changeable to a role or named people (proposed; not yet asked).
 4. **Alert channels for phase 3:** in-app and email built in; Teams and Slack through Connections (proposed).
 5. **Order:** phase 1 (Terms as the metrics layer) first, on its own branch, tested locally, nothing deployed.
+6. **All six phases** on `claude/data-studio-bi` (owner, 2026-12-22: "start phase 2 and finish through all 6 phases"),
+   one commit each, nothing deployed.
+
+---
+
+## 11. What was built (2026-12-22, branch `claude/data-studio-bi`)
+
+| # | Commit | Built | Tests |
+|---|---|---|---|
+| 1 | 2099363a | Terms as the metrics layer (§3) | `test_data_studio_terms*` |
+| 2 | 19efc6a4 | App charts in Studio (§4.1–4.3, 4.5–4.6); app engine gains `where`, the new windows and median | `test_data_studio_runs_the_apps_charts.py` (8), runtime `studio-conditions-in-the-app` |
+| 3 | 058d8bf8 | Alerts and Health (§5); Teams and Slack channel Connections | `test_data_studio_alerts_and_health.py` (8) |
+| 4 | 75518df4 | Studio keys; CSV / JSON / OData v4 feeds; feeds out to Postgres, Redshift, S3 and GCS (§6.1) | `test_data_studio_keys_and_data_out.py` (7) |
+| 5 | 252aef7d | A board on an app page (§4.4) | `test_data_studio_board_on_an_app_page.py` (5) |
+| 6 | 2b7ab210 | Power BI managed from Studio (§6.2) | `test_data_studio_power_bi.py` (4), **stand-ins only** |
+
+Choices made while building:
+- **OData** answers `$top`, `$skip` and `$select`, and pages a dataset's records with `@odata.nextLink`. `$filter`,
+  `$orderby` and the rest get 501 with a sentence, never silent ignoring: a tool must not think rows were filtered when
+  they were not. One entity set per report, per board tile and per dataset table. An answer's key is a synthetic `Row`.
+- **A key reads as one person** (the maker by default), so a tool sees that person's rows, like a link with an owner.
+  Basic sign-in takes the key as either the user name or the password, which is what Power BI's and Excel's OData
+  dialogs ask for.
+- **Feeds out** replace only a table or file Studio made itself (a Postgres table comment, S3 object metadata). One it
+  did not make is refused, never overwritten. Data owners only.
+- **Board on an app page**: the app signs `<embed>|<email>|<expiry>` with its existing `FORGE_STUDIO_KEY`, and Studio
+  then gives the frame an 8-hour grant of its own. Rows come from each app's door, as that person. The app's
+  signature **never gives anyone every row**, an organisation owner included, because an app's code must not be able
+  to see above its own rules. The frame's files are platform files (`sync_app.MCP_FILES`). `/api/studio-embeds/` may be
+  framed by any origin, because it answers only a redirect or words.
+- **Power BI tiles use Power BI's secure embed** (the viewer signs in to Power BI in the tile). "App owns data" embed
+  tokens need Microsoft's `powerbi-client` script in the platform frontend. That is not added: no npm install was
+  allowed here, and it should be tried against a real tenant first.
+
+Not yet tried, and what would try it:
+- **Power BI against a real workspace** (an Entra app, the tenant setting for service principals, the app as a Member
+  of a test workspace). Then press Test in Connections, open Tools, tick a model, make a copy, and watch Health.
+- **Power BI Desktop / Excel loading the OData feed** with a key. The documents and the CSDL follow OData v4; neither
+  client has opened them yet.
+- **A board inside a published app**: the frame route ships with the app's next publish (Preview gets it at once
+  when placed). Whether the platform's host lets `/e/<id>` be framed depends on its proxy's headers, which the repo
+  does not hold.
+- A browser pass over the new pages (Keys, Tools, App charts, the board dialog, `/e/<id>`). Ports 6500/6501 serve the
+  main checkout, so these were checked by the type-check only.
