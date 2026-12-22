@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import {
+import { Globe,
   BarChart3, Calendar, CheckSquare, ChevronDown, Coins, FunctionSquare, GripVertical, Hash, Link2, List, ListChecks,
   Pencil, PieChart, Play, Plus, Rows3, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, X,
 } from "lucide-react";
@@ -42,11 +42,11 @@ const FUNCS: { id: string; w: string; needs?: "number" | "order" }[] = [
 const OPS = [{ id: "is", w: "is" }, { id: "is_not", w: "is not" }, { id: "gt", w: "is over" }, { id: "lt", w: "is under" },
   { id: "contains", w: "contains" }, { id: "empty", w: "is empty" }, { id: "not_empty", w: "is filled in" }];
 const KIND_ICON: Record<string, typeof Hash> = {
-  money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type,
+  money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type, place: Globe,
 };
 const SHOWS = [
   { id: "auto", label: "Best fit", Icon: Sparkles }, { id: "bar", label: "Bars", Icon: BarChart3 }, { id: "line", label: "Line", Icon: TrendingUp },
-  { id: "donut", label: "Donut", Icon: PieChart },
+  { id: "donut", label: "Donut", Icon: PieChart }, { id: "map", label: "Map", Icon: Globe },
   { id: "number", label: "Number", Icon: Hash }, { id: "table", label: "Table", Icon: Table2 },
 ];
 const isNum = (k: string) => k === "money" || k === "number";
@@ -591,7 +591,7 @@ function Result({ answer, error, loading, stale, onGenerate, listMode }: {
         {error ? <Notice tone="warn">{error instanceof ApiError ? error.message : "This report can’t be worked out as it stands. Change something above."}</Notice>
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
-            <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} />
+            <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} map={answer.map} />
             {(answer as Answer & { notes?: string[] }).notes?.map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
             <p className="border-t border-ds-line pt-4 text-[13px] leading-relaxed text-ds-ink-2"><span className="font-medium text-ds-ink">How I got this: </span>{answer.how}</p>
           </>) : loading ? <div className="h-40 animate-pulse rounded-xl bg-ds-wash" />

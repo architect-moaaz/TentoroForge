@@ -171,7 +171,7 @@ function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answe
           <p className="text-[15px] text-ds-ink-2">{answer.question}</p>
           <Sentence answer={answer} />
         </div>
-        <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} />
+        <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} map={answer.map} />
       </div>
       <div className="space-y-4 border-t border-ds-line bg-ds-wash/50 px-7 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

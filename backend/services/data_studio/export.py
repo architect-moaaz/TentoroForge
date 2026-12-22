@@ -53,6 +53,11 @@ def to_csv(tile: dict[str, Any]) -> bytes:
 
 # ── the HTML a browser turns into PDF and PNG ──────────────────────────────
 
+def _draw(t: dict[str, Any]) -> Any:
+    """The chart a still page or a file can draw: a map is drawn as the bars it is made from."""
+    return "bar" if t.get("chart") == "map" else t.get("chart")
+
+
 def _svg_bars(tile: dict[str, Any]) -> str:
     cols, rows = tile["columns"], tile["rows"]
     mi = next((i for i, c in enumerate(cols) if c.get("role") == "measure"), len(cols) - 1)
@@ -110,7 +115,7 @@ def _tile_html(t: dict[str, Any]) -> str:
         return f'<section class="tile w{t.get("w", 2)}"><h2>{title}</h2><p class="text">{html.escape(t.get("text") or "")}</p></section>'
     if t.get("error"):
         return f'<section class="tile w{t.get("w", 2)}"><h2>{title}</h2><p class="err">{html.escape(t["error"])}</p></section>'
-    chart = t.get("chart")
+    chart = _draw(t)
     if not t.get("rows"):
         inner = '<p class="more">Nothing matches.</p>'
     elif chart == "number":
@@ -201,9 +206,9 @@ def to_xlsx(title: str, result: dict[str, Any], *, foot: str) -> bytes:
         how.append([t.get("title") or name, t.get("how") or ""])
         dims = [i for i, c in enumerate(t["columns"]) if c.get("role") == "dimension"]
         meas = [i for i, c in enumerate(t["columns"]) if c.get("role") == "measure"]
-        if t.get("chart") in ("bar", "line", "donut") and dims and meas and len(t["rows"]) > 1:
-            chart = LineChart() if t["chart"] == "line" else DoughnutChart() if t["chart"] == "donut" else BarChart()
-            if t["chart"] == "bar":
+        if _draw(t) in ("bar", "line", "donut") and dims and meas and len(t["rows"]) > 1:
+            chart = LineChart() if _draw(t) == "line" else DoughnutChart() if _draw(t) == "donut" else BarChart()
+            if _draw(t) == "bar":
                 chart.type = "bar"
             chart.title = t.get("title") or name
             chart.height, chart.width = 9, 18
@@ -232,7 +237,7 @@ def takeaway_rule(t: dict[str, Any]) -> str:
         return f"{cols[meas[0]]['label']}: {_value(rows[0][meas[0]], cols[meas[0]].get('kind'))}."
     if dims and meas:
         mi, di = meas[0], dims[0]
-        if t.get("chart") == "line" and len(rows) > 1:
+        if _draw(t) == "line" and len(rows) > 1:
             a, b = float(rows[0][mi] or 0), float(rows[-1][mi] or 0)
             way = "up" if b > a else "down" if b < a else "flat"
             return f"{cols[mi]['label']} is {way} from {_value(rows[0][mi], cols[mi].get('kind'))} to {_value(rows[-1][mi], cols[mi].get('kind'))}."
@@ -287,15 +292,15 @@ def to_pptx(title: str, result: dict[str, Any], *, foot: str, lines: dict[str, s
         meas = [i for i, c in enumerate(cols) if c.get("role") == "measure"]
         if t.get("error") or not rows:
             continue
-        if t.get("chart") in ("bar", "line", "donut") and dims and meas:
+        if _draw(t) in ("bar", "line", "donut") and dims and meas:
             data = CategoryChartData()
             data.categories = [str(_value(r[dims[0]], cols[dims[0]].get("kind"))) for r in rows[:40]]
             for mi in meas:
                 data.add_series(cols[mi]["label"], [float(r[mi] or 0) for r in rows[:40]])
-            kind = (XL_CHART_TYPE.LINE_MARKERS if t["chart"] == "line"
-                    else XL_CHART_TYPE.DOUGHNUT if t["chart"] == "donut" else XL_CHART_TYPE.BAR_CLUSTERED)
+            kind = (XL_CHART_TYPE.LINE_MARKERS if _draw(t) == "line"
+                    else XL_CHART_TYPE.DOUGHNUT if _draw(t) == "donut" else XL_CHART_TYPE.BAR_CLUSTERED)
             s.shapes.add_chart(kind, Inches(0.6), Inches(2.1), Inches(12), Inches(5), data)
-        elif t.get("chart") == "number" and meas:
+        elif _draw(t) == "number" and meas:
             tb = s.shapes.add_textbox(Inches(0.6), Inches(2.5), Inches(12), Inches(2)).text_frame
             tb.text = _value(rows[0][meas[0]], cols[meas[0]].get("kind"))
             tb.paragraphs[0].runs[0].font.size = Pt(72)

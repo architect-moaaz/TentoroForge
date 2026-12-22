@@ -36,7 +36,7 @@ REPORT is:
  "compare": "previous_period|last_year" or {"target": <number>}   (optional),
  "sort": {"by": "<measure key or dimension field>", "order": "asc|desc"},
  "limit": <number>,
- "show": "auto|number|bar|line|donut|table"}
+ "show": "auto|number|bar|line|donut|map|table"}
 
 Rules:
 - One record type per report. Group "by" a field that points at another record type to show that record's names.
@@ -46,6 +46,7 @@ Rules:
 - When the question uses an agreed term (listed under "Terms"), write {"term": "<its name>"} in "where" instead of copying its conditions; for a term that is a measure, write {"key": "<k>", "term": "<its name>"} as a measure. A term works only on the record type it names.
 - Never use a field marked sensitive.
 - "compared with last month", "vs last year", "how are we doing against the previous period" mean "compare": "previous_period" or "last_year", and the report must have a "period". A "target" is for one number with no "dimensions". Never invent a target the person did not give.
+- Use "show": "map" only when the person asks for a map, or for something by country (a field of kind place) with one number; it needs exactly one dimension, a place field.
 - Use "show": "donut" only when the person asks for a pie or donut, or for the share of a whole across a few (up to 6) categories.
 - Prefer the simplest report that answers the question.
 - A report on screen may carry "calcs" (calculations: {"key", "label", "expression"}) and "columns" (a list of records instead of totals). Keep them exactly as they are unless asked to change them; a calc's key can be used wherever a field name can.

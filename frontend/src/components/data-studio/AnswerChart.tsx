@@ -5,7 +5,7 @@
 // draws the same here, on a board, on a link and in every export.
 
 import { useState } from "react";
-import { comparison, sayAnswer, show, type Answer, type Column } from "@/lib/data-studio";
+import { comparison, sayAnswer, show, type Answer, type Column, type MapData } from "@/lib/data-studio";
 
 const MAX_BARS = 12;
 
@@ -22,7 +22,7 @@ export function Sentence({ answer, size = "lg" }: { answer: Pick<Answer, "chart"
   );
 }
 
-export function AnswerChart({ chart, columns, rows, compact = false }: { chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean }) {
+export function AnswerChart({ chart, columns, rows, compact = false, map }: { chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean; map?: MapData }) {
   const dims = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "dimension");
   const measures = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "measure");
   if (!rows.length) {
@@ -46,14 +46,17 @@ export function AnswerChart({ chart, columns, rows, compact = false }: { chart: 
       </div>
     );
   }
-  if ((chart === "bar" || chart === "line" || chart === "donut") && dims.length && measures.length) {
+  if (chart === "map" && map?.points.length && measures.length) {
+    return <BubbleMap map={map} m={measures[0][0]} compact={compact} />;
+  }
+  if ((chart === "bar" || chart === "map" || chart === "line" || chart === "donut") && dims.length && measures.length) {
     const [d, di] = dims[0];
     const [m, mi] = measures[0];
     const before = columns.findIndex((c) => c.role === "compare" && c.key === `${m.key}__prev`);
     if (chart === "donut") return rows.length <= 6 && rows.length >= 2
       ? <Donut d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />
       : <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} />;      // too many parts for a ring: bars say it better
-    if (chart === "bar") {
+    if (chart === "bar" || chart === "map") {
       const chg = columns.findIndex((c) => c.role === "compare" && c.key === `${m.key}__change`);
       return <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} change={chg >= 0 ? chg : undefined} />;
     }
@@ -63,6 +66,36 @@ export function AnswerChart({ chart, columns, rows, compact = false }: { chart: 
     return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} />;
   }
   return <AnswerTable columns={columns} rows={rows} />;
+}
+
+/** Countries as bubbles on a world grid. There is no map service and no map file: each country is a point at its middle,
+ *  so this shows where and how much, not borders. The list under it is the same numbers in words. */
+function BubbleMap({ map, m, compact }: { map: MapData; m: Column; compact: boolean }) {
+  const top = Math.max(...map.points.map((p) => p.value), 1);
+  const x = (lng: number) => lng + 180;
+  const y = (lat: number) => 90 - lat;
+  const r = (v: number) => 2 + 9 * Math.sqrt(Math.max(v, 0) / top);
+  const biggest = map.points.slice(0, 5).map((p) => p.code);
+  return (
+    <figure className="space-y-3">
+      <svg role="img" aria-label={`${m.label} by country`} viewBox="0 0 360 180" className="w-full rounded-xl bg-ds-wash">
+        {[-60, -30, 0, 30, 60].map((lat) => <line key={lat} x1={0} x2={360} y1={y(lat)} y2={y(lat)} className={lat === 0 ? "stroke-ds-line" : "stroke-ds-line/50"} strokeWidth={0.4} />)}
+        {[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map((lng) => <line key={lng} y1={0} y2={180} x1={x(lng)} x2={x(lng)} className={lng === 0 ? "stroke-ds-line" : "stroke-ds-line/50"} strokeWidth={0.4} />)}
+        {[...map.points].reverse().map((p) => (
+          <g key={p.code}>
+            <circle cx={x(p.lng)} cy={y(p.lat)} r={r(p.value)} className="fill-ds-act/35 stroke-ds-act" strokeWidth={0.6}><title>{`${p.name}: ${show(p.value, m.kind)}`}</title></circle>
+            {biggest.includes(p.code) && !compact && <text x={x(p.lng)} y={y(p.lat) - r(p.value) - 1.5} textAnchor="middle" className="fill-ds-ink-2" style={{ fontSize: 5 }}>{p.name}</text>}
+          </g>
+        ))}
+      </svg>
+      {!compact && (
+        <ul className="grid grid-cols-1 gap-x-6 gap-y-1 text-[13px] text-ds-ink-2 sm:grid-cols-2">
+          {map.points.slice(0, 10).map((p) => <li key={p.code} className="flex justify-between gap-3"><span>{p.name}</span><span className="tabular-nums text-ds-ink">{show(p.value, m.kind)}</span></li>)}
+        </ul>
+      )}
+      {map.unplaced.length > 0 && <figcaption className="text-[12px] text-ds-ink-3">Not shown on the map, because they are not countries I know: {map.unplaced.join(", ")}.</figcaption>}
+    </figure>
+  );
 }
 
 /** Two groupings and one value as a cross-table: the first down, the second across, totals at the ends. */

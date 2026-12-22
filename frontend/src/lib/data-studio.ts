@@ -1,7 +1,7 @@
 // Data Studio — what the backend answers (backend/routers/data_studio.py).
 import { api } from "@/lib/api";
 
-export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent";
+export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent" | "place";
 
 export interface StudioField {
   name: string;
@@ -68,14 +68,18 @@ export interface Freshness {
   error?: string | null;
 }
 
+export interface MapData { points: { code: string; name: string; lat: number; lng: number; value: number }[]; unplaced: string[] }
+
 export interface Answer extends Freshness {
   kind: "answer";
   question: string;
   query: Record<string, unknown>;
   columns: Column[];
   rows: unknown[][];
-  chart: "number" | "bar" | "line" | "donut" | "table";
+  chart: "number" | "bar" | "line" | "donut" | "map" | "table";
   how: string;
+  /** For a map: one point per country at its middle (no coastlines), and the values that were not a country. */
+  map?: MapData;
   /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
   keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
@@ -176,7 +180,7 @@ export interface ItemSummary {
   owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
-    chart?: "number" | "bar" | "line" | "donut" | "table"; record?: string | null;
+    chart?: "number" | "bar" | "line" | "donut" | "map" | "table"; record?: string | null;
     tiles?: [number, number, string][];
     from?: string | null; to?: string | null; to_kind?: string; side?: string | null; paused?: boolean;
     source_kind?: string; tables?: number;
@@ -188,7 +192,7 @@ export interface Item extends ItemSummary { body: Record<string, any> }
 
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
-  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
+  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string; map?: MapData;
   error?: string; note?: string;
 }
 export interface RunResult {

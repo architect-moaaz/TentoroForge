@@ -42,7 +42,7 @@ BUCKETS = ("day", "week", "month", "quarter", "year")
 OPS = ("is", "is_not", "in", "gt", "gte", "lt", "lte", "between", "contains", "empty", "not_empty")
 WINDOWS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month", "last_7_days",
            "last_30_days", "last_90_days", "this_quarter", "this_year", "last_year", "all")
-SHOWS = ("auto", "number", "bar", "line", "donut", "table")
+SHOWS = ("auto", "number", "bar", "line", "donut", "map", "table")
 COMPARES = ("previous_period", "last_year")
 MAX_LIMIT = 1000
 _NUMERIC = ("money", "number")
@@ -316,6 +316,10 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         sort = None
     limit = max(1, min(int(q.get("limit") or (LIST_LIMIT if columns else MAX_LIMIT if dims else 1)), MAX_LIMIT))
     show = "table" if columns else q.get("show") if q.get("show") in SHOWS else "auto"
+    if show == "map":
+        places = [d for d in dims if getattr(record.field(d["field"]), "kind", None) == "place"]
+        if len(dims) != 1 or not places or not measures:
+            raise QueryProblem("A map needs one country to group by, like “by country”, and a number to show on it.")
     out = {"from": {"record": record.key}, "measures": measures, "dimensions": dims,
            "where": where, "period": period, "sort": sort, "limit": limit, "show": show}
     if calcs:
@@ -786,8 +790,15 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
     said = ""
     if checked.q.get("compare"):
         cols, rows, said = _with_comparison(org_id, cat, checked, allowed, cols, rows)
-    return {"query": checked.q, "columns": cols, "rows": rows,
-            "chart": pick_chart(checked.q, cols, rows), "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    out = {"query": checked.q, "columns": cols, "rows": rows,
+           "chart": pick_chart(checked.q, cols, rows), "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    if out["chart"] == "map":
+        from services.data_studio import places
+
+        out["map"] = places.locate(cols, rows)
+        if not out["map"]["points"]:          # nothing could be put on a map: say it as a bar, not an empty map
+            out["chart"] = "bar"
+    return out
 
 
 _MISSING_COLUMN = re.compile(r'column (?:named )?"([^"]+)"|Referenced column "?([^"\s]+)"? not found', re.I)
@@ -836,6 +847,8 @@ def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[An
         return "number" if len(rows) == 1 and len(shown) == 1 else "table"
     if dims[0].get("bucket"):
         return "line"
+    if len(dims) == 1 and dims[0].get("kind") == "place" and len(rows) >= 2:
+        return "map"            # places → map (spec §3.4)
     if len(dims) == 1 and not dims[0].get("bucket") and 2 <= len(rows) <= 6 \
             and any(c["role"] == "measure" and c["kind"] == "percent" for c in cols):
         return "donut"          # parts of a whole (spec §3.4): a share, a few categories

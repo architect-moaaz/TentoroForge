@@ -104,6 +104,7 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
         try:
             res = Q.run(org_id, cat, q2, allowed=allowed)
             out.update({"columns": res["columns"], "rows": res["rows"], "chart": res["chart"], "how": res["how"],
+                        **({"map": res["map"]} if res.get("map") else {}),
                         "title": t.get("title") or res["columns"][-1]["label"] if res["columns"] else t.get("title")})
             if skipped:
                 out["note"] = "Not filtered by " + ", ".join(skipped) + " — this report has no such field."

@@ -23,8 +23,10 @@ _KINDS: dict[str, str] = {
     "uuid": "id", "id": "id",
     "string": "text", "text": "text", "email": "text", "phone": "text", "url": "text",
     "image": "file", "file": "file", "document": "file",
+    "country": "place", "countrycode": "place", "country_code": "place",
 }
 #: Types Studio never copies or offers: they hold nothing a person reads.
+_PLACE_NAMES = {"country", "countrycode", "countryname", "nation", "billingcountry", "shippingcountry"}
 _SKIP = {"vector", "embedding", "json", "jsonb", "object", "array", "location", "geo", "geopoint"}
 
 
@@ -152,7 +154,11 @@ def _kind(f: dict, linked: bool) -> str | None:
         return "link"
     if f.get("enumValues") or f.get("options"):
         return "choice"
-    return _KINDS.get(t, "text")
+    got = _KINDS.get(t, "text")
+    # a text field called "country" holds places (the map draws it); a Blueprint may also say so with the type
+    if got == "text" and re.sub(r"[^a-z]", "", str(f.get("name") or "").lower()) in _PLACE_NAMES:
+        return "place"
+    return got
 
 
 def from_blueprint(short_id: str, app_name: str, output_dir: str, doc: dict) -> tuple[App, list[Link]]:
