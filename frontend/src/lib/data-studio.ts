@@ -202,6 +202,20 @@ export interface Impact {
   row_rules: (ItemRef & { says: string })[]; more: number; own_rows: boolean; notes?: string[]; hidden?: number; nothing_waiting?: boolean;
 }
 
+/** One of an app's own charts (a Blueprint widget), as Data Studio lists it. */
+export interface AppChart {
+  app: string; app_name: string; id: string; key: string | null; label: string; kind: string; mark: string | null; description: string;
+  page: { id: string; name: string; route: string; access: string };
+  terms: string[]; older_terms: { name: string; was?: number; now?: number; gone?: boolean }[]; by_studio: boolean;
+  report: Record<string, any> | null; cannot?: string;
+  studio_changed_at: string | null; not_on_test: boolean; not_on_production: boolean;
+}
+export interface AppPage { id: string; name: string; route: string; access: string; coded: boolean }
+export interface AppWithCharts {
+  short_id: string; name: string; project_id: string; charts: AppChart[]; pages: AppPage[];
+  live: { design_version?: number | string; test: { version: string | null; at: string | null } | null; production: { version: string | null; at: string | null } | null };
+}
+
 export function termKind(body: Record<string, any> | undefined): TermKind {
   if (body?.rate) return "rate";
   if (body?.measure) return "number";
@@ -259,6 +273,13 @@ export const studio2 = {
   acceptTerm: (orgId: string, id: string) => api.post<Item>(`${b2(orgId)}/terms/${id}/accept`),
   turnDownTerm: (orgId: string, id: string) => api.post<{ removed: boolean; item?: Item }>(`${b2(orgId)}/terms/${id}/turn-down`),
   impact: (orgId: string, id: string) => api.get<Impact>(`${b2(orgId)}/terms/${id}/impact`),
+  appCharts: (orgId: string) => api.get<{ apps: AppWithCharts[]; can_change: boolean }>(`${b2(orgId)}/app-charts`),
+  saveAppChart: (orgId: string, app: string, widgetId: string, body: { query?: Record<string, unknown> | null; label?: string }) =>
+    api.put<{ widget: { id: string; key: string; label: string }; renamed?: unknown }>(`${b2(orgId)}/app-charts/${app}/${widgetId}`, body),
+  placeAppChart: (orgId: string, app: string, body: { page_id: string; query: Record<string, unknown>; label: string }) =>
+    api.post<{ widget: { id: string; key: string; label: string }; placed: { in_code: boolean; says?: string } }>(`${b2(orgId)}/app-charts/${app}`, body),
+  checkAppChart: (orgId: string, app: string, widgetId: string, body: { query: Record<string, unknown>; label?: string }) =>
+    api.post<{ ok: boolean; cannot?: string; cannot_run?: string; answer?: Answer }>(`${b2(orgId)}/app-charts/${app}/${widgetId}/check`, body),
   lineage: (orgId: string, id: string) => api.get<Lineage>(`${b2(orgId)}/items/${id}/lineage`),
   usage: (orgId: string, id: string) => api.get<Usage>(`${b2(orgId)}/items/${id}/usage`),
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),

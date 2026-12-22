@@ -41,6 +41,7 @@ export function StudioHeader({ orgId }: { orgId: string }) {
     { href: `${root}/reports`, label: "Reports" },
     { href: `${root}/boards`, label: "Boards" },
     { href: `${root}/terms`, label: "Terms" },
+    { href: `${root}/app-charts`, label: "App charts" },
     { href: `${root}/sources`, label: "Sources" },
     { href: `${root}/feeds`, label: "Feeds" },
   ];

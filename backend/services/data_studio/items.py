@@ -118,7 +118,8 @@ def clean_term(body: dict[str, Any], cat: Any = None) -> dict[str, Any]:
 #: written. (Opening and saving are in the item's own activity, not here: they are too many to be a trail.)
 AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved", "link_made", "link_revoked", "link_opened",
                      "exported", "scheduled", "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone",
-                     "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down"})
+                     "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down",
+                     "app_chart_changed", "app_chart_placed"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 

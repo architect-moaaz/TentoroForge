@@ -20,6 +20,29 @@ export function windowStart(window?: string): Date | null {
   if (window === "last_7_days") { d.setDate(d.getDate() - 6); return d; }
   if (window === "last_30_days") { d.setDate(d.getDate() - 29); return d; }
   if (window === "year") { d.setMonth(0, 1); return d; }
+  // Data Studio's names (2026-12-22), so a Studio report runs in an app unchanged. Weeks start on Monday there.
+  if (window === "yesterday") { d.setDate(d.getDate() - 1); return d; }
+  if (window === "this_week") { d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
+  if (window === "last_week") { d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7); return d; }
+  if (window === "this_month") { d.setDate(1); return d; }
+  if (window === "last_month") { d.setDate(1); d.setMonth(d.getMonth() - 1); return d; }
+  if (window === "last_90_days") { d.setDate(d.getDate() - 89); return d; }
+  if (window === "this_quarter") { d.setMonth(d.getMonth() - (d.getMonth() % 3), 1); return d; }
+  if (window === "this_year") { d.setMonth(0, 1); return d; }
+  if (window === "last_year") { d.setFullYear(d.getFullYear() - 1, 0, 1); return d; }
+  return null;
+}
+
+/** Where a window that is over ends (exclusive): yesterday, last week, last month, last year. A window that
+ *  runs to now has no end. */
+export function windowEnd(window?: string): Date | null {
+  if (!window) return null;
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  if (window === "yesterday") return d;
+  if (window === "last_week") { d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
+  if (window === "last_month") { d.setDate(1); return d; }
+  if (window === "last_year") { d.setMonth(0, 1); return d; }
   return null;
 }
 

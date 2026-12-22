@@ -6,10 +6,11 @@ import { Suspense, use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, ChevronLeft, Download, History, Share2, ShieldCheck, Trash2 } from "lucide-react";
+import { AppWindow, BadgeCheck, ChevronLeft, Download, History, Share2, ShieldCheck, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, studio2 } from "@/lib/data-studio";
 import { ItemFacts } from "@/components/data-studio/ItemFacts";
+import { PlaceOnApp } from "@/components/data-studio/PlaceOnApp";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { firstQuery, ReportBuilder, type Query } from "@/components/data-studio/ReportBuilder";
 import { ShareDialog } from "@/components/data-studio/ShareDialog";
@@ -27,7 +28,7 @@ function Report({ orgId, reportId }: { orgId: string; reportId: string }) {
   const [query, setQuery] = useState<Query | null>(null);
   const [saved, setSaved] = useState<string>("");
   const [name, setName] = useState("");
-  const [panel, setPanel] = useState<"share" | "export" | "versions" | null>(null);
+  const [panel, setPanel] = useState<"share" | "export" | "versions" | "app" | null>(null);
 
   useEffect(() => {
     if (query) return;
@@ -89,6 +90,7 @@ function Report({ orgId, reportId }: { orgId: string; reportId: string }) {
             {!isNew && (
               <More>{(close) => (<>
                 <MenuItem onClick={() => { close(); setPanel("versions"); }}><History className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Earlier versions</MenuItem>
+                {overview?.me?.can_create && <MenuItem onClick={() => { close(); setPanel("app"); }}><AppWindow className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Put on an app page</MenuItem>}
                 {(overview?.me?.is_data_owner ?? overview?.me?.is_admin) && <MenuItem onClick={() => { close(); trust.mutate(!item?.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item?.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
                 {item?.level === "owner" && <MenuItem danger onClick={() => { close(); if (confirm("Delete this report for everyone it is shared with?")) remove.mutate(); }}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete report</MenuItem>}
               </>)}</More>
@@ -104,6 +106,7 @@ function Report({ orgId, reportId }: { orgId: string; reportId: string }) {
         filterOptions={(overview?.apps.flatMap((a) => a.records).find((r) => r.key === query?.from.record)?.fields ?? [])
           .filter((f) => f.kind === "choice" && !f.sensitive).map((f) => ({ label: f.label, choices: f.choices }))}
         linksAllowed={!!overview?.me?.links_allowed} onClose={() => setPanel(null)} />}
+      {panel === "app" && item && query && <PlaceOnApp orgId={orgId} query={query as Record<string, any>} name={name} onClose={() => setPanel(null)} />}
       {panel === "export" && item && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} canSchedule={canEdit} onClose={() => setPanel(null)} />}
       {panel === "versions" && item && <Versions orgId={orgId} itemId={item.id} canEdit={canEdit}
         onRestored={(s) => { setQuery(s.body.query as Query); setName(s.name); setSaved(JSON.stringify([s.name, s.body.query])); setPanel(null); }} onClose={() => setPanel(null)} />}

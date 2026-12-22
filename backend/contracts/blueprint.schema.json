@@ -1531,7 +1531,8 @@
                             "sum",
                             "avg",
                             "min",
-                            "max"
+                            "max",
+                            "median"
                           ]
                         },
                         "field": {
@@ -1598,6 +1599,40 @@
                     "additionalProperties": {},
                     "default": {}
                   },
+                  "where": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string"
+                        },
+                        "op": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "is_not",
+                            "in",
+                            "gt",
+                            "gte",
+                            "lt",
+                            "lte",
+                            "between",
+                            "contains",
+                            "empty",
+                            "not_empty"
+                          ]
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "field",
+                        "op"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 20
+                  },
                   "timeField": {
                     "type": "string"
                   },
@@ -1609,7 +1644,16 @@
                       "month",
                       "last_7_days",
                       "last_30_days",
-                      "year"
+                      "year",
+                      "yesterday",
+                      "this_week",
+                      "last_week",
+                      "this_month",
+                      "last_month",
+                      "last_90_days",
+                      "this_quarter",
+                      "this_year",
+                      "last_year"
                     ]
                   },
                   "sort": {
@@ -1706,6 +1750,39 @@
           },
           "order": {
             "type": "integer"
+          },
+          "studio": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "terms": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                },
+                "default": []
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
           },
           "status": {
             "$ref": "#/properties/product/properties/capabilities/items/properties/status"
