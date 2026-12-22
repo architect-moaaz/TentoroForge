@@ -119,7 +119,8 @@ def clean_term(body: dict[str, Any], cat: Any = None) -> dict[str, Any]:
 AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved", "link_made", "link_revoked", "link_opened",
                      "exported", "scheduled", "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone",
                      "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down",
-                     "app_chart_changed", "app_chart_placed"})
+                     "app_chart_changed", "app_chart_placed", "alert_made", "alert_firing", "alert_ok",
+                     "schedule_changed", "schedule_removed", "schedule_stopped"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 

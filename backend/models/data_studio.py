@@ -137,6 +137,13 @@ class StudioSchedule(Base):
     last_result: Mapped[str | None] = mapped_column(Text, nullable=True)
     failures: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    #: An alert's rule (`services.data_studio.alerts`): what number it watches, when it fires, how it tells.
+    rule: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    #: An alert's state: ok | firing (None before its first check).
+    state: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Why a schedule turned itself off, in words (its owner was told).
+    stopped_why: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class StudioEvent(Base):

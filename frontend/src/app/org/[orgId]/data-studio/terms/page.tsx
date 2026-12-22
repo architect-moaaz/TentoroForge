@@ -4,6 +4,7 @@
 // conditions), divides one agreed number by another, or is only words. Anyone who may create proposes; nothing
 // moves until a data owner accepts, having seen which reports would change and by how much.
 
+import { AlertMe } from "@/components/data-studio/AlertMe";
 import { use, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -317,6 +318,7 @@ function Terms({ orgId }: { orgId: string }) {
   const { data, isLoading } = useQuery({ queryKey: ["studio-items", orgId, "term"], queryFn: () => studio2.items(orgId, "term") });
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(search.get("term"));
+  const [alerting, setAlerting] = useState<{ id: string; kind: string; name: string } | null>(null);
   const open = useQuery({
     queryKey: ["studio-item", orgId, editing ?? reviewing], enabled: !!(editing && editing !== "new") || !!reviewing,
     queryFn: () => studio2.item(orgId, (editing && editing !== "new" ? editing : reviewing)!),
@@ -364,6 +366,9 @@ function Terms({ orgId }: { orgId: string }) {
                 </div>
                 <div className="flex items-center gap-1">
                   {(proposed || t.glance?.proposal) && <button type="button" className={btn(owner ? "primary" : "secondary", "sm")} onClick={() => setReviewing(t.id)}>{owner ? "Review" : "See the change"}</button>}
+                  {!proposed && t.glance?.term_kind && ["number", "rate"].includes(t.glance.term_kind) && (
+                    <button type="button" className={btn("quiet", "sm")} onClick={() => setAlerting({ id: t.id, kind: "term", name: t.name })}>Alert me</button>
+                  )}
                   {canPropose && <button type="button" className={btn("quiet", "sm")} onClick={() => setEditing(t.id)}>{owner && proposed ? "Edit" : "Propose a change"}</button>}
                   {owner && (
                     <button type="button" aria-label={`Delete ${t.name}`} className={btn("danger", "sm")}
@@ -381,6 +386,7 @@ function Terms({ orgId }: { orgId: string }) {
       {editing && editing !== "new" && (shown
         ? <TermEditor key={shown.id} orgId={orgId} item={shown} numbers={agreedNumbers} owner={owner} onClose={() => setEditing(null)} />
         : <Dialog title="Term" onClose={() => setEditing(null)}><Spinner /></Dialog>)}
+      {alerting && <AlertMe orgId={orgId} item={alerting} onClose={() => setAlerting(null)} />}
       {reviewing && !editing && (shown
         ? <Review orgId={orgId} item={shown} owner={owner} me={overview?.me?.email ?? ""} onClose={() => setReviewing(null)} />
         : <Dialog title="Term" onClose={() => setReviewing(null)}><Spinner /></Dialog>)}

@@ -273,6 +273,15 @@ export const studio2 = {
   acceptTerm: (orgId: string, id: string) => api.post<Item>(`${b2(orgId)}/terms/${id}/accept`),
   turnDownTerm: (orgId: string, id: string) => api.post<{ removed: boolean; item?: Item }>(`${b2(orgId)}/terms/${id}/turn-down`),
   impact: (orgId: string, id: string) => api.get<Impact>(`${b2(orgId)}/terms/${id}/impact`),
+  addAlert: (orgId: string, id: string, body: Record<string, unknown>) => api.post<Alert>(`${b2(orgId)}/items/${id}/alerts`, body),
+  alerts: (orgId: string) => api.get<{ alerts: Alert[]; is_data_owner: boolean }>(`${b2(orgId)}/alerts`),
+  itemAlerts: (orgId: string, id: string) => api.get<Alert[]>(`${b2(orgId)}/items/${id}/alerts`),
+  changeSchedule: (orgId: string, sid: string, body: Record<string, unknown>) => api.patch<Alert>(`${b2(orgId)}/schedules/${sid}`, body),
+  deleteSchedule: (orgId: string, sid: string) => api.delete<void>(`${b2(orgId)}/schedules/${sid}`),
+  checkAlert: (orgId: string, sid: string) => api.post<{ state: AlertState; said: string; value?: number | null }>(`${b2(orgId)}/alerts/${sid}/check`),
+  alertHistory: (orgId: string, sid: string) => api.get<AlertCheck[]>(`${b2(orgId)}/alerts/${sid}/history`),
+  channels: (orgId: string) => api.get<Channel[]>(`${b2(orgId)}/channels`),
+  health: (orgId: string) => api.get<Health>(`${b2(orgId)}/health`),
   appCharts: (orgId: string) => api.get<{ apps: AppWithCharts[]; can_change: boolean }>(`${b2(orgId)}/app-charts`),
   saveAppChart: (orgId: string, app: string, widgetId: string, body: { query?: Record<string, unknown> | null; label?: string }) =>
     api.put<{ widget: { id: string; key: string; label: string }; renamed?: unknown }>(`${b2(orgId)}/app-charts/${app}/${widgetId}`, body),
@@ -451,3 +460,35 @@ export function sayAnswer(a: Pick<Answer, "chart" | "columns" | "rows" | "query"
 export function sayText(a: Pick<Answer, "chart" | "columns" | "rows" | "query">): string {
   return sayAnswer(a).map((p) => (typeof p === "string" ? p : p.n)).join("");
 }
+
+
+// ── alerts and Health (plan 2026-12-22, part 3) ─────────────────────────────
+
+export type AlertState = "ok" | "firing" | null;
+export type AlertWhen =
+  | { kind: "above" | "below"; value: number }
+  | { kind: "change"; percent: number }
+  | { kind: "stale"; hours: number; field?: string };
+
+/** Any schedule (an export, a feed or an alert) as the schedules routes give it. */
+export type Alert = {
+  id: string; what: "alert" | "export" | "feed"; item_id: string;
+  item: { id: string; name: string; kind: string } | null;
+  name: string | null; words: string | null; check: string; every: Record<string, unknown>;
+  rule: { when?: AlertWhen; repeat?: "once" | "every"; email?: boolean; channels?: string[]; check?: string;
+          watch?: { name: string; tile?: string | null; measure?: string } } | null;
+  state: AlertState; enabled: boolean; deliver: { emails?: string[]; principals?: unknown[] };
+  snoozed_until: string | null; next_at: string | null; last_at: string | null;
+  last_result: string | null; stopped_why: string | null; created_by: string;
+};
+export type AlertCheck = { at: string | null; state: AlertState; said: string; value: unknown; told: number | null; snoozed: boolean | null };
+export type Channel = { id: string; label: string; kind: "teams_channel" | "slack_channel"; ready: boolean };
+export type Health = {
+  copy: { state?: string; finished_at: string | null; refresh_minutes: number; old: boolean };
+  apps: { short_id: string; name: string; copied_at: string | null; from?: string; rows: number; tables: number;
+          failed: { table: string; said: string }[]; error?: string | null }[];
+  feeds: { id: string; name: string; kind: string; last: null | { status: string; at: string | null; rows_in: number; set_aside: number; said: string | null } }[];
+  schedules: Alert[];
+  ask: { usd: number; calls: number };
+  boards: { most: { id: string; name: string; opens_30d: number }[]; unused: { id: string; name: string; opens_30d: number }[] };
+};

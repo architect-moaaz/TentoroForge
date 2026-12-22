@@ -44,6 +44,8 @@ export function StudioHeader({ orgId }: { orgId: string }) {
     { href: `${root}/app-charts`, label: "App charts" },
     { href: `${root}/sources`, label: "Sources" },
     { href: `${root}/feeds`, label: "Feeds" },
+    { href: `${root}/alerts`, label: "Alerts" },
+    ...((data?.me?.is_data_owner ?? data?.me?.is_admin) ? [{ href: `${root}/health`, label: "Health" }] : []),
   ];
   const stale = data?.updated_at ? Date.now() / 1000 - data.updated_at > 6 * 3600 : true;
   const state = copying ? "Copying your apps’ data" : data?.updated_at ? `Data from ${ago(data.updated_at)}` : "Not copied yet";
