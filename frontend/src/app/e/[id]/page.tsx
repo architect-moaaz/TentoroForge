@@ -6,7 +6,8 @@
 import { use, useCallback, useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { BoardGrid } from "@/components/data-studio/BoardGrid";
-import { filterFor, show, type BoardFilter, type DrillStep, type RunResult, type Tile } from "@/lib/data-studio";
+import { filterFor, show, type BoardFilter, type BoardLook, type DrillStep, type RunResult, type Tile } from "@/lib/data-studio";
+import { themeStyle } from "@/components/data-studio/BoardLook";
 import type { Picked } from "@/components/data-studio/charts";
 import { DrillView, PickBar } from "@/components/data-studio/Drill";
 import { Notice } from "@/components/data-studio/kit";
@@ -15,7 +16,7 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
 
 function Framed({ id }: { id: string }) {
   const [grant, setGrant] = useState<string | null>(null);
-  const [data, setData] = useState<(RunResult & { name: string }) | null>(null);
+  const [data, setData] = useState<(RunResult & { name: string; layout?: BoardLook | null }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<BoardFilter[]>([]);
   const [picked, setPicked] = useState<{ tile: Tile; p: Picked } | null>(null);
@@ -83,7 +84,10 @@ function Framed({ id }: { id: string }) {
               } : undefined}
               onDrill={(to) => { setDrill({ tile: picked.tile, steps: [{ at: [{ field: picked.p.column.key, value: picked.p.value }], to }] }); setPicked(null); }} />
           )}
-          <BoardGrid tiles={data.tiles} onPick={(tile, p) => setPicked({ tile, p })} />
+          <div style={themeStyle(data.layout?.theme)}>
+            <BoardGrid tiles={data.tiles} onPick={(tile, p) => setPicked({ tile, p })} layout={data.layout?.layout} density={data.layout?.density}
+              pages={data.layout?.pages} sections />
+          </div>
           {drill && (
             <DrillView title={drill.tile.title ?? "Drilled"} said={drilled.tile?.drilled} columns={drilled.tile?.columns} rows={drilled.tile?.rows}
               chart={drilled.tile?.chart} loading={drilled.loading} error={drilled.error ? new Error(drilled.error) : null}

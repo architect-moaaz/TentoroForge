@@ -280,6 +280,65 @@ export interface Tile {
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;
   analysis?: Analysis; analyse?: { trend?: boolean; forecast?: number } | null;
+  /** Board layout (plan …-beyond.md part E): the page it is on, its place on a free layout, hidden on phones. */
+  page?: string; pos?: TilePos; phone?: boolean;
+}
+export interface TilePos { x: number; y: number; w: number; h: number }
+export interface BoardPage { id: string; name: string }
+export interface BoardView { id: string; name: string; filters: BoardFilter[]; period: string | null; page: string | null }
+/** How a board is laid out and looks, kept in its body beside the tiles (backend items._clean_board). */
+export interface BoardLook {
+  pages?: BoardPage[]; layout?: "flow" | "free"; theme?: ThemeId; density?: "comfortable" | "compact"; views?: BoardView[];
+}
+
+export type ThemeId = "studio" | "ocean" | "forest" | "sunset" | "berry" | "mono" | "contrast";
+/** A board's look: its accent and series colours, mid-tones that read on light and dark paper alike. */
+export const THEMES: Record<ThemeId, { name: string; vars: Record<string, string> }> = {
+  studio: { name: "Studio", vars: {} },
+  ocean: { name: "Ocean", vars: { "--ds-act": "#0b84b5", "--ds-rest": "#9fd3ea", "--ds-s1": "#0b84b5", "--ds-s2": "#14a89a", "--ds-s3": "#5b6ee1",
+    "--ds-s4": "#38a3e8", "--ds-s5": "#0f766e", "--ds-s6": "#8a63d2", "--ds-s7": "#7cc4e4", "--ds-s8": "#64748b" } },
+  forest: { name: "Forest", vars: { "--ds-act": "#2f8f4e", "--ds-rest": "#b2dcbf", "--ds-s1": "#2f8f4e", "--ds-s2": "#a3a637", "--ds-s3": "#c0762c",
+    "--ds-s4": "#3f9fa8", "--ds-s5": "#6b8e23", "--ds-s6": "#8c6d46", "--ds-s7": "#74c08b", "--ds-s8": "#6b7280" } },
+  sunset: { name: "Sunset", vars: { "--ds-act": "#e0602a", "--ds-rest": "#f5c4a8", "--ds-s1": "#e0602a", "--ds-s2": "#d4a017", "--ds-s3": "#c2366b",
+    "--ds-s4": "#8f4fc1", "--ds-s5": "#f08c5a", "--ds-s6": "#2f8fb5", "--ds-s7": "#b5651d", "--ds-s8": "#78716c" } },
+  berry: { name: "Berry", vars: { "--ds-act": "#b0367e", "--ds-rest": "#e9b6d3", "--ds-s1": "#b0367e", "--ds-s2": "#6d4fc2", "--ds-s3": "#d9643a",
+    "--ds-s4": "#2d8fb0", "--ds-s5": "#d44f9c", "--ds-s6": "#4e9a6a", "--ds-s7": "#9a7fe0", "--ds-s8": "#71717a" } },
+  mono: { name: "Quiet", vars: { "--ds-act": "#5b6b82", "--ds-rest": "#c3cad6", "--ds-s1": "#4b5a70", "--ds-s2": "#7d8ba0", "--ds-s3": "#a4afbf",
+    "--ds-s4": "#334155", "--ds-s5": "#94a3b8", "--ds-s6": "#64748b", "--ds-s7": "#cbd5e1", "--ds-s8": "#1e293b" } },
+  contrast: { name: "High contrast", vars: { "--ds-act": "#1f5fd1", "--ds-rest": "#8fb0ec", "--ds-s1": "#1f5fd1", "--ds-s2": "#d9480f", "--ds-s3": "#0b8a3e",
+    "--ds-s4": "#b8139a", "--ds-s5": "#a87b00", "--ds-s6": "#0e7c86", "--ds-s7": "#6741d9", "--ds-s8": "#495057" } },
+};
+
+const GRID = 12;
+const overlaps = (a: TilePos, b: TilePos) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** A free layout with no two tiles on top of each other: each pushed down past any it lands on, then pulled up as
+ *  far as it can go. `fixed` (the tile just moved) keeps its place. */
+export function settle(tiles: Tile[], fixed?: string): Tile[] {
+  const order = [...tiles].sort((a, b) => (a.id === fixed ? -1 : b.id === fixed ? 1 : 0) || (a.pos!.y - b.pos!.y) || (a.pos!.x - b.pos!.x));
+  const placed: Tile[] = [];
+  for (const t of order) {
+    const p = { ...t.pos! };
+    p.w = Math.max(1, Math.min(GRID, p.w)); p.x = Math.max(0, Math.min(GRID - p.w, p.x)); p.y = Math.max(0, p.y);
+    if (t.id !== fixed) {
+      while (placed.some((o) => overlaps(p, o.pos!))) p.y++;
+      while (p.y > 0 && !placed.some((o) => overlaps({ ...p, y: p.y - 1 }, o.pos!))) p.y--;
+    }
+    placed.push({ ...t, pos: p });
+  }
+  return tiles.map((t) => placed.find((x) => x.id === t.id)!);
+}
+
+/** The flow layout's tiles placed on the free grid in the order they read: quarters become three columns. */
+export function toFree(tiles: Tile[]): Tile[] {
+  let x = 0, y = 0, rowH = 0;
+  return tiles.map((t) => {
+    const w = Math.max(1, Math.min(4, t.w)) * 3, h = (t.h ?? 1) * 3;
+    if (x + w > GRID) { x = 0; y += rowH; rowH = 0; }
+    const pos = { x, y, w, h };
+    x += w; rowH = Math.max(rowH, h);
+    return { ...t, pos };
+  });
 }
 
 /** A board filter: a pick (is / in), a range (between, at least, at most) or a search (contains), by field label

@@ -161,25 +161,32 @@ def tile_query(tile: dict[str, Any], reports: dict[str, dict[str, Any]]) -> dict
 
 def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, dict[str, Any]], *,
         allowed: Any = None, filters: list[dict[str, Any]] | None = None, period: str | None = None,
-        cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None) -> dict[str, Any]:
+        cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None,
+        page: str | None = None) -> dict[str, Any]:
     """Every tile's answer. `filters`/`period` override the board's own (the
     viewer's choices in the filter bar); `cut` is a link's fixed cut. `drill`
     ({"tile", "at", "to"}, or {"tile", "steps": [{"at", "to"}, ...]} to drill
     again from a drill) answers that one tile drilled, after the filters and the
-    cut are laid over it, so a drill never shows more than the tile did."""
+    cut are laid over it, so a drill never shows more than the tile did.
+    `page` answers only that page's tiles (a board with pages); None, all of them."""
     use_filters = filters if filters is not None else body.get("filters") or []
     use_period = period if period is not None else body.get("period")
     tiles = []
+    pages = [p["id"] for p in body.get("pages") or [] if isinstance(p, dict)]
+    on = page if page in pages else None
     for t in body.get("tiles") or []:
         if drill and t.get("id") != drill.get("tile"):
             continue
+        if on and not drill and (t.get("page") or pages[0]) != on:
+            continue
+        place = {k: t[k] for k in ("page", "pos", "phone") if k in t}      # where it sits; never what it reads
         if t.get("kind") == "text":
             tiles.append({"id": t["id"], "kind": "text", "title": t.get("title"), "text": t.get("text"),
-                          "w": t.get("w", 2), "h": t.get("h", 1)})
+                          "w": t.get("w", 2), "h": t.get("h", 1), **place})
             continue
         q = tile_query(t, reports)
         out: dict[str, Any] = {"id": t["id"], "kind": "report", "title": t.get("title"), "w": t.get("w", 2),
-                               "h": t.get("h", 1), "report_id": t.get("report_id")}
+                               "h": t.get("h", 1), "report_id": t.get("report_id"), **place}
         if not q:
             tiles.append({**out, "error": "This report was deleted or you cannot open it."})
             continue
@@ -212,7 +219,7 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
         tiles.append(out)
     if drill and not tiles:
         raise Q.QueryProblem("That tile is not on this board.")
-    return {"tiles": tiles, "filters": use_filters, "period": use_period}
+    return {"tiles": tiles, "filters": use_filters, "period": use_period, **({"page": on} if on else {})}
 
 
 def filter_options(cat: Catalogue, body: dict[str, Any], reports: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:

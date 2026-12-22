@@ -743,6 +743,8 @@ class RunIn(BaseModel):
     period: str | None = None
     #: {"tile": id, "at": [{"field", "value"}], "to": "down" | "records"}: one tile, drilled
     drill: dict[str, Any] | None = None
+    #: a board with pages: answer this page's tiles only
+    page: str | None = None
 
 
 @router.post("/items/{item_id}/run")
@@ -754,7 +756,8 @@ async def run_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RunIn, user: Pla
     if item.kind not in ("report", "board"):
         raise HTTPException(status_code=422, detail="Only reports and boards have answers.")
     try:
-        return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill)
+        return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill,
+                                page=body.page)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

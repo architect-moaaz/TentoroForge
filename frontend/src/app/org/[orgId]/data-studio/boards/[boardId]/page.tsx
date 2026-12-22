@@ -8,7 +8,19 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, BadgeCheck, BarChart3, BellRing, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { filterFor, studio2, type BoardFilter, type DrillStep, type Tile } from "@/lib/data-studio";
+import { filterFor, studio2, type BoardFilter, type BoardLook, type DrillStep, type Tile } from "@/lib/data-studio";
+import { LookControls, PageTabs, themeStyle, Views } from "@/components/data-studio/BoardLook";
+
+/** What a board keeps of a tile: where it is and what it reads, never an answer drawn on it. */
+const KEEP = ["id", "kind", "report_id", "query", "title", "text", "w", "h", "page", "pos", "phone"] as const;
+const kept = (t: Tile) => Object.fromEntries(KEEP.filter((k) => t[k] !== undefined).map((k) => [k, t[k]])) as unknown as Tile;
+
+/** All tiles, with one page's tiles replaced by `next` in the places they held (a tile moved to another page stays). */
+function mergePage(all: Tile[], onPage: (t: Tile) => boolean, next: Tile[]): Tile[] {
+  const byId = new Map(next.map((t) => [t.id, t]));
+  const out = all.filter((t) => !onPage(t) || byId.has(t.id)).map((t) => byId.get(t.id) ?? t);
+  return [...out, ...next.filter((t) => !all.some((a) => a.id === t.id))];
+}
 import type { Picked } from "@/components/data-studio/charts";
 import { DrillView, PickBar } from "@/components/data-studio/Drill";
 import { FilterBar } from "@/components/data-studio/FilterBar";
@@ -31,6 +43,8 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const [filters, setFilters] = useState<BoardFilter[] | null>(null);
   const [picked, setPicked] = useState<{ tile: Tile; p: Picked } | null>(null);
   const [drill, setDrill] = useState<{ tile: Tile; steps: DrillStep[] } | null>(null);
+  const [lookDraft, setLookDraft] = useState<BoardLook | null>(null);
+  const [page, setPage] = useState<string | null>(null);
   const [period, setPeriod] = useState<string | null>(null);
   const [editing, setEditing] = useState(search.get("edit") === "1");
   const [draft, setDraft] = useState<Tile[] | null>(null);
@@ -38,10 +52,17 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const [panel, setPanel] = useState<"share" | "export" | "versions" | "add" | "alert" | "embed" | null>(null);
   useEffect(() => { if (item && !name) setName(item.name); }, [item, name]);
   useEffect(() => { if (editing && item && draft === null) setDraft((item.body?.tiles as Tile[]) ?? []); }, [editing, item, draft]);
+  const saved = (item?.body ?? {}) as BoardLook;
+  const look: BoardLook = lookDraft ?? saved;
+  const pages = look.pages ?? [];
+  const onPageId = page && pages.some((p) => p.id === page) ? page : pages[0]?.id ?? null;
+  // a tile on no page, or on one just taken away, is on the first page (as the backend keeps it)
+  const onPage = (t: Tile) => !onPageId || (pages.some((p) => p.id === t.page) ? t.page : pages[0]?.id) === onPageId;
 
   const { data: result, isFetching, error } = useQuery({
-    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period],
-    queryFn: () => studio2.run(orgId, boardId, { filters, period }),
+    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period, editing ? null : onPageId],
+    // a board with pages answers the page on screen; in edit mode every page, so a tile moved shows its answer
+    queryFn: () => studio2.run(orgId, boardId, { filters, period, ...(onPageId && !editing ? { page: onPageId } : {}) }),
     enabled: !!item,
   });
   const drilled = useQuery({
@@ -50,8 +71,12 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
     enabled: !!item && !!drill && drill.steps.length > 0, retry: false,
   });
   const save = useMutation({
-    mutationFn: () => studio2.save(orgId, boardId, { name, body: { ...(item?.body ?? {}), tiles: (draft ?? []).map(({ columns, rows, chart, how, error: _e, note, ...t }) => t) } }),
-    onSuccess: (saved) => { qc.setQueryData(["studio-item", orgId, boardId], saved); setEditing(false); setDraft(null); },
+    mutationFn: () => studio2.save(orgId, boardId, { name, body: { ...(item?.body ?? {}), ...look, tiles: (draft ?? []).map(kept) } }),
+    onSuccess: (saved) => { qc.setQueryData(["studio-item", orgId, boardId], saved); setEditing(false); setDraft(null); setLookDraft(null); },
+  });
+  const shareViews = useMutation({
+    mutationFn: (views: BoardLook["views"]) => studio2.save(orgId, boardId, { name: item!.name, body: { ...(item?.body ?? {}), views } }),
+    onSuccess: (s) => qc.setQueryData(["studio-item", orgId, boardId], s),
   });
   const trust = useMutation({ mutationFn: (t: boolean) => studio2.trust(orgId, boardId, t), onSuccess: (s) => qc.setQueryData(["studio-item", orgId, boardId], s) });
   const remove = useMutation({ mutationFn: () => studio2.remove(orgId, boardId), onSuccess: () => router.replace(`/org/${orgId}/data-studio/boards`) });
@@ -59,12 +84,14 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const canEdit = item?.level === "owner" || item?.level === "editor";
   // in edit mode the tiles come from the saved layout, carrying the answers already drawn
   const answered = new Map((result?.tiles ?? []).map((t) => [t.id, t]));
-  const layout: Tile[] = (draft ?? (item?.body?.tiles as Tile[] | undefined) ?? []).map((t) => ({ ...t, ...(answered.get(t.id) ?? {}), w: t.w, h: t.h, title: t.title }));
+  const all: Tile[] = (draft ?? (item?.body?.tiles as Tile[] | undefined) ?? []).map((t) => ({ ...t, ...(answered.get(t.id) ?? {}), w: t.w, h: t.h, title: t.title,
+    page: t.page, pos: t.pos, phone: t.phone }));
+  const layout = all.filter(onPage);
   const options = result?.filter_options ?? [];
   const current = filters ?? result?.filters ?? [];
   const recordsOk = result?.rows_mode === "own";
   const drillTile = drilled.data?.tiles[0];
-  const startEditing = () => { setEditing(true); setDraft((item?.body?.tiles as Tile[]) ?? []); };
+  const startEditing = () => { setEditing(true); setDraft((item?.body?.tiles as Tile[]) ?? []); setLookDraft(saved); };
 
   if (!item) return <StudioPage orgId={orgId} wide><Spinner label="Opening the board" /></StudioPage>;
   return (
@@ -109,9 +136,10 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
       {editing && (
         <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ds-ink px-5 py-3 text-ds-paper shadow-lg">
           <span className="text-sm">Editing. Drag tiles to move them, and use each tile’s controls to resize or remove it.</span>
+          <LookControls look={look} tiles={all} onLook={setLookDraft} onTiles={(t) => setDraft(t.map(kept))} />
           <span className="flex flex-wrap gap-2">
             <button type="button" onClick={() => setPanel("add")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-sm font-semibold hover:bg-white/20"><Plus className="h-4 w-4" aria-hidden="true" />Add a tile</button>
-            <button type="button" onClick={() => { setEditing(false); setDraft(null); setName(item.name); }} className="inline-flex h-9 items-center rounded-lg px-3 text-sm font-semibold hover:bg-white/10">Cancel</button>
+            <button type="button" onClick={() => { setEditing(false); setDraft(null); setLookDraft(null); setName(item.name); }} className="inline-flex h-9 items-center rounded-lg px-3 text-sm font-semibold hover:bg-white/10">Cancel</button>
             <button type="button" onClick={() => save.mutate()} disabled={save.isPending} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-ds-paper px-4 text-sm font-semibold text-ds-ink hover:opacity-90 disabled:opacity-60">
               <Busy on={save.isPending} />Save board
             </button>
@@ -119,8 +147,14 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
         </div>
       )}
 
+      <div className="space-y-4" style={themeStyle(look.theme)}>
+      <PageTabs pages={pages} current={onPageId ?? ""} onPick={setPage} editing={editing} onPages={(p) => setLookDraft({ ...look, pages: p })} />
       {!editing && (
         <div className="flex flex-wrap items-center gap-2">
+          <Views boardId={boardId} shared={saved.views ?? []} canShare={canEdit}
+            now={{ filters: current, period: period ?? result?.period ?? null, page: onPageId }}
+            onApply={(v) => { setFilters(v.filters); setPeriod(v.period ?? "all"); if (v.page) setPage(v.page); }}
+            onShare={(views) => shareViews.mutate(views)} />
           <FilterBar options={options} filters={current} period={period ?? result?.period ?? "all"} onPeriod={setPeriod}
             onFilters={setFilters} status={isFetching ? "Updating…" : "These apply to every tile. Click any bar or row to filter by it or drill in."} />
         </div>
@@ -147,7 +181,9 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
           className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ds-line text-sm font-medium text-ds-ink-2 hover:border-ds-act hover:text-ds-act">
           <Plus className="h-5 w-5" aria-hidden="true" />Add the first tile
         </button>
-      ) : <BoardGrid tiles={layout} editing={editing} onChange={setDraft} onPick={(tile, p) => setPicked({ tile, p })} />}
+      ) : <BoardGrid tiles={layout} editing={editing} layout={look.layout} density={look.density} pages={editing ? pages : undefined}
+            onChange={(next) => setDraft(mergePage(all, onPage, next).map(kept))} onPick={(tile, p) => setPicked({ tile, p })} />}
+      </div>
       {drill && (
         <DrillView title={drill.tile.title ?? "Drilled"} said={drillTile?.drilled} columns={drillTile?.columns} rows={drillTile?.rows}
           chart={drillTile?.chart} loading={drilled.isFetching} error={drilled.error} depth={drill.steps.length} recordsOk={recordsOk}
@@ -156,7 +192,13 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
           onClose={() => setDrill(null)} />
       )}
 
-      {panel === "add" && <AddTile orgId={orgId} onAdd={(t) => { setDraft([...(draft ?? (item.body?.tiles as Tile[]) ?? []), t]); setPanel(null); }} onClose={() => setPanel(null)} />}
+      {panel === "add" && <AddTile orgId={orgId} onAdd={(t) => {
+        const base = draft ?? (item.body?.tiles as Tile[]) ?? [];
+        // a new tile goes on the page on screen, below everything on a free layout
+        const bottom = Math.max(0, ...base.filter(onPage).map((x) => (x.pos ? x.pos.y + x.pos.h : 0)));
+        setDraft([...base, { ...t, ...(onPageId ? { page: onPageId } : {}), ...(look.layout === "free" ? { pos: { x: 0, y: bottom, w: 6, h: 4 } } : {}) }]);
+        setPanel(null);
+      }} onClose={() => setPanel(null)} />}
       {panel === "share" && <ShareDialog orgId={orgId} itemId={item.id} kind="board" name={item.name} filterOptions={options.filter((o) => o.kind === "choice")}
         linksAllowed={!!overview?.me?.links_allowed} onClose={() => setPanel(null)} />}
       {panel === "export" && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} filters={filters} period={period}
