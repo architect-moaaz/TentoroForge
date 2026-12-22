@@ -944,3 +944,9 @@ def suggest_mode(t: Table, kind: str) -> tuple[str, str]:
     if kind in ("sftp", "file", "google_sheets", "web_api", "mongodb"):
         return "copy", "Bring in a copy: refreshed on a schedule or when a file lands."
     return "copy", "Bring in a copy: quick to ask about, and it can be joined with your apps’ data."
+
+
+# The warehouse connectors: each uses its driver when the server has it, and says so plainly when it does not.
+from services.data_studio import warehouses as _warehouses  # noqa: E402
+
+ADAPTERS.update({a.kind: a for a in _warehouses.adapters()})
