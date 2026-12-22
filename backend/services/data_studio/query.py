@@ -78,6 +78,10 @@ class Checked:
     terms: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: What each of those terms means, in the words its author gave.
     said: dict[str, str] = field(default_factory=dict)
+    #: A measure that is a number term ("Revenue"), by its key: the term's own conditions, applied to that number only.
+    measure_where: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: A measure that is a rate term ("Conversion rate"), by its key: the two numbers it divides, each with its conditions.
+    rates: dict[str, tuple[dict[str, Any], dict[str, Any]]] = field(default_factory=dict)
 
     def conditions(self) -> list[dict[str, Any]]:
         """`where` with each term replaced by its conditions: what the SQL is built from."""
@@ -188,6 +192,31 @@ def _term(cat: Catalogue, record: RecordType, name: Any) -> dict[str, Any]:
     return t
 
 
+def term_kind(t: dict[str, Any]) -> str:
+    """records (picks records) | number (works out a value) | rate (one number over another) | words (only a meaning)."""
+    if isinstance(t.get("rate"), dict):
+        return "rate"
+    if isinstance(t.get("measure"), dict):
+        return "number"
+    if t.get("where"):
+        return "records"
+    return "words"
+
+
+def _number_spec(cat: Catalogue, record: RecordType, t: dict[str, Any], cf: dict[str, "CalcField"]) -> dict[str, Any]:
+    """A number term as what the SQL needs: how to add up, which field, and its own conditions."""
+    agg = str(t["measure"].get("aggregation") or "count")
+    if agg not in AGGREGATIONS:
+        raise QueryProblem(f"“{t['name']}” adds up in a way Data Studio doesn’t know (“{agg}”).")
+    f = None
+    if agg != "count":
+        f = _field(record, t["measure"].get("field"), purpose=f"work out “{t['name']}”", calcs=cf)
+        if agg in ("sum", "avg", "median") and f.kind not in _NUMERIC:
+            raise QueryProblem(f"“{t['name']}” adds up “{f.label}”, which is not a number.")
+    return {"aggregation": agg, "field": f.name if f else None,
+            "where": [_condition(record, x, cf) for x in t.get("where") or []]}
+
+
 def _condition(record: RecordType, c: Any, cf: dict[str, CalcField]) -> dict[str, Any]:
     """One condition, made safe and complete, or a QueryProblem."""
     if isinstance(c, dict) and c.get("term"):
@@ -241,24 +270,34 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             if f.name not in columns:
                 columns.append(f.name)
 
-    measures = []
+    measures, measure_where, rates = [], {}, {}
     for i, m in enumerate([] if columns else (q.get("measures") or [{"aggregation": "count"}])):
         m = m if isinstance(m, dict) else {}
+        mkey = str(m.get("key") or f"m{i + 1}")
+        if not _KEY.match(mkey):
+            mkey = f"m{i + 1}"
         agg_term = None
         if m.get("term"):
             # a measure the organisation agreed ("Net revenue"): its definition is read now, never copied into the report
             t = _term(cat, record, m["term"])
-            if not isinstance(t.get("measure"), dict):
-                raise QueryProblem(f"“{t['name']}” is a way to pick records, not a number to work out.")
+            kind = term_kind(t)
+            if kind == "rate":
+                rates[mkey] = _rate_specs(cat, record, t, cf)
+                measures.append({"key": mkey, "aggregation": "rate", "field": None, "term": t["name"]})
+                continue
+            if kind != "number":
+                raise QueryProblem(f"“{t['name']}” is a way to pick records, not a number to work out." if kind == "records"
+                                   else f"“{t['name']}” is words for people and the AI; it has no rule a report can apply. "
+                                        "Ask a data owner to give it one.")
             agg_term = t["name"]
             m = {**m, "aggregation": t["measure"].get("aggregation"), "field": t["measure"].get("field"),
                  "as": m.get("as")}
+            spec = _number_spec(cat, record, t, cf)
+            if spec["where"]:
+                measure_where[mkey] = spec["where"]
         agg = str((m or {}).get("aggregation") or "count")
         if agg not in AGGREGATIONS:
             raise QueryProblem(f"“{agg}” is not a way to add things up.")
-        mkey = str(m.get("key") or f"m{i + 1}")
-        if not _KEY.match(mkey):
-            mkey = f"m{i + 1}"
         f = None
         if agg != "count":
             f = _field(record, m.get("field"), purpose="add up", calcs=cf)
@@ -290,6 +329,11 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     for c in q.get("where") or []:
         if isinstance(c, dict) and c.get("term"):
             t = _term(cat, record, c["term"])
+            kind = term_kind(t)
+            if kind != "records":
+                raise QueryProblem(f"“{t['name']}” is a number, not a way to pick records." if kind in ("number", "rate")
+                                   else f"“{t['name']}” is words for people and the AI; it has no rule a report can apply. "
+                                        "Ask a data owner to give it one.")
             used_terms[t["name"]] = [_condition(record, x, cf) for x in t.get("where") or []]
             said[t["name"]] = str(t.get("definition") or "").strip()
             where.append({"term": t["name"]})
@@ -324,7 +368,19 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         out["columns"] = columns
     if compare:
         out["compare"] = compare
-    return Checked(record, out, used_terms, said)
+    return Checked(record, out, used_terms, said, measure_where, rates)
+
+
+def _rate_specs(cat: Catalogue, record: RecordType, t: dict[str, Any], cf: dict[str, "CalcField"]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The two number terms a rate divides, each as what the SQL needs. Both must be numbers on this record."""
+    out = []
+    for side in ("top", "bottom"):
+        name = (t.get("rate") or {}).get(side)
+        part = _term(cat, record, name)
+        if term_kind(part) != "number":
+            raise QueryProblem(f"“{t['name']}” divides “{part['name']}”, which is not a number.")
+        out.append(_number_spec(cat, record, part, cf))
+    return out[0], out[1]
 
 
 def _check_compare(raw: Any, period: dict[str, Any] | None, measures: list[dict[str, Any]],
@@ -430,7 +486,7 @@ def _with_comparison(org_id: Any, cat: Catalogue, checked: "Checked", allowed: A
     plo, phi, said = comparison_period(checked.q["period"], cmp_, today)
     q2 = copy.deepcopy(checked.q)
     q2["period"] = {"field": checked.q["period"]["field"], "window": None, "range": {"from": plo.isoformat(), "to": phi.isoformat()}}
-    c2 = Checked(checked.record, q2, checked.terms, checked.said)
+    c2 = Checked(checked.record, q2, checked.terms, checked.said, checked.measure_where, checked.rates)
     sql, params, _cols2, prep = compile_sql(org_id, cat, c2, allowed)
     con = duckdb.connect()
     try:
@@ -686,16 +742,31 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
         group.append(f"d{i}")
         cols.append({"key": d["field"], "label": f.label, "kind": "date" if d["bucket"] else f.kind,
                      "bucket": d["bucket"], "role": "dimension"})
-    for m in q["measures"]:
-        f = s.field(m["field"]) if m["field"] else None
-        expr = {"count": "count(*)", "distinct": f"count(DISTINCT {s.col(f)})" if f else "count(*)"}.get(m["aggregation"])
+    def added_up(agg: str, fname: str | None, where: list[dict[str, Any]]) -> str:
+        f = s.field(fname) if fname else None
+        expr = {"count": "count(*)", "distinct": f"count(DISTINCT {s.col(f)})" if f else "count(*)"}.get(agg)
         if expr is None:
             cast = "DOUBLE" if f.kind in _NUMERIC else "DATE"
-            expr = f"{m['aggregation']}(TRY_CAST({s.col(f)} AS {cast}))"
+            expr = f"{agg}(TRY_CAST({s.col(f)} AS {cast}))"
+        if where:      # a number term's own conditions apply to that number only (the report's apply to every row)
+            expr += " FILTER (WHERE " + " AND ".join(s.cond(c) for c in where) + ")"
+        return expr
+
+    for m in q["measures"]:
+        f = s.field(m["field"]) if m["field"] else None
+        bound = len(s.params)
+        if m["aggregation"] == "rate":
+            top, bottom = checked.rates[m["key"]]
+            t_sql = added_up(top["aggregation"], top["field"], top["where"])
+            b_sql = added_up(bottom["aggregation"], bottom["field"], bottom["where"])
+            expr = f"round(100.0 * CAST({t_sql} AS DOUBLE) / NULLIF(CAST({b_sql} AS DOUBLE), 0), 1)"
+        else:
+            expr = added_up(m["aggregation"], m["field"], checked.measure_where.get(m["key"]) or [])
         if m.get("as") == "share":
+            s.params.extend(s.params[bound:])      # the number is written twice below, so its conditions' values are bound twice
             expr = f"round(100.0 * {expr} / NULLIF(sum({expr}) OVER (), 0), 1)"
         select.append(f"{expr} AS {_q(m['key'])}")
-        kind = "percent" if m.get("as") == "share" else \
+        kind = "percent" if m.get("as") == "share" or m["aggregation"] == "rate" else \
             f.kind if f and m["aggregation"] in ("sum", "avg", "median", "min", "max") else "number"
         cols.append({"key": m["key"], "label": measure_label(r, m, q), "kind": kind, "role": "measure"})
     conds = [s.cond(c) for c in checked.conditions()]

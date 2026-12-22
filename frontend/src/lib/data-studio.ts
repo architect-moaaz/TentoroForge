@@ -167,7 +167,11 @@ export function suggestions(o: Overview | undefined): string[] {
 
 export type Level = "owner" | "editor" | "viewer";
 
-export interface Me { user_id: string; is_admin: boolean; can_create: boolean; can_connect: boolean; can_write: boolean; links_allowed: boolean }
+export interface Me {
+  user_id: string; email?: string; is_admin: boolean; can_create: boolean; can_connect: boolean; can_write: boolean; links_allowed: boolean;
+  /** Agrees terms and marks items Trusted: owners, admins and whoever the organisation added. */
+  is_data_owner?: boolean;
+}
 
 export interface ItemSummary {
   id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed"; name: string; folder_id: string | null;
@@ -180,9 +184,30 @@ export interface ItemSummary {
     source_kind?: string; tables?: number;
     /** A term: what it is about, in its author's words, and whether it works out a number. */
     means?: string; number?: boolean;
+    term_kind?: TermKind; status?: "agreed" | "proposed"; proposal?: boolean;
   };
 }
 export interface Item extends ItemSummary { body: Record<string, any> }
+
+/** What a term is: picks records, works out a number, divides one agreed number by another, or only words. */
+export type TermKind = "records" | "number" | "rate" | "words";
+export interface TermProposal { body: Record<string, any>; name: string | null; by: string; at: string; note: string }
+export interface ItemRef { id?: string; kind: string; name: string; trusted?: boolean; via?: string; missing?: boolean }
+export interface Lineage { uses: ItemRef[]; used_by: ItemRef[]; hidden: number }
+export interface Usage { opens_30d: number; people_30d: number; opens_90d: number; people_90d: number; last_opened: string | null }
+export type ImpactSide = { number?: unknown } | { rows: number; total: number | null } | { cannot: string };
+export interface Impact {
+  reports: (ItemRef & { label: string; before?: ImpactSide; after?: ImpactSide; changes?: boolean })[];
+  /** own_rows: the numbers are only the rows this person may see (an admin's are every row). */
+  row_rules: (ItemRef & { says: string })[]; more: number; own_rows: boolean; notes?: string[]; hidden?: number; nothing_waiting?: boolean;
+}
+
+export function termKind(body: Record<string, any> | undefined): TermKind {
+  if (body?.rate) return "rate";
+  if (body?.measure) return "number";
+  if (body?.where?.length) return "records";
+  return "words";
+}
 
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
@@ -230,7 +255,12 @@ export const studio2 = {
   item: (orgId: string, id: string) => api.get<Item>(`${b2(orgId)}/items/${id}`),
   create: (orgId: string, body: { kind: string; name: string; body: Record<string, unknown>; folder_id?: string | null }) =>
     api.post<Item>(`${b2(orgId)}/items`, body),
-  save: (orgId: string, id: string, body: { name?: string; body?: Record<string, unknown> }) => api.put<Item>(`${b2(orgId)}/items/${id}`, body),
+  save: (orgId: string, id: string, body: { name?: string; body?: Record<string, unknown>; note?: string }) => api.put<Item>(`${b2(orgId)}/items/${id}`, body),
+  acceptTerm: (orgId: string, id: string) => api.post<Item>(`${b2(orgId)}/terms/${id}/accept`),
+  turnDownTerm: (orgId: string, id: string) => api.post<{ removed: boolean; item?: Item }>(`${b2(orgId)}/terms/${id}/turn-down`),
+  impact: (orgId: string, id: string) => api.get<Impact>(`${b2(orgId)}/terms/${id}/impact`),
+  lineage: (orgId: string, id: string) => api.get<Lineage>(`${b2(orgId)}/items/${id}/lineage`),
+  usage: (orgId: string, id: string) => api.get<Usage>(`${b2(orgId)}/items/${id}/usage`),
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),

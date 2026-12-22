@@ -124,7 +124,9 @@ def ask(cat: Catalogue, question: str, *, complete: Callable[..., str] | None = 
                 return {"cannot": str(reply["cannot"])[:300]}
             elif isinstance(reply.get("query"), dict):
                 try:
-                    return {"query": Q.check(cat, reply["query"]).q}
+                    from services.data_studio import terms as T
+                    # an answer that copied an agreed term's conditions out is stored as the term, so it follows it
+                    return {"query": Q.check(cat, T.follow_terms(cat, Q.check(cat, reply["query"]).q)).q}
                 except Q.QueryProblem as exc:
                     last_problem = str(exc)
             else:
@@ -165,7 +167,8 @@ def draft_board(cat: Catalogue, for_whom: str, *, complete: Callable[..., str] |
     tiles, dropped = [], 0
     for i, t in enumerate(reply.get("tiles") or []):
         try:
-            q = Q.check(cat, (t or {}).get("query") or {}).q
+            from services.data_studio import terms as T
+            q = Q.check(cat, T.follow_terms(cat, Q.check(cat, (t or {}).get("query") or {}).q)).q
         except Q.QueryProblem:
             dropped += 1
             continue

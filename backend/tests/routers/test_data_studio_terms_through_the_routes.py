@@ -26,7 +26,10 @@ async def test_a_term_is_written_used_changed_and_gone(studio):
     first = (await o.post(f"{b}/query", json={"query": REPORT["query"]})).json()
     assert first["rows"] == [[1]] and "Open claim" in first["how"]
 
+    # a change waits beside the agreed meaning (2026-12-22): the number moves only when a data owner accepts it
     await o.put(f"{b}/items/{tid}", json={"body": {**TERM, "where": [{"field": "status", "op": "is", "value": "Settled"}]}})
+    assert (await o.post(f"{b}/query", json={"query": REPORT["query"]})).json()["rows"] == [[1]]
+    assert (await o.post(f"{b}/terms/{tid}/accept")).status_code == 200
     assert (await o.post(f"{b}/query", json={"query": REPORT["query"]})).json()["rows"] == [[3]]
 
     assert (await o.delete(f"{b}/items/{tid}")).status_code == 204
@@ -47,11 +50,17 @@ async def test_a_term_is_checked_when_it_is_saved(studio):
     assert nowhere.status_code == 422 and "which kind of record" in nowhere.json()["detail"]
     ok = await o.post(f"{b}/items", json={"kind": "term", "name": "Plain words", "body": {"definition": "Just a definition"}})
     assert ok.status_code == 201                      # a definition with no conditions is allowed: the AI reads it
+    empty = await o.post(f"{b}/items", json={"kind": "term", "name": "Nothing", "body": {"definition": "  "}})
+    assert empty.status_code == 422 and "what the term means" in empty.json()["detail"]
+    # words only is a glossary entry: a report that tries to apply it is told so, never quietly unfiltered
+    used = await o.post(f"{b}/query", json={"query": {**REPORT["query"], "where": [{"term": "Plain words"}]}})
+    assert used.status_code == 422 and "words for people and the AI" in used.json()["detail"]
 
 
 @pytest.mark.asyncio
 async def test_only_admins_write_terms_but_everyone_questions_use_them(studio):
     o, m, b = studio.owner, studio.member, studio.base
+    # creating in Studio is for admins here (the default), so a member can't even propose one
     assert (await m.post(f"{b}/items", json={"kind": "term", "name": "Mine", "body": TERM})).status_code == 403
     await o.post(f"{b}/items", json={"kind": "term", "name": "Open claim", "body": TERM})
     await o.put(f"{b}/items/" + (await o.post(f"{b}/items", json={"kind": "report", "name": "r", "body": REPORT})).json()["id"] + "/shares",
@@ -78,7 +87,9 @@ async def test_two_terms_cannot_share_a_name_and_a_deleted_name_is_free_again(st
     clash = await o.put(f"{b}/items/{other.json()['id']}", json={"name": "open claim"})
     assert clash.status_code == 409
     own = await o.put(f"{b}/items/{first.json()['id']}", json={"name": "OPEN CLAIM"})
-    assert own.status_code == 200 and own.json()["name"] == "OPEN CLAIM"
+    assert own.status_code == 200 and own.json()["body"]["proposal"]["name"] == "OPEN CLAIM"
+    agreed = await o.post(f"{b}/terms/{first.json()['id']}/accept")
+    assert agreed.status_code == 200 and agreed.json()["name"] == "OPEN CLAIM"
 
     # a report or board with the same name as a term is none of the term's business
     assert (await o.post(f"{b}/items", json={"kind": "report", "name": "Open claim", "body": REPORT})).status_code == 201
@@ -99,4 +110,5 @@ async def test_a_term_shared_for_editing_is_still_changed_only_by_admins(studio)
     changed = await m.put(f"{b}/items/{tid}", json={"body": wider})
     assert changed.status_code == 403 and "admins" in changed.json()["detail"]
     assert (await m.post(f"{b}/items/{tid}/restore", json={"version": 1})).status_code == 403
-    assert (await o.put(f"{b}/items/{tid}", json={"body": wider})).status_code == 200      # the owner still can
+    assert (await m.post(f"{b}/terms/{tid}/accept")).status_code == 403
+    assert (await o.put(f"{b}/items/{tid}", json={"body": wider})).status_code == 200      # the owner still can (as a proposal)

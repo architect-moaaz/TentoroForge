@@ -107,8 +107,10 @@ def test_a_condition_term_is_not_a_number_and_the_reverse(copied):
     _with_terms(cat, OPEN_CLAIM, BIG_PAYOUT)
     with pytest.raises(Q.QueryProblem, match="way to pick records, not a number"):
         Q.run(ORG, cat, {"from": {"record": "ab12.claims"}, "measures": [{"key": "p", "term": "Open claim"}]})
-    # a measure-only term has no conditions to add: it adds none rather than failing
-    assert _count(cat, [{"term": "Settled payout"}])["rows"] == [[4]]
+    # a number used to pick records is refused in words (2026-12-22): it used to add no conditions and the
+    # report still said it was applied — a wrong number with a true-sounding sentence
+    with pytest.raises(Q.QueryProblem, match="is a number, not a way to pick records"):
+        _count(cat, [{"term": "Settled payout"}])
 
 
 def test_a_term_reaches_the_list_view_and_the_explorer_too(copied):

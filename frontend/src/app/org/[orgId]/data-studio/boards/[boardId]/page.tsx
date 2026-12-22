@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, BarChart3, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { show, studio2, WINDOWS, type Tile } from "@/lib/data-studio";
+import { ItemFacts } from "@/components/data-studio/ItemFacts";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { BoardGrid } from "@/components/data-studio/BoardGrid";
 import { ShareDialog } from "@/components/data-studio/ShareDialog";
@@ -72,6 +73,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
                 {result.rows_mode === "same" ? "Everyone sees the owner’s numbers." : "Each person sees only the rows they’re allowed to."} {result.fresh}
               </p>
             )}
+            {!editing && <ItemFacts orgId={orgId} id={item.id} />}
           </div>
           {!editing && (
             <div className="flex flex-wrap items-center gap-2">
@@ -80,7 +82,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
               {canEdit && <button type="button" className={btn("primary")} onClick={startEditing}><Pencil className="h-4 w-4" aria-hidden="true" />Edit board</button>}
               <More>{(close) => (<>
                 <MenuItem onClick={() => { close(); setPanel("versions"); }}><History className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Earlier versions</MenuItem>
-                {overview?.me?.is_admin && <MenuItem onClick={() => { close(); trust.mutate(!item.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
+                {(overview?.me?.is_data_owner ?? overview?.me?.is_admin) && <MenuItem onClick={() => { close(); trust.mutate(!item.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
                 {item.level === "owner" && <MenuItem danger onClick={() => { close(); if (confirm("Delete this board for everyone it is shared with?")) remove.mutate(); }}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete board</MenuItem>}
               </>)}</More>
             </div>

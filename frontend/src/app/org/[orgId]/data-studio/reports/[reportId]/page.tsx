@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, ChevronLeft, Download, History, Share2, ShieldCheck, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, studio2 } from "@/lib/data-studio";
+import { ItemFacts } from "@/components/data-studio/ItemFacts";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { firstQuery, ReportBuilder, type Query } from "@/components/data-studio/ReportBuilder";
 import { ShareDialog } from "@/components/data-studio/ShareDialog";
@@ -88,13 +89,14 @@ function Report({ orgId, reportId }: { orgId: string; reportId: string }) {
             {!isNew && (
               <More>{(close) => (<>
                 <MenuItem onClick={() => { close(); setPanel("versions"); }}><History className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Earlier versions</MenuItem>
-                {overview?.me?.is_admin && <MenuItem onClick={() => { close(); trust.mutate(!item?.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item?.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
+                {(overview?.me?.is_data_owner ?? overview?.me?.is_admin) && <MenuItem onClick={() => { close(); trust.mutate(!item?.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item?.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
                 {item?.level === "owner" && <MenuItem danger onClick={() => { close(); if (confirm("Delete this report for everyone it is shared with?")) remove.mutate(); }}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete report</MenuItem>}
               </>)}</More>
             )}
           </div>
         </div>
       </div>
+      {!isNew && item && <ItemFacts orgId={orgId} id={item.id} />}
       {save.isError && <Notice tone="bad">{save.error instanceof ApiError ? save.error.message : "The report could not be saved."}</Notice>}
       {!overview || !query ? <Spinner label="Opening the report" />
         : <ReportBuilder orgId={orgId} overview={overview} query={query} onQuery={canEdit ? setQuery : () => undefined} />}
