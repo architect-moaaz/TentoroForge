@@ -188,8 +188,30 @@ function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answe
           <p className="mt-2 max-w-2xl leading-relaxed text-ds-ink-2">{answer.how}</p>
           <Link href={`/org/${orgId}/data-studio/data`} className="mt-1 inline-block text-[13px] font-medium text-ds-act hover:underline">See the rows in Your data</Link>
         </details>
+        {answer.keep_as_term && <KeepAsTerm orgId={orgId} term={answer.keep_as_term} />}
       </div>
     </article>
+  );
+}
+
+function KeepAsTerm({ orgId, term }: { orgId: string; term: NonNullable<Answer["keep_as_term"]> }) {
+  const [name, setName] = useState(term.name);
+  const keep = useMutation({
+    mutationFn: () => studio2.create(orgId, { kind: "term", name: name.trim(), body: { definition: term.definition, record: term.record, where: term.where, measure: term.measure } }),
+  });
+  if (keep.isSuccess) {
+    return <p className="text-[13px] text-ds-ink-2">Kept. “{keep.data.name}” now means this everywhere. <Link href={`/org/${orgId}/data-studio/terms`} className="font-medium text-ds-act hover:underline">See your terms</Link></p>;
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-ds-line bg-ds-paper p-3.5 text-[13px] text-ds-ink-2">
+      <p>Keep what you chose as a term, so “<b className="font-semibold text-ds-ink">{name || term.name}</b>” means this the next time anyone asks: <i>{term.definition}</i></p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor="keep-term-name">Name of the term</label>
+        <input id="keep-term-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className="h-9 min-w-0 flex-1 rounded-lg border border-ds-line bg-ds-paper px-3 text-[14px] text-ds-ink outline-none focus:border-ds-act" />
+        <button type="button" className={btn("secondary", "sm")} disabled={!name.trim() || keep.isPending} onClick={() => keep.mutate()}><Busy on={keep.isPending} />Keep as a term</button>
+      </div>
+      {keep.isError && <Notice tone="bad">{keep.error instanceof ApiError ? keep.error.message : "That could not be kept."}</Notice>}
+    </div>
   );
 }
 

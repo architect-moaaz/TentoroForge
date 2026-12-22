@@ -342,7 +342,10 @@ async def ask(org_id: uuid.UUID, body: AskIn, user: PlatformUser = Depends(get_c
     except Q.QueryProblem as exc:
         return {"kind": "cannot", "question": body.question, "cannot": str(exc)}
     record = ctx.cat.record(out["query"]["from"]["record"])
+    # "Keep as a Term": offered only to those who may write terms (a term reaches row rules)
+    keep = said.get("term") if c.who.is_admin else None
     return {"kind": "answer", "question": body.question, **out, "notes": allowed.notes,
+            **({"keep_as_term": keep} if keep else {}),
             **_freshness(ctx.manifest, record.app if record else "")}
 
 

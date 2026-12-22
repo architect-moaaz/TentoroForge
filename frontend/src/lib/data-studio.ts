@@ -76,6 +76,8 @@ export interface Answer extends Freshness {
   rows: unknown[][];
   chart: "number" | "bar" | "line" | "donut" | "table";
   how: string;
+  /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
+  keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
 
 export interface Clarify {
