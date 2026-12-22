@@ -9,3 +9,5 @@ node --experimental-strip-types --no-warnings "$DIR/a-refund-is-for-what-it-says
 node --experimental-strip-types --no-warnings "$DIR/tamara-is-paid-only-when-tamara-says-so.test.mts"
 node --experimental-strip-types --no-warnings "$DIR/a-process-from-before-the-gateways-still-hears.test.mts"
 node --experimental-strip-types --no-warnings "$DIR/a-payer-who-never-came-back-is-still-paid-for.test.mts"
+node --experimental-strip-types --no-warnings "$DIR/a-saved-card-is-charged-only-as-stripe-says.test.mts"
+node --experimental-strip-types --no-warnings "$DIR/the-saved-card-steps-check-what-they-are-given.test.mts"

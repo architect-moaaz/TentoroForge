@@ -1,6 +1,7 @@
 /**
  * POST /api/pay/stand-in — the stand-in's outcome: "paid" or "failed" for a
- * ledger row the stand-in took, or for a stand-in subscription. Settles the
+ * ledger row the stand-in took, or for a stand-in subscription; "saved",
+ * "declines" or "failed" for a card the stand-in was asked to keep. Settles the
  * ledger (or the subscription) and puts the same events on the bus a
  * gateway's signed call would, then sends the person to the success or
  * cancel page. Only a stand-in row can be settled here; a real gateway's row
@@ -35,6 +36,24 @@ export async function POST(req: Request): Promise<Response> {
     if (token) res.cookies.set({ name: "forge_access", value: token.value, httpOnly: true, sameSite: "lax",
       secure: process.env.NODE_ENV === "production", path: base || "/", maxAge: token.maxAge });
     return res;
+  }
+  if (body?.method) {
+    // A CARD KEPT, OR NOT: only a stand-in row, settled once; back where the process said.
+    const methods = await import("@/lib/payments/methods");
+    const was = await methods.methodGet(String(body.method));
+    if (!was) return NextResponse.json({ error: "no such stand-in card" }, { status: 404 });
+    if (was.provider !== "stand_in") return NextResponse.json({ error: "a real gateway keeps its own cards" }, { status: 409 });
+    const said = outcome === "saved" || outcome === "declines" ? outcome : "failed";
+    const row = await methods.standInSave(was.id, said);
+    const status = row?.status ?? "failed";
+    const to = status === "active" ? was.success_url : was.cancel_url ?? was.success_url;
+    if (form && to) {
+      const dest = new URL(to);
+      dest.searchParams.set("method", was.id);
+      dest.searchParams.set("status", status);
+      return NextResponse.redirect(dest.toString(), 303);
+    }
+    return NextResponse.json({ ok: true, status, redirect: to });
   }
   const session = String(body?.session ?? body?.sessionId ?? "");
   const pay = await import("@/lib/payments");

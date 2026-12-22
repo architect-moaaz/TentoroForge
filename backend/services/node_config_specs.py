@@ -124,6 +124,9 @@ NODE_CONFIG_SPECS: dict[str, list[ConfigKey]] = {
     "refund_payment": _STRIPE_KEYS,
     "payment_status": _STRIPE_KEYS,
     "connect_account": _STRIPE_KEYS,
+    "save_payment_method": _STRIPE_KEYS,
+    "charge_payment_method": _STRIPE_KEYS,
+    "remove_payment_method": _STRIPE_KEYS,
     "send_email": [
         # Resend
         ConfigKey(

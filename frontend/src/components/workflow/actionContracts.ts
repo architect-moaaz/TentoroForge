@@ -271,6 +271,50 @@ export const ACTION_CONTRACTS: Record<string, ActionContract> = {
     ],
   },
 
+  save_payment_method: {
+    label: "Save a card",
+    inputs: [
+      { name: "reference", type: "object", required: true, label: "The record the card is for {entity, id}" },
+      { name: "customerEmail", type: "string", label: "Payer's email", advanced: true },
+      { name: "customerName", type: "string", label: "Payer's name", advanced: true },
+      { name: "currency", type: "string", label: "Currency it will be charged in (picks the gateway)", advanced: true },
+      { name: "successPage", type: "string", label: "Page after saving" },
+      { name: "cancelPage", type: "string", label: "Page after leaving" },
+    ],
+    outputs: [
+      { name: "url", type: "string", label: "Where the payer types the card" },
+      { name: "methodId", type: "string", label: "Saved card id" },
+      { name: "provider", type: "string", label: "Provider" },
+    ],
+  },
+  charge_payment_method: {
+    label: "Charge a saved card",
+    inputs: [
+      { name: "methodId", type: "string", label: "Saved card id (or the record's card on file)" },
+      { name: "reference", type: "object", label: "The record whose card on file is charged {entity, id}" },
+      { name: "amount", type: "number", required: true, label: "Amount (major units)" },
+      { name: "currency", type: "string", label: "Currency (the app's when empty)" },
+      { name: "description", type: "string", label: "What it is for" },
+      { name: "for", type: "object", label: "The record the money is for {entity, id}", advanced: true },
+      { name: "idempotencyKey", type: "string", label: "Same key, charged once", advanced: true },
+    ],
+    outputs: [
+      { name: "status", type: "string", label: "succeeded | failed | needs_payer | pending | no_method" },
+      { name: "charged", type: "boolean", label: "Charged" },
+      { name: "paymentId", type: "string", label: "Ledger payment id" },
+      { name: "reason", type: "string", label: "Why not (the gateway's words)" },
+      { name: "last4", type: "string", label: "Card's last four digits" },
+    ],
+  },
+  remove_payment_method: {
+    label: "Remove a saved card",
+    inputs: [
+      { name: "methodId", type: "string", label: "Saved card id" },
+      { name: "reference", type: "object", label: "The record whose card on file is removed {entity, id}" },
+    ],
+    outputs: [{ name: "removed", type: "boolean", label: "Removed" }],
+  },
+
   // --- People --------------------------------------------------------- //
   invite_account: {
     label: "Invite a person",

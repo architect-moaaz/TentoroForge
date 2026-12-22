@@ -9,7 +9,8 @@
 export type PaymentStatus = "pending" | "succeeded" | "failed" | "refunded" | "partially_refunded" | "cancelled";
 
 export type NormalizedEvent =
-  | "payment.succeeded" | "payment.failed" | "refund.succeeded" | "account.updated" | "subscription.updated";
+  | "payment.succeeded" | "payment.failed" | "refund.succeeded" | "account.updated" | "subscription.updated"
+  | "method.saved";
 
 export interface Secrets {
   /** The secret the gateway's API is called with (Stripe secret key, Razorpay key secret, PayPal client secret, Tamara API token). */
@@ -111,6 +112,71 @@ export interface Subscriptions {
   manageUrl?(snapshot: { providerRef: string; customerRef?: string | null }, returnUrl: string, secrets: Secrets): Promise<string | null>;
 }
 
+/**
+ * A CARD KEPT TO BE CHARGED LATER. The payer types the card on the gateway's
+ * own page (Stripe Checkout in setup mode) and the gateway keeps it; the app
+ * holds only the gateway's references and what a person may be shown of the
+ * card (brand, last four digits, expiry). A charge is made with the payer
+ * away (`off_session`), and believed from the gateway's answer to that call.
+ */
+export interface SaveMethodInput {
+  /** The app's own id for the saved method (`forge_payment_methods.id`). */
+  methodId: string;
+  /** The gateway's customer the card is kept under, when the record already has one (a card replaced). */
+  customerRef?: string | null;
+  customerEmail?: string;
+  customerName?: string;
+  locale?: string;
+  successUrl: string;
+  cancelUrl: string;
+  metadata: Record<string, string>;
+}
+
+/** What the gateway says became of a card the payer was sent to save. */
+export interface SavedCard {
+  status: "active" | "pending" | "failed";
+  methodRef?: string;
+  customerRef?: string;
+  brand?: string;
+  last4?: string;
+  expMonth?: number;
+  expYear?: number;
+}
+
+export interface ChargeInput {
+  /** The ledger's id for this payment (`forge_payments.id`). */
+  paymentId: string;
+  customerRef: string;
+  methodRef: string;
+  /** Minor units. */
+  amountMinor: number;
+  currency: string;
+  description?: string;
+  metadata: Record<string, string>;
+  /** The same charge asked twice (a retried step) is made once. */
+  idempotencyKey: string;
+}
+
+export interface ChargeOutcome {
+  /** `needs_payer`: the bank wants the payer there (3-D Secure); nothing was taken. */
+  status: "succeeded" | "pending" | "failed" | "needs_payer";
+  providerRef?: string;
+  /** The gateway's words for a refusal ("Your card was declined."). */
+  reason?: string;
+  /** The gateway's code for it (`card_declined`, `authentication_required`, …). */
+  code?: string;
+}
+
+export interface SavedMethods {
+  /** Where the payer goes to type the card, and the gateway's reference for that. */
+  start(input: SaveMethodInput, secrets: Secrets, origin: string): Promise<{ url: string; providerRef: string; customerRef?: string }>;
+  /** Ask the gateway what became of it (the payer came back, or its event arrived). */
+  confirm(row: { providerRef: string; customerRef?: string | null }, secrets: Secrets): Promise<SavedCard>;
+  charge(input: ChargeInput, secrets: Secrets): Promise<ChargeOutcome>;
+  /** Let the gateway forget the card. Never throws for one already gone. */
+  detach?(methodRef: string, secrets: Secrets): Promise<void>;
+}
+
 export interface Verified { ok: boolean; eventId?: string; timestamp?: number; reason?: string }
 
 export interface Normalized {
@@ -138,6 +204,7 @@ export interface PaymentAdapter {
   /** `refundedMinor`: how much of it has been refunded so far, where the gateway says. */
   retrieve(providerRef: string, secrets: Secrets): Promise<{ status: PaymentStatus; amountMinor: number; currency: string; refundedMinor?: number }>;
   verifyWebhook(rawBody: string, headers: Headers, webhookSecret: string, secrets?: Secrets): Verified | Promise<Verified>;
+  /** `method.saved`: a card-saving checkout finished; `providerRef` is that checkout, `metadata.methodId` the app's row. */
   normalizeEvent(raw: unknown): Normalized | null;
   /**
    * A gateway whose signature vouches for the SENDER but not the body
@@ -155,6 +222,8 @@ export interface PaymentAdapter {
    * and never came back is still paid for. */
   confirmsAlone?: boolean;
   subscriptions?: Subscriptions;
+  /** Keeps a card to charge later; a gateway without it cannot (the step says so). */
+  methods?: SavedMethods;
   connect?: {
     createAccount(input: { reference: string; email?: string }, secrets: Secrets): Promise<{ accountRef: string }>;
     onboardingLink(input: { accountRef: string; returnUrl: string; refreshUrl: string }, secrets: Secrets): Promise<{ url: string }>;

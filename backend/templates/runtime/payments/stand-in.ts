@@ -29,6 +29,25 @@ export const standInAdapter: PaymentAdapter = {
   normalizeEvent() {
     return null;
   },
+  // A CARD KEPT TO CHARGE LATER, before keys: the stand-in's page offers a
+  // card that pays and one that is declined (its reference says which), so a
+  // process's "declined" path can be tried too. Nothing is kept, nobody charged.
+  methods: {
+    async start(input, _secrets, origin) {
+      return { url: `${origin}${base()}/pay/stand-in?method=${encodeURIComponent(input.methodId)}`,
+               providerRef: `standin_setup_${input.methodId}`, customerRef: input.customerRef ?? undefined };
+    },
+    // The stand-in's page settles its own rows (`standInSave`); asked, it says nothing new.
+    async confirm() {
+      return { status: "pending" };
+    },
+    async charge(input) {
+      const providerRef = `standin_pi_${input.paymentId}`;
+      if (input.methodRef.includes("_declines_")) return { status: "failed", providerRef, reason: "Your card was declined.", code: "card_declined" };
+      return { status: "succeeded", providerRef };
+    },
+    async detach() {},
+  },
   subscriptions: {
     async ensurePlan(spec) {
       return `standin_plan_${spec.key}`;
