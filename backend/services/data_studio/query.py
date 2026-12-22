@@ -579,6 +579,8 @@ class _Sql:
     def col(self, f: Any) -> str:
         if isinstance(f, CalcField):
             return f"({self.calc(f)})"
+        if getattr(f, "virtual", False):
+            return "t." + _q(f.via_mine)           # the value this record keeps that the link matches on
         return "t." + _q(f.name)
 
     def calc(self, c: CalcField) -> str:
@@ -611,6 +613,18 @@ class _Sql:
         if f.kind == "link" and f.links_to:
             target = self.cat.record(f.links_to)
             lab = label_field(target) if target else None
+            if target and lab and f.virtual:
+                # a confirmed link to the same thing in another app: one row of that app per shared value (never two,
+                # so a count cannot grow), and only the rows this person may read there
+                alias = f"j{len(self.joins) + 1}"
+                theirs = f"lower(trim(CAST(s.{_q(f.via_theirs)} AS VARCHAR)))"
+                limit = self.restrict("s", target)
+                inner = (f"SELECT * FROM {self.source(target)} AS s WHERE {theirs} IS NOT NULL AND {theirs} <> ''"
+                         + (f" AND {limit}" if limit else "")
+                         + f" QUALIFY row_number() OVER (PARTITION BY {theirs} ORDER BY s.\"id\") = 1")
+                self.joins.append(f"LEFT JOIN ({inner}) AS {alias} ON lower(trim(CAST({alias}.{_q(f.via_theirs)} AS VARCHAR))) "
+                                  f"= lower(trim(CAST(t.{_q(f.via_mine)} AS VARCHAR)))")
+                return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
             if target and lab:
                 alias = f"j{len(self.joins) + 1}"
                 limit = self.restrict(alias, target)

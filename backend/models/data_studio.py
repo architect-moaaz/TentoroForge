@@ -11,7 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
 
 #: What a studio item can be.
-KINDS = ("report", "board", "folder", "term", "dataset", "source", "feed")
+KINDS = ("report", "board", "folder", "term", "dataset", "source", "feed", "match")
 
 
 def _id() -> Mapped[uuid.UUID]:

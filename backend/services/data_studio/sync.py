@@ -62,7 +62,7 @@ def columns_to_copy(record: RecordType, present: Iterable[str]) -> list[tuple[st
             out.append((c, c))
     seen = {c for c, _ in out}
     for f in record.fields:
-        if f.sensitive or f.column not in have or f.column in seen:
+        if f.sensitive or f.virtual or f.column not in have or f.column in seen:
             continue
         out.append((f.column, f.name))
         seen.add(f.column)

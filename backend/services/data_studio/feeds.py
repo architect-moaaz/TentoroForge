@@ -217,7 +217,7 @@ def _norm(s: str) -> str:
 def suggest_mapping(columns: list[str], dest: C.RecordType, complete: Callable[..., str] | None = None,
                     samples: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Destination field → column. Same words first; the AI only for the rest."""
-    fields = [f for f in dest.fields if f.kind != "id" and not f.sensitive]
+    fields = [f for f in dest.fields if f.kind != "id" and not f.sensitive and not f.virtual]
     mapping: dict[str, str] = {}
     by_norm = {_norm(c): c for c in columns}
     for f in fields:
@@ -361,7 +361,7 @@ def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dic
     # A required field nothing is matched to is the app's to decide: it may fill
     # it itself (a created-at time, a default). Said, never guessed: if the app
     # does not, it refuses those rows when they are written, in its own words.
-    unmatched = [f.label for f in dest.fields if f.required and f.kind != "id" and not f.sensitive and f.name not in mapping]
+    unmatched = [f.label for f in dest.fields if f.required and f.kind != "id" and not f.sensitive and not f.virtual and f.name not in mapping]
     warnings = [f"Nothing is matched to {', '.join(unmatched)}. {dest.app_name} may fill "
                 f"{'it' if len(unmatched) == 1 else 'them'} itself; if not, it will refuse the rows when they are written."] if unmatched else []
     return {"new": new, "changed": changed, "removed": len(removed), "refused": refused, "rows": rows + removed,

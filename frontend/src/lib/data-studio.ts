@@ -233,7 +233,15 @@ export interface AccessRequest {
   asked_at: string | null; decided_by: string | null; decided_at: string | null;
 }
 
+export interface MatchSide { record: string; field: string; label: string; field_label?: string }
+export interface MatchProposal { a: MatchSide; b: MatchSide; matched_on: string; rate: number; shared: number; of: number; say: string }
+export interface MatchAnswered { id: string; status: "yes" | "no" | "unsure"; matched_on: string | null; rate: number | null; shared: number | null; of: number | null; a: MatchSide; b: MatchSide; in_use: boolean }
+
 export const studio2 = {
+  matches: (orgId: string) => api.get<{ proposals: MatchProposal[]; answered: MatchAnswered[] }>(`${b2(orgId)}/matches`),
+  answerMatch: (orgId: string, a: MatchSide, b: MatchSide, answer: "yes" | "no" | "unsure") =>
+    api.post<MatchAnswered>(`${b2(orgId)}/matches`, { a: { record: a.record, field: a.field }, b: { record: b.record, field: b.field }, answer }),
+  removeMatch: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/matches/${id}`),
   askAccess: (orgId: string, id: string, body: { level?: "viewer" | "editor"; note?: string }) =>
     api.post<AccessRequest>(`${b2(orgId)}/items/${id}/access-requests`, body),
   accessRequests: (orgId: string) => api.get<{ waiting: AccessRequest[]; mine: AccessRequest[] }>(`${b2(orgId)}/access-requests`),

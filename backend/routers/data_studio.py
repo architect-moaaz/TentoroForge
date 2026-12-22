@@ -114,7 +114,7 @@ async def overview(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_u
                 "rows": got.get("rows") if c.who.is_admin else (None if got.get("rows") is None else -1),
                 "error": got.get("error"), "cut": bool(got.get("cut")),
                 "fields": [{"name": f.name, "label": f.label, "kind": f.kind, "sensitive": f.sensitive,
-                            "choices": f.choices, "links_to": f.links_to} for f in r.fields],
+                            "choices": f.choices, "links_to": f.links_to, "same_in_another_app": f.virtual} for f in r.fields],
                 "links": sorted({f.links_to for f in r.fields if f.links_to}),
             })
         is_app = getattr(a, "kind", "app") == "app"

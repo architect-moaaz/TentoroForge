@@ -73,6 +73,10 @@ async def catalogue_for(db: AsyncSession, org_id: uuid.UUID, *, as_copied: bool 
     if as_copied:
         from services.data_studio import store
         only_what_was_copied(cat, store.manifest(org_id))
+        # links the organisation confirmed between two apps (what the copy plans from never has them: they are not columns)
+        said_yes = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "match",
+                                                              StudioItem.deleted_at.is_(None)))).scalars().all()
+        cat.add_matches([{"id": str(m.id), **(m.body or {})} for m in said_yes if (m.body or {}).get("status") == "yes"])
     return cat, found
 
 

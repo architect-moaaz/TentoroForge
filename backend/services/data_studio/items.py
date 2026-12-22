@@ -91,7 +91,7 @@ def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, 
 #: written. (Opening and saving are in the item's own activity, not here: they are too many to be a trail.)
 AUDITED = frozenset({"shared", "trusted", "settings", "store_moved", "link_made", "link_revoked", "exported", "scheduled",
                      "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone", "app_prepared", "rows_mode",
-                     "access_asked", "access_approved", "access_declined"})
+                     "access_asked", "access_approved", "access_declined", "match_answered", "match_removed"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 
