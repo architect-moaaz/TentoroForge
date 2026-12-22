@@ -1,11 +1,17 @@
 "use client";
 // A Data Studio board or report opened by its link (spec §4.3) — no sign-in.
 // Shows the cut it was made to show; asks for a password or an emailed code when it was made to.
+// A link that may be changed ("edit") can be filtered, and its tiles clicked to filter or drill down
+// (plan 2026-12-22-data-studio-beyond.md part B); its cut holds through all of it, and the records behind a number
+// are never shown, because a link shares its owner's numbers. A fixed-view link stays as it was made.
 
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import { Download, Loader2, LockKeyhole } from "lucide-react";
 import { BoardGrid } from "@/components/data-studio/BoardGrid";
-import { FORMATS, type BoardLook, type RunResult } from "@/lib/data-studio";
+import { filterFor, FORMATS, type BoardFilter, type BoardLook, type DrillStep, type RunResult, type Tile } from "@/lib/data-studio";
+import type { Picked } from "@/components/data-studio/charts";
+import { DrillView, PickBar } from "@/components/data-studio/Drill";
+import { FilterBar } from "@/components/data-studio/FilterBar";
 import { themeStyle } from "@/components/data-studio/BoardLook";
 import { Badge, btn, Busy, field, Label, Notice } from "@/components/data-studio/kit";
 
@@ -31,23 +37,53 @@ function Opened({ token }: { token: string }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
-  const [data, setData] = useState<(RunResult & { name: string; layout?: BoardLook | null }) | null>(null);
+  const [data, setData] = useState<(RunResult & { name: string; mode?: string; layout?: BoardLook | null }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState<string | null>(null);
+  // what a changeable link's viewer has set: null is the link as it was made
+  const [filters, setFilters] = useState<BoardFilter[] | null>(null);
+  const [period, setPeriod] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [picked, setPicked] = useState<{ tile: Tile; p: Picked } | null>(null);
+  const [drill, setDrill] = useState<{ tile: Tile; steps: DrillStep[] } | null>(null);
+  const [drilled, setDrilled] = useState<{ tile?: Tile; error?: string; loading: boolean }>({ loading: false });
+  const asked = useRef(0);                      // only the latest answer is drawn when filters change quickly
 
   useEffect(() => { call<About>(token).then(setAbout, (e) => setError(e.message)); }, [token]);
+  const who = useCallback(() => ({ password: password || null, email: email || null, code: code || null }), [password, email, code]);
   const open = useCallback(async () => {
     setBusy(true); setError(null);
-    try { setData(await call(`${token}/open`, { password: password || null, email: email || null, code: code || null })); }
+    try { setData(await call(`${token}/open`, who())); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  }, [token, password, email, code]);
+  }, [token, who]);
+  const changeable = data?.mode === "edit";
+  // a filter or period set on a changeable link answers again under them
+  useEffect(() => {
+    if (!changeable || (filters === null && period === null)) return;
+    const n = ++asked.current;
+    setUpdating(true);
+    call<typeof data>(`${token}/open`, { ...who(), filters: filters ?? undefined, period: period ?? undefined })
+      .then((d) => { if (n === asked.current) { setData(d); setError(null); } })
+      .catch((e: Error) => { if (n === asked.current) setError(e.message); })
+      .finally(() => { if (n === asked.current) setUpdating(false); });
+  }, [filters, period]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // a drill answers that one tile, under the same filters
+  useEffect(() => {
+    if (!drill) return;
+    setDrilled({ loading: true });
+    call<RunResult>(`${token}/open`, { ...who(), filters: filters ?? undefined, period: period ?? undefined, drill: { tile: drill.tile.id, steps: drill.steps } })
+      .then((r) => setDrilled({ tile: r.tiles[0], loading: false }))
+      .catch((e: Error) => setDrilled({ error: e.message, loading: false }));
+  }, [drill]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const current = filters ?? data?.filters ?? [];
   useEffect(() => { if (about && !about.needs.password && !about.needs.email_domain) open(); }, [about]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportAs = async (format: string) => {
     setExporting(format);
     try {
       const res = await fetch(`${API}/api/studio-links/${token}/export`, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ format, password: password || null, email: email || null, code: code || null }) });
+        // a changeable link's file is what is on screen: its filters and period
+        body: JSON.stringify({ format, ...who(), ...(changeable ? { filters: filters ?? undefined, period: period ?? undefined } : {}) }) });
       if (!res.ok) { setError("The file could not be made. Try again in a moment."); return; }
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
@@ -115,9 +151,32 @@ function Opened({ token }: { token: string }) {
               )}
             </header>
             {error && <Notice tone="bad">{error}</Notice>}
+            {changeable && (
+              <FilterBar options={data.filter_options ?? []} filters={current} period={period ?? data.period ?? "all"} onPeriod={setPeriod}
+                onFilters={setFilters} status={updating ? "Updating…" : `Click any bar or row to filter by it or drill in.${about?.cut_label && about.cut_label !== "All of it" ? ` Everything stays within ${about.cut_label}.` : ""}`} />
+            )}
+            {(data.notes ?? []).map((n) => <Notice key={n} tone="info">{n}</Notice>)}
+            {picked && changeable && (
+              <PickBar picked={picked.p} columns={picked.tile.columns ?? []} recordsOk={false} onClose={() => setPicked(null)}
+                filterLabel={about?.kind === "report" ? "Keep only this" : "Filter the board by it"}
+                onFilter={filterFor(picked.p.column, picked.p.value) ? () => {
+                  const f = filterFor(picked.p.column, picked.p.value)!;
+                  setFilters([...current.filter((x) => x.label !== f.label), f]); setPicked(null);
+                } : undefined}
+                onDrill={(to) => { setDrill({ tile: picked.tile, steps: [{ at: [{ field: picked.p.column.key, value: picked.p.value }], to }] }); setPicked(null); }} />
+            )}
             <div style={themeStyle(data.layout?.theme)}>
-              <BoardGrid tiles={data.tiles} layout={data.layout?.layout} density={data.layout?.density} pages={data.layout?.pages} sections />
+              <BoardGrid tiles={data.tiles} layout={data.layout?.layout} density={data.layout?.density} pages={data.layout?.pages} sections
+                onPick={changeable ? (tile, p) => setPicked({ tile, p }) : undefined} />
             </div>
+            {drill && (
+              <DrillView title={drill.tile.title ?? "Drilled"} said={drilled.tile?.drilled} columns={drilled.tile?.columns} rows={drilled.tile?.rows}
+                chart={drilled.tile?.chart} loading={drilled.loading} error={drilled.error ? new Error(drilled.error) : null}
+                depth={drill.steps.length} recordsOk={false}
+                onDrill={(at, to) => setDrill({ ...drill, steps: [...drill.steps, { at, to }] })}
+                onBack={() => setDrill(drill.steps.length > 1 ? { ...drill, steps: drill.steps.slice(0, -1) } : null)}
+                onClose={() => setDrill(null)} />
+            )}
           </>
         )}
       </div>

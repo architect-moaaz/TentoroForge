@@ -68,6 +68,12 @@ async def test_a_link_drills_only_when_it_may_be_changed_and_its_cut_holds(studi
         assert r.json()["tiles"][0]["rows"] == []          # drilling into Settled through an Open-only link finds nothing
         rec = await anyone.post(f"/api/studio-links/{editable}/open", json={"drill": {**d, "to": "records"}})
         assert rec.status_code == 422 and "owner's numbers" in rec.json()["detail"]
+        # an open is counted once; filtering and drilling the opened link reads it further, not again
+        await anyone.post(f"/api/studio-links/{editable}/open", json={})
+        await anyone.post(f"/api/studio-links/{editable}/open", json={"filters": [{"label": "Carrier", "value": "Maersk Line"}]})
+        links = (await o.get(f"{b}/items/{rid}/links")).json()
+        links = links.get("links", links) if isinstance(links, dict) else links
+        assert [x["opens"] for x in links if x.get("mode") == "edit"] == [1]
     finally:
         await anyone.aclose()
 

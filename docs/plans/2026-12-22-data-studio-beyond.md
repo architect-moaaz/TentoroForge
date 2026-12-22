@@ -80,7 +80,9 @@ Where the build differs from the plan, or did not get to:
 - Your own saved views are kept in the browser. Views for everyone are kept in the board and set by its editors.
 - A shared link and an app-page frame are now sent the board's layout without its tiles' report definitions.
   Before this, each tile's raw query (conditions included) reached anonymous link viewers.
-- The link page (`/s/[token]`) shows pages and looks, but clicks on it do not filter or drill yet. The backend
-  allows a drill for an editable link and refuses it for a view-only one.
+- The link page (`/s/[token]`): a link that may be changed has the filter bar, and its tiles can be clicked to filter or
+  drill down, with the link's cut holding throughout and no records behind a number. Its downloads take the filters on
+  screen. A fixed-view link stays as it was made. A link's or app frame's open is counted once: filtering or drilling
+  it afterwards is not another open (branch claude/data-studio-link-drill).
 - "No steady rise or fall" is said only when someone asked for the trend.
 - No browser pass yet (see Tests).
