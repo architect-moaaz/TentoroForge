@@ -168,6 +168,41 @@ def test_the_frame_is_chosen_by_page_then_role(tmp_path):
     assert json.loads(out) == [True, False, True, True]
 
 
+def test_a_page_two_portals_share_opens_in_the_signed_in_persons_own_frame(tmp_path):
+    """A recruiter screen the agency menu also offers: the agency user keeps the agency
+    frame there, the recruiter keeps theirs, and a page no menu of yours offers stays
+    in the frame it was drawn in (wzml1sa6, 2026-12-22)."""
+    import shutil
+    import subprocess
+
+    from services.drawn.project import project_drawn
+
+    if not shutil.which("node"):
+        return
+    doc = _portals_doc()
+    doc["drawnViews"][0]["sample"]["nav"].append({"id": "9", "label": "Command centre", "href": "/command-centre"})
+    project_drawn(doc, tmp_path, tmp_path / "app")
+    wrapper = (tmp_path / "app/src/components/DrawnShell.tsx").read_text()
+    assert "const MENUS: Record<string, Entry[]> = {" in wrapper and '"shell:Admin": NAV0,' in wrapper
+
+    def pick(role, path):
+        part = lambda name, end="\n};\n": wrapper[wrapper.index(name):wrapper.index(end, wrapper.index(name)) + len(end)]
+        nav = "".join(part(f"const NAV{i} = ", "\n];\n") for i in range(3))
+        fns = part("function matches", "\n}\n") + part("function navOffers", "\n}\n")
+        js = (nav + part("const MENUS", "\n};\n") + part("const ROUTES", "];\n") + part("const ROLES", "};\n") + fns)
+        js = js.replace(": Record<string, Entry[]>", "").replace(": [string, string][]", "").replace(": Record<string, string>", "")
+        js = js.replace("menu: Entry[] | undefined, role: string | undefined, path: string): boolean", "menu, role, path)")
+        js = js.replace("route: string, path: string): boolean", "route, path)")
+        src = wrapper[wrapper.index("  const drawn = ROUTES"):wrapper.index("  const key = FRAMES")]
+        js += f"\nconst props = {{ role: {json.dumps(role)} }}; const path = {json.dumps(path)};\n{src}\nconsole.log(JSON.stringify(wanted));"
+        return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+
+    assert pick("Platform staff", "/command-centre") == "shell:Admin", "their own menu offers the shared page"
+    assert pick("Recruiter", "/command-centre") == "shell:Recruiter"
+    assert pick("Candidate", "/command-centre") == "shell:Recruiter", "no menu of theirs offers it: the frame it was drawn in"
+    assert pick("Platform staff", "/promo-codes") == "shell:Admin"
+
+
 # -- one screen drawn twice ---------------------------------------------------
 
 def _paired_doc():
