@@ -100,7 +100,7 @@ def sets_for(cat: Any, items: list[Any], reports: dict[str, dict[str, dict[str, 
             out.append({"name": set_name(it.name, short), "item": it, "kind": "answer", "title": it.name})
         elif it.kind == "board":
             for t in (it.body or {}).get("tiles") or []:
-                if t.get("kind") == "text" or not B.tile_query(t, reports.get(str(it.id)) or {}):
+                if t.get("kind") in ("text", "powerbi") or not B.tile_query(t, reports.get(str(it.id)) or {}):
                     continue
                 out.append({"name": set_name(it.name, t.get("title") or str(t.get("id")), short), "item": it,
                             "kind": "answer", "tile": str(t.get("id")), "title": f"{it.name}: {t.get('title') or 'tile'}"})

@@ -49,6 +49,22 @@ export default function HealthPage({ params }: { params: Promise<{ orgId: string
               </ul>
             </Panel>
           )}
+          {!!data.tools?.length && (
+            <Panel title="Power BI refreshes">
+              <ul className="divide-y divide-ds-line text-sm">
+                {data.tools.map((t) => (
+                  <li key={`${t.connection}-${t.model}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <span className="font-medium text-ds-ink">{t.name ?? t.model}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Badge tone={t.status === "failed" ? "bad" : t.status === "done" ? "good" : "plain"}>{t.status === "running" ? "refreshing" : t.status}</Badge>
+                      <span className="text-ds-ink-2">{ago(t.ended_at ?? t.started_at)}</span>
+                      {t.status === "failed" && t.said && <span className="truncate text-ds-ink-3" title={t.said}>{t.said}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
           <Panel title="Schedules and alerts">
             {data.schedules.length ? <ul className="divide-y divide-ds-line">{data.schedules.map((s) => <ScheduleRow key={s.id} orgId={orgId} a={s} />)}</ul>
               : <p className="text-sm text-ds-ink-3">Nothing is scheduled.</p>}

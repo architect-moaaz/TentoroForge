@@ -69,6 +69,15 @@ export function BoardGrid({ tiles, editing, onChange }: {
             ) : <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-ds-ink-2">{t.text}</p>
           ) : t.error ? (
             <p className="rounded-lg bg-ds-warn-soft px-3 py-2 text-sm text-ds-warn">{t.error}</p>
+          ) : t.kind === "powerbi" ? (
+            editing || !t.embed_url ? (
+              <p className="text-sm text-ds-ink-2">A Power BI report. Power BI shows it to people who can see it there.</p>
+            ) : (
+              <>
+                <iframe src={t.embed_url} title={t.title ?? "Power BI report"} className="min-h-0 w-full flex-1 rounded-lg border-0" allowFullScreen />
+                {t.how && <p className="line-clamp-1 text-xs text-ds-ink-3" title={t.how}>{t.how}</p>}
+              </>
+            )
           ) : t.columns && t.rows ? (
             <>
               {t.chart !== "number" && t.chart !== "table" && t.w >= 2 && (

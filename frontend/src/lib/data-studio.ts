@@ -224,7 +224,9 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 }
 
 export interface Tile {
-  id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
+  id: string; kind: "report" | "text" | "powerbi"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
+  /** A Power BI tile (plan 2026-12-22 §6.2): the connection and report it shows, and Power BI's secure-embed address. */
+  connection?: string; report?: string; embed_url?: string;
   query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
   error?: string; note?: string;
 }
@@ -285,6 +287,13 @@ export const studio2 = {
   embed: (orgId: string, itemId: string, body: { app: string; page_id?: string }) =>
     api.post<Embed & { placed?: { in_code: boolean; says?: string }; note: string; door: { ready: boolean } }>(`${b2(orgId)}/items/${itemId}/embeds`, body),
   embedOff: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/embeds/${id}`),
+  tools: (orgId: string) => api.get<{ powerbi: PowerBIConnection[]; untried: string }>(`${b2(orgId)}/tools`),
+  chooseRefresh: (orgId: string, connectionId: string, models: { id: string; name: string }[]) =>
+    api.put<{ refresh_after_copy: string[] }>(`${b2(orgId)}/tools/${connectionId}`, { models }),
+  refreshModel: (orgId: string, connectionId: string, modelId: string, name: string) =>
+    api.post<{ run_id: string; status: string; said: string }>(`${b2(orgId)}/tools/${connectionId}/models/${encodeURIComponent(modelId)}/refresh?name=${encodeURIComponent(name)}`, {}),
+  powerbiToBoard: (orgId: string, connectionId: string, body: { board_id: string; report_id: string; title: string }) =>
+    api.post<{ board_id: string; tile_id: string }>(`${b2(orgId)}/tools/${connectionId}/to-board`, body),
   keys: (orgId: string) => api.get<StudioKey[]>(`${b2(orgId)}/keys`),
   makeKey: (orgId: string, body: { name: string; items: string[]; acts_as?: string; expires_in_days?: number }) =>
     api.post<StudioKey & { key: string }>(`${b2(orgId)}/keys`, body),
@@ -499,6 +508,19 @@ export type Health = {
   schedules: Alert[];
   ask: { usd: number; calls: number };
   boards: { most: { id: string; name: string; opens_30d: number }[]; unused: { id: string; name: string; opens_30d: number }[] };
+  tools?: ToolRun[];
+};
+
+// ── Outside BI tools: Power BI (plan 2026-12-22, §6.2) ──────────────────────
+
+export type ToolRun = { connection: string; model: string; name: string | null; status: string; said: string | null;
+                        started_at: string | null; ended_at: string | null; why: string | null };
+export type PowerBIConnection = {
+  id: string; label: string; error?: string; refresh_after_copy: string[]; runs: ToolRun[];
+  workspace?: { id: string; name: string };
+  reports?: { id: string; name: string; model: string | null; web_url: string | null; embed_url: string }[];
+  models?: { id: string; name: string; set_up_by: string | null; refreshable: boolean; web_url: string | null;
+             last_refresh: null | { status: string; started?: string | null; ended?: string | null; said?: string | null } }[];
 };
 
 // ── Studio keys (plan 2026-12-22, part 4) ───────────────────────────────────

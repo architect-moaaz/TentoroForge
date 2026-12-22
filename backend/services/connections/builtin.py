@@ -543,4 +543,24 @@ CHANNEL_HOSTS = {"slack_channel": ("hooks.slack.com",),
                  "teams_channel": (".webhook.office.com", ".logic.azure.com", ".environment.api.powerplatform.com")}
 
 
-BUILT_IN: tuple[Connector, ...] = _mail() + _sign_ins() + _maps_and_mews() + _systems() + _channels()
+def _bi_tools() -> tuple[Connector, ...]:
+    """Outside BI tools Data Studio manages (`services.data_studio.powerbi`). Their calls are the adapter's own, not
+    actions: what they do is decided in Data Studio's Tools page, never by a workflow."""
+    powerbi = Connector(
+        "powerbi", "Power BI", "BI tools",
+        "Lets Data Studio list a Power BI workspace's reports and models, refresh them after each copy, and show its "
+        "reports on boards.", SYSTEM,
+        (Field("tenant_id", "Tenant (directory) ID", required=True,
+               help="Microsoft Entra admin center → the app registration → Overview."),
+         Field("client_id", "App (client) ID", required=True),
+         Field("client_secret", "Client secret", secret=True, required=True,
+               help="The app registration → Certificates & secrets → New client secret; copy its Value."),
+         Field("workspace_id", "Workspace ID", required=True,
+               help="Open the workspace in Power BI: the id is in the address, app.powerbi.com/groups/<id>/…")),
+        tags=("power bi", "powerbi", "microsoft", "bi", "fabric"),
+        setup=(),
+        docs_url="https://learn.microsoft.com/power-bi/developer/embedded/embed-service-principal")
+    return (powerbi,)
+
+
+BUILT_IN: tuple[Connector, ...] = _mail() + _sign_ins() + _maps_and_mews() + _systems() + _channels() + _bi_tools()
