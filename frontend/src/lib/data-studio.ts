@@ -225,7 +225,18 @@ export const FORMATS = [
 
 const b2 = (orgId: string) => `/api/orgs/${orgId}/studio`;
 
+export interface AccessRequest {
+  id: string; item_id: string; item_name: string; item_kind: string; who: string;
+  level: "viewer" | "editor"; note: string; status: "pending" | "approved" | "declined";
+  asked_at: string | null; decided_by: string | null; decided_at: string | null;
+}
+
 export const studio2 = {
+  askAccess: (orgId: string, id: string, body: { level?: "viewer" | "editor"; note?: string }) =>
+    api.post<AccessRequest>(`${b2(orgId)}/items/${id}/access-requests`, body),
+  accessRequests: (orgId: string) => api.get<{ waiting: AccessRequest[]; mine: AccessRequest[] }>(`${b2(orgId)}/access-requests`),
+  decideAccess: (orgId: string, requestId: string, approve: boolean) =>
+    api.post<AccessRequest>(`${b2(orgId)}/access-requests/${requestId}/decision`, { approve }),
   items: (orgId: string, kind?: string) => api.get<ItemSummary[]>(`${b2(orgId)}/items${kind ? `?kind=${kind}` : ""}`),
   item: (orgId: string, id: string) => api.get<Item>(`${b2(orgId)}/items/${id}`),
   create: (orgId: string, body: { kind: string; name: string; body: Record<string, unknown>; folder_id?: string | null }) =>

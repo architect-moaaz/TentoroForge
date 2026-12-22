@@ -12,6 +12,7 @@ import { ago, studio2 } from "@/lib/data-studio";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { firstQuery, ReportBuilder, type Query } from "@/components/data-studio/ReportBuilder";
 import { ShareDialog } from "@/components/data-studio/ShareDialog";
+import { NoAccess } from "@/components/data-studio/AccessAsk";
 import { ExportMenu } from "@/components/data-studio/ExportMenu";
 import { Versions } from "@/components/data-studio/Versions";
 import { Badge, btn, Busy, MenuItem, More, Notice, Spinner, StudioPage } from "@/components/data-studio/kit";
@@ -22,7 +23,7 @@ function Report({ orgId, reportId }: { orgId: string; reportId: string }) {
   const search = useSearchParams();
   const qc = useQueryClient();
   const { data: overview } = useOverview(orgId);
-  const { data: item } = useQuery({ queryKey: ["studio-item", orgId, reportId], queryFn: () => studio2.item(orgId, reportId), enabled: !isNew });
+  const { data: item, error: itemError } = useQuery({ queryKey: ["studio-item", orgId, reportId], queryFn: () => studio2.item(orgId, reportId), enabled: !isNew, retry: false });
   const [query, setQuery] = useState<Query | null>(null);
   const [saved, setSaved] = useState<string>("");
   const [name, setName] = useState("");
@@ -62,6 +63,8 @@ function Report({ orgId, reportId }: { orgId: string; reportId: string }) {
   });
   const canEdit = isNew || item?.level === "owner" || item?.level === "editor";
   const changed = isNew || (!!query && JSON.stringify([name, query]) !== saved);
+
+  if (itemError instanceof ApiError && itemError.status === 403) return <StudioPage orgId={orgId}><NoAccess orgId={orgId} itemId={reportId} what="report" /></StudioPage>;
 
   return (
     <StudioPage orgId={orgId} wide>

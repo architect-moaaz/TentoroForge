@@ -9,6 +9,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronDown, Download, LayoutGrid, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify } from "@/lib/data-studio";
+import { RequestsWaiting } from "@/components/data-studio/AccessAsk";
 import { ItemList } from "@/components/data-studio/ItemList";
 import { useOverview, useRefresh } from "@/components/data-studio/StudioHeader";
 import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
@@ -133,6 +134,7 @@ function Ask({ orgId }: { orgId: string }) {
 
       {!answers.length && !ask.isPending && (
         <div className="space-y-10 pt-2">
+          <RequestsWaiting orgId={orgId} />
           <Shelf title="Boards" href={`/org/${orgId}/data-studio/boards`}>
             <ItemList orgId={orgId} kind="board" limit={3} hrefOf={(i) => `/org/${orgId}/data-studio/boards/${i.id}`}
               empty={<Empty icon={<LayoutGrid className="h-5 w-5" />} title="No boards yet"

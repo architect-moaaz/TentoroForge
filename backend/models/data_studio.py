@@ -148,3 +148,20 @@ class StudioEvent(Base):
     action: Mapped[str] = mapped_column(String(32))
     detail: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class StudioAccessRequest(Base):
+    """Someone opened something they cannot see and asked its owner for access (spec §4.1)."""
+    __tablename__ = "studio_access_requests"
+    id: Mapped[uuid.UUID] = _id()
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"))
+    item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("studio_items.id", ondelete="CASCADE"))
+    requester_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    requester_email: Mapped[str] = mapped_column(String(255))
+    level: Mapped[str] = mapped_column(String(8), default="viewer")
+    note: Mapped[str] = mapped_column(String(500), default="")
+    #: pending | approved | declined
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
