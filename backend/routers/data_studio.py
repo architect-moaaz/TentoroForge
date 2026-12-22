@@ -153,6 +153,12 @@ async def _copy(org_id: uuid.UUID) -> None:
                     except Exception:  # noqa: BLE001 — one source failing is said on it; the others still copy
                         logger.exception("[studio] source %s refresh failed", item.id)
         slices.forget()
+        # feeds set to "run when the app's data changes" look at what this copy brought
+        from services.data_studio import feeds as F
+        try:
+            await F.run_on_changes(org_id)
+        except Exception:  # noqa: BLE001 — a feed that cannot run is said on the feed; the copy stands
+            logger.exception("[studio] feeds on change for %s failed", org_id)
     except Exception:  # noqa: BLE001 — said in the manifest, never raised into nowhere
         logger.exception("[studio] copy for %s failed", org_id)
         store.update_manifest(org_id, state="error", finished_at=time.time())

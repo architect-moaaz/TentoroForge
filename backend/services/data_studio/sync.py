@@ -108,6 +108,20 @@ def _pg_reader(url: str):
     return con, columns, rows
 
 
+def digest_of(arrow: Any) -> str:
+    """What this table holds, as one short string: the same rows in any order give the same string, and any row
+    added, removed or changed gives another. A feed that runs "when the app's data changes" compares these."""
+    import duckdb
+
+    con = duckdb.connect()
+    try:
+        con.register("t_", arrow)
+        n, h = con.execute("SELECT count(*), coalesce(sum(CAST(hash(t) AS HUGEINT)), 0) FROM t_ AS t").fetchone()
+    finally:
+        con.close()
+    return f"{n}:{h:x}"
+
+
 def copy_app(org_id: uuid.UUID, app: App, url: str, source: str,
              reader: Callable[[str], tuple[Any, Callable, Callable]] = _pg_reader) -> dict[str, Any]:
     """Copy one app's record types. Returns what the manifest records for it."""
@@ -123,7 +137,7 @@ def copy_app(org_id: uuid.UUID, app: App, url: str, source: str,
                     continue
                 arrow, cut = copy_table(rows(record.table, [c for c, _ in pairs]), [n for _, n in pairs])
                 store.write_table(org_id, app.short_id, record.table, arrow)
-                tables[record.table] = {"rows": arrow.num_rows, "cut": cut, "fields": [n for _, n in pairs]}
+                tables[record.table] = {"rows": arrow.num_rows, "cut": cut, "fields": [n for _, n in pairs], "digest": digest_of(arrow)}
             except Exception as exc:  # noqa: BLE001 — one table failing is said, the rest still copy
                 logger.warning("[studio] %s.%s not copied: %s", app.short_id, record.table, exc)
                 tables[record.table] = {"rows": 0, "error": _plain_error(exc)}

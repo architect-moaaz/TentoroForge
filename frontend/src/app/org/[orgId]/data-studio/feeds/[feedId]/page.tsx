@@ -15,7 +15,7 @@ import { useDebounced } from "@/components/data-studio/ReportBuilder";
 import { Badge, btn, Busy, field, MenuItem, More, Notice, Spinner, StudioPage } from "@/components/data-studio/kit";
 
 type Step = Record<string, any> & { kind: string };
-type Body = { from: { record: string }; steps: Step[]; to: Record<string, any>; mapping: Record<string, string>; promoted?: boolean; paused?: boolean };
+type Body = { from: { record: string }; steps: Step[]; to: Record<string, any>; mapping: Record<string, string>; promoted?: boolean; paused?: boolean; on_change?: boolean };
 
 const STEP_WORDS: Record<string, (s: Step) => string> = {
   keep_where: (s) => `Keep rows where ${(s.where ?? []).map((w: any) => `${w.column} ${w.op} ${w.value ?? ""}`).join(" and ")}`,
@@ -260,6 +260,13 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
           ) : null}
         </Stage>
       )}
+      <label className="flex items-start gap-2.5 rounded-xl border border-ds-line bg-ds-paper px-4 py-3 text-[14px] text-ds-ink-2">
+        <input type="checkbox" className="mt-1 accent-[var(--ds-act)]" checked={!!body.on_change} onChange={(e) => setBody({ ...body, on_change: e.target.checked })} />
+        <span>
+          <span className="font-medium text-ds-ink">Run this when the app’s data changes</span>
+          <span className="block text-[13px]">After each copy of your apps’ data, this runs if the rows it reads are new or changed. Turning it on writes nothing by itself. Save the feed to keep the choice.</span>
+        </span>
+      </label>
       {!isNew && <Runs orgId={orgId} itemId={feedId} canUndo />}
     </StudioPage>
   );

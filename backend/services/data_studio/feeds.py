@@ -20,7 +20,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import time
 from typing import Any, Callable
+
+from sqlalchemy import select
 
 from services.data_studio import catalogue as C
 from services.data_studio import store
@@ -438,6 +441,55 @@ async def run_scheduled(db: Any, sched: Any) -> str:
         return "Stopped: the feed was deleted."
     out = await run_feed(db, item.org_id, item, by_user_id=item.owner_id, dry_run=False)
     return out.get("message") or "Ran."
+
+
+def source_digest(org_id: Any, cat: C.Catalogue, record_key: str) -> str | None:
+    """What the copy of this feed's source held at the last copy, or None when it was never recorded (a source read live)."""
+    from services.data_studio import store
+
+    r = cat.record(record_key)
+    if r is None or r.live:
+        return None
+    return (((store.manifest(org_id).get("apps") or {}).get(r.app) or {}).get("tables") or {}).get(r.table, {}).get("digest")
+
+
+async def run_on_changes(org_id: Any) -> list[dict[str, Any]]:
+    """After a copy of the apps' data: run each feed set to "run when the app's data changes" whose source now holds
+    something other than what it held when the feed last ran. A feed seen for the first time only notes what the source
+    holds (turning the choice on never writes anything by itself). One run per feed per copy, so a feed whose own output
+    feeds its source cannot run away."""
+    from database import async_session
+    from models.data_studio import StudioItem
+    from routers.data_studio_feeds import run_feed
+    from services.data_studio import runner as R
+
+    ran: list[dict[str, Any]] = []
+    async with async_session() as db:
+        feeds = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "feed",
+                                                           StudioItem.deleted_at.is_(None)))).scalars().all()
+        todo = [f for f in feeds if (f.body or {}).get("on_change") and not (f.body or {}).get("paused")]
+        if not todo:
+            return ran
+        ctx = await R.context(db, org_id)
+        for f in todo:
+            b = dict(f.body or {})
+            now = source_digest(org_id, ctx.cat, (b.get("from") or {}).get("record") or "")
+            if now is None:
+                continue
+            seen = (b.get("seen") or {}).get("digest")
+            if seen == now:
+                continue
+            if seen is None:
+                f.body = {**b, "seen": {"digest": now, "at": time.time()}}
+                await db.commit()
+                continue
+            out = await run_feed(db, org_id, f, by_user_id=f.owner_id, dry_run=False)
+            await db.refresh(f)
+            if out.get("status") == "done":
+                f.body = {**(f.body or {}), "seen": {"digest": now, "at": time.time()}}
+            ran.append({"feed": str(f.id), "status": out.get("status"), "message": out.get("message")})
+            await db.commit()
+    return ran
 
 
 # ── the AI: a step from words ──────────────────────────────────────────────

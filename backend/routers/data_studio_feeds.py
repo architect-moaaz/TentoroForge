@@ -12,6 +12,7 @@ import asyncio
 import copy
 import datetime as dt
 import logging
+import time
 import uuid
 from typing import Any
 
@@ -64,7 +65,27 @@ def _clean_body(body: dict[str, Any]) -> dict[str, Any]:
     steps = [s for s in body.get("steps") or [] if isinstance(s, dict) and s.get("kind") in F.STEP_KINDS][:40]
     return {"from": {"record": str((body.get("from") or {}).get("record") or "")}, "steps": steps, "to": to,
             "mapping": {str(k): str(v) for k, v in (body.get("mapping") or {}).items()},
-            "paused": bool(body.get("paused")), "promoted": bool(body.get("promoted"))}
+            "paused": bool(body.get("paused")), "promoted": bool(body.get("promoted")),
+            "on_change": bool(body.get("on_change"))}
+
+
+def _own_output_loop(ctx: R.Context, b: dict[str, Any]) -> None:
+    """A feed that runs when its source changes cannot write into that same source: it would run on its own writes."""
+    to = b.get("to") or {}
+    if b.get("on_change") and to.get("kind") == "app" and to.get("record") and to.get("record") == (b.get("from") or {}).get("record"):
+        raise HTTPException(status_code=422, detail="A feed cannot run when its own destination changes: it would run on its own "
+                                                    "writes. Pick another source, or run this one on a schedule.")
+
+
+def _note_what_the_source_holds(org_id: uuid.UUID, ctx: R.Context, b: dict[str, Any], old: dict[str, Any] | None) -> None:
+    """The server's own record of what the source held when the feed last ran (a person never sets it)."""
+    seen = (old or {}).get("seen")
+    if b.get("on_change") and not seen:
+        d = F.source_digest(org_id, ctx.cat, (b.get("from") or {}).get("record") or "")
+        if d:
+            seen = {"digest": d, "at": time.time()}
+    if seen:
+        b["seen"] = seen
 
 
 class StepWordsIn(BaseModel):
@@ -154,6 +175,9 @@ async def create_feed(org_id: uuid.UUID, body: FeedIn, user: PlatformUser = Depe
         raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio.")
     b = _clean_body(body.body)
     await _may_write(c, b)
+    ctx = await R.context(db, org_id)
+    _own_output_loop(ctx, b)
+    _note_what_the_source_holds(org_id, ctx, b, None)
     if b["to"]["kind"] == "app":
         b["to"]["side"] = "test" if b["to"]["side"] == "production" else b["to"]["side"]   # a new feed writes to Test first
     item = await I.create(db, org_id, c.who, "feed", body.name, b)
@@ -169,6 +193,11 @@ async def update_feed(org_id: uuid.UUID, feed_id: uuid.UUID, body: FeedIn, user:
     b = _clean_body(body.body)
     await _may_write(c, b)
     old = item.body or {}
+    ctx = await R.context(db, org_id)
+    _own_output_loop(ctx, b)
+    if (old.get("from") or {}).get("record") != b["from"]["record"]:
+        old = {**old, "seen": None}          # another source: what it holds is noted afresh
+    _note_what_the_source_holds(org_id, ctx, b, old)
     if b["to"]["kind"] == "app" and b["to"]["side"] == "production" and not old.get("promoted"):
         b["to"]["side"] = (old.get("to") or {}).get("side") or "test"      # Production only by promoting
     b["promoted"] = bool(old.get("promoted")) and b["to"].get("side") == "production"
