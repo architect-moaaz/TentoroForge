@@ -94,11 +94,6 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
             tiles.append({"id": t["id"], "kind": "text", "title": t.get("title"), "text": t.get("text"),
                           "w": t.get("w", 2), "h": t.get("h", 1)})
             continue
-        if t.get("kind") == "powerbi":
-            # Its address is filled in by the runner, which can read the connection (`runner.run_item`).
-            tiles.append({"id": t["id"], "kind": "powerbi", "title": t.get("title"), "w": t.get("w", 2), "h": t.get("h", 1),
-                          "connection": t.get("connection"), "report": t.get("report")})
-            continue
         q = tile_query(t, reports)
         out: dict[str, Any] = {"id": t["id"], "kind": "report", "title": t.get("title"), "w": t.get("w", 2),
                                "h": t.get("h", 1), "report_id": t.get("report_id")}
@@ -122,7 +117,7 @@ def filter_options(cat: Catalogue, body: dict[str, Any], reports: dict[str, dict
     """The fields a board's filter bar can offer: choice fields the tiles' record types share, by label."""
     seen: dict[str, set[str]] = {}
     for t in body.get("tiles") or []:
-        q = tile_query(t, reports) if t.get("kind") == "report" else None
+        q = tile_query(t, reports) if t.get("kind") != "text" else None
         r = cat.record(((q or {}).get("from") or {}).get("record") or "") if q else None
         if r is None:
             continue

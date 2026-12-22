@@ -174,7 +174,7 @@ async def _items(db: AsyncSession, org_id: uuid.UUID, key: Any) -> list[Any]:
 async def _answer(db: AsyncSession, org_id: uuid.UUID, item: Any, reader: Any, tile: str | None) -> dict[str, Any]:
     """A report's answer, or one tile of a board's, as the reader sees it."""
     result = await R.run_item(db, org_id, item, viewer=reader)
-    tiles = [t for t in result.get("tiles") or [] if t.get("kind") == "report"]
+    tiles = [t for t in result.get("tiles") or [] if t.get("kind") != "text"]
     t = tiles[0] if item.kind == "report" else next((x for x in tiles if str(x.get("id")) == str(tile or "")), None)
     if t is None:
         raise _no(404, "Say which tile of the board (tile=…).")

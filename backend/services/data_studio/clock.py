@@ -170,8 +170,7 @@ async def old_copies() -> None:
 
 async def watch_forever() -> None:
     while True:
-        from services.data_studio import tools
-        for step in (due_schedules, old_copies, tools.after_copy):
+        for step in (due_schedules, old_copies):
             try:
                 await step()
             except Exception:  # noqa: BLE001 — the clock keeps ticking

@@ -358,8 +358,7 @@ async def health(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_use
         .group_by(StudioEvent.item_id))).all())
     boards = sorted(({"id": str(i.id), "name": i.name, "opens_30d": int(opened.get(i.id) or 0)} for i in items if i.kind == "board"),
                     key=lambda b: -b["opens_30d"])
-    from services.data_studio import tools as TL
-    return {"copy": copy, "apps": apps, "feeds": feeds, "tools": await TL.last_runs(db, org_id),
+    return {"copy": copy, "apps": apps, "feeds": feeds,
             "schedules": [AL.view(s, by_id.get(s.item_id)) for s in scheds],
             "ask": await asyncio.to_thread(_ask_spend, org_id),
             "boards": {"most": boards[:5], "unused": [b for b in boards if not b["opens_30d"]][:10]}}

@@ -108,9 +108,6 @@ def _tile_html(t: dict[str, Any]) -> str:
     title = html.escape(t.get("title") or "")
     if t.get("kind") == "text":
         return f'<section class="tile w{t.get("w", 2)}"><h2>{title}</h2><p class="text">{html.escape(t.get("text") or "")}</p></section>'
-    if t.get("kind") == "powerbi":
-        return (f'<section class="tile w{t.get("w", 2)}"><h2>{title}</h2><p class="more">A Power BI report: open the board '
-                f'to see it in Power BI.</p></section>')
     if t.get("error"):
         return f'<section class="tile w{t.get("w", 2)}"><h2>{title}</h2><p class="err">{html.escape(t["error"])}</p></section>'
     chart = t.get("chart")

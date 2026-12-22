@@ -173,7 +173,7 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
         reports: dict[str, dict[str, Any]] = {}
     else:
         board, reports = body, await reports_of(db, org_id, body)
-    queries = [B.tile_query(t, reports) for t in board.get("tiles") or [] if t.get("kind") in (None, "report")]
+    queries = [B.tile_query(t, reports) for t in board.get("tiles") or [] if t.get("kind") != "text"]
     queries = [q for q in queries if q]
     same = cut is not None or board.get("rows") == "same" or viewer is None
     reader = await reader_for_user(db, org_id, item.owner_id) if same else viewer
@@ -185,7 +185,4 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
     result["notes"] = list(dict.fromkeys(allowed.notes))
     result["rows_mode"] = "link" if cut is not None else ("same" if same else "own")
     result["filter_options"] = B.filter_options(ctx.cat, board, reports)
-    if any(t.get("kind") == "powerbi" for t in result["tiles"]):
-        from services.data_studio import tools
-        await tools.fill_powerbi_tiles(db, org_id, result["tiles"])
     return result

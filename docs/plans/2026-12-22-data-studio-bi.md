@@ -292,3 +292,12 @@ Not yet tried, and what would try it:
   does not hold.
 - A browser pass over the new pages (Keys, Tools, App charts, the board dialog, `/e/<id>`). Ports 6500/6501 serve the
   main checkout, so these were checked by the type-check only.
+
+---
+
+## 12. Owner's correction (2026-12-22, after #83 merged)
+"I didn't want to use Power BI. I wanted to build the Data Studio to have its own features and beat Power BI in ease
+and features." **Data Studio is the BI tool; it does not manage someone else's.** Phase 6 (Power BI, 2b7ab210) is
+taken out again: the connection, Tools page, Power BI tile, refresh-after-copy clock step and its tests. Phase 4's keys
+and CSV / JSON / OData feeds stay: they let Excel, Google Sheets or a script read Studio's numbers, and nothing in
+them is about any one tool. What follows is docs/plans/2026-12-22-data-studio-beyond.md.

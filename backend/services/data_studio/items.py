@@ -19,8 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.data_studio import StudioEvent, StudioItem, StudioItemVersion, StudioShare
 from services.data_studio import access as A
 
-#: A Power BI report shown in a board (plan 2026-12-22 §6.2): Power BI decides who sees what in it.
-TILE_KINDS = ("report", "text", "powerbi")
+TILE_KINDS = ("report", "text")
 ROW_MODES = ("own", "same")
 
 
@@ -36,8 +35,6 @@ def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
             "query": t.get("query") if isinstance(t.get("query"), dict) else None,
             "title": str(t.get("title") or "")[:160],
             "text": str(t.get("text") or "")[:4000],
-            **({"connection": str(t.get("connection") or "")[:40], "report": str(t.get("report") or "")[:40]}
-               if t.get("kind") == "powerbi" else {}),
             "w": max(1, min(int(t.get("w") or 2), 4)),
             "h": max(1, min(int(t.get("h") or 1), 3)),
         })
@@ -123,7 +120,7 @@ AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved"
                      "exported", "scheduled", "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone",
                      "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down",
                      "app_chart_changed", "app_chart_placed", "alert_made", "alert_firing", "alert_ok",
-                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off", "tool_changed"})
+                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 
