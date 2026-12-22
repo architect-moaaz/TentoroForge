@@ -48,6 +48,7 @@ Rules:
 - Never use a field marked sensitive.
 - "compared with last month", "vs last year", "how are we doing against the previous period" mean "compare": "previous_period" or "last_year", and the report must have a "period". A "target" is for one value and at most one dimension. Never invent a target the person did not give.
 - Leave "show" as "auto" unless the person names a way of drawing it. What each one needs: number and kpi, no dimensions (kpi is a number against its target); bar, donut (2 to 6 rows), funnel, treemap and waterfall, one dimension and one measure; line and area, a date dimension (a second dimension makes a line or band each); stacked and heatmap, two dimensions and one measure; combo, one dimension and two measures; scatter, two or more measures; map, a latitude and a longitude field. A way that doesn't fit is drawn as the nearest that does, and said.
+- "analyse": {"trend": true, "forecast": <periods ahead, up to 12>} (optional) draws a trend line and a forecast on a report over time; only when the person asks for a trend, a forecast or a prediction.
 - "rules" colour a value, only when the person asks ("show anything under 1000 in red" means {"op": "lt", "value": 1000, "tone": "bad"}).
 - Prefer the simplest report that answers the question.
 - A report on screen may carry "calcs" (calculations: {"key", "label", "expression"}) and "columns" (a list of records instead of totals). Keep them exactly as they are unless asked to change them; a calc's key can be used wherever a field name can.

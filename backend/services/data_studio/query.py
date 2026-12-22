@@ -373,6 +373,13 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     rules = _check_rules(q.get("rules"), measures)
     if rules:
         out["rules"] = rules
+    an = q.get("analyse")
+    if isinstance(an, dict) and (an.get("trend") or an.get("forecast")):
+        try:
+            steps = max(0, min(int(an.get("forecast") or 0), 12))
+        except (TypeError, ValueError):
+            raise QueryProblem("A forecast is for a number of periods ahead, like 3.") from None
+        out["analyse"] = {"trend": bool(an.get("trend")), "forecast": steps}
     if calcs:
         out["calcs"] = calcs
     if columns:
@@ -918,6 +925,10 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
         chart = can[0]
     out = {"query": checked.q, "columns": cols, "rows": rows, "chart": chart, "fits": can,
            "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    from services.data_studio import analysis as AN
+    seen = AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
+    if seen:
+        out["analysis"] = seen
     if note:
         out["note"] = note
     return out

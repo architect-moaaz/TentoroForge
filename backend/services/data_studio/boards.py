@@ -198,6 +198,9 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
                         "title": t.get("title") or res["columns"][-1]["label"] if res["columns"] else t.get("title")})
             if res["query"].get("rules"):
                 out["rules"] = res["query"]["rules"]
+            if res.get("analysis"):
+                out["analysis"] = res["analysis"]
+                out["analyse"] = res["query"].get("analyse")
             notes = ([res["note"]] if res.get("note") else []) + \
                 (["Not filtered by " + ", ".join(skipped) + " — this report has no such field."] if skipped else [])
             if notes:

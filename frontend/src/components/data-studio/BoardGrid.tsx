@@ -4,7 +4,7 @@
 
 import { useState } from "react";
 import { ChevronsUpDown, GripVertical, Trash2 } from "lucide-react";
-import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
+import { AnswerChart, Insights, Sentence } from "@/components/data-studio/AnswerChart";
 import type { Picked } from "@/components/data-studio/charts";
 import type { Tile } from "@/lib/data-studio";
 
@@ -78,7 +78,8 @@ export function BoardGrid({ tiles, editing, onChange, onPick }: {
                 <Sentence size="sm" answer={{ chart: t.chart ?? "table", columns: t.columns, rows: t.rows, query: t.query ?? {} }} />
               )}
               <div className="min-h-0 flex-1 overflow-auto"><AnswerChart compact chart={t.chart ?? "table"} columns={t.columns} rows={t.rows} rules={t.rules}
-                onPick={!editing && onPick ? (p) => onPick(t, p) : undefined} /></div>
+                onPick={!editing && onPick ? (p) => onPick(t, p) : undefined} analysis={t.analysis} trend={!!t.analyse?.trend} />
+                <Insights analysis={t.analysis} compact /></div>
               {t.note && <p className="text-xs text-ds-warn">{t.note}</p>}
               {t.how && !editing && <p className="line-clamp-2 text-xs text-ds-ink-3" title={t.how}>{t.how}</p>}
             </>

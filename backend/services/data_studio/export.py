@@ -123,7 +123,8 @@ def _tile_html(t: dict[str, Any]) -> str:
         inner = _svg_line(t)
     else:
         inner = _table(t)
-    note = f'<p class="how">{html.escape(t.get("how") or "")}</p>'
+    said = "".join(f"<li>{html.escape(s)}</li>" for s in ((t.get("analysis") or {}).get("said") or [])[:4])
+    note = (f'<ul class="how">{said}</ul>' if said else "") + f'<p class="how">{html.escape(t.get("how") or "")}</p>'
     return f'<section class="tile w{t.get("w", 2)}"><h2>{title}</h2>{inner}{note}</section>'
 
 
@@ -226,6 +227,9 @@ def takeaway_rule(t: dict[str, Any]) -> str:
     cols, rows = t.get("columns") or [], t.get("rows") or []
     if not rows:
         return "Nothing matches yet."
+    said = (t.get("analysis") or {}).get("said") or []
+    if said:
+        return said[0]                  # the trend (or an unusual point), worked out from the rows
     meas = [i for i, c in enumerate(cols) if c.get("role") == "measure"]
     dims = [i for i, c in enumerate(cols) if c.get("role") == "dimension"]
     if not dims and meas:

@@ -271,6 +271,21 @@ async def drill(org_id: uuid.UUID, body: DrillIn, user: PlatformUser = Depends(g
     return {**out, "drilled": d["said"], **_freshness(ctx.manifest, record.app if record else ""), "notes": allowed.notes}
 
 
+@router.post("/explain")
+async def explain(org_id: uuid.UUID, body: QueryIn, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Why a number moved against an earlier period, split by each kind of thing in its record (the viewer's rows)."""
+    from services.data_studio import analysis as AN
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    allowed = await R.slice_for(db, ctx, c.reader, [body.query])
+    try:
+        out = await asyncio.to_thread(AN.explain, org_id, ctx.cat, body.query, allowed=allowed)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {**out, "notes": allowed.notes}
+
+
 # ── the report builder's functions and calculations ─────────────────────────
 
 @router.get("/functions")

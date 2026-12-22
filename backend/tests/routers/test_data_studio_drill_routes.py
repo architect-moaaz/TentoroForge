@@ -70,3 +70,17 @@ async def test_a_link_drills_only_when_it_may_be_changed_and_its_cut_holds(studi
         assert rec.status_code == 422 and "owner's numbers" in rec.json()["detail"]
     finally:
         await anyone.aclose()
+
+
+@pytest.mark.asyncio
+async def test_why_a_number_changed_follows_the_persons_rows(studio):
+    o, m, b = studio.owner, studio.member, studio.base
+    q = {"from": {"record": "ab12.claims"}, "measures": [{"key": "n", "aggregation": "count"}],
+         "period": {"field": "dateFiled", "window": "last_30_days"}}
+    owner = (await o.post(f"{b}/explain", json={"query": q})).json()
+    assert owner["change"] == 1 and "MSC" in owner["said"]
+    # the member reads claims k1 and k2 only: one in each period, so for them nothing changed
+    member = (await m.post(f"{b}/explain", json={"query": q})).json()
+    assert member["change"] == 0 and "MSC" not in member["said"]
+    bad = await o.post(f"{b}/explain", json={"query": {**q, "period": None}})
+    assert bad.status_code == 422 and "give it a period" in bad.json()["detail"]

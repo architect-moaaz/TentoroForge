@@ -100,6 +100,19 @@ export function latLng(columns: Column[]): [number, number] | null {
   return a >= 0 && b >= 0 && a !== b ? [a, b] : null;
 }
 
+/** What an answer over time says beyond its points (backend analysis.analyse). */
+export interface Analysis {
+  periods: string[]; notes: string[]; said: string[];
+  trend?: { start: number; end: number; slope: number; r2: number };
+  unusual: { at: string; value: number; usual: number; high: boolean }[];
+  forecast?: { at: string; value: number; lo: number; hi: number }[];
+}
+/** Why a number moved against an earlier period (backend analysis.explain). */
+export interface Explanation {
+  label: string; kind: FieldKind; now: number; before: number; change: number; pct: number | null; against: string; said: string;
+  splits: { label: string; share: number; top: unknown[]; groups: { group: unknown; now: number; before: number; change: number }[] }[];
+}
+
 export interface Answer extends Freshness {
   kind: "answer";
   question: string;
@@ -111,6 +124,7 @@ export interface Answer extends Freshness {
   fits?: ChartKind[];
   /** Said when a way of drawing that was asked for no longer fits. */
   note?: string;
+  analysis?: Analysis;
   how: string;
 }
 
@@ -265,6 +279,7 @@ export interface Tile {
   error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;
+  analysis?: Analysis; analyse?: { trend?: boolean; forecast?: number } | null;
 }
 
 /** A board filter: a pick (is / in), a range (between, at least, at most) or a search (contains), by field label
@@ -393,6 +408,7 @@ export const studio2 = {
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
   run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
+  explain: (orgId: string, query: Record<string, unknown>) => api.post<Explanation>(`${b2(orgId)}/explain`, { query }),
   drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>
     api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to }),
   query: (orgId: string, query: Record<string, unknown>) => api.post<Answer>(`${b2(orgId)}/query`, { query }),

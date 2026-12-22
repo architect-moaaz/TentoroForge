@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, bucketRange, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
-import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
+import { AnswerChart, Insights, Sentence } from "@/components/data-studio/AnswerChart";
+import { canExplain, Why } from "@/components/data-studio/Why";
 import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
 import type { Picked } from "@/components/data-studio/charts";
 import { PickBar } from "@/components/data-studio/Drill";
@@ -30,6 +31,8 @@ export type Query = {
   compare?: "previous_period" | "last_year" | { target: number } | null;
   /** A value above or below a figure shown good, as a warning, or bad. */
   rules?: ColourRule[];
+  /** Over time: draw the trend line, and forecast this many periods ahead. */
+  analyse?: { trend?: boolean; forecast?: number } | null;
   calcs?: Calc[];
   columns?: string[];
   sort?: { by: string; order: "asc" | "desc" } | null;
@@ -385,6 +388,19 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
               <ColourRules rules={query.rules ?? []} values={measures.map((m) => ({ key: m.key, label: valueLabel(m, byName) }))}
                 onChange={(rules) => set({ rules: rules.length ? rules : undefined })} />
             )}
+            {!listMode && (answer?.analysis || query.analyse) && (
+              <span className="flex items-center gap-3 text-[13px] text-ds-ink-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                  <input type="checkbox" checked={!!query.analyse?.trend} className="accent-[var(--ds-act)]"
+                    onChange={(e) => set({ analyse: { ...query.analyse, trend: e.target.checked } })} />Trend line
+                </label>
+                <span className="flex items-center gap-1.5">Forecast
+                  <InlineSelect label="Forecast" value={String(query.analyse?.forecast ?? 0)} boxed
+                    onChange={(v) => set({ analyse: { ...query.analyse, forecast: Number(v) } })}
+                    options={[{ value: "0", label: "off" }, { value: "3", label: "3 ahead" }, { value: "6", label: "6 ahead" }, { value: "12", label: "12 ahead" }]} />
+                </span>
+              </span>
+            )}
             {(!listMode || answer?.fits?.includes("map")) && (
               // only the ways this answer can be drawn so the picture says something (backend query.fits)
               <div role="group" aria-label="Show as" className="ml-auto flex flex-wrap rounded-lg bg-ds-wash p-0.5 ring-1 ring-inset ring-ds-line">
@@ -434,7 +450,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
             onDrill={(to) => drill.mutate({ p: pick, to })} />
         )}
         {drill.isError && <Notice tone="warn">{drill.error instanceof ApiError ? drill.error.message : "That can’t be drilled into."}</Notice>}
-        <Result answer={answer} error={error} loading={isFetching || drill.isPending} stale={stale} onGenerate={generate} listMode={listMode}
+        <Result orgId={orgId} answer={answer} error={error} loading={isFetching || drill.isPending} stale={stale} onGenerate={generate} listMode={listMode}
           onPick={stale ? undefined : (p) => { if (p.column.role === "dimension") setPick(p); }} />
       </div>
 
@@ -675,8 +691,8 @@ function Condition({ cond, it, fields, onChange, onRemove }: {
   );
 }
 
-function Result({ answer, error, loading, stale, onGenerate, listMode, onPick }: {
-  answer?: Answer; error: unknown; loading: boolean; stale: boolean; onGenerate: () => void; listMode: boolean;
+function Result({ orgId, answer, error, loading, stale, onGenerate, listMode, onPick }: {
+  orgId: string; answer?: Answer; error: unknown; loading: boolean; stale: boolean; onGenerate: () => void; listMode: boolean;
   onPick?: (p: Picked) => void;
 }) {
   const dims = answer?.columns.filter((c) => c.role === "dimension").length ?? 0;
@@ -701,7 +717,9 @@ function Result({ answer, error, loading, stale, onGenerate, listMode, onPick }:
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
             <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
-              onPick={listMode ? undefined : onPick} />
+              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} />
+            <Insights analysis={answer.analysis} />
+            {!stale && canExplain(answer.query as Query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
             {answer.note && <Notice tone="warn">{answer.note}</Notice>}
             {(answer as Answer & { notes?: string[] }).notes?.map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
             <p className="border-t border-ds-line pt-4 text-[13px] leading-relaxed text-ds-ink-2"><span className="font-medium text-ds-ink">How I got this: </span>{answer.how}</p>

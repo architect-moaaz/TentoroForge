@@ -11,7 +11,8 @@ import { ApiError } from "@/lib/api";
 import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify, type ColourRule } from "@/lib/data-studio";
 import { ItemList } from "@/components/data-studio/ItemList";
 import { useOverview, useRefresh } from "@/components/data-studio/StudioHeader";
-import { AnswerChart, Sentence } from "@/components/data-studio/AnswerChart";
+import { AnswerChart, Insights, Sentence } from "@/components/data-studio/AnswerChart";
+import { canExplain, Why } from "@/components/data-studio/Why";
 import { Badge, btn, Busy, Empty, Notice, StudioPage } from "@/components/data-studio/kit";
 
 type Reply = Answer | Clarify | Cannot;
@@ -169,7 +170,10 @@ function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answe
           <p className="text-[15px] text-ds-ink-2">{answer.question}</p>
           <Sentence answer={answer} />
         </div>
-        <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules} />
+        <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
+          analysis={answer.analysis} trend={!!(answer.query as { analyse?: { trend?: boolean } }).analyse?.trend} />
+        <Insights analysis={answer.analysis} />
+        {canExplain(answer.query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
       </div>
       <div className="space-y-4 border-t border-ds-line bg-ds-wash/50 px-7 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

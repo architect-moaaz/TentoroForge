@@ -5,7 +5,7 @@
 // draws the same here, on a board, on a link and in every export.
 
 import { useState } from "react";
-import { comparison, sayAnswer, show, toneOf, type Answer, type ColourRule, type Column } from "@/lib/data-studio";
+import { comparison, sayAnswer, show, toneOf, type Analysis, type Answer, type ColourRule, type Column } from "@/lib/data-studio";
 import { Combo, Funnel, Kpi, MapDots, Scatter, SeriesLine, Stacked, TONE, TONE_SOFT, Treemap, Waterfall, type Picked } from "@/components/data-studio/charts";
 
 const MAX_BARS = 12;
@@ -23,8 +23,10 @@ export function Sentence({ answer, size = "lg" }: { answer: Pick<Answer, "chart"
   );
 }
 
-export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick }: {
+export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick, analysis, trend = false }: {
   chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean; rules?: ColourRule[];
+  /** Trend, forecast and unusual points of an answer over time; `trend` draws the trend line. */
+  analysis?: Analysis; trend?: boolean;
   /** A bar, slice, block, dot or row was clicked (board click-to-filter, drill). */
   onPick?: (p: Picked) => void;
 }) {
@@ -76,7 +78,8 @@ export function AnswerChart({ chart, columns, rows, compact = false, rules, onPi
       return <Bars d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined}
         change={chg >= 0 && before >= 0 ? chg : undefined} target={target >= 0 ? Number(rows[0][target]) : undefined} rules={rules} onPick={onPick} />;
     }
-    return <Line d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} area={chart === "area"} onPick={onPick} />;
+    return <Line d={d} di={di} m={m} mi={mi} rows={rows} compact={compact} before={before >= 0 ? before : undefined} area={chart === "area"} onPick={onPick}
+      analysis={analysis} trendOn={trend} />;
   }
   if (dims.length === 2 && measures.length === 1 && chart === "table") {
     return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} />;
@@ -248,21 +251,36 @@ function Donut({ d, di, m, mi, rows, compact }: { d: Column; di: number; m: Colu
   );
 }
 
-function Line({ d, di, m, mi, rows, compact, before, area = false, onPick }: {
+function Line({ d, di, m, mi, rows, compact, before, area = false, onPick, analysis, trendOn = false }: {
   d: Column; di: number; m: Column; mi: number; rows: unknown[][]; compact: boolean; before?: number; area?: boolean; onPick?: (p: Picked) => void;
+  analysis?: Analysis; trendOn?: boolean;
 }) {
   const vals = rows.map((r) => Number(r[mi]) || 0);
   const earlier = before === undefined ? [] : rows.map((r) => (typeof r[before] === "number" ? (r[before] as number) : null));
+  // the forecast goes on past the last point, as a lighter line inside its band (plan …-beyond.md part D)
+  const ahead = analysis?.forecast ?? [];
+  const n = vals.length + ahead.length;
   const w = 640, h = compact ? 160 : 240, padX = 6, padY = 14;
-  const max = Math.max(1, ...vals, ...earlier.map((v) => v ?? 0)) * 1.15;   // headroom, so a flat run reads as a line, not a wall
-  const step = vals.length > 1 ? (w - padX * 2) / (vals.length - 1) : 0;
+  const max = Math.max(1, ...vals, ...earlier.map((v) => v ?? 0), ...ahead.map((f) => f.hi)) * 1.15;   // headroom, so a flat run reads as a line
+  const step = n > 1 ? (w - padX * 2) / (n - 1) : 0;
   const x = (k: number) => padX + k * step;
-  const y = (v: number) => h - padY - (v / max) * (h - padY * 2);
+  const y = (v: number) => h - padY - (Math.max(0, v) / max) * (h - padY * 2);
   const pts = vals.map((v, k) => `${x(k)},${y(v)}`).join(" ");
   const earlierPts = earlier.map((v, k) => (v === null ? null : `${x(k)},${y(v)}`)).filter(Boolean).join(" ");
   const shape = `${x(0)},${h - padY} ${pts} ${x(vals.length - 1)},${h - padY}`;
   const last = vals.length - 1;
   const mid = Math.floor(last / 2);
+  const label = (k: number) => String(rows[k][di] ?? "");
+  const odd = new Map((analysis?.unusual ?? []).map((u) => [u.at, u]));
+  // the trend, drawn over the finished periods it was worked out from
+  const t = trendOn && analysis?.trend ? analysis.trend : null;
+  const ti = t ? rows.map((_, k) => analysis!.periods.indexOf(label(k))).filter((i) => i >= 0) : [];
+  const tAt = (pi: number) => (t ? t.start + (t.end - t.start) * (pi / Math.max(1, analysis!.periods.length - 1)) : 0);
+  const rowOf = (pi: number) => rows.findIndex((_, k) => label(k) === analysis!.periods[pi]);
+  const trendPts = t && ti.length > 1 ? [ti[0], ti[ti.length - 1]].map((pi) => `${x(rowOf(pi))},${y(tAt(pi))}`).join(" ") : "";
+  const fx = (j: number) => x(vals.length + j);
+  const band = ahead.length ? [`${x(last)},${y(vals[last])}`, ...ahead.map((f, j) => `${fx(j)},${y(f.hi)}`),
+    ...ahead.map((f, j) => `${fx(j)},${y(f.lo)}`).reverse()].join(" ") : "";
   return (
     <figure aria-label={`${m.label} over ${d.label}`}>
       <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className={`${compact ? "h-40" : "h-60"} w-full overflow-visible`} role="img"
@@ -271,25 +289,56 @@ function Line({ d, di, m, mi, rows, compact, before, area = false, onPick }: {
           <line key={f} x1={0} x2={w} y1={y(max * f)} y2={y(max * f)} className="stroke-ds-line" strokeWidth={1} vectorEffect="non-scaling-stroke" />
         ))}
         <polygon points={shape} className={area ? "fill-ds-act/40" : "fill-ds-act/10"} />
+        {band && <polygon points={band} className="fill-ds-act/10" data-testid="forecast-band" />}
+        {ahead.length > 0 && <polyline points={[`${x(last)},${y(vals[last])}`, ...ahead.map((f, j) => `${fx(j)},${y(f.value)}`)].join(" ")} fill="none"
+          className="stroke-ds-act" strokeWidth={2} strokeDasharray="2 4" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
         {earlierPts && <polyline points={earlierPts} fill="none" className="stroke-ds-ink-3" strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" vectorEffect="non-scaling-stroke" data-testid="earlier-line" />}
+        {trendPts && <polyline points={trendPts} fill="none" stroke="var(--ds-s3)" strokeWidth={2} strokeDasharray="8 5" vectorEffect="non-scaling-stroke" data-testid="trend-line" />}
         <polyline points={pts} fill="none" className="stroke-ds-act" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-        {vals.map((v, k) => (
-          <circle key={k} cx={x(k)} cy={y(v)} r={k === last ? 4.5 : 2.5} className={`${k === last ? "fill-ds-act" : "fill-ds-paper stroke-ds-act"} ${onPick ? "cursor-pointer" : ""}`}
-            strokeWidth={1.5} vectorEffect="non-scaling-stroke" onClick={onPick ? () => onPick({ column: d, value: rows[k][di], row: rows[k] }) : undefined}>
-            <title>{`${show(rows[k][di], d.kind)}: ${show(rows[k][mi], m.kind)}`}</title>
+        {vals.map((v, k) => {
+          const u = odd.get(label(k));
+          return (
+            <g key={k}>
+              {u && <circle cx={x(k)} cy={y(v)} r={8} fill="none" stroke={u.high ? "var(--ds-warn)" : "var(--ds-bad)"} strokeWidth={2} vectorEffect="non-scaling-stroke" data-testid="unusual-mark" />}
+              <circle cx={x(k)} cy={y(v)} r={k === last ? 4.5 : 2.5} className={`${k === last ? "fill-ds-act" : "fill-ds-paper stroke-ds-act"} ${onPick ? "cursor-pointer" : ""}`}
+                strokeWidth={1.5} vectorEffect="non-scaling-stroke" onClick={onPick ? () => onPick({ column: d, value: rows[k][di], row: rows[k] }) : undefined}>
+                <title>{`${show(rows[k][di], d.kind)}: ${show(rows[k][mi], m.kind)}${u ? ` (unusually ${u.high ? "high" : "low"}; usually about ${show(Math.round(u.usual * 100) / 100, m.kind)})` : ""}`}</title>
+              </circle>
+            </g>
+          );
+        })}
+        {ahead.map((f, j) => (
+          <circle key={`f${j}`} cx={fx(j)} cy={y(f.value)} r={2.5} className="fill-ds-paper stroke-ds-act" strokeWidth={1.5} vectorEffect="non-scaling-stroke">
+            <title>{`${f.at}, forecast: ${show(Math.round(f.value * 100) / 100, m.kind)} (likely ${show(Math.round(f.lo * 100) / 100, m.kind)} to ${show(Math.round(f.hi * 100) / 100, m.kind)})`}</title>
           </circle>
         ))}
       </svg>
       <div className="mt-2 flex justify-between gap-2 text-xs text-ds-ink-3">
         <span>{show(rows[0][di], d.kind)}</span>
-        {last > 1 && <span>{show(rows[mid][di], d.kind)}</span>}
+        {last > 1 && !ahead.length && <span>{show(rows[mid][di], d.kind)}</span>}
         <span className="font-medium text-ds-ink">{show(rows[last][di], d.kind)}: {show(rows[last][mi], m.kind)}</span>
+        {ahead.length > 0 && <span>{ahead[ahead.length - 1].at} (forecast)</span>}
       </div>
       <figcaption className="flex flex-wrap items-center gap-x-4 pt-1 text-xs text-ds-ink-3">
         <span>{m.label} by {d.bucket ?? ""} of {d.label.toLowerCase()}</span>
         {earlierPts && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block w-5 border-t-2 border-dashed border-ds-ink-3" />the earlier period</span>}
+        {trendPts && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block w-5 border-t-2 border-dashed" style={{ borderColor: "var(--ds-s3)" }} />trend</span>}
+        {ahead.length > 0 && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-2.5 w-5 rounded-sm bg-ds-act/15" />forecast, with where it likely falls</span>}
+        {odd.size > 0 && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full border-2 border-ds-warn" />unusual</span>}
       </figcaption>
     </figure>
+  );
+}
+
+/** What the numbers do, in words the rows back (backend analysis.analyse): a trend, unusual points, a forecast. */
+export function Insights({ analysis, compact = false }: { analysis?: Analysis; compact?: boolean }) {
+  if (!analysis || (!analysis.said.length && !analysis.notes.length)) return null;
+  const said = compact ? analysis.said.slice(0, 2) : analysis.said;
+  return (
+    <ul className={`space-y-1 ${compact ? "text-xs" : "text-[13px]"} text-ds-ink-2`} data-testid="insights">
+      {said.map((s) => <li key={s} className="flex gap-1.5"><span aria-hidden="true" className="text-ds-act">●</span>{s}</li>)}
+      {!compact && analysis.notes.map((s) => <li key={s} className="text-ds-ink-3">{s}</li>)}
+    </ul>
   );
 }
 
