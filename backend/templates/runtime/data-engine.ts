@@ -206,6 +206,73 @@ function _canReaderUnmask(spec: SensitiveColumnSpec, role: string | undefined): 
   return spec.readers.includes(role);
 }
 
+/** The roles that read a column on their own rows only (`ownReaders`). Read
+ *  loosely: a manifest from an older projection does not declare the key. */
+function _ownReaders(spec: SensitiveColumnSpec): string[] {
+  return (spec as { ownReaders?: string[] }).ownReaders ?? [];
+}
+
+/**
+ * READERS OF THEIR OWN ROWS. A field's `ownReaders` see its value on the rows
+ * that are theirs and the mask on every other row. Readers were roles alone,
+ * so a value an organisation's admin must see on its own record was read by
+ * the admins of every organisation: on DITANS anyone who signed up as an
+ * employer or agency read the other organisations' signatory names, emails,
+ * phones and licence files (2026-12-22).
+ *
+ * A row is the actor's own when a scope rule that applies to their role gives
+ * it to them to change: an organisation's members under a "member" rule, the
+ * owner under an "owner" rule, the workspace's people under "workspace". A
+ * role exempt from every rule, or an entity with no scope rule, owns no row by
+ * this test: "own" is never "every row".
+ *
+ * The rows of one read are asked about together, one query per entity: every
+ * row's check is made before the read's first wait, and the batch runs after.
+ */
+const _ownBatches = new WeakMap<DataEngineContext, Map<string, { ids: Set<string>; result: Promise<Set<string>> }>>();
+
+function _isOwnRow(entityName: string, id: unknown, ctx: DataEngineContext): Promise<boolean> {
+  if (id === null || id === undefined || id === "" || !ctx.user?.id) return Promise.resolve(false);
+  let pending = _ownBatches.get(ctx);
+  if (!pending) {
+    pending = new Map();
+    _ownBatches.set(ctx, pending);
+  }
+  let batch = pending.get(entityName);
+  if (!batch) {
+    const ids = new Set<string>();
+    const open = pending;
+    const result = Promise.resolve().then(() => {
+      open.delete(entityName);
+      return _ownRowsAmong(entityName, [...ids], ctx);
+    });
+    batch = { ids, result };
+    pending.set(entityName, batch);
+  }
+  batch.ids.add(String(id));
+  return batch.result.then((own) => own.has(String(id)));
+}
+
+/** Which of `ids` are the actor's own rows of `entityName` (see _isOwnRow). */
+async function _ownRowsAmong(entityName: string, ids: string[], ctx: DataEngineContext): Promise<Set<string>> {
+  const entity = getEntity(entityName);
+  const idCol = (entity?.table as any)?.id;
+  const role = ctx.user?.role;
+  if (!entity || idCol === undefined || ids.length === 0) return new Set();
+  const applying = ownershipRulesFor(entityName).filter((r) =>
+    r.kind !== "attribution" && appliesTo(r, role) && !(role && (r.unscopedRoles || []).includes(role)));
+  if (applying.length === 0) return new Set();
+  const conds = scopeConditions(entityName, entity, ctx, 0, "write");
+  if (conds.length === 0) return new Set();
+  try {
+    const rows: any[] = await db.select({ id: idCol }).from(entity.table).where(allOf([inArray(idCol, ids as any), ...conds])!);
+    return new Set(rows.map((r) => String(r.id)));
+  } catch (e) {
+    console.error(`[data-engine] could not tell which ${entityName} rows are the reader's own — masking them`, e);
+    return new Set();
+  }
+}
+
 /** Structured audit line for every unmask decision the runtime honours.
  *  We deliberately log to console (picked up by Next.js / Vercel / your
  *  log drain) rather than writing to a table here — persisting the audit
@@ -447,12 +514,18 @@ async function _maskOrUnmaskOnRead<T extends Record<string, any>>(
   const specs = sensitiveColumnsFor(entityName);
   const keys = Object.keys(specs);
   if (keys.length === 0 || record == null) return record;
+  // Asked once per row, and only when one of its columns is read by this
+  // role on its own rows alone — asked before this read's first wait, so the
+  // rows of one list are answered by one query.
+  const role = ctx.user?.role;
+  const ownAsked = !!role && keys.some((c) => !_canReaderUnmask(specs[c], role) && _ownReaders(specs[c]).includes(role));
+  const own = ownAsked ? await _isOwnRow(entityName, (record as any).id, ctx) : false;
   const seen: string[] = [];
   for (const col of keys) {
     const spec = specs[col];
     const encKey = `${col}_encrypted`;
     const maskKey = `${col}_mask`;
-    const allowed = _canReaderUnmask(spec, ctx.user?.role);
+    const allowed = _canReaderUnmask(spec, role) || (own && !!role && _ownReaders(spec).includes(role));
     // A ROW NOT SEALED YET IS STILL HELD IN THE CLEAR. Sign-up wrote a new
     // professional's name in the plain column and the seal pass only runs at
     // the next start; this read took the empty `_encrypted` and returned

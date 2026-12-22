@@ -4111,7 +4111,7 @@ def _entity_readers(doc: dict, entity: dict) -> list[str]:
     return sorted(n for n in names if n)
 
 
-def _field_readers(doc: dict, field: dict) -> list[str]:
+def _field_readers(doc: dict, field: dict, key: str = "readers") -> list[str]:
     """A field's own readers, by role NAME, counting only declared roles.
 
     The records step decides fields before the access step has made any
@@ -4122,8 +4122,8 @@ def _field_readers(doc: dict, field: dict) -> list[str]:
     permissions — govern the field."""
     roles = {str(r.get(k)): str(r.get("name")) for r in doc.get("roles") or [] if isinstance(r, dict)
              for k in ("id", "name") if r.get(k) and r.get("name")}
-    named = [roles[str(x)] for x in field.get("readers") or [] if str(x) in roles]
-    if "*" in [str(x) for x in field.get("readers") or []]:
+    named = [roles[str(x)] for x in field.get(key) or [] if str(x) in roles]
+    if key == "readers" and "*" in [str(x) for x in field.get(key) or []]:
         named.append("*")
     return sorted(set(named))
 
@@ -4182,9 +4182,21 @@ def sensitive_columns(doc: dict) -> dict[str, dict[str, dict]]:
                 h in re.sub(r"[^a-z]", "", name.lower())
                 for h in ("password", "secret", "token", "apikey")
             )
-            cols[name] = {"mask": mask,
-                          "readers": [] if never
-                          else (_field_readers(doc, field) or readers)}
+            # READERS OF THEIR OWN ROWS. A role named in `ownReaders` sees the
+            # value on the rows the entity's scope rule makes its own, and the
+            # mask on every other row, so it is never also a reader of every
+            # row: not by the record's readers standing in for a field that
+            # names none, and not by being named in both lists. DITANS's
+            # employer and agency admins read every organisation's signatory
+            # and licence fields, because the only readers were roles
+            # (2026-12-22).
+            own = [] if never else _field_readers(doc, field, "ownReaders")
+            spec = {"mask": mask,
+                    "readers": [] if never
+                    else [r for r in (_field_readers(doc, field) or readers) if r not in own]}
+            if own:
+                spec["ownReaders"] = own
+            cols[name] = spec
         if not cols:
             continue
         name = entity.get("name") or ""
@@ -4211,6 +4223,8 @@ def project_sensitive_columns(doc: dict, app_root: str | Path) -> dict[str, Any]
         "export interface SensitiveColumnSpec {\n"
         "  mask: MaskKind;\n"
         "  readers: string[];\n"
+        "  /** Roles that read the value on their own rows only. */\n"
+        "  ownReaders?: string[];\n"
         "}\n\n"
         "export const SENSITIVE_COLUMNS: Record<\n"
         "  string,\n"
