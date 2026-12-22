@@ -146,10 +146,13 @@ async def open_link(token: str, body: OpenIn, request: Request, db: AsyncSession
                                   page=body.page)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    link.opens = (link.opens or 0) + 1
-    await I.event(db, item.org_id, item.id, f"link …{link.last4}", "link_opened",
-                  {"from": request.client.host if request.client else None, "email": (body.email or "")[:254] or None})
-    await db.commit()
+    # an open is counted and logged once; a filter, period, page or drill on the opened link is reading the same
+    # link further, not opening it again
+    if not (body.drill or body.filters or body.period or body.page):
+        link.opens = (link.opens or 0) + 1
+        await I.event(db, item.org_id, item.id, f"link …{link.last4}", "link_opened",
+                      {"from": request.client.host if request.client else None, "email": (body.email or "")[:254] or None})
+        await db.commit()
     body_ = item.body or {}
     return {"name": item.name, "kind": item.kind, "mode": link.mode, "allow_export": link.allow_export,
             "cut_label": link.cut_label, "layout": _layout(body_) if item.kind == "board" else None,
