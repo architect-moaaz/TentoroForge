@@ -13,6 +13,7 @@ import io
 import json
 import uuid
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -193,6 +194,30 @@ async def _records(db: AsyncSession, org_id: uuid.UUID, reader: Any, record_key:
         raise _no(422, str(exc)) from exc
 
 
+class _TooMany(Exception):
+    """More rows than may be read whole to filter them."""
+
+
+async def _every_record(db: AsyncSession, org_id: uuid.UUID, reader: Any, record_key: str) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    """Every record the person may read (to `K.DOWNLOAD_MAX`), as OData rows."""
+    rows: list[dict[str, Any]] = []
+    props: list[dict[str, str]] = []
+    skip = 0
+    while True:
+        got = await _records(db, org_id, reader, record_key, skip, 5000)
+        props = props or K.record_props(got["fields"])
+        for i, r in enumerate(got["rows"]):
+            row = {p["name"]: K.value(r.get(p["field"]), p["type"]) for p in props if p.get("field")}
+            if any(p["name"] == "Row" for p in props):
+                row["Row"] = skip + i + 1
+            rows.append(row)
+        skip += len(got["rows"])
+        if not got["more"]:
+            return props, rows
+        if skip >= K.DOWNLOAD_MAX:
+            raise _TooMany()
+
+
 def _dataset_records(cat: Any, item: Any) -> list[Any]:
     return [s for s in K.sets_for(cat, [item], {}) if s["kind"] == "records"]
 
@@ -313,7 +338,38 @@ async def odata_set(org_id: uuid.UUID, set_name: str, request: Request, db: Asyn
     root = _root(request, org_id)
     select_ = [x.strip() for x in (qp.get("$select") or "").split(",") if x.strip()]
     nxt = None
-    if s["kind"] == "records":
+    sifted = bool(qp.get("$filter") or qp.get("$orderby"))
+    if sifted:
+        # Excel's and Power Query's own filters, folded into the request (plan 2026-12-23 part E): read every row the
+        # person may see, keep and sort them here, then page. Never written into SQL.
+        try:
+            if s["kind"] == "records":
+                props, rows = await _every_record(db, org_id, reader, s["record"])
+            else:
+                a = await _answer(db, org_id, s["item"], reader, s.get("tile"))
+                props = K.answer_props(a["columns"])
+                rows = [{"Row": n + 1, **{p["name"]: K.value(v, p["type"]) for p, v in zip(props[1:], r)}}
+                        for n, r in enumerate(a["rows"])]
+            names = {p["name"] for p in props}
+            if qp.get("$filter"):
+                tree = K.parse_filter(qp["$filter"], names)
+                rows = [r for r in rows if K.matches(tree, r)]
+            if qp.get("$orderby"):
+                rows = K.ordered(rows, K.parse_orderby(qp["$orderby"], names))
+        except K.ODataProblem as exc:
+            return _odata({"error": {"code": "NotImplemented" if "does not answer" in str(exc) else "BadRequest",
+                                     "message": str(exc)}}, status=501 if "does not answer" in str(exc) else 400)
+        except _TooMany:
+            return _odata({"error": {"code": "NotImplemented", "message":
+                           f"{set_name} has more than {K.DOWNLOAD_MAX:,} rows, too many to filter here. Filter it in a "
+                           "Data Studio report, and read that report instead."}}, status=501)
+        page = rows[skip:] if top is None else rows[skip:skip + top]
+        if top is None and len(page) > K.PAGE:
+            page = page[:K.PAGE]
+            keep = "&".join(f"{k}={quote(qp[k])}" for k in ("$filter", "$orderby", "$select") if qp.get(k))
+            nxt = f"{root}/{set_name}?$skip={skip + K.PAGE}" + (f"&{keep}" if keep else "")
+        rows = page
+    elif s["kind"] == "records":
         page = min(top, K.PAGE) if top is not None else K.PAGE
         got = await _records(db, org_id, reader, s["record"], skip, page)
         props = K.record_props(got["fields"])

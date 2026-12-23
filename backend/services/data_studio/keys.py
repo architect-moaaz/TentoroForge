@@ -8,9 +8,11 @@ digest is stored; the key is shown once.
 What a tool reads, the same three ways for every item:
 - CSV and JSON — a report's answer, a board tile's answer, or a dataset's records;
 - OData v4 — one entity set per report, board tile and dataset table, which Excel and most BI tools connect to
-  natively (and refresh). `$top`, `$skip` and `$select` are honoured; a query option Studio does not answer
-  (`$filter`, `$orderby`, `$expand`…) is refused in words rather than ignored, since ignoring one would hand back
-  rows the tool believes were filtered.
+  natively (and refresh). `$top`, `$skip`, `$select`, `$filter` (eq, ne, gt, ge, lt, le, and, or, not, contains,
+  startswith, endswith) and `$orderby` are honoured (plan 2026-12-23 part E), so Excel and Power Query fold their
+  filters into the request; anything else (`$expand`, a function Studio lacks…) is refused in words rather than
+  ignored, since ignoring one would hand back rows the tool believes were filtered. A filter is read here, never
+  written into SQL, and runs over the rows the key's person may already see.
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ PAGE = 1000
 #: The most records one CSV or JSON download carries.
 DOWNLOAD_MAX = 200_000
 #: OData query options Studio answers; any other `$…` is refused.
-ANSWERED = ("$top", "$skip", "$select", "$format")
+ANSWERED = ("$top", "$skip", "$select", "$format", "$filter", "$orderby")
 
 
 def new_token() -> str:
@@ -202,3 +204,179 @@ def metadata(sets: list[dict[str, Any]], props: dict[str, list[dict[str, str]]])
 
 def refused_options(query: Any) -> list[str]:
     return sorted(k for k in query.keys() if k.startswith("$") and k not in ANSWERED)
+
+
+# ── $filter and $orderby (plan 2026-12-23 part E) ───────────────────────────
+
+class ODataProblem(ValueError):
+    """A filter or an order Studio cannot answer; the message says which part."""
+
+
+_TOKEN = re.compile(r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<dt>\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:\d\d)?)?)"
+                    r"|(?P<num>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(?P<punct>[(),])|(?P<word>[A-Za-z_][A-Za-z0-9_]*))")
+_CMP = ("eq", "ne", "gt", "ge", "lt", "le")
+_FNS = ("contains", "startswith", "endswith")
+#: A filter longer than this is someone's mistake or an attack, not a tool's fold.
+MAX_FILTER = 2000
+
+
+def _tokens(text: str) -> list[tuple[str, Any]]:
+    out, at = [], 0
+    text = text.strip()
+    while at < len(text):
+        m = _TOKEN.match(text, at)
+        if not m or m.end() == at:
+            raise ODataProblem(f"$filter has something Data Studio cannot read near “{text[at:at + 20]}”.")
+        at = m.end()
+        kind = m.lastgroup
+        v = m.group(kind)
+        if kind == "str":
+            out.append(("lit", v[1:-1].replace("''", "'")))
+        elif kind == "dt":
+            out.append(("lit", v))
+        elif kind == "num":
+            out.append(("lit", float(v)))
+        elif kind == "punct":
+            out.append((v, v))
+        elif v in ("true", "false"):
+            out.append(("lit", v == "true"))
+        elif v == "null":
+            out.append(("lit", None))
+        else:
+            out.append(("word", v))
+    return out
+
+
+def parse_filter(text: str, names: set[str]) -> Any:
+    """`Region eq 'North' and Amount gt 10` as a small tree, or an ODataProblem saying what is not answered."""
+    if len(text or "") > MAX_FILTER:
+        raise ODataProblem("$filter is too long.")
+    toks, pos = _tokens(text or ""), [0]
+
+    def peek() -> tuple[str, Any] | None:
+        return toks[pos[0]] if pos[0] < len(toks) else None
+
+    def take(kind: str | None = None, value: Any = None) -> tuple[str, Any]:
+        t = peek()
+        if t is None or (kind and t[0] != kind) or (value is not None and t[1] != value):
+            raise ODataProblem("$filter ends too soon or has something out of place.")
+        pos[0] += 1
+        return t
+
+    def prop() -> str:
+        name = take("word")[1]
+        if name not in names:
+            raise ODataProblem(f"There is no {name} to filter by.")
+        return name
+
+    def lit() -> Any:
+        return take("lit")[1]
+
+    def term() -> Any:
+        t = peek()
+        if t and t[0] == "(":
+            take("(")
+            inner = either()
+            take(")")
+            return inner
+        if t and t == ("word", "not"):
+            take()
+            return ("not", term())
+        if t and t[0] == "word" and t[1] in _FNS:
+            fn = take()[1]
+            take("(")
+            p = prop()
+            take(",")
+            v = lit()
+            take(")")
+            if not isinstance(v, str):
+                raise ODataProblem(f"{fn} takes text in quotes.")
+            return ("fn", fn, p, v)
+        if t and t[0] == "word" and t[1] not in names:
+            raise ODataProblem(f"Data Studio does not answer “{t[1]}” in $filter." if peek_is_call()
+                               else f"There is no {t[1]} to filter by.")
+        p = prop()
+        op = take("word")[1]
+        if op not in _CMP:
+            raise ODataProblem(f"Data Studio does not answer “{op}” in $filter; use eq, ne, gt, ge, lt or le.")
+        return ("cmp", op, p, lit())
+
+    def peek_is_call() -> bool:
+        return pos[0] + 1 < len(toks) and toks[pos[0] + 1][0] == "("
+
+    def both() -> Any:
+        left = term()
+        while peek() == ("word", "and"):
+            take()
+            left = ("and", left, term())
+        return left
+
+    def either() -> Any:
+        left = both()
+        while peek() == ("word", "or"):
+            take()
+            left = ("or", left, both())
+        return left
+
+    tree = either()
+    if peek() is not None:
+        raise ODataProblem(f"$filter has something Data Studio cannot read: “{peek()[1]}”.")
+    return tree
+
+
+def _cmp(op: str, v: Any, lit: Any) -> bool:
+    if op in ("eq", "ne") and (v is None or lit is None):
+        return (v is None and lit is None) == (op == "eq")
+    if v is None or lit is None:
+        return False
+    if isinstance(lit, bool) or isinstance(v, bool):
+        a, b = bool(v), bool(lit)
+    elif isinstance(lit, float):
+        try:
+            a, b = float(v), lit
+        except (TypeError, ValueError):
+            return False
+    else:
+        a, b = str(v), str(lit)
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", b) and re.match(r"\d{4}-\d\d-\d\dT", a) and op in ("eq", "ne"):
+            a = a[:10]                  # a date set beside a date and time: the day is what is compared
+    return {"eq": a == b, "ne": a != b, "gt": a > b, "ge": a >= b, "lt": a < b, "le": a <= b}[op]
+
+
+def matches(tree: Any, row: dict[str, Any]) -> bool:
+    kind = tree[0]
+    if kind == "and":
+        return matches(tree[1], row) and matches(tree[2], row)
+    if kind == "or":
+        return matches(tree[1], row) or matches(tree[2], row)
+    if kind == "not":
+        return not matches(tree[1], row)
+    if kind == "fn":
+        v = row.get(tree[2])
+        if v is None:
+            return False
+        v = str(v)
+        return {"contains": tree[3] in v, "startswith": v.startswith(tree[3]), "endswith": v.endswith(tree[3])}[tree[1]]
+    return _cmp(tree[1], row.get(tree[2]), tree[3])
+
+
+def parse_orderby(text: str, names: set[str]) -> list[tuple[str, bool]]:
+    """`Amount desc, Region` as [(name, descending)]."""
+    out = []
+    for part in [p.strip() for p in (text or "").split(",") if p.strip()][:8]:
+        bits = part.split()
+        if bits[0] not in names or len(bits) > 2 or (len(bits) == 2 and bits[1] not in ("asc", "desc")):
+            raise ODataProblem(f"$orderby cannot sort by “{part}”.")
+        out.append((bits[0], len(bits) == 2 and bits[1] == "desc"))
+    return out
+
+
+def ordered(rows: list[dict[str, Any]], order: list[tuple[str, bool]]) -> list[dict[str, Any]]:
+    """Rows sorted by each key in turn, empty values last either way."""
+    out = list(rows)
+    for name, desc in reversed(order):
+        filled = [r for r in out if r.get(name) is not None]
+        empty = [r for r in out if r.get(name) is None]
+        filled.sort(key=lambda r: (isinstance(r[name], str), r[name]), reverse=desc)
+        out = filled + empty
+    return out
