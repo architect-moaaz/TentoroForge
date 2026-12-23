@@ -203,6 +203,7 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
             out.update({"columns": res["columns"], "rows": res["rows"], "chart": res["chart"], "how": res["how"],
                         "fits": res["fits"],
                         **({"map": res["map"]} if res.get("map") else {}),
+                        **({"matrix": res["matrix"]} if res.get("matrix") else {}),
                         "title": t.get("title") or res["columns"][-1]["label"] if res["columns"] else t.get("title")})
             if res["query"].get("rules"):
                 out["rules"] = res["query"]["rules"]

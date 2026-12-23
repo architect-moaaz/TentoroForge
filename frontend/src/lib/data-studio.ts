@@ -74,12 +74,19 @@ export interface Freshness {
 
 /** Every way an answer can be drawn (backend query.SHOWS). The engine says which fit each answer (`fits`). */
 export type ChartKind = "number" | "kpi" | "bar" | "line" | "area" | "donut" | "table" | "stacked" | "combo" | "scatter"
-  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map";
+  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map" | "matrix";
 export const CHART_WORDS: Record<ChartKind, string> = {
   number: "Number", kpi: "Against target", bar: "Bars", line: "Line", area: "Area", donut: "Ring", table: "Table",
   stacked: "Stacked bars", combo: "Bars and line", scatter: "Dots", funnel: "Funnel", treemap: "Blocks",
-  waterfall: "Waterfall", heatmap: "Heat map", map: "Map",
+  waterfall: "Waterfall", heatmap: "Heat map", map: "Map", matrix: "Matrix",
 };
+
+/** A matrix (backend query.matrix_of): nested row groupings, a column per value across, subtotals and a grand total. */
+export interface MatrixLine { at: unknown[]; level: number; total: boolean; cells: (unknown[] | null)[]; all: unknown[] | null }
+export interface MatrixData {
+  rows: Column[]; across: Column | null; values: Column[]; heads: unknown[];
+  lines: MatrixLine[]; grand: { cells: (unknown[] | null)[]; all: unknown[] | null }; cut: boolean; heads_cut: boolean;
+}
 
 /** A value above or below a figure shown good, as a warning, or bad (backend query._check_rules). */
 export interface ColourRule { measure: string; op: "gt" | "gte" | "lt" | "lte"; value: number; tone: "good" | "warn" | "bad" }
@@ -134,6 +141,7 @@ export interface Answer extends Freshness {
   how: string;
   /** For a map: one point per country at its middle (no coastlines), and the values that were not a country. */
   map?: MapData;
+  matrix?: MatrixData;
   /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
   keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
@@ -285,7 +293,7 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
-  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string; map?: MapData;
+  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string; map?: MapData; matrix?: MatrixData;
   error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;
@@ -572,7 +580,9 @@ export const WINDOWS: { id: string; label: string }[] = [
   { id: "all", label: "All time" }, { id: "today", label: "Today" }, { id: "this_week", label: "This week" },
   { id: "last_week", label: "Last week" }, { id: "this_month", label: "This month" }, { id: "last_month", label: "Last month" },
   { id: "last_7_days", label: "Last 7 days" }, { id: "last_30_days", label: "Last 30 days" }, { id: "last_90_days", label: "Last 90 days" },
-  { id: "this_quarter", label: "This quarter" }, { id: "this_year", label: "This year" }, { id: "last_year", label: "Last year" },
+  { id: "this_quarter", label: "This quarter" }, { id: "last_quarter", label: "Last quarter" }, { id: "this_year", label: "This year" },
+  { id: "last_year", label: "Last year" }, { id: "month_to_date", label: "Month so far" }, { id: "quarter_to_date", label: "Quarter so far" },
+  { id: "year_to_date", label: "Year so far" }, { id: "last_12_months", label: "Last 12 months" },
 ];
 
 

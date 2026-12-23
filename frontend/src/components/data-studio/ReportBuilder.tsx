@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AreaChart, BarChart3, Calendar, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
   Gauge, Grid3x3, GripVertical, Hash, LayoutGrid, Link2, List, ListChecks, Map as MapIcon, Palette, Pencil, PieChart, Play, Plus,
-  Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, Waves, X,
+  Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, TableProperties, Trash2, TrendingUp, Type, Waves, X,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, bucketRange, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
@@ -20,11 +20,14 @@ import type { Picked } from "@/components/data-studio/charts";
 import { PickBar } from "@/components/data-studio/Drill";
 import { btn, Busy, Notice } from "@/components/data-studio/kit";
 
-export type Measure = { key: string; aggregation: string; field?: string | null; as?: "share" | null };
+export type ShownAs = "share" | "running_total" | "moving_average" | "rank" | "change" | "pct_change";
+export type Measure = { key: string; aggregation: string; field?: string | null; as?: ShownAs | null; over?: number };
 export type Query = {
   from: { record: string };
   measures: Measure[];
   dimensions?: { field: string; bucket?: string | null }[];
+  /** A matrix only: the grouping that makes its columns. */
+  across?: { field: string; bucket?: string | null } | null;
   where?: { field: string; op: string; value?: unknown }[];
   period?: { field: string; window?: string | null } | null;
   /** Beside an earlier period, or a target (one value, one grouping at most): the engine adds the columns. */
@@ -55,17 +58,34 @@ const KIND_ICON: Record<string, typeof Hash> = {
 const SHOW_ICON: Record<ChartKind, typeof Hash> = {
   number: Hash, kpi: Gauge, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
   stacked: ChartBarStacked, combo: ChartNoAxesCombined, scatter: ScatterChart, funnel: Filter, treemap: LayoutGrid,
-  waterfall: Waves, heatmap: Grid3x3, map: MapIcon,
+  waterfall: Waves, heatmap: Grid3x3, map: MapIcon, matrix: TableProperties,
 };
+/** How a value can be shown (backend query.SHOWN_AS); a share is of a count or a total only. */
+const SHOWN_AS: { id: ShownAs | ""; w: string; needsRows?: boolean; addsUp?: boolean }[] = [
+  { id: "", w: "as it is" }, { id: "share", w: "as % of all", addsUp: true },
+  { id: "running_total", w: "as a running total", needsRows: true }, { id: "moving_average", w: "as a 3-step average", needsRows: true },
+  { id: "rank", w: "as a rank", needsRows: true }, { id: "change", w: "as change from the one before", needsRows: true },
+  { id: "pct_change", w: "as % change from the one before", needsRows: true },
+];
 /** Offered before the first answer, and whenever the engine hasn't said what fits yet. */
 const FIRST_SHOWS: ChartKind[] = ["bar", "line", "donut", "number", "table"];
 const isNum = (k: string) => k === "money" || k === "number";
 const isDate = (k: string) => k === "date" || k === "time";
-const LIMITS = { rows: 2, values: 6, columns: 25 } as const;
+const LIMITS = { rows: 2, matrixRows: 3, values: 6, columns: 25 } as const;
 
 /** A comparison that no longer fits what the report became is dropped, so the report never asks for what the engine
- *  would refuse: an earlier period needs a period, a target needs one number with nothing grouped. */
-export function consistent(q: Query): Query {
+ *  would refuse: an earlier period needs a period, a target needs one number with nothing grouped. A matrix keeps
+ *  three rows and one across, each value as it is; anything else keeps two rows and no across. */
+export function consistent(q0: Query): Query {
+  let q = q0;
+  if (q.show === "matrix") {
+    if (q.measures.some((m) => m.as) || q.compare) q = { ...q, measures: q.measures.map((m) => ({ ...m, as: null })), compare: null };
+  } else if (q.across || (q.dimensions ?? []).length > LIMITS.rows) {
+    q = { ...q, across: null, dimensions: (q.dimensions ?? []).slice(0, LIMITS.rows) };
+  }
+  if (!(q.dimensions ?? []).length && q.measures.some((m) => m.as && m.as !== "share")) {
+    q = { ...q, measures: q.measures.map((m) => (m.as && m.as !== "share" ? { ...m, as: null } : m)) };
+  }
   const c = q.compare;
   if (!c) return q;
   const listLike = !!q.columns?.length || q.measures.length === 0;
@@ -82,7 +102,7 @@ function newKey(prefix: string, taken: string[]): string {
   for (let i = 1; ; i++) if (!taken.includes(`${prefix}${i}`)) return `${prefix}${i}`;
 }
 
-type Zone = "rows" | "values" | "filters" | "columns";
+type Zone = "rows" | "values" | "filters" | "columns" | "across";
 
 export function ReportBuilder({ orgId, overview, query, onQuery }: {
   orgId: string; overview: Overview; query: Query; onQuery: (q: Query) => void;
@@ -158,10 +178,15 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const dims = query.dimensions ?? [];
   const where = query.where ?? [];
   const columns = query.columns ?? [];
+  const matrix = query.show === "matrix";
+  const rowLimit = matrix ? LIMITS.matrixRows : LIMITS.rows;
   const put = (zone: Zone, it: Item) => {
     setMenu(null);
-    if (zone === "rows") {
-      if (dims.some((d) => d.field === it.name) || dims.length >= LIMITS.rows) return;
+    if (zone === "across") {
+      if (dims.some((d) => d.field === it.name)) return;
+      set({ across: { field: it.name, bucket: isDate(it.kind) ? "month" : null } });
+    } else if (zone === "rows") {
+      if (dims.some((d) => d.field === it.name) || dims.length >= rowLimit) return;
       set({ dimensions: [...dims, { field: it.name, bucket: isDate(it.kind) ? "month" : null }], columns: undefined,
             measures: measures.length ? measures : [{ key: "m1", aggregation: "count" }] });
     } else if (zone === "values") {
@@ -222,7 +247,8 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const shown = fields.filter((f) => !find.trim() || f.label.toLowerCase().includes(find.trim().toLowerCase()));
   /** Why a field can't go into a zone now, or null when it can. */
   const blocked = (z: Zone, it: Item): string | null => {
-    if (z === "rows") return dims.some((d) => d.field === it.name) ? "already there" : dims.length >= LIMITS.rows ? "Rows is full" : null;
+    if (z === "rows") return dims.some((d) => d.field === it.name) ? "already there" : dims.length >= rowLimit ? "Rows is full" : null;
+    if (z === "across") return dims.some((d) => d.field === it.name) ? "already a row" : null;
     if (z === "values") return measures.length >= LIMITS.values ? "Values is full" : null;
     if (z === "columns") return columns.includes(it.name) ? "already there" : columns.length >= LIMITS.columns ? "Columns is full" : null;
     return null;
@@ -326,7 +352,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
           {!listMode ? (
             <>
               <DropZone zone="rows" title="Rows" hint="Drop a field to split the report by it, like Carrier or Month." over={over} dragging={dragging} drop={dropProps("rows")}
-                full={dims.length >= LIMITS.rows}>
+                full={dims.length >= rowLimit}>
                 {dims.map((d, i) => {
                   const it = byName(d.field);
                   return (
@@ -340,6 +366,23 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
                   );
                 })}
               </DropZone>
+              {matrix && (
+                <DropZone zone="across" title="Across" hint="Drop a field to give the matrix a column for each of its values, like Channel or Month."
+                  over={over} dragging={dragging} drop={dropProps("across")} full={!!query.across}>
+                  {query.across && (() => {
+                    const a = query.across; const it = byName(a.field);
+                    return (
+                      <Chip label={it?.label ?? a.field} kind={it?.kind ?? "text"} index={0} zone="across" onMove={() => undefined}
+                        onRemove={() => set({ across: null })}>
+                        {it && isDate(it.kind) && (
+                          <InlineSelect label="Group dates by" value={a.bucket ?? "month"} onChange={(v) => set({ across: { ...a, bucket: v } })}
+                            options={["day", "week", "month", "quarter", "year"].map((b) => ({ value: b, label: `by ${b}` }))} />
+                        )}
+                      </Chip>
+                    );
+                  })()}
+                </DropZone>
+              )}
               <DropZone zone="values" title="Values" hint="Drop a field to add it up, average it or count it." over={over} dragging={dragging} drop={dropProps("values")}
                 full={measures.length >= LIMITS.values}
                 extra={measures.every((m) => m.aggregation !== "count") && measures.length < LIMITS.values && (
@@ -362,10 +405,11 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
                           onChange={(v) => set({ measures: measures.map((x, k) => (k === i ? { ...x, aggregation: v, as: ["count", "sum", "distinct"].includes(v) ? x.as : null } : x)) })}
                           options={allowed.map((f) => ({ value: f.id, label: f.w }))} />
                       ) : <span className="font-semibold text-ds-act">Count</span>}>
-                      {["count", "sum", "distinct"].includes(m.aggregation) && (
-                        <button type="button" aria-pressed={m.as === "share"} title="Show as a share of the total"
-                          onClick={() => set({ measures: measures.map((x, k) => (k === i ? { ...x, as: x.as === "share" ? null : "share" } : x)) })}
-                          className={`rounded-md px-1.5 py-0.5 text-[12px] font-semibold ${m.as === "share" ? "bg-ds-act text-white" : "text-ds-ink-3 hover:text-ds-ink"}`}>%</button>
+                      {!matrix && (
+                        <InlineSelect label="Show the value" value={m.as ?? ""}
+                          onChange={(v) => set({ measures: measures.map((x, k) => (k === i ? { ...x, as: (v || null) as ShownAs | null } : x)) })}
+                          options={SHOWN_AS.filter((o) => (!o.addsUp || ["count", "sum", "distinct"].includes(m.aggregation)) && (!o.needsRows || dims.length > 0))
+                            .map((o) => ({ value: o.id, label: o.w }))} />
                       )}
                     </Chip>
                   );
@@ -743,7 +787,7 @@ function Result({ orgId, answer, error, loading, stale, onGenerate, listMode, on
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
             <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
-              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} map={answer.map} />
+              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} map={answer.map} matrix={answer.matrix} />
             <Insights analysis={answer.analysis} />
             {!stale && canExplain(answer.query as Query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
             {answer.note && <Notice tone="warn">{answer.note}</Notice>}

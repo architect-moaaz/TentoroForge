@@ -29,14 +29,15 @@ Reply with ONE JSON object and nothing else, in one of three shapes:
 
 REPORT is:
 {"from": {"record": "<record key>"},
- "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share (optional: show as % of the total)"}],
- "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}],
+ "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share|running_total|moving_average|rank|change|pct_change (optional: share is % of the total; the rest run along the first grouping, in the order shown)", "over": <steps for a moving average, 2-12, optional>}],
+ "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}]   (at most two; three for a matrix),
+ "across": {"field": "<field name>", "bucket": "..."}   (optional, a matrix only: the grouping that makes its columns),
  "where": [{"field": "<field name>", "op": "is|is_not|in|gt|gte|lt|lte|between|contains|empty|not_empty", "value": ...}, {"term": "<an agreed term's exact name>"}],
- "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|this_year|last_year|all"},
+ "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|last_quarter|this_year|last_year|month_to_date|quarter_to_date|year_to_date|last_12_months|all"},
  "compare": "previous_period|last_year" or {"target": <number>}   (optional),
  "sort": {"by": "<measure key or dimension field>", "order": "asc|desc"},
  "limit": <number>,
- "show": "auto|number|kpi|bar|line|area|donut|table|stacked|combo|scatter|funnel|treemap|waterfall|heatmap|map",
+ "show": "auto|number|kpi|bar|line|area|donut|table|stacked|combo|scatter|funnel|treemap|waterfall|heatmap|map|matrix",
  "rules": [{"measure": "<measure key>", "op": "gt|gte|lt|lte", "value": <number>, "tone": "good|warn|bad"}]   (optional)}
 
 Rules:
@@ -47,7 +48,8 @@ Rules:
 - When the question uses an agreed term (listed under "Terms"), write {"term": "<its name>"} in "where" instead of copying its conditions; for a term that is a measure, write {"key": "<k>", "term": "<its name>"} as a measure. A term works only on the record type it names.
 - Never use a field marked sensitive.
 - "compared with last month", "vs last year", "how are we doing against the previous period" mean "compare": "previous_period" or "last_year", and the report must have a "period". A "target" is for one value and at most one dimension. Never invent a target the person did not give.
-- Leave "show" as "auto" unless the person names a way of drawing it. What each one needs: number and kpi, no dimensions (kpi is a number against its target); bar, donut (2 to 6 rows), funnel, treemap and waterfall, one dimension and one measure; line and area, a date dimension (a second dimension makes a line or band each); stacked and heatmap, two dimensions and one measure; combo, one dimension and two measures; scatter, two or more measures; map, a latitude and a longitude field (drawn as dots), or exactly one dimension that is a place field such as a country, with one measure (drawn as bubbles per country). A way that doesn't fit is drawn as the nearest that does, and said.
+- Leave "show" as "auto" unless the person names a way of drawing it. What each one needs: number and kpi, no dimensions (kpi is a number against its target); bar, donut (2 to 6 rows), funnel, treemap and waterfall, one dimension and one measure; line and area, a date dimension (a second dimension makes a line or band each); stacked and heatmap, two dimensions and one measure; combo, one dimension and two measures; scatter, two or more measures; map, a latitude and a longitude field (drawn as dots), or exactly one dimension that is a place field such as a country, with one measure (drawn as bubbles per country); matrix, one to three dimensions as nested rows, optionally one "across" for its columns, any number of plain measures, with subtotals and a grand total. A way that doesn't fit is drawn as the nearest that does, and said.
+- "So far this year", "year to date" and the like are the window year_to_date (quarter_to_date, month_to_date); "the last twelve months" is last_12_months. "Running total", "moving average", "rank" and "change on the month before" are a measure's "as", with a date or other dimension to run along.
 - "analyse": {"trend": true, "forecast": <periods ahead, up to 12>} (optional) draws a trend line and a forecast on a report over time; only when the person asks for a trend, a forecast or a prediction.
 - "rules" colour a value, only when the person asks ("show anything under 1000 in red" means {"op": "lt", "value": 1000, "tone": "bad"}).
 - Prefer the simplest report that answers the question.

@@ -326,9 +326,45 @@ STILL = {"kpi": "number", "area": "line", "combo": "bar", "waterfall": "bar", "f
          "stacked": "table", "heatmap": "table", "scatter": "table", "map": "table"}
 
 
+def matrix_table(m: dict[str, Any]) -> tuple[list[dict[str, Any]], list[list[Any]]]:
+    """A matrix as rows a file can hold: the row groupings, a column per value across (and per value), a total
+    column, then every line in order (each group's subtotal above its members) and the grand total last."""
+    rows_c, values, heads = m["rows"], m["values"], m["heads"]
+    many = len(values) > 1
+    cols = [{**c, "role": "dimension"} for c in rows_c]
+    for h in heads:
+        for v in values:
+            cols.append({**v, "label": f"{'' if h is None else h}{' · ' + v['label'] if many else ''}", "role": "measure"})
+    for v in values:
+        cols.append({**v, "label": f"Total{' · ' + v['label'] if many else ''}" if m.get("across") else v["label"], "role": "measure"})
+    if not m.get("across"):
+        cols = cols[:len(rows_c)] + cols[len(rows_c) + len(heads) * len(values):]
+    nd = len(rows_c)
+
+    def cells(line: dict[str, Any]) -> list[Any]:
+        out: list[Any] = []
+        if m.get("across"):
+            for c in line["cells"]:
+                out += list(c) if c else [None] * len(values)
+        return out + list(line.get("all") or [None] * len(values))
+
+    body = []
+    for ln in m["lines"]:
+        at = list(ln["at"])
+        if ln.get("total"):
+            at[-1] = f"{'' if at[-1] is None else at[-1]} (subtotal)"
+        body.append(at + [None] * (nd - len(at)) + cells(ln))
+    body.append(["Grand total"] + [None] * (nd - 1) + cells(m["grand"]))
+    return cols, body
+
+
 def still(t: dict[str, Any]) -> dict[str, Any]:
     """The tile as a still page draws it, with a line saying what it was drawn as on screen."""
     from services.data_studio.query import SHOW_WORDS
+    if t.get("chart") == "matrix" and t.get("matrix"):
+        cols, rows = matrix_table(t["matrix"])
+        return {**t, "chart": "table", "columns": cols, "rows": rows,
+                "how": ((t.get("how") or "") + " Each group's subtotal is the line above its members.").strip()}
     to = STILL.get(str(t.get("chart") or ""))
     if not to:
         return t

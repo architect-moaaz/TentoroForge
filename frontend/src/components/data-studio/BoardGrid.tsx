@@ -178,7 +178,7 @@ function Grid({ tiles, editing, onChange, onPick, layout = "flow", density = "co
                 )}
                 <div className="min-h-0 flex-1 overflow-auto">
                   <AnswerChart compact chart={t.chart ?? "table"} columns={t.columns} rows={t.rows} rules={t.rules}
-                    onPick={!editing && onPick ? (p) => onPick(t, p) : undefined} analysis={t.analysis} trend={!!t.analyse?.trend} map={t.map} />
+                    onPick={!editing && onPick ? (p) => onPick(t, p) : undefined} analysis={t.analysis} trend={!!t.analyse?.trend} map={t.map} matrix={t.matrix} />
                   <Insights analysis={t.analysis} compact />
                 </div>
                 {t.note && <p className="text-xs text-ds-warn">{t.note}</p>}

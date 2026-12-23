@@ -90,9 +90,8 @@ def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
                           "filters": _clean_filters(v.get("filters"), 12),
                           "period": v.get("period") if isinstance(v.get("period"), str) else None,
                           "page": str(v.get("page")) if str(v.get("page")) in page_ids else None})
-    period = body.get("period") if body.get("period") in (None, "all", "today", "this_week", "last_week", "this_month",
-                                                          "last_month", "last_7_days", "last_30_days", "last_90_days",
-                                                          "this_quarter", "this_year", "last_year") else None
+    from services.data_studio.query import WINDOWS
+    period = body.get("period") if body.get("period") is None or (body.get("period") in WINDOWS and body.get("period") != "yesterday") else None
     out = {"tiles": tiles[:40], "filters": filters[:8], "period": period,
            "rows": body.get("rows") if body.get("rows") in ROW_MODES else "own",
            "description": str(body.get("description") or "")[:500]}

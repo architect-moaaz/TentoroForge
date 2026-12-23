@@ -4,8 +4,9 @@
 // said in one sentence. Plain elements and one SVG — no chart library, so it
 // draws the same here, on a board, on a link and in every export.
 
-import { useState } from "react";
-import { comparison, sayAnswer, show, toneOf, type Analysis, type Answer, type ColourRule, type Column, type MapData } from "@/lib/data-studio";
+import { Fragment, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { comparison, sayAnswer, show, toneOf, type Analysis, type Answer, type ColourRule, type Column, type MapData, type MatrixData, type MatrixLine } from "@/lib/data-studio";
 import { Combo, Funnel, Kpi, MapDots, Scatter, SeriesLine, Stacked, TONE, TONE_SOFT, Treemap, Waterfall, type Picked } from "@/components/data-studio/charts";
 
 const MAX_BARS = 12;
@@ -23,7 +24,7 @@ export function Sentence({ answer, size = "lg" }: { answer: Pick<Answer, "chart"
   );
 }
 
-export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick, analysis, trend = false, map }: {
+export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick, analysis, trend = false, map, matrix }: {
   chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean; rules?: ColourRule[];
   /** Trend, forecast and unusual points of an answer over time; `trend` draws the trend line. */
   analysis?: Analysis; trend?: boolean;
@@ -31,6 +32,8 @@ export function AnswerChart({ chart, columns, rows, compact = false, rules, onPi
   onPick?: (p: Picked) => void;
   /** Countries placed (a bubble map of one place grouping). */
   map?: MapData;
+  /** Nested rows with subtotals, a column per value across, a grand total. */
+  matrix?: MatrixData;
 }) {
   const dims = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "dimension");
   const measures = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "measure");
@@ -39,6 +42,7 @@ export function AnswerChart({ chart, columns, rows, compact = false, rules, onPi
   }
   const one = dims.length === 1 && measures.length === 1;
   const p = { columns, rows, compact, onPick };
+  if (chart === "matrix" && matrix) return <Matrix m={matrix} compact={compact} rules={rules} />;
   if (chart === "map" && map?.points.length && measures.length) return <BubbleMap map={map} m={measures[0][0]} compact={compact} />;
   if (chart === "map") return <MapDots {...p} />;
   if (chart === "kpi" && measures.length && !dims.length) return <Kpi columns={columns} rows={rows} rules={rules} compact={compact} />;
@@ -116,6 +120,82 @@ function BubbleMap({ map, m, compact }: { map: MapData; m: Column; compact: bool
         </ul>
       )}
       {map.unplaced.length > 0 && <figcaption className="text-[12px] text-ds-ink-3">Not shown on the map, because they are not countries I know: {map.unplaced.join(", ")}.</figcaption>}
+    </figure>
+  );
+}
+
+/** A matrix: row groupings nested (a group opens and closes), a column per value across with a total column, each
+ *  group's subtotal on its own line and the grand total last. The totals are the data's own (GROUPING SETS), so an
+ *  average's subtotal is the average of its records, never the sum of the averages shown. */
+function Matrix({ m, compact, rules }: { m: MatrixData; compact: boolean; rules?: ColourRule[] }) {
+  const [shut, setShut] = useState<Set<string>>(new Set());
+  const key = (at: unknown[]) => JSON.stringify(at);
+  const hidden = (ln: MatrixLine) => ln.at.some((_, i) => i < ln.at.length - 1 && shut.has(key(ln.at.slice(0, i + 1))));
+  const toggle = (at: unknown[]) => setShut((s) => { const n = new Set(s); const k = key(at); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const many = m.values.length > 1;
+  const across = m.across;
+  const cell = (v: unknown, c: Column, strong = false) => {
+    const tone = toneOf(rules, c.key, v);
+    return (
+      <td className={`whitespace-nowrap px-3 ${compact ? "py-1" : "py-1.5"} text-right ${strong ? "font-semibold" : ""} ${tone ? TONE[tone] : "text-ds-ink"}`}>
+        {v === null || v === undefined ? <span className="text-ds-ink-3">—</span> : show(v, c.kind)}
+      </td>
+    );
+  };
+  const cells = (line: { cells: (unknown[] | null)[]; all: unknown[] | null }, strong: boolean) => (
+    <>
+      {across && line.cells.map((c, h) => m.values.map((v, j) => <Fragment key={`${h}.${j}`}>{cell(c?.[j], v, strong)}</Fragment>))}
+      {m.values.map((v, j) => <Fragment key={`all.${j}`}>{cell(line.all?.[j], v, true)}</Fragment>)}
+    </>
+  );
+  const th = "whitespace-nowrap px-3 py-2 text-xs font-semibold text-ds-ink-2";
+  return (
+    <figure className="space-y-2">
+      <div className="max-h-[70vh] overflow-auto rounded-xl border border-ds-line">
+        <table className="w-full text-sm tabular-nums">
+          <thead className="sticky top-0 bg-ds-wash">
+            <tr>
+              <th scope="col" rowSpan={many && across ? 2 : 1} className={`${th} text-left`}>{m.rows.map((r) => r.label).join(" › ")}</th>
+              {across && m.heads.map((h, i) => (
+                <th key={i} scope="colgroup" colSpan={m.values.length} className={`${th} text-right`}>{show(h, across.kind)}</th>
+              ))}
+              {across ? <th scope="colgroup" colSpan={m.values.length} className={`${th} text-right text-ds-ink`}>Total</th>
+                : m.values.map((v) => <th key={v.key} scope="col" className={`${th} text-right`}>{v.label}</th>)}
+            </tr>
+            {many && across && (
+              <tr>
+                {[...m.heads, "total"].map((_, h) => m.values.map((v) => (
+                  <th key={`${h}.${v.key}`} scope="col" className={`${th} text-right font-medium`}>{v.label}</th>
+                )))}
+              </tr>
+            )}
+          </thead>
+          <tbody className="divide-y divide-ds-line">
+            {m.lines.filter((ln) => !hidden(ln)).map((ln) => {
+              const open = !shut.has(key(ln.at));
+              const name = show(ln.at[ln.at.length - 1], m.rows[ln.level - 1]?.kind ?? "text");
+              return (
+                <tr key={key(ln.at)} className={ln.total ? "bg-ds-wash/50" : "hover:bg-ds-wash/60"}>
+                  <th scope="row" className={`whitespace-nowrap px-3 ${compact ? "py-1" : "py-1.5"} text-left ${ln.total ? "font-semibold text-ds-ink" : "font-normal text-ds-ink"}`}
+                    style={{ paddingLeft: `${0.75 + (ln.level - 1) * 1.25}rem` }}>
+                    {ln.total ? (
+                      <button type="button" onClick={() => toggle(ln.at)} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-ds-act">
+                        <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />{name}
+                      </button>
+                    ) : name}
+                  </th>
+                  {cells(ln, ln.total)}
+                </tr>
+              );
+            })}
+            <tr className="border-t-2 border-ds-line bg-ds-wash">
+              <th scope="row" className="px-3 py-2 text-left font-semibold text-ds-ink">Grand total</th>
+              {cells(m.grand, true)}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {(m.cut || m.heads_cut) && <figcaption className="text-[13px] text-ds-ink-2">Only part of it is shown. Filter it, or group by fewer things.</figcaption>}
     </figure>
   );
 }

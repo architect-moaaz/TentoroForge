@@ -173,7 +173,7 @@ function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answe
           <Sentence answer={answer} />
         </div>
         <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
-          analysis={answer.analysis} trend={!!(answer.query as { analyse?: { trend?: boolean } }).analyse?.trend} map={answer.map} />
+          analysis={answer.analysis} trend={!!(answer.query as { analyse?: { trend?: boolean } }).analyse?.trend} map={answer.map} matrix={answer.matrix} />
         <Insights analysis={answer.analysis} />
         {canExplain(answer.query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
       </div>
