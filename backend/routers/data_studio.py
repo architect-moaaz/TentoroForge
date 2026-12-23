@@ -118,6 +118,10 @@ async def overview(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_u
                 "fields": [{"name": f.name, "label": f.label, "kind": f.kind, "sensitive": f.sensitive,
                             "choices": f.choices, "links_to": f.links_to, "same_in_another_app": f.virtual} for f in r.fields],
                 "links": sorted({f.links_to for f in r.fields if f.links_to}),
+                # fields one link away, offered under "Through …" in the builder (plan 2026-12-23 part A)
+                "through": [{"name": p.name, "label": p.label, "kind": p.kind, "choices": list(p.choices),
+                             "links_to": p.links_to, "via": p.hops[0][0].label} for p in Q.reachable(cat, r)],
+                **({"combined": {"parts": [p["record"] for p in r.union]}} if r.union else {}),
             })
         is_app = getattr(a, "kind", "app") == "app"
         apps.append({"short_id": a.short_id, "name": a.name, "kind": getattr(a, "kind", "app"), "records": records,
@@ -480,7 +484,25 @@ class ItemPatch(BaseModel):
     note: str | None = None
 
 
-SAVED_KINDS = ("report", "board", "folder", "term")
+SAVED_KINDS = ("report", "board", "folder", "term", "combined")
+#: What decides what everyone's numbers read: only a data owner makes or changes one.
+OWNER_KINDS = ("combined",)
+
+
+class CombineDraftIn(BaseModel):
+    records: list[str]
+
+
+@router.post("/combined/draft")
+async def combined_draft(org_id: uuid.UUID, body: CombineDraftIn, user: PlatformUser = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A first draft of a combined record for the chosen kinds of record: the fields they share. Nothing is saved."""
+    from services.data_studio import combined
+    c = await _ctx(org_id, user, db)
+    if not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners combine records.")
+    cat, _ = await O.catalogue_for(db, org_id)
+    return combined.suggest(cat, body.records[:combined.MAX_PARTS])
 
 
 @router.get("/items")
@@ -498,6 +520,8 @@ async def create_item(org_id: uuid.UUID, body: ItemIn, user: PlatformUser = Depe
         raise HTTPException(status_code=422, detail=f"{body.kind} is not something Data Studio saves here.")
     if not A.allowed_to(c.who, c.settings, "creators"):
         raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio.")
+    if body.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners combine records: it changes what everyone's reports read.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(body.kind, body.body, cat)
     if body.kind == "term":
@@ -533,6 +557,8 @@ async def update_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch,
         return await _change_term(db, c, item, have, body)
     if not A.at_least(have, "editor"):
         raise HTTPException(status_code=403, detail="You can view this, but not change it.")
+    if item.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners change a combined record.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(item.kind, body.body, cat) if body.body is not None else None
     if body.move and body.folder_id:
@@ -655,9 +681,9 @@ async def delete_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser 
                       db: AsyncSession = Depends(get_db)) -> Response:
     c = await _ctx(org_id, user, db)
     item, _ = await I.get(db, org_id, item_id, c.who)
-    if item.kind == "term":
+    if item.kind == "term" or item.kind in OWNER_KINDS:
         if not A.is_data_owner(c.who, c.settings):
-            raise HTTPException(status_code=403, detail="Only the organisation's data owners remove a term.")
+            raise HTTPException(status_code=403, detail=f"Only the organisation's data owners remove a {'term' if item.kind == 'term' else 'combined record'}.")
     else:
         item, _ = await I.get(db, org_id, item_id, c.who, "owner")
     await I.remove(db, item, c.who)
@@ -693,6 +719,8 @@ async def restore_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RestoreIn,
                                                                 note=f"Back to version {body.version}"))
     if not A.at_least(have, "editor"):
         raise HTTPException(status_code=403, detail="You can view this, but not change it.")
+    if item.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners change a combined record.")
     await I.restore(db, item, c.who, body.version)
     await db.commit()
     return I.full(item, have)

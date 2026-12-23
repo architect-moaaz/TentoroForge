@@ -74,6 +74,8 @@ class RecordType:
     fields: list[Field]
     #: A source table read in place: {"kind", "cfg", "table"}. Never sent to a page.
     live: dict[str, Any] | None = None
+    #: A combined record (plan 2026-12-23 part A): the parts it reads as one, `combined.clean`'s "parts".
+    union: list[dict[str, Any]] | None = None
 
     @property
     def label(self) -> str:
@@ -244,4 +246,12 @@ def for_the_model(cat: Catalogue, *, examples: dict[str, list[str]] | None = Non
             if f.sensitive:
                 bits.append("sensitive: never shown or used")
             lines.append(f"- {f.name} ({'; '.join(bits)})")
+    if any(f.links_to for r in cat.records() for f in r.fields):
+        lines.append("")
+        lines.append("A field of the record a link points at is written <link field>.<field>, at most two links "
+                     "(customerId.tier, customerId.segmentId.owner); it works in dimensions, where, measures and columns, "
+                     "and across a link to the same thing in another app.")
+    if any(r.union for r in cat.records()):
+        lines.append("A combined record reads several kinds of record from different apps as one; its came_from field "
+                     "says which each row is.")
     return "\n".join(lines)

@@ -77,6 +77,80 @@ class QueryProblem(ValueError):
     is, in words a person can act on."""
 
 
+#: How far a report may reach through links: `carrierId.region` is one step, `claimId.carrierId.region` two.
+MAX_HOPS = 2
+
+
+@dataclass(frozen=True, eq=False)
+class PathField:
+    """A field of a record this one points at (plan 2026-12-23 part A): `carrierId.region` reads the claim's carrier's
+    region; `match_ab12cd34.country` reads the country the same customer has in another app, through a confirmed
+    cross-app link. It stands wherever a field does: grouped by, filtered on, added up, listed."""
+    name: str                     # the path as the report writes it
+    label: str
+    kind: str
+    hops: tuple                   # (link Field, the RecordType it points at), in order
+    final: Field
+    choices: tuple = ()
+    links_to: str = ""
+    sensitive: bool = False
+
+    @property
+    def virtual(self) -> bool:
+        return False
+
+
+def resolve_path(cat: Catalogue | None, record: RecordType, path: str) -> PathField:
+    """`link.field` (or `link.link.field`) from `record`, or a QueryProblem saying which step is not there."""
+    parts = [p for p in str(path or "").split(".")]
+    if cat is None or len(parts) < 2 or any(not p for p in parts):
+        raise QueryProblem(f"{record.label} has no field “{path}”{_nearest(str(path), record)}")
+    if len(parts) - 1 > MAX_HOPS:
+        raise QueryProblem(f"“{path}” reaches too far: a report can go through at most {MAX_HOPS} links.")
+    cur, hops = record, []
+    for step in parts[:-1]:
+        f = cur.field(step)
+        if f is None:
+            raise QueryProblem(f"{cur.label} has no field “{step}”{_nearest(step, cur)}")
+        if f.kind != "link" or not f.links_to:
+            raise QueryProblem(f"“{f.label}” in {cur.label} does not point at another record, so there is nothing to reach "
+                               f"through it.")
+        if f.sensitive:
+            raise QueryProblem(f"“{f.label}” is sensitive in {cur.app_name}, so Data Studio does not use it.")
+        target = cat.record(f.links_to)
+        if target is None:
+            raise QueryProblem(f"What “{f.label}” points at is not in Data Studio any more.")
+        hops.append((f, target))
+        cur = target
+    final = cur.field(parts[-1])
+    if final is None:
+        raise QueryProblem(f"{cur.label} has no field “{parts[-1]}”{_nearest(parts[-1], cur)}")
+    if final.sensitive:
+        raise QueryProblem(f"“{final.label}” is sensitive in {cur.app_name}, so Data Studio does not use it.")
+    if final.kind == "file":
+        raise QueryProblem(f"“{final.label}” holds files, which a report cannot add up or group by.")
+    through = " › ".join(h[0].label for h in hops)
+    return PathField(name=str(path), label=f"{final.label} ({through})", kind=final.kind, hops=tuple(hops), final=final,
+                     choices=tuple(final.choices), links_to=final.links_to)
+
+
+def reachable(cat: Catalogue, record: RecordType) -> list[PathField]:
+    """Every field one link away from `record`, as paths: what a person picks from under "Through …"."""
+    out = []
+    for f in record.fields:
+        if f.kind != "link" or not f.links_to or f.sensitive:
+            continue
+        target = cat.record(f.links_to)
+        for g in target.fields if target else []:
+            if g.sensitive or g.kind in ("file", "id") or g.virtual or g.name == "id":
+                continue
+            try:
+                out.append(resolve_path(cat, record, f"{f.name}.{g.name}"))
+            except QueryProblem:
+                continue
+    return out
+
+
 @dataclass
 class Checked:
     record: RecordType
@@ -114,6 +188,8 @@ def _field(record: RecordType, name: Any, *, purpose: str, calcs: dict[str, Calc
     if calcs and str(name or "") in calcs:
         return calcs[str(name)]
     f = record.field(str(name or ""))
+    if f is None and "." in str(name or ""):
+        return resolve_path(getattr(record, "_cat", None), record, str(name))
     if f is None:
         raise QueryProblem(f"{record.label} has no field “{name}” to {purpose}{_nearest(str(name), record)}")
     if f.sensitive:
@@ -126,7 +202,13 @@ def lookup(record: RecordType, q: dict[str, Any], name: str) -> Any:
     for c in q.get("calcs") or []:
         if c["key"] == name:
             return CalcField(c["key"], c["label"], c["kind"], c["expression"])
-    return record.field(name)
+    f = record.field(name)
+    if f is None and "." in str(name or ""):
+        try:
+            return resolve_path(getattr(record, "_cat", None), record, str(name))
+        except QueryProblem:
+            return None
+    return f
 
 
 def _formula_names(record: RecordType) -> dict[str, Field]:
@@ -266,6 +348,7 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     if record is None:
         names = ", ".join(r.label for r in cat.records()[:12])
         raise QueryProblem(f"There is no “{key}” in your data. You have: {names}.")
+    record._cat = cat          # so a field through a link (`carrierId.region`) can be read wherever a field is
 
     calcs = check_calcs(record, q.get("calcs"))
     cf = {c["key"]: CalcField(c["key"], c["label"], c["kind"], c["expression"]) for c in calcs}
@@ -669,6 +752,8 @@ class _Sql:
         self.q = q or {}
         self._calc_sql: dict[str, str] = {}
         self.joins: list[str] = []
+        #: (alias of the row, link field) → alias of the row it points at, so each step is joined once
+        self._linked: dict[tuple[str, str], str] = {}
         self.params: list[Any] = []
         #: `slices.Slice` (record key → ids it may read, or None for all); None reads every row.
         self.allowed = allowed
@@ -678,7 +763,10 @@ class _Sql:
         self.setup: list[str] = list(store.duck_setup(org_id))
 
     def source(self, record: RecordType) -> str:
-        """Where a record type's rows are read: the copy, or the source itself when read live."""
+        """Where a record type's rows are read: the copy, the source itself when read live, or each part of a combined record."""
+        if record.union:
+            from services.data_studio import combined
+            return combined.sql(self, record)
         if record.live:
             from services.data_studio import sources
             alias = "live_" + "".join(c for c in record.app if c.isalnum())
@@ -707,9 +795,44 @@ class _Sql:
     def col(self, f: Any) -> str:
         if isinstance(f, CalcField):
             return f"({self.calc(f)})"
+        if isinstance(f, PathField):
+            return self.through(f)
         if getattr(f, "virtual", False):
             return "t." + _q(f.via_mine)           # the value this record keeps that the link matches on
         return "t." + _q(f.name)
+
+    def link(self, at: str, f: Field, target: RecordType) -> str:
+        """The alias of `target`'s row that `f` (a field of the row at `at`) points at, joined once per step.
+
+        One row per step, never more, so a count or a sum cannot grow by joining: a plain link reads the row whose id
+        it holds; a confirmed cross-app link reads one row of the other app per shared value. Each joined record is
+        read with the person's own row rules there: a row they may not see joins as nothing ("(none)")."""
+        key = (at, f.name)
+        if key in self._linked:
+            return self._linked[key]
+        alias = f"j{len(self.joins) + 1}"
+        if f.virtual:
+            theirs = f"lower(trim(CAST(s.{_q(f.via_theirs)} AS VARCHAR)))"
+            limit = self.restrict("s", target)
+            inner = (f"SELECT * FROM {self.source(target)} AS s WHERE {theirs} IS NOT NULL AND {theirs} <> ''"
+                     + (f" AND {limit}" if limit else "")
+                     + f" QUALIFY row_number() OVER (PARTITION BY {theirs} ORDER BY s.\"id\") = 1")
+            self.joins.append(f"LEFT JOIN ({inner}) AS {alias} ON lower(trim(CAST({alias}.{_q(f.via_theirs)} AS VARCHAR))) "
+                              f"= lower(trim(CAST({at}.{_q(f.via_mine)} AS VARCHAR)))")
+        else:
+            limit = self.restrict(alias, target)
+            self.joins.append(f"LEFT JOIN {self.source(target)} AS {alias} "
+                              f"ON CAST({alias}.\"id\" AS VARCHAR) = CAST({at}.{_q(f.name)} AS VARCHAR)"
+                              + (f" AND {limit}" if limit else ""))
+        self._linked[key] = alias
+        return alias
+
+    def through(self, p: "PathField") -> str:
+        """A field reached through links, as SQL: the steps joined in order, then the field of the last row."""
+        at = "t"
+        for f, target in p.hops:
+            at = self.link(at, f, target)
+        return f"{at}.{_q(p.final.name)}"
 
     def calc(self, c: CalcField) -> str:
         """A calculation as SQL over this report's rows — read by `formula`, never run as written."""
@@ -741,24 +864,14 @@ class _Sql:
         if f.kind == "link" and f.links_to:
             target = self.cat.record(f.links_to)
             lab = label_field(target) if target else None
-            if target and lab and f.virtual:
-                # a confirmed link to the same thing in another app: one row of that app per shared value (never two,
-                # so a count cannot grow), and only the rows this person may read there
-                alias = f"j{len(self.joins) + 1}"
-                theirs = f"lower(trim(CAST(s.{_q(f.via_theirs)} AS VARCHAR)))"
-                limit = self.restrict("s", target)
-                inner = (f"SELECT * FROM {self.source(target)} AS s WHERE {theirs} IS NOT NULL AND {theirs} <> ''"
-                         + (f" AND {limit}" if limit else "")
-                         + f" QUALIFY row_number() OVER (PARTITION BY {theirs} ORDER BY s.\"id\") = 1")
-                self.joins.append(f"LEFT JOIN ({inner}) AS {alias} ON lower(trim(CAST({alias}.{_q(f.via_theirs)} AS VARCHAR))) "
-                                  f"= lower(trim(CAST(t.{_q(f.via_mine)} AS VARCHAR)))")
-                return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
             if target and lab:
-                alias = f"j{len(self.joins) + 1}"
-                limit = self.restrict(alias, target)
-                self.joins.append(f"LEFT JOIN {self.source(target)} AS {alias} "
-                                  f"ON CAST({alias}.\"id\" AS VARCHAR) = CAST({self.col(f)} AS VARCHAR)"
-                                  + (f" AND {limit}" if limit else ""))
+                if isinstance(f, PathField):          # reached through links, and itself a link: one step further
+                    at = "t"
+                    for h, t in f.hops:
+                        at = self.link(at, h, t)
+                    alias = self.link(at, f.final, target)
+                else:
+                    alias = self.link("t", f, target)
                 return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
         return self.col(f)
 

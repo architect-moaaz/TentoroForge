@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, Boxes, Lock, Plus, Search, X } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, show, studio, studio2, type Condition, type StudioApp, type StudioRecord } from "@/lib/data-studio";
 import { Matches } from "@/components/data-studio/Matches";
+import { CombinedRecords, LinkYourself } from "@/components/data-studio/Combine";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { Badge, btn, Empty, Facts, Notice, pick, Spinner, StudioPage } from "@/components/data-studio/kit";
 
@@ -54,6 +55,8 @@ function YourData({ orgId }: { orgId: string }) {
       </div>
       {isLoading && <Spinner />}
       {overview?.me?.is_admin && <Matches orgId={orgId} />}
+      {overview?.me?.is_admin && overview.apps.length > 1 && <LinkYourself orgId={orgId} overview={overview} />}
+      {overview?.me?.is_data_owner && overview.apps.length > 1 && <CombinedRecords orgId={orgId} overview={overview} />}
       {overview && !overview.apps.length && (
         <Empty icon={<Boxes className="h-5 w-5" />} title="No app has data yet" body="Build an app in Forge and use it for a while. Its records show up here, ready to ask about." />
       )}

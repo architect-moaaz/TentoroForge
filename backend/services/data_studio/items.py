@@ -124,6 +124,12 @@ def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, 
         return clean_term(body, cat)
     if kind == "folder":
         return {}
+    if kind == "combined":
+        from services.data_studio import combined
+        try:
+            return combined.clean(body, cat)
+        except combined.Problem as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     return body
 
 

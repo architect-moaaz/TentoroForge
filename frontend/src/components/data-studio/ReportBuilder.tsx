@@ -40,7 +40,7 @@ export type Query = {
 };
 
 /** A field or a calculation, as the builder handles it. */
-type Item = { name: string; label: string; kind: string; choices: string[]; calc?: Calc };
+type Item = { name: string; label: string; kind: string; choices: string[]; calc?: Calc; via?: string };
 
 const FUNCS: { id: string; w: string; needs?: "number" | "order" }[] = [
   { id: "count", w: "Count" }, { id: "sum", w: "Sum", needs: "number" }, { id: "avg", w: "Average", needs: "number" },
@@ -94,6 +94,8 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
     ...(record?.fields ?? []).filter((f: StudioField) => !f.sensitive && f.kind !== "id" && f.kind !== "file")
       .map((f) => ({ name: f.name, label: f.label, kind: f.kind, choices: f.choices })),
     ...calcs.map((c) => ({ name: c.key, label: c.label, kind: c.kind ?? "text", choices: [], calc: c })),
+    // fields one link away: the claim's carrier's region, the same customer's country in another app
+    ...(record?.through ?? []).map((f) => ({ name: f.name, label: f.label, kind: f.kind, choices: f.choices, via: f.via })),
   ], [record, calcs]);
   const byName = (n?: string | null) => fields.find((f) => f.name === n);
   const listMode = !!query.columns?.length || (query.measures.length === 0 && !query.dimensions?.length);
@@ -225,8 +227,12 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
     if (z === "columns") return columns.includes(it.name) ? "already there" : columns.length >= LIMITS.columns ? "Columns is full" : null;
     return null;
   };
-  const plain = shown.filter((f) => !f.calc);
+  const plain = shown.filter((f) => !f.calc && !f.via);
   const made = shown.filter((f) => f.calc);
+  const reached = shown.filter((f) => f.via).reduce<Record<string, Item[]>>((acc, f) => {
+    (acc[f.via!] ??= []).push(f);
+    return acc;
+  }, {});
   const dateFields = fields.filter((f) => isDate(f.kind));
 
   return (
@@ -262,6 +268,26 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
               {!plain.length && <li className="px-2 py-1 text-[13px] text-ds-ink-3">{find ? "No field by that name." : "No fields to use."}</li>}
             </ul>
           </div>
+          {Object.keys(reached).length > 0 && (
+            <div className="space-y-1 border-t border-ds-line pt-3">
+              <p className="text-[13px] font-medium text-ds-ink">Through a link</p>
+              {Object.entries(reached).map(([via, list]) => (
+                <details key={via} open={!!find.trim()} className="group rounded-lg">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-ds-ink-2 hover:bg-ds-wash">
+                    <ChevronDown className="h-3.5 w-3.5 -rotate-90 transition-transform group-open:rotate-0" aria-hidden="true" />
+                    {via}<span className="text-ds-ink-3">· {list.length}</span>
+                  </summary>
+                  <ul className="ml-3 space-y-0.5 border-l border-ds-line pl-2">
+                    {list.map((f) => (
+                      <FieldChip key={f.name} it={{ ...f, label: f.label.replace(/ \([^)]*\)$/, "") }} open={menu === f.name}
+                        onOpen={() => setMenu(menu === f.name ? null : f.name)} onDrag={setDragging} onPut={(z) => put(z, f)}
+                        listMode={listMode} blocked={(z) => blocked(z, f)} />
+                    ))}
+                  </ul>
+                </details>
+              ))}
+            </div>
+          )}
           <div className="border-t border-ds-line pt-3">
             <div className="mb-1.5 flex items-center justify-between">
               <p className="text-[13px] font-medium text-ds-ink">Calculations</p>

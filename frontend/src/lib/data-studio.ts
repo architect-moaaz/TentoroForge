@@ -22,6 +22,10 @@ export interface StudioRecord {
   cut: boolean;
   fields: StudioField[];
   links: string[];
+  /** Fields one link away (`customerId.tier`), offered under "Through …" (plan 2026-12-23 part A). */
+  through?: (Omit<StudioField, "sensitive"> & { via: string })[];
+  /** A combined record: several kinds of record from different apps read as one. */
+  combined?: { parts: string[] };
 }
 
 export interface StudioApp {
@@ -230,7 +234,7 @@ export interface Me {
 }
 
 export interface ItemSummary {
-  id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed"; name: string; folder_id: string | null;
+  id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed" | "combined"; name: string; folder_id: string | null;
   owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
@@ -448,6 +452,8 @@ export const studio2 = {
   answerMatch: (orgId: string, a: MatchSide, b: MatchSide, answer: "yes" | "no" | "unsure") =>
     api.post<MatchAnswered>(`${b2(orgId)}/matches`, { a: { record: a.record, field: a.field }, b: { record: b.record, field: b.field }, answer }),
   removeMatch: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/matches/${id}`),
+  combinedDraft: (orgId: string, records: string[]) =>
+    api.post<{ fields: { name: string; label: string; kind: string }[]; parts: { record: string; fields: Record<string, string> }[] }>(`${b2(orgId)}/combined/draft`, { records }),
   askAccess: (orgId: string, id: string, body: { level?: "viewer" | "editor"; note?: string }) =>
     api.post<AccessRequest>(`${b2(orgId)}/items/${id}/access-requests`, body),
   accessRequests: (orgId: string) => api.get<{ waiting: AccessRequest[]; mine: AccessRequest[] }>(`${b2(orgId)}/access-requests`),

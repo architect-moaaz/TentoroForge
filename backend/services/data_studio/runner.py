@@ -61,22 +61,39 @@ async def reader_for_user(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUI
     return Reader(email=str(getattr(user, "email", "") or ""), sees_all=role in ("owner", "admin"), who=who)
 
 
+#: How many links away a question can read: a field two links away (`query.MAX_HOPS`), shown by its label one further.
+REACH = 3
+
+
 def touched(cat: Catalogue, queries: list[dict[str, Any]]) -> list[Any]:
-    """Every record type the queries read, linked ones included."""
+    """Every record type the queries can read: the one asked about, every record up to `REACH` links away (a field
+    through links, plan 2026-12-23 part A) and every part of a combined record. Row rules are worked out for each of
+    these; a record left out here would be read whole."""
     out: dict[str, Any] = {}
+    todo: list[tuple[Any, int]] = []
     for q in queries:
         r = cat.record(((q or {}).get("from") or {}).get("record") or "")
-        if r is None:
+        if r is not None:
+            todo.append((r, 0))
+    while todo:
+        r, depth = todo.pop()
+        if r.key in out and depth >= out[r.key][1]:
             continue
-        out[r.key] = r
-        for f in r.fields:
-            if f.links_to and cat.record(f.links_to):
-                out[f.links_to] = cat.record(f.links_to)
-    return list(out.values())
+        out[r.key] = (r, depth)
+        for p in r.union or []:
+            part = cat.record(str(p.get("record") or ""))
+            if part is not None:
+                todo.append((part, depth))            # a part is the combined record itself, not a step away
+        if depth < REACH:
+            for f in r.fields:
+                target = cat.record(f.links_to) if f.links_to else None
+                if target is not None:
+                    todo.append((target, depth + 1))
+    return [r for r, _ in out.values()]
 
 
 async def slice_for(db: AsyncSession, ctx: Context, reader: Reader, queries: list[dict[str, Any]]) -> slices.Slice:
-    records = touched(ctx.cat, queries)
+    records = [r for r in touched(ctx.cat, queries) if not r.union]   # a combined record is read through its parts
     apps = [r for r in records if not r.app.startswith(("src_", "feed_"))]
     out = await slices.for_person(db, email=reader.email, sees_all=reader.sees_all, records=apps,
                                   projects=ctx.projects, sources=ctx.sources())
