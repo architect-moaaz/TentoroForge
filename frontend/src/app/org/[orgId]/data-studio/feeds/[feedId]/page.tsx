@@ -28,6 +28,12 @@ const STEP_WORDS: Record<string, (s: Step) => string> = {
   dedupe: (s) => `Remove duplicates by ${(s.by ?? []).join(", ") || "every column"}`,
   fill_empty: (s) => `Fill empty “${s.column}” with “${s.value}”`,
   calc: (s) => `Add “${s.into}” = ${s.expression}`,
+  replace: (s) => `Replace ${s.whole === false ? "" : "the value "}“${s.find}” in “${s.column}” with “${s.with ?? ""}”`,
+  unpivot: (s) => `Turn ${(s.columns ?? []).join(", ")} into rows of “${s.name ?? "Attribute"}” and “${s.value ?? "Value"}”`,
+  group: (s) => `Group by ${(s.by ?? []).join(", ") || "nothing"} and add up ${(s.add ?? []).map((a: any) => `${a.how} of ${a.column ?? "rows"}`).join(", ") || "a count"}`,
+  append: (s) => `Add the rows of ${s.dataset}`,
+  fill_down: (s) => `Fill ${(s.columns ?? [s.column]).join(", ")} down from the row above`,
+  sort: (s) => `Sort by ${(s.by ?? []).map((b: any) => `${b.column ?? b}${b.order === "desc" ? " (largest first)" : ""}`).join(", ")}`,
 };
 
 function Stage({ n, title, children, className = "" }: { n: number; title: string; children: React.ReactNode; className?: string }) {
@@ -180,7 +186,7 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
           <form className="flex items-center gap-2 rounded-xl bg-ds-wash p-1.5 pl-3" onSubmit={(e) => { e.preventDefault(); if (words.trim()) addStep.mutate(); }}>
             <Sparkles className="h-4 w-4 shrink-0 text-ds-act" aria-hidden="true" />
             <label htmlFor="step-words" className="sr-only">Add a step in words</label>
-            <input id="step-words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="For example: split the full name, keep only this year"
+            <input id="step-words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="For example: split the full name, turn the month columns into rows, fill the region down"
               className="h-9 min-w-0 flex-1 bg-transparent text-sm text-ds-ink outline-none placeholder:text-ds-ink-3" />
             <button type="submit" disabled={addStep.isPending || !words.trim()} className={btn("secondary", "sm")}><Busy on={addStep.isPending} />Add</button>
           </form>

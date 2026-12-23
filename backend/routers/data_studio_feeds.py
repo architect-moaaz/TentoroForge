@@ -106,9 +106,12 @@ async def step_from_words(org_id: uuid.UUID, body: StepWordsIn, user: PlatformUs
 
     await _ctx(org_id, user, db)
     await credits.gate(db, org_id=org_id, user_email=user.email, estimate=0.02, turn=True)
+    ctx = await R.context(db, org_id)
+    # the kinds of record a step may add rows from or look things up in, by key and name (never their rows)
+    sets = [{"key": r.key, "name": f"{r.label} ({r.app_name})"} for r in ctx.cat.records() if not r.union and not r.live]
     with acting(user=user.email, org=str(org_id)), \
             usage_scope(agent="data_studio_feed", project=f"studio-{org_id}", phase="change", kind="generation"):
-        return await ai_thread(F.step_from_words, body.words, body.columns[:200])
+        return await ai_thread(F.step_from_words, body.words, body.columns[:200], None, sets)
 
 
 class PreviewIn(BaseModel):

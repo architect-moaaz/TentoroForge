@@ -33,7 +33,16 @@ STEP_KINDS = {
     "join": "Join columns", "change_type": "Change a column's type", "convert_currency": "Convert a currency",
     "lookup": "Look up from another dataset", "dedupe": "Remove duplicates", "fill_empty": "Fill empty values",
     "calc": "Add a calculated column",
+    # plan 2026-12-23 part D
+    "replace": "Replace values", "unpivot": "Turn columns into rows", "group": "Group and add up",
+    "append": "Add the rows of another dataset", "fill_down": "Fill down", "sort": "Sort the rows",
 }
+#: Ways a group step adds up a column.
+GROUP_HOW = {"sum": "sum(TRY_CAST({c} AS DOUBLE))", "avg": "avg(TRY_CAST({c} AS DOUBLE))", "min": "min({c})", "max": "max({c})",
+             "count": "count({c})", "distinct": "count(DISTINCT {c})"}
+#: A step that needs the rows in the order they came: they carry their place while it runs.
+ORDERED = ("fill_down",)
+_ROW = "__row"
 _FUNCS = {"round", "abs", "upper", "lower", "trim", "coalesce", "concat", "length", "least", "greatest",
           "date_diff", "date_trunc", "strftime", "year", "month", "day", "nullif", "cast", "as", "double",
           "varchar", "date", "integer", "and", "or", "not", "case", "when", "then", "else", "end", "is", "null",
@@ -168,6 +177,77 @@ def _step_sql(step: dict[str, Any], arrow: Any, lookup_ref: Callable[[str], str]
             raise FeedProblem("Name the new column.")
         expr = check_expression(str(step.get("expression") or ""), cols)
         return f"SELECT *, ({expr}) AS {_q(into)} FROM src", []
+    if k == "replace":
+        _need_col(arrow, step.get("column", ""))
+        col, find, put = _q(step["column"]), str(step.get("find") if step.get("find") is not None else ""), str(step.get("with") or "")
+        if step.get("whole", True):
+            # the whole value, any case: "N/A" → "" , "Untd Kingdom" → "United Kingdom"
+            return (f"SELECT * REPLACE (CASE WHEN lower(trim(CAST({col} AS VARCHAR))) = lower(trim(?)) THEN ? "
+                    f"ELSE CAST({col} AS VARCHAR) END AS {col}) FROM src"), [find, put]
+        if not find:
+            raise FeedProblem("Say what to replace.")
+        return f"SELECT * REPLACE (replace(CAST({col} AS VARCHAR), ?, ?) AS {col}) FROM src", [find, put]
+    if k == "unpivot":
+        names = [str(n) for n in step.get("columns") or []]
+        if not names:
+            raise FeedProblem("Pick the columns to turn into rows, like Jan, Feb and Mar.")
+        for n in names:
+            _need_col(arrow, n)
+        name_col = str(step.get("name") or "Attribute").strip() or "Attribute"
+        value_col = str(step.get("value") or "Value").strip() or "Value"
+        import pyarrow as pa
+        numeric = all(pa.types.is_integer(arrow.schema.field(n).type) or pa.types.is_floating(arrow.schema.field(n).type)
+                      or pa.types.is_decimal(arrow.schema.field(n).type) for n in names)
+        cast = "DOUBLE" if numeric else "VARCHAR"      # one column holds them all, so one type
+        inner = "SELECT * REPLACE (" + ", ".join(f"TRY_CAST({_q(n)} AS {cast}) AS {_q(n)}" for n in names) + ") FROM src"
+        return (f"UNPIVOT ({inner}) ON {', '.join(_q(n) for n in names)} "
+                f"INTO NAME {_q(name_col)} VALUE {_q(value_col)}"), []
+    if k == "group":
+        by = [str(n) for n in step.get("by") or []]
+        for n in by:
+            _need_col(arrow, n)
+        adds = []
+        for a in step.get("add") or []:
+            how = str((a or {}).get("how") or "sum")
+            if how not in GROUP_HOW:
+                raise FeedProblem(f"“{how}” is not a way to add up; use sum, avg, min, max, count or distinct.")
+            col = str(a.get("column") or "")
+            if how == "count" and not col:
+                expr = "count(*)"
+            else:
+                _need_col(arrow, col)
+                expr = GROUP_HOW[how].format(c=_q(col))
+            into = str(a.get("into") or (f"{how} of {col}" if col else "Count")).strip()
+            adds.append(f"{expr} AS {_q(into)}")
+        if not by and not adds:
+            raise FeedProblem("Say what to group by and what to add up.")
+        adds = adds or ["count(*) AS \"Count\""]
+        select = ", ".join([_q(n) for n in by] + adds)
+        return f"SELECT {select} FROM src" + (f" GROUP BY {', '.join(_q(n) for n in by)}" if by else ""), []
+    if k == "append":
+        ref = lookup_ref(str(step.get("dataset") or ""))
+        # by name: a column the other one lacks is left empty, a column only it has is added
+        return f"SELECT * FROM src UNION ALL BY NAME SELECT * FROM {ref}", []
+    if k == "fill_down":
+        names = [str(n) for n in (step.get("columns") or ([step["column"]] if step.get("column") else []))]
+        if not names:
+            raise FeedProblem("Pick the column to fill down.")
+        for n in names:
+            _need_col(arrow, n)
+        filled = ", ".join(
+            f"last_value(CASE WHEN {_q(n)} IS NULL OR CAST({_q(n)} AS VARCHAR) = '' THEN NULL ELSE {_q(n)} END IGNORE NULLS) "
+            f"OVER (ORDER BY {_q(_ROW)} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS {_q(n)}" for n in names)
+        return f"SELECT * EXCLUDE ({_q(_ROW)}) REPLACE ({filled}) FROM src ORDER BY {_q(_ROW)}", []
+    if k == "sort":
+        by = step.get("by") or []
+        parts = []
+        for b in by[:6]:
+            b = b if isinstance(b, dict) else {"column": b}
+            _need_col(arrow, str(b.get("column") or ""))
+            parts.append(f"{_q(b['column'])} {'DESC' if b.get('order') == 'desc' else 'ASC'} NULLS LAST")
+        if not parts:
+            raise FeedProblem("Say which column to sort by.")
+        return f"SELECT * FROM src ORDER BY {', '.join(parts)}", []
     raise FeedProblem(f"“{k}” is not a step Data Studio knows.")
 
 
@@ -193,7 +273,11 @@ def apply_steps(org_id: Any, cat: C.Catalogue, arrow: Any, steps: list[dict[str,
         try:
             for st in store.duck_setup(org_id):
                 con.execute(st)
-            con.register("src", arrow)
+            if step.get("kind") in ORDERED:
+                import pyarrow as pa
+                con.register("src", arrow.append_column(_ROW, pa.array(range(arrow.num_rows), type=pa.int64())))
+            else:
+                con.register("src", arrow)
             after = arrow_of(con.execute(sql, params))
         except FeedProblem:
             raise
@@ -524,15 +608,23 @@ Reply with ONE JSON object, one of:
 {"kind":"dedupe","by":["<col>"]}
 {"kind":"fill_empty","column":"<col>","value":"..."}
 {"kind":"calc","into":"<new>","expression":"<arithmetic on \\"quoted column names\\">"}
-Use only column names given, exactly. For a currency rate you do not know, ask by replying {"ask":"<question>"}."""
+{"kind":"replace","column":"<col>","find":"<value>","with":"<value>","whole":true}   (whole false: replace the text wherever it appears)
+{"kind":"unpivot","columns":["<col>","<col>"],"name":"<column for the old column names>","value":"<column for their values>"}
+{"kind":"group","by":["<col>"],"add":[{"column":"<col>","how":"sum|avg|min|max|count|distinct","into":"<new name>"}]}
+{"kind":"append","dataset":"<a dataset's key from the list>"}
+{"kind":"fill_down","columns":["<col>"]}
+{"kind":"sort","by":[{"column":"<col>","order":"asc|desc"}]}
+Use only column names given, exactly; a dataset only by a key from the list. For a currency rate you do not know, ask by replying {"ask":"<question>"}."""
 
 
-def step_from_words(words: str, columns: list[str], complete: Callable[..., str] | None = None) -> dict[str, Any]:
+def step_from_words(words: str, columns: list[str], complete: Callable[..., str] | None = None,
+                    datasets: list[dict[str, str]] | None = None) -> dict[str, Any]:
     if complete is None:
         from services import llm_client
         complete = llm_client.complete
+    sets = f"\nDatasets: {json.dumps(datasets[:60])}" if datasets else ""
     reply = complete(system=STEP_SYSTEM, messages=[{"role": "user", "content":
-                     f"Columns: {json.dumps(columns)}\nWhat to do: {(words or '')[:400]}"}], max_tokens=600)
+                     f"Columns: {json.dumps(columns)}{sets}\nWhat to do: {(words or '')[:400]}"}], max_tokens=600)
     try:
         got = json.loads(reply[reply.index("{"): reply.rindex("}") + 1])
     except ValueError:
@@ -546,4 +638,6 @@ def step_from_words(words: str, columns: list[str], complete: Callable[..., str]
             check_expression(str(got.get("expression") or ""), columns)
         except FeedProblem as exc:
             return {"ask": str(exc)}
+    if got["kind"] in ("append", "lookup") and got.get("dataset") not in {d.get("key") for d in datasets or []}:
+        return {"ask": "Which dataset should its rows come from?"}
     return {"step": got}
