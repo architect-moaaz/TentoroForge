@@ -4195,13 +4195,131 @@ def sensitive_columns(doc: dict) -> dict[str, dict[str, dict]]:
     return out
 
 
+def _written_sensitive_columns(path: Path) -> dict[str, dict[str, dict]]:
+    """The manifest an app's ``sensitive-columns.ts`` holds now, or ``{}``."""
+    try:
+        text = path.read_text("utf-8")
+    except OSError:
+        return {}
+    found = re.search(r">\s*=\s*(\{.*\})\s*as const;", text, re.S)
+    if not found:
+        return {}
+    try:
+        manifest = json.loads(found.group(1))
+    except ValueError:
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
+
+
+def _declared_columns(doc: dict) -> dict[str, set[str]]:
+    """Per entity key (name, table, either lower-cased), the columns its fields
+    name — after the platform's synonyms, as `sensitive_columns` keys them."""
+    out: dict[str, set[str]] = {}
+    for entity in ((doc.get("data") or {}).get("entities") or []):
+        if entity.get("status") == "DEPRECATED":
+            continue
+        name = entity.get("name") or ""
+        table = entity.get("table") or to_snake(name)
+        synonyms = _PLATFORM_SYNONYMS.get(table, {}) if platform_table(table) else {}
+        cols = set()
+        for field in entity.get("fields") or []:
+            col = field.get("name") or ""
+            cols.add(synonyms.get(re.sub(r"[^a-z]", "", col.lower()), col))
+        for key in {name, name.lower(), table, table.lower()}:
+            if key:
+                out.setdefault(key, set()).update(cols)
+    return out
+
+
+def _explicit_readers(doc: dict) -> set[tuple[str, str]]:
+    """(entity key, column) pairs whose field names its own readers: a decision
+    the Blueprint made for that field, not the record's readers it fell back to."""
+    out: set[tuple[str, str]] = set()
+    for entity in ((doc.get("data") or {}).get("entities") or []):
+        if entity.get("status") == "DEPRECATED":
+            continue
+        name = entity.get("name") or ""
+        table = entity.get("table") or to_snake(name)
+        synonyms = _PLATFORM_SYNONYMS.get(table, {}) if platform_table(table) else {}
+        for field in entity.get("fields") or []:
+            if not _field_readers(doc, field):
+                continue
+            col = field.get("name") or ""
+            col = synonyms.get(re.sub(r"[^a-z]", "", col.lower()), col)
+            for key in {name, name.lower(), table, table.lower()}:
+                if key:
+                    out.add((key, col))
+    return out
+
+
 def project_sensitive_columns(doc: dict, app_root: str | Path) -> dict[str, Any]:
-    """Write ``src/lib/sensitive-columns.ts`` — imported by the data engine."""
+    """Write ``src/lib/sensitive-columns.ts`` — imported by the data engine.
+
+    A MASK THE BLUEPRINT CANNOT SEE IS KEPT, NOT DROPPED. A long-lived app's file
+    had masks placed by hand on columns its Blueprint never declared (DITANS's
+    `Organisation.signatoryConfirmToken`, 2026-12-22); written afresh from the
+    Blueprint, the token would have been returned in the clear to every reader.
+    A column the Blueprint declares is the Blueprint's to decide. One it does not
+    is kept as the file had it and reported in `kept`, so the drift is visible
+    and nothing is unmasked by a rebuild. `unmasked` names the declared columns
+    this write stops masking, and `readersChanged` those whose readers change.
+    `readersHeld` names the columns whose readers the Blueprint would widen
+    only through the record's readers: the app's narrower list is kept.
+    """
     manifest = sensitive_columns(doc)
-    body = json.dumps(manifest, indent=2, sort_keys=True)
     out = Path(app_root) / "src" / "lib"
+    target = out / "sensitive-columns.ts"
+    before = _written_sensitive_columns(target)
+    declared = _declared_columns(doc)
+    explicit = _explicit_readers(doc)
+    kept: set[str] = set()
+    unmasked: set[str] = set()
+    changed: set[str] = set()
+    held: set[str] = set()
+    for key, cols in before.items():
+        if not isinstance(cols, dict):
+            continue
+        now = manifest.get(key) or {}
+        for col, spec in cols.items():
+            label = f"{key}.{col}"
+            if col in now:
+                if not isinstance(spec, dict):
+                    continue
+                was = set(spec.get("readers") or [])
+                will = set(now[col].get("readers") or [])
+                # A ROLE THE FALLBACK ADDS IS NOT LET IN BY A REBUILD. Read from
+                # the record's readers, DITANS's verification records would have
+                # opened their signatories' names, emails and ID documents to
+                # every candidate (2026-12-22). Where the file names fewer roles
+                # and the field itself names none, the file's roles stand. A
+                # field's own `readers` is a decision and is followed; a file
+                # that named nobody held the old fault the fallback mends.
+                if was and (will - was) and (key, col) not in explicit:
+                    # Per name the entity is filed under: a hand edit may have
+                    # touched one of them only, and each keeps its own.
+                    now = manifest[key] = dict(now)
+                    now[col] = {**now[col], "readers": sorted(was & will)}
+                    held.add(label)
+                elif was != will:
+                    changed.add(label)
+                continue
+            if col in declared.get(key, set()):
+                unmasked.add(label)
+                continue
+            if not isinstance(spec, dict) or "mask" not in spec:
+                continue
+            manifest.setdefault(key, {})[col] = spec
+            kept.add(label)
+    for label in sorted(kept):
+        logger.warning("sensitive columns: kept %s, masked in the app but not declared in the Blueprint", label)
+    for label in sorted(unmasked):
+        logger.warning("sensitive columns: %s is no longer masked", label)
+    for label in sorted(held):
+        logger.warning("sensitive columns: %s keeps the app's readers; the Blueprint would widen them "
+                       "without naming them on the field", label)
+    body = json.dumps(manifest, indent=2, sort_keys=True)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "sensitive-columns.ts").write_text(
+    target.write_text(
         "// Generated from the Living Blueprint. Edit the Blueprint, not this file.\n"
         '//\n'
         '// The data engine reads this at write time (encrypt + precompute the\n'
@@ -4227,7 +4345,9 @@ def project_sensitive_columns(doc: dict, app_root: str | Path) -> dict[str, Any]
     )
     return {"files": ["src/lib/sensitive-columns.ts"],
             "entities": len({k.lower() for k in manifest}),
-            "columns": sum(len(v) for v in manifest.values())}
+            "columns": sum(len(v) for v in manifest.values()),
+            "kept": sorted(kept), "unmasked": sorted(unmasked), "readersChanged": sorted(changed),
+            "readersHeld": sorted(held)}
 
 
 #: The string family a free-text search can query. The check that consumes this
