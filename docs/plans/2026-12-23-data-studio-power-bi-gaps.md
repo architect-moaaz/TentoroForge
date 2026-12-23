@@ -28,6 +28,25 @@ different apps. Built on `claude/data-studio-power-bi-gaps` = smithv5 (acb270d7)
 | H | Deployment pipelines (Medium) | Board stages: edits go to a draft; viewers see the published version until it is published; publish and roll back are audited. |
 | I | Custom visuals (Medium) | A custom chart: an ECharts option written as JSON, bound to the answer's columns, no code runs. |
 
+## Status (2026-12-23, branch `claude/data-studio-power-bi-gaps`, local, not pushed)
+
+All nine parts are built and tested: 540 Data Studio backend tests and the frontend Studio tests pass, and the
+frontend type-checks clean. Nothing has been tried in a browser yet (the local servers serve the main checkout).
+
+| Part | Commit | Tests |
+|---|---|---|
+| A | 40d6b8ad | test_data_studio_reports_reach_through_links_and_combine_apps.py |
+| B, C | 423a7b82 | test_data_studio_matrix_and_time_intelligence.py |
+| D | a0bfc1ac | test_data_studio_feed_steps_reshape_rows.py |
+| E | fdc8c685 | test_data_studio_odata_filters_are_answered.py |
+| F | c5f48863 | test_data_studio_matrix_and_time_intelligence.py (what-if, switches) |
+| G | 3202cfa2 | test_data_studio_paged_report.py (prints a real PDF through Chromium) |
+| H | 1085e1c1 | routers/test_data_studio_board_stages.py |
+| I | (this commit) | test_data_studio_custom_visuals.py |
+
+Found on the way, not changed here: a feed's preview and its lookup/append steps read a record's whole copy
+without the reader's row rules (only Studio access is checked).
+
 ## Not closed by code
 
 - **Ecosystem** (community, training, consultants): not a code problem.

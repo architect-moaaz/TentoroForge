@@ -7,6 +7,7 @@
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { comparison, sayAnswer, show, toneOf, type Analysis, type Answer, type ColourRule, type Column, type MapData, type MatrixData, type MatrixLine } from "@/lib/data-studio";
+import { CustomVisual } from "@/components/data-studio/CustomVisual";
 import { Combo, Funnel, Kpi, MapDots, Scatter, SeriesLine, Stacked, TONE, TONE_SOFT, Treemap, Waterfall, type Picked } from "@/components/data-studio/charts";
 
 const MAX_BARS = 12;
@@ -24,7 +25,7 @@ export function Sentence({ answer, size = "lg" }: { answer: Pick<Answer, "chart"
   );
 }
 
-export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick, analysis, trend = false, map, matrix }: {
+export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick, analysis, trend = false, map, matrix, visual }: {
   chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean; rules?: ColourRule[];
   /** Trend, forecast and unusual points of an answer over time; `trend` draws the trend line. */
   analysis?: Analysis; trend?: boolean;
@@ -34,6 +35,8 @@ export function AnswerChart({ chart, columns, rows, compact = false, rules, onPi
   map?: MapData;
   /** Nested rows with subtotals, a column per value across, a grand total. */
   matrix?: MatrixData;
+  /** A custom chart's ECharts option, cleaned and bound by the engine. */
+  visual?: Record<string, unknown>;
 }) {
   const dims = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "dimension");
   const measures = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "measure");
@@ -43,6 +46,7 @@ export function AnswerChart({ chart, columns, rows, compact = false, rules, onPi
   const one = dims.length === 1 && measures.length === 1;
   const p = { columns, rows, compact, onPick };
   if (chart === "matrix" && matrix) return <Matrix m={matrix} compact={compact} rules={rules} />;
+  if (chart === "custom" && visual) return <CustomVisual option={visual} columns={columns} rows={rows} compact={compact} />;
   if (chart === "map" && map?.points.length && measures.length) return <BubbleMap map={map} m={measures[0][0]} compact={compact} />;
   if (chart === "map") return <MapDots {...p} />;
   if (chart === "kpi" && measures.length && !dims.length) return <Kpi columns={columns} rows={rows} rules={rules} compact={compact} />;

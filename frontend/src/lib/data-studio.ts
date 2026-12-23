@@ -74,11 +74,11 @@ export interface Freshness {
 
 /** Every way an answer can be drawn (backend query.SHOWS). The engine says which fit each answer (`fits`). */
 export type ChartKind = "number" | "kpi" | "bar" | "line" | "area" | "donut" | "table" | "stacked" | "combo" | "scatter"
-  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map" | "matrix";
+  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map" | "matrix" | "custom";
 export const CHART_WORDS: Record<ChartKind, string> = {
   number: "Number", kpi: "Against target", bar: "Bars", line: "Line", area: "Area", donut: "Ring", table: "Table",
   stacked: "Stacked bars", combo: "Bars and line", scatter: "Dots", funnel: "Funnel", treemap: "Blocks",
-  waterfall: "Waterfall", heatmap: "Heat map", map: "Map", matrix: "Matrix",
+  waterfall: "Waterfall", heatmap: "Heat map", map: "Map", matrix: "Matrix", custom: "Custom chart",
 };
 
 /** A matrix (backend query.matrix_of): nested row groupings, a column per value across, subtotals and a grand total. */
@@ -142,6 +142,8 @@ export interface Answer extends Freshness {
   /** For a map: one point per country at its middle (no coastlines), and the values that were not a country. */
   map?: MapData;
   matrix?: MatrixData;
+  /** A custom chart: the ECharts option as the engine cleaned and bound it (backend visuals.py). */
+  visual?: Record<string, unknown>;
   /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
   keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
@@ -294,6 +296,7 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
   query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string; map?: MapData; matrix?: MatrixData;
+  visual?: Record<string, unknown>;
   error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;

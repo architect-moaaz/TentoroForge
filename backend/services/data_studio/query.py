@@ -48,7 +48,9 @@ SHOWS = ("auto", "number", "bar", "line", "donut", "table",
          # plan 2026-12-22-data-studio-beyond.md part A: offered only where they fit the answer (`fits`)
          "kpi", "area", "stacked", "combo", "scatter", "funnel", "treemap", "waterfall", "heatmap", "map",
          # plan 2026-12-23 part B: rows grouped up to three deep, one grouping across, subtotals and a grand total
-         "matrix")
+         "matrix",
+         # plan 2026-12-23 part I: an ECharts option written as JSON (`visual`), bound to the answer's columns
+         "custom")
 #: How a value can be shown instead of as it is. A share is worked out in SQL; the rest (plan 2026-12-23 part C) along
 #: the first grouping, in the order shown, separately for each value of the second.
 SHOWN_AS = ("share", "running_total", "moving_average", "rank", "change", "pct_change")
@@ -524,11 +526,17 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     if sort and sort.get("by") not in keys:
         sort = None
     limit = max(1, min(int(q.get("limit") or (LIST_LIMIT if columns else MAX_LIMIT if dims else 1)), MAX_LIMIT))
-    show = "table" if columns and q.get("show") != "map" else q.get("show") if q.get("show") in SHOWS else "auto"
+    show = "table" if columns and q.get("show") not in ("map", "custom") else q.get("show") if q.get("show") in SHOWS else "auto"
     out = {"from": {"record": record.key}, "measures": measures, "dimensions": dims,
            "where": where, "period": period, "sort": sort, "limit": limit, "show": show}
     if across:
         out["across"] = across
+    if show == "custom":
+        from services.data_studio import visuals as V
+        try:
+            out["visual"] = V.clean(q.get("visual"))
+        except V.VisualProblem as exc:
+            raise QueryProblem(str(exc)) from exc
     rules = _check_rules(q.get("rules"), measures)
     if rules:
         out["rules"] = rules
@@ -1180,6 +1188,8 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, 
     if checked.q.get("compare"):
         cols, rows, said = _with_comparison(org_id, cat, checked, allowed, cols, rows)
     can = fits(checked.q, cols, rows)
+    if checked.q.get("show") == "custom":
+        can = ["custom", *can]           # a chart its author wrote fits what its author bound it to
     chart = pick_chart(checked.q, cols, rows)
     note = None
     if chart not in can:
@@ -1191,6 +1201,12 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, 
            "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
     if cut:
         out["cut"] = True
+    if chart == "custom":
+        from services.data_studio import visuals as V
+        try:
+            out["visual"] = V.bind(checked.q["visual"], cols)
+        except V.VisualProblem as exc:
+            raise QueryProblem(str(exc)) from exc
     from services.data_studio import analysis as AN
     seen = None if grid is not None else AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
     if seen:
@@ -1519,7 +1535,8 @@ def _json(v: Any) -> Any:
 SHOW_WORDS = {"number": "one number", "kpi": "a number against its target", "bar": "bars", "line": "a line",
               "area": "an area", "donut": "a ring", "table": "a table", "stacked": "stacked bars",
               "combo": "bars with a line", "scatter": "dots", "funnel": "a funnel", "treemap": "blocks",
-              "waterfall": "a waterfall", "heatmap": "a heat map", "map": "a map"}
+              "waterfall": "a waterfall", "heatmap": "a heat map", "map": "a map", "matrix": "a matrix",
+              "custom": "a custom chart"}
 
 
 def lat_lng(cols: list[dict[str, Any]]) -> tuple[int, int] | None:
@@ -1579,7 +1596,7 @@ def fits(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -
 def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -> str:
     """The chart for the shape (spec §3.4), unless the object asks for one."""
     if q.get("columns"):
-        return "map" if q.get("show") == "map" else "table"
+        return q["show"] if q.get("show") in ("map", "custom") else "table"
     if q.get("show") and q["show"] != "auto":
         return q["show"]
     dims = [c for c in cols if c["role"] == "dimension"]

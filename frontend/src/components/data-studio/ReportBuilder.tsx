@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AreaChart, BarChart3, Calendar, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
+  AreaChart, BarChart3, Braces, Calendar, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
   Gauge, Grid3x3, GripVertical, Hash, LayoutGrid, Link2, List, ListChecks, Map as MapIcon, Palette, Pencil, PieChart, Play, Plus,
   Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, TableProperties, Trash2, TrendingUp, Type, Waves, X,
 } from "lucide-react";
@@ -18,7 +18,8 @@ import { canExplain, Why } from "@/components/data-studio/Why";
 import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
 import type { Picked } from "@/components/data-studio/charts";
 import { PickBar } from "@/components/data-studio/Drill";
-import { btn, Busy, Notice } from "@/components/data-studio/kit";
+import { btn, Busy, Dialog, Notice } from "@/components/data-studio/kit";
+import { starter } from "@/components/data-studio/CustomVisual";
 
 export type ShownAs = "share" | "running_total" | "moving_average" | "rank" | "change" | "pct_change";
 export type Measure = { key: string; aggregation: string; field?: string | null; as?: ShownAs | null; over?: number };
@@ -40,6 +41,8 @@ export type Query = {
   columns?: string[];
   sort?: { by: string; order: "asc" | "desc" } | null;
   show?: string; limit?: number;
+  /** A custom chart: an ECharts option written as JSON, bound to the answer's columns by name (`encode`). */
+  visual?: Record<string, unknown> | null;
 };
 
 /** A field or a calculation, as the builder handles it. */
@@ -58,7 +61,7 @@ const KIND_ICON: Record<string, typeof Hash> = {
 const SHOW_ICON: Record<ChartKind, typeof Hash> = {
   number: Hash, kpi: Gauge, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
   stacked: ChartBarStacked, combo: ChartNoAxesCombined, scatter: ScatterChart, funnel: Filter, treemap: LayoutGrid,
-  waterfall: Waves, heatmap: Grid3x3, map: MapIcon, matrix: TableProperties,
+  waterfall: Waves, heatmap: Grid3x3, map: MapIcon, matrix: TableProperties, custom: Braces,
 };
 /** How a value can be shown (backend query.SHOWN_AS); a share is of a count or a total only. */
 const SHOWN_AS: { id: ShownAs | ""; w: string; needsRows?: boolean; addsUp?: boolean }[] = [
@@ -126,6 +129,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   const [calcOpen, setCalcOpen] = useState<Calc | "new" | null>(null);
+  const [visualOpen, setVisualOpen] = useState(false);
   const [words, setWords] = useState("");
 
   // ── generating ──
@@ -486,6 +490,10 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
                       </button>
                     );
                   })}
+                <button type="button" onClick={() => setVisualOpen(true)} aria-pressed={query.show === "custom"} title="Write a custom chart"
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${query.show === "custom" ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>
+                  <Braces className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden xl:inline">Custom</span>
+                </button>
               </div>
             )}
           </div>
@@ -524,6 +532,12 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
           onPick={stale ? undefined : (p) => { if (p.column.role === "dimension") setPick(p); }} />
       </div>
 
+      {visualOpen && (
+        <VisualDialog value={query.visual ?? null} columns={answer?.columns ?? []}
+          onSave={(v) => { set({ show: "custom", visual: v }); setVisualOpen(false); }}
+          onRemove={query.show === "custom" ? () => { set({ show: "auto", visual: null }); setVisualOpen(false); } : undefined}
+          onClose={() => setVisualOpen(false)} />
+      )}
       {calcOpen && record && (
         <CalcDialog orgId={orgId} record={record.key} fields={fields.filter((f) => !f.calc)} calcs={calcs}
           editing={calcOpen === "new" ? null : calcOpen} keyFor={() => newKey("c", calcs.map((c) => c.key))}
@@ -787,7 +801,7 @@ function Result({ orgId, answer, error, loading, stale, onGenerate, listMode, on
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
             <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
-              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} map={answer.map} matrix={answer.matrix} />
+              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} map={answer.map} matrix={answer.matrix} visual={answer.visual} />
             <Insights analysis={answer.analysis} />
             {!stale && canExplain(answer.query as Query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
             {answer.note && <Notice tone="warn">{answer.note}</Notice>}
@@ -804,4 +818,38 @@ export function useDebounced<T>(v: T, ms = 300): T {
   const [x, setX] = useState(v);
   useEffect(() => { const t = setTimeout(() => setX(v), ms); return () => clearTimeout(t); }, [v, ms]);
   return x;
+}
+
+
+/** Write a custom chart: an ECharts option as JSON. The engine checks it when the report runs and says what it refused. */
+function VisualDialog({ value, columns, onSave, onRemove, onClose }: {
+  value: Record<string, unknown> | null; columns: Answer["columns"];
+  onSave: (v: Record<string, unknown>) => void; onRemove?: () => void; onClose: () => void;
+}) {
+  const [text, setText] = useState(() => (value ? JSON.stringify(value, null, 2) : starter(columns)));
+  const [bad, setBad] = useState<string | null>(null);
+  const save = () => {
+    try {
+      const v = JSON.parse(text);
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("It needs to be one JSON object.");
+      onSave(v);
+    } catch (e) { setBad((e as Error).message); }
+  };
+  return (
+    <Dialog title="Custom chart" onClose={onClose} width="max-w-2xl"
+      footer={<>
+        {onRemove && <button type="button" className={btn("secondary")} onClick={onRemove}>Go back to a built-in chart</button>}
+        <button type="button" className={btn("secondary")} onClick={onClose}>Cancel</button>
+        <button type="button" className={btn("primary")} onClick={save}>Draw it</button>
+      </>}>
+      <p className="text-sm text-ds-ink-2">
+        An ECharts option, as JSON. Name this answer’s columns in each series’ <code>encode</code>
+        {columns.length ? <>: {columns.map((c) => c.label).join(", ")}</> : null}. The answer’s rows are the data; links and pictures from other sites are refused.
+      </p>
+      <label htmlFor="visual-json" className="sr-only">Chart settings as JSON</label>
+      <textarea id="visual-json" value={text} onChange={(e) => { setText(e.target.value); setBad(null); }} spellCheck={false} rows={16}
+        className="w-full rounded-xl border border-ds-line bg-ds-wash p-3 font-mono text-[12.5px] leading-relaxed text-ds-ink outline-none focus:border-ds-act" />
+      {bad && <Notice tone="bad">{bad}</Notice>}
+    </Dialog>
+  );
 }

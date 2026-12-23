@@ -341,7 +341,7 @@ def to_pptx(title: str, result: dict[str, Any], *, foot: str, lines: dict[str, s
 
 #: A still page (PDF, picture, Excel, PowerPoint) draws each way of showing as the nearest it can, and says so.
 STILL = {"kpi": "number", "area": "line", "combo": "bar", "waterfall": "bar", "funnel": "bar", "treemap": "bar",
-         "stacked": "table", "heatmap": "table", "scatter": "table", "map": "table"}
+         "stacked": "table", "heatmap": "table", "scatter": "table", "map": "table", "custom": "table"}
 
 
 def matrix_table(m: dict[str, Any]) -> tuple[list[dict[str, Any]], list[list[Any]]]:
