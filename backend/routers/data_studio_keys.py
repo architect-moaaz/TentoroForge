@@ -169,6 +169,7 @@ async def _items(db: AsyncSession, org_id: uuid.UUID, key: Any) -> list[Any]:
     ids = [uuid.UUID(i) for i in key.items or []]
     rows = (await db.execute(select(StudioItem).where(StudioItem.id.in_(ids), StudioItem.org_id == org_id,
                                                       StudioItem.deleted_at.is_(None)))).scalars().all() if ids else []
+    rows = [await I.live(db, r) for r in rows]          # a staged board as published: what a tool reads is agreed
     return sorted(rows, key=lambda r: (key.items or []).index(str(r.id)))
 
 

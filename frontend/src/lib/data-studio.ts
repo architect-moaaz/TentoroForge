@@ -516,8 +516,10 @@ export const studio2 = {
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
   run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null;
-    params?: Record<string, number> | null; switches?: Record<string, number> | null } = {}) =>
+    params?: Record<string, number> | null; switches?: Record<string, number> | null; published?: boolean } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
+  /** A board's draft and published stages: turn them on or off, publish a version (the latest by default). */
+  stage: (orgId: string, id: string, body: { on?: boolean; publish?: number }) => api.post<Item>(`${b2(orgId)}/items/${id}/stage`, body),
   explain: (orgId: string, query: Record<string, unknown>) => api.post<Explanation>(`${b2(orgId)}/explain`, { query }),
   drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>
     api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to }),

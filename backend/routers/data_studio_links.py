@@ -159,8 +159,9 @@ async def open_link(token: str, body: OpenIn, request: Request, db: AsyncSession
         await I.event(db, item.org_id, item.id, f"link …{link.last4}", "link_opened",
                       {"from": request.client.host if request.client else None, "email": (body.email or "")[:254] or None})
         await db.commit()
-    body_ = item.body or {}
-    return {"name": item.name, "kind": item.kind, "mode": link.mode, "allow_export": link.allow_export,
+    shown = await I.live(db, item)          # a staged board's published version, as every viewer sees it
+    body_ = shown.body or {}
+    return {"name": shown.name, "kind": item.kind, "mode": link.mode, "allow_export": link.allow_export,
             "cut_label": link.cut_label, "layout": _layout(body_) if item.kind == "board" else None,
             **result}
 

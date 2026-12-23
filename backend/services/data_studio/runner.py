@@ -182,11 +182,16 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
                    filters: list[dict[str, Any]] | None = None, period: str | None = None,
                    cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None,
                    page: str | None = None, params: dict[str, Any] | None = None,
-                   switches: dict[str, Any] | None = None, most: int | None = None) -> dict[str, Any]:
+                   switches: dict[str, Any] | None = None, most: int | None = None,
+                   draft: bool = False) -> dict[str, Any]:
     """A report's or a board's answer, as a board-shaped result ({"tiles": [...]}). With `drill`, only the drilled
     tile. The records behind a number are shown only when the rows are the viewer's own: a board that shows its
     owner's numbers, or a link, shares numbers, not the owner's records."""
     ctx = await context(db, org_id)
+    if not draft:
+        # what a board's viewers see: its published version when it has stages (an editor asks for the draft)
+        from services.data_studio import items as I
+        item = await I.live(db, item)
     body = item.body or {}
     if item.kind == "report":
         board = {"tiles": [{"id": "t1", "kind": "report", "title": item.name, "query": body.get("query"), "w": 4, "h": 2}],

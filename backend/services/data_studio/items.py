@@ -242,7 +242,9 @@ AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved"
                      "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down",
                      "app_chart_changed", "app_chart_placed", "alert_made", "alert_firing", "alert_ok",
                      "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off",
-                     "access_asked", "access_approved", "access_declined", "match_answered", "match_removed"})
+                     "access_asked", "access_approved", "access_declined", "match_answered", "match_removed",
+                     # board stages (plan 2026-12-23 part H)
+                     "stages_on", "stages_off", "published", "rolled_back"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 
@@ -389,6 +391,8 @@ async def save(db: AsyncSession, item: StudioItem, who: A.Who, *, name: str | No
             await _term_name_is_free(db, item.org_id, name, besides=item.id)
         item.name, changed = name.strip()[:255], True
         item.trusted = False              # a Trusted item renamed is a different thing to the person who trusted it
+    if body is not None and (item.body or {}).get("stage") and "stage" not in body:
+        body = {**body, "stage": item.body["stage"]}   # a board's stage is kept by publishing, never by an edit
     if body is not None and body != (item.body or {}):
         item.body, changed = body, True
         if item.trusted:
@@ -417,7 +421,63 @@ async def restore(db: AsyncSession, item: StudioItem, who: A.Who, version: int) 
                                                          StudioItemVersion.version == version))).scalar_one_or_none()
     if v is None:
         raise HTTPException(status_code=404, detail="There is no such version.")
-    return await save(db, item, who, name=v.name, body=v.body)
+    return await save(db, item, who, name=v.name, body={k: x for k, x in (v.body or {}).items() if k != "stage"})
+
+
+# ── board stages (plan 2026-12-23 part H) ───────────────────────────────────
+# A board with stages keeps two things: the draft its editors change (the item's body, every save a version) and the
+# version its viewers see (`body.stage.published`). Links, embeds, keys and schedules read what is published.
+# Publishing a version, or going back to an earlier one, is audited; neither makes a new version.
+
+def staged(item: Any) -> dict[str, Any] | None:
+    return (item.body or {}).get("stage") if getattr(item, "kind", None) == "board" else None
+
+
+async def live(db: AsyncSession, item: StudioItem) -> Any:
+    """The item as its viewers see it: a staged board as its published version (a copy; the item is untouched)."""
+    st = staged(item)
+    if not st or not st.get("published"):
+        return item
+    v = (await db.execute(select(StudioItemVersion).where(StudioItemVersion.item_id == item.id,
+                                                         StudioItemVersion.version == int(st["published"])))).scalar_one_or_none()
+    if v is None:
+        return item
+    import types
+    copy_ = types.SimpleNamespace(**{c.key: getattr(item, c.key) for c in StudioItem.__table__.columns})
+    copy_.body = {k: x for k, x in (v.body or {}).items() if k != "stage"}
+    copy_.name, copy_.version = v.name, v.version
+    return copy_
+
+
+async def set_stage(db: AsyncSession, item: StudioItem, who: A.Who, *, on: bool | None = None,
+                    publish: int | None = None) -> StudioItem:
+    """Turn stages on (what viewers see now is published) or off (viewers see every save), or publish a version."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    body = dict(item.body or {})
+    st = dict(body.get("stage") or {})
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    if on is False:
+        body.pop("stage", None)
+        await event(db, item.org_id, item.id, who.email, "stages_off", {"version": item.version})
+    else:
+        if on and not st:
+            st = {"published": item.version, "at": now, "by": who.email}
+            await event(db, item.org_id, item.id, who.email, "stages_on", {"version": item.version})
+        if publish is not None:
+            if not st:
+                raise HTTPException(status_code=422, detail="Turn on drafts first: this board shows every save as it is made.")
+            have = (await db.execute(select(StudioItemVersion.version).where(StudioItemVersion.item_id == item.id,
+                                                                            StudioItemVersion.version == publish))).first()
+            if not have:
+                raise HTTPException(status_code=404, detail="There is no such version.")
+            back = publish < int(st.get("published") or 0)
+            st = {"published": publish, "at": now, "by": who.email}
+            await event(db, item.org_id, item.id, who.email, "rolled_back" if back else "published", {"version": publish})
+        body["stage"] = st
+    item.body = body
+    flag_modified(item, "body")
+    return item
 
 
 async def remove(db: AsyncSession, item: StudioItem, who: A.Who) -> None:

@@ -220,6 +220,7 @@ async def run_frame(embed_id: uuid.UUID, body: RunIn, db: AsyncSession = Depends
         e.last_opened_at = dt.datetime.now(dt.timezone.utc)
         await db.commit()
     from routers.data_studio_links import _layout
-    return {"name": item.name, "kind": item.kind, "who": email, "layout": _layout(item.body or {}),
+    shown = await I.live(db, item)
+    return {"name": shown.name, "kind": item.kind, "who": email, "layout": _layout(shown.body or {}),
             **result}
 

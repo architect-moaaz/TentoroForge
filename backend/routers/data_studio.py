@@ -545,6 +545,8 @@ async def get_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = D
     item, have = await I.get(db, org_id, item_id, c.who)
     await I.event(db, org_id, item.id, c.who.email, "viewed")
     await db.commit()
+    if not A.at_least(have, "editor"):
+        return I.full(await I.live(db, item), have)        # a viewer sees the published board, never the draft
     return I.full(item, have)
 
 
@@ -785,6 +787,8 @@ class RunIn(BaseModel):
     #: the viewer's what-if values by id, and which option each switch is set to (plan 2026-12-23 part F)
     params: dict[str, float] | None = None
     switches: dict[str, int] | None = None
+    #: an editor looking at what viewers see (a staged board's published version) instead of the draft
+    published: bool = False
 
 
 @router.post("/items/{item_id}/run")
@@ -792,12 +796,13 @@ async def run_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RunIn, user: Pla
                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """A report's or board's answer, for the viewer (or the owner's numbers, when the owner chose that)."""
     c = await _ctx(org_id, user, db)
-    item, _ = await I.get(db, org_id, item_id, c.who)
+    item, have = await I.get(db, org_id, item_id, c.who)
     if item.kind not in ("report", "board"):
         raise HTTPException(status_code=422, detail="Only reports and boards have answers.")
     try:
         return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill,
-                                page=body.page, params=body.params, switches=body.switches)
+                                page=body.page, params=body.params, switches=body.switches,
+                                draft=A.at_least(have, "editor") and not body.published)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -827,6 +832,25 @@ async def draft_board(org_id: uuid.UUID, body: DraftIn, user: PlatformUser = Dep
     item = await I.create(db, org_id, c.who, "board", got["name"], I.clean("board", got["body"]))
     await db.commit()
     return {**I.full(item, "owner"), "dropped": got.get("dropped", 0)}
+
+
+class StageIn(BaseModel):
+    #: True: edits become a draft, viewers keep what they see now; False: viewers see every save again
+    on: bool | None = None
+    #: the version viewers see from now on (the latest by default); an earlier one is a roll back
+    publish: int | None = None
+
+
+@router.post("/items/{item_id}/stage")
+async def stage_item(org_id: uuid.UUID, item_id: uuid.UUID, body: StageIn, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A board's draft and published stages (plan 2026-12-23 part H): turn them on or off, publish, roll back."""
+    c = await _ctx(org_id, user, db)
+    item, have = await I.get(db, org_id, item_id, c.who, "editor", kind="board")
+    await I.set_stage(db, item, c.who, on=body.on, publish=body.publish if body.publish is not None
+                      else (item.version if body.on is None else None))
+    await db.commit()
+    return I.full(item, have)
 
 
 @router.get("/items/{item_id}/activity")
@@ -878,11 +902,12 @@ class ExportIn(BaseModel):
 async def export_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ExportIn,
                       user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
     c = await _ctx(org_id, user, db)
-    item, _ = await I.get(db, org_id, item_id, c.who)
+    item, have = await I.get(db, org_id, item_id, c.who)
     if body.format not in X.FORMATS:
         raise HTTPException(status_code=422, detail="Export as pdf, a paged pdf, png, xlsx, csv or pptx.")
     result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period,
-                              params=body.params, switches=body.switches, most=X.most_rows(body.format))
+                              params=body.params, switches=body.switches, most=X.most_rows(body.format),
+                              draft=A.at_least(have, "editor"))
     await I.event(db, org_id, item.id, c.who.email, "exported", {"format": body.format})
     await db.commit()
     return await _file(body.format, item.name, result, c.who.email, body.tile_id)

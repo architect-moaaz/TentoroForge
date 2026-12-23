@@ -6,7 +6,7 @@ import { Suspense, use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AppWindow, BadgeCheck, BarChart3, BellRing, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
+import { AppWindow, BadgeCheck, BarChart3, BellRing, ChevronLeft, Download, History, LayoutGrid, Pencil, Plus, Rocket, Share2, ShieldCheck, StickyNote, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { filterFor, studio2, type BoardFilter, type BoardLook, type DrillStep, type Tile } from "@/lib/data-studio";
 import { LookControls, PageTabs, themeStyle, Views } from "@/components/data-studio/BoardLook";
@@ -35,6 +35,7 @@ import { ShareDialog } from "@/components/data-studio/ShareDialog";
 import { NoAccess } from "@/components/data-studio/AccessAsk";
 import { ExportMenu } from "@/components/data-studio/ExportMenu";
 import { Versions } from "@/components/data-studio/Versions";
+import { StageBar, stageOf, useStageSwitch } from "@/components/data-studio/Stages";
 import { Badge, btn, Busy, Dialog, Empty, MenuItem, More, Notice, Spinner, StudioPage } from "@/components/data-studio/kit";
 
 function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
@@ -57,6 +58,9 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const [draft, setDraft] = useState<Tile[] | null>(null);
   const [name, setName] = useState("");
   const [panel, setPanel] = useState<"share" | "export" | "versions" | "add" | "alert" | "embed" | null>(null);
+  const [asViewers, setAsViewers] = useState(false);     // an editor looking at the published board, not the draft
+  const staged = stageOf(item);
+  const seePublished = asViewers && !!staged && !editing && staged.published !== item?.version;
   useEffect(() => { if (item && !name) setName(item.name); }, [item, name]);
   useEffect(() => { if (editing && item && draft === null) setDraft((item.body?.tiles as Tile[]) ?? []); }, [editing, item, draft]);
   const saved = (item?.body ?? {}) as BoardLook;
@@ -67,9 +71,10 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const onPage = (t: Tile) => !onPageId || (pages.some((p) => p.id === t.page) ? t.page : pages[0]?.id) === onPageId;
 
   const { data: result, isFetching, error } = useQuery({
-    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period, editing ? null : onPageId, JSON.stringify(slid), JSON.stringify(picks)],
+    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period, editing ? null : onPageId, JSON.stringify(slid), JSON.stringify(picks), seePublished, staged?.published],
     // a board with pages answers the page on screen; in edit mode every page, so a tile moved shows its answer
-    queryFn: () => studio2.run(orgId, boardId, { filters, period, params: slid, switches: picks, ...(onPageId && !editing ? { page: onPageId } : {}) }),
+    queryFn: () => studio2.run(orgId, boardId, { filters, period, params: slid, switches: picks, ...(onPageId && !editing ? { page: onPageId } : {}),
+      ...(seePublished ? { published: true } : {}) }),
     placeholderData: (prev) => prev,      // a slider moving keeps the tiles drawn while the next answer comes
     enabled: !!item,
   });
@@ -90,9 +95,11 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const remove = useMutation({ mutationFn: () => studio2.remove(orgId, boardId), onSuccess: () => router.replace(`/org/${orgId}/data-studio/boards`) });
 
   const canEdit = item?.level === "owner" || item?.level === "editor";
-  // in edit mode the tiles come from the saved layout, carrying the answers already drawn
+  const stageSwitch = useStageSwitch(orgId, item);
+  // in edit mode the tiles come from the saved layout, carrying the answers already drawn; looking at what viewers
+  // see, they come from the published board's answer as it is
   const answered = new Map((result?.tiles ?? []).map((t) => [t.id, t]));
-  const all: Tile[] = (draft ?? (item?.body?.tiles as Tile[] | undefined) ?? []).map((t) => ({ ...t, ...(answered.get(t.id) ?? {}), w: t.w, h: t.h, title: t.title,
+  const all: Tile[] = seePublished ? (result?.tiles ?? []) : (draft ?? (item?.body?.tiles as Tile[] | undefined) ?? []).map((t) => ({ ...t, ...(answered.get(t.id) ?? {}), w: t.w, h: t.h, title: t.title,
     page: t.page, pos: t.pos, phone: t.phone }));
   const layout = all.filter(onPage);
   const options = result?.filter_options ?? [];
@@ -134,6 +141,8 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
                 <MenuItem onClick={() => { close(); setPanel("versions"); }}><History className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Earlier versions</MenuItem>
                 <MenuItem onClick={() => { close(); setPanel("alert"); }}><BellRing className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Alert me</MenuItem>
                 {canEdit && <MenuItem onClick={() => { close(); setPanel("embed"); }}><AppWindow className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />Put on an app page</MenuItem>}
+                {canEdit && <MenuItem onClick={() => { close(); if (staged ? confirm("Stop using drafts? Viewers will see every save as it is made, starting with the latest.") : true) stageSwitch.mutate(!staged); }}>
+                  <Rocket className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{staged ? "Stop using drafts" : "Use drafts: publish when ready"}</MenuItem>}
                 {(overview?.me?.is_data_owner ?? overview?.me?.is_admin) && <MenuItem onClick={() => { close(); trust.mutate(!item.trusted); }}><ShieldCheck className="h-4 w-4 text-ds-ink-3" aria-hidden="true" />{item.trusted ? "Stop marking as trusted" : "Mark as trusted"}</MenuItem>}
                 {item.level === "owner" && <MenuItem danger onClick={() => { close(); if (confirm("Delete this board for everyone it is shared with?")) remove.mutate(); }}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete board</MenuItem>}
               </>)}</More>
@@ -141,6 +150,8 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
           )}
         </div>
       </div>
+
+      {canEdit && !editing && item && <StageBar orgId={orgId} item={item} viewing={seePublished} onViewing={setAsViewers} />}
 
       {editing && (
         <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ds-ink px-5 py-3 text-ds-paper shadow-lg">
