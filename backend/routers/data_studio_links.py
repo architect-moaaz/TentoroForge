@@ -97,13 +97,19 @@ class OpenIn(BaseModel):
     #: an editable link may drill down a tile (never into the owner's records: runner.run_item refuses)
     drill: dict[str, Any] | None = None
     page: str | None = None
+    #: what-if values and switches: a viewer's own view of the same rows, so any link may set them
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
 
 
 def _layout(body: dict[str, Any]) -> dict[str, Any]:
     """How a board is laid out and looks, never its reports' definitions."""
     keep = ("id", "kind", "title", "text", "w", "h", "page", "pos", "phone")
     return {"tiles": [{k: t[k] for k in keep if k in t} for t in body.get("tiles") or []],
-            **{k: body[k] for k in ("pages", "layout", "theme", "density") if body.get(k)}}
+            **{k: body[k] for k in ("pages", "layout", "theme", "density", "params") if body.get(k)},
+            # a switch's options by their words: which field each is stays with the board
+            **({"switches": [{"id": s["id"], "name": s["name"], "options": [{"label": o["label"]} for o in s["options"]],
+                              "value": s.get("value", 0)} for s in body["switches"]]} if body.get("switches") else {})}
 
 
 def _too_many(tries: Any, key: str) -> HTTPException:
@@ -143,7 +149,7 @@ async def open_link(token: str, body: OpenIn, request: Request, db: AsyncSession
     try:
         result = await R.run_item(db, item.org_id, item, viewer=None, filters=body.filters if link.mode == "edit" else None,
                                   period=body.period if link.mode == "edit" else None, cut=link.cut or [], drill=body.drill,
-                                  page=body.page)
+                                  page=body.page, params=body.params, switches=body.switches)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     # an open is counted and logged once; a filter, period, page or drill on the opened link is reading the same

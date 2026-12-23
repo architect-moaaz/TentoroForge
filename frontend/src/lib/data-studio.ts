@@ -307,6 +307,14 @@ export interface BoardView { id: string; name: string; filters: BoardFilter[]; p
 /** How a board is laid out and looks, kept in its body beside the tiles (backend items._clean_board). */
 export interface BoardLook {
   pages?: BoardPage[]; layout?: "flow" | "free"; theme?: ThemeId; density?: "comfortable" | "compact"; views?: BoardView[];
+  params?: BoardParam[]; switches?: BoardSwitch[];
+}
+/** A what-if value a viewer slides; a formula names it as [Name] (backend items._clean_params). */
+export interface BoardParam { id: string; name: string; min: number; max: number; step: number; value: number }
+/** Which field (a grouping) or which number (a value) the tiles of one kind of record use, picked by the viewer. */
+export interface BoardSwitch {
+  id: string; name: string; record?: string; slot?: "value" | "grouping";
+  options: { label: string; field?: string | null; aggregation?: string }[]; value: number;
 }
 
 export type ThemeId = "studio" | "ocean" | "forest" | "sunset" | "berry" | "mono" | "contrast";
@@ -373,6 +381,8 @@ export interface Drill { tile: string; steps: DrillStep[] }
 export interface RunResult {
   tiles: Tile[]; filters: BoardFilter[]; period: string | null; fresh: string; notes: string[];
   rows_mode: "own" | "same" | "link"; filter_options: FilterOption[];
+  /** The what-if values and switch picks the answer used, by id. */
+  params?: Record<string, number>; switches?: Record<string, number>;
 }
 
 const FINER: Record<string, string> = { year: "quarter", quarter: "month", month: "day", week: "day" };
@@ -504,7 +514,8 @@ export const studio2 = {
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
-  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null } = {}) =>
+  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null;
+    params?: Record<string, number> | null; switches?: Record<string, number> | null } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
   explain: (orgId: string, query: Record<string, unknown>) => api.post<Explanation>(`${b2(orgId)}/explain`, { query }),
   drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>

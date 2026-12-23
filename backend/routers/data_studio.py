@@ -782,6 +782,9 @@ class RunIn(BaseModel):
     drill: dict[str, Any] | None = None
     #: a board with pages: answer this page's tiles only
     page: str | None = None
+    #: the viewer's what-if values by id, and which option each switch is set to (plan 2026-12-23 part F)
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
 
 
 @router.post("/items/{item_id}/run")
@@ -794,7 +797,7 @@ async def run_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RunIn, user: Pla
         raise HTTPException(status_code=422, detail="Only reports and boards have answers.")
     try:
         return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill,
-                                page=body.page)
+                                page=body.page, params=body.params, switches=body.switches)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -867,6 +870,8 @@ class ExportIn(BaseModel):
     tile_id: str | None = None
     filters: list[dict[str, Any]] | None = None
     period: str | None = None
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
 
 
 @router.post("/items/{item_id}/export")
@@ -876,7 +881,8 @@ async def export_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ExportIn,
     item, _ = await I.get(db, org_id, item_id, c.who)
     if body.format not in X.FORMATS:
         raise HTTPException(status_code=422, detail="Export as pdf, png, xlsx, csv or pptx.")
-    result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period)
+    result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period,
+                              params=body.params, switches=body.switches)
     await I.event(db, org_id, item.id, c.who.email, "exported", {"format": body.format})
     await db.commit()
     return await _file(body.format, item.name, result, c.who.email, body.tile_id)

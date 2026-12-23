@@ -24,6 +24,8 @@ function mergePage(all: Tile[], onPage: (t: Tile) => boolean, next: Tile[]): Til
 import type { Picked } from "@/components/data-studio/charts";
 import { DrillView, PickBar } from "@/components/data-studio/Drill";
 import { FilterBar } from "@/components/data-studio/FilterBar";
+import { WhatIfBar, WhatIfEditor } from "@/components/data-studio/WhatIf";
+import { useDebounced } from "@/components/data-studio/ReportBuilder";
 import { ItemFacts } from "@/components/data-studio/ItemFacts";
 import { AlertMe } from "@/components/data-studio/AlertMe";
 import { EmbedOnApp } from "@/components/data-studio/EmbedOnApp";
@@ -47,6 +49,10 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const [lookDraft, setLookDraft] = useState<BoardLook | null>(null);
   const [page, setPage] = useState<string | null>(null);
   const [period, setPeriod] = useState<string | null>(null);
+  const [values, setValues] = useState<Record<string, number>>({});
+  const [picks, setPicks] = useState<Record<string, number>>({});
+  const [whatIf, setWhatIf] = useState(false);
+  const slid = useDebounced(values, 350);     // a slider asks once it stops, not at every step
   const [editing, setEditing] = useState(search.get("edit") === "1");
   const [draft, setDraft] = useState<Tile[] | null>(null);
   const [name, setName] = useState("");
@@ -61,14 +67,15 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const onPage = (t: Tile) => !onPageId || (pages.some((p) => p.id === t.page) ? t.page : pages[0]?.id) === onPageId;
 
   const { data: result, isFetching, error } = useQuery({
-    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period, editing ? null : onPageId],
+    queryKey: ["studio-run", orgId, boardId, item?.version, JSON.stringify(filters), period, editing ? null : onPageId, JSON.stringify(slid), JSON.stringify(picks)],
     // a board with pages answers the page on screen; in edit mode every page, so a tile moved shows its answer
-    queryFn: () => studio2.run(orgId, boardId, { filters, period, ...(onPageId && !editing ? { page: onPageId } : {}) }),
+    queryFn: () => studio2.run(orgId, boardId, { filters, period, params: slid, switches: picks, ...(onPageId && !editing ? { page: onPageId } : {}) }),
+    placeholderData: (prev) => prev,      // a slider moving keeps the tiles drawn while the next answer comes
     enabled: !!item,
   });
   const drilled = useQuery({
-    queryKey: ["studio-drill", orgId, boardId, item?.version, JSON.stringify(filters), period, JSON.stringify(drill && { t: drill.tile.id, s: drill.steps })],
-    queryFn: () => studio2.run(orgId, boardId, { filters, period, drill: { tile: drill!.tile.id, steps: drill!.steps } }),
+    queryKey: ["studio-drill", orgId, boardId, item?.version, JSON.stringify(filters), period, JSON.stringify(slid), JSON.stringify(picks), JSON.stringify(drill && { t: drill.tile.id, s: drill.steps })],
+    queryFn: () => studio2.run(orgId, boardId, { filters, period, params: slid, switches: picks, drill: { tile: drill!.tile.id, steps: drill!.steps } }),
     enabled: !!item && !!drill && drill.steps.length > 0, retry: false,
   });
   const save = useMutation({
@@ -141,6 +148,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
           <LookControls look={look} tiles={all} onLook={setLookDraft} onTiles={(t) => setDraft(t.map(kept))} />
           <span className="flex flex-wrap gap-2">
             <button type="button" onClick={() => setPanel("add")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-sm font-semibold hover:bg-white/20"><Plus className="h-4 w-4" aria-hidden="true" />Add a tile</button>
+            <button type="button" onClick={() => setWhatIf(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-sm font-semibold hover:bg-white/20">What if</button>
             <button type="button" onClick={() => { setEditing(false); setDraft(null); setLookDraft(null); setName(item.name); }} className="inline-flex h-9 items-center rounded-lg px-3 text-sm font-semibold hover:bg-white/10">Cancel</button>
             <button type="button" onClick={() => save.mutate()} disabled={save.isPending} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-ds-paper px-4 text-sm font-semibold text-ds-ink hover:opacity-90 disabled:opacity-60">
               <Busy on={save.isPending} />Save board
@@ -157,6 +165,9 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
             now={{ filters: current, period: period ?? result?.period ?? null, page: onPageId }}
             onApply={(v) => { setFilters(v.filters); setPeriod(v.period ?? "all"); if (v.page) setPage(v.page); }}
             onShare={(views) => shareViews.mutate(views)} />
+          <WhatIfBar params={look.params ?? []} switches={look.switches ?? []} values={{ ...(result?.params ?? {}), ...values }}
+            picks={{ ...(result?.switches ?? {}), ...picks }} onValue={(id, v) => setValues((x) => ({ ...x, [id]: v }))}
+            onPick={(id, n) => setPicks((x) => ({ ...x, [id]: n }))} />
           <FilterBar options={options} filters={current} period={period ?? result?.period ?? "all"} onPeriod={setPeriod}
             onFilters={setFilters} status={isFetching ? "Updating…" : "These apply to every tile. Click any bar or row to filter by it or drill in."} />
         </div>
@@ -203,7 +214,8 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
       }} onClose={() => setPanel(null)} />}
       {panel === "share" && <ShareDialog orgId={orgId} itemId={item.id} kind="board" name={item.name} filterOptions={options.filter((o) => o.kind === "choice")}
         linksAllowed={!!overview?.me?.links_allowed} onClose={() => setPanel(null)} />}
-      {panel === "export" && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} filters={filters} period={period}
+      {whatIf && <WhatIfEditor look={look} overview={overview} onLook={setLookDraft} onClose={() => setWhatIf(false)} />}
+      {panel === "export" && <ExportMenu orgId={orgId} itemId={item.id} name={item.name} filters={filters} period={period} params={slid} switches={picks}
         canSchedule={canEdit} onClose={() => setPanel(null)} />}
       {panel === "alert" && <AlertMe orgId={orgId} item={item} onClose={() => setPanel(null)} />}
       {panel === "embed" && <EmbedOnApp orgId={orgId} boardId={boardId} onClose={() => setPanel(null)} />}

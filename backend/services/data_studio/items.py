@@ -102,6 +102,66 @@ def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
         out["pages"] = pages
     if views:
         out["views"] = views
+    params, switches = _clean_params(body.get("params")), _clean_switches(body.get("switches"))
+    if params:
+        out["params"] = params
+    if switches:
+        out["switches"] = switches
+    return out
+
+
+MAX_PARAMS = 6
+MAX_SWITCHES = 4
+MAX_OPTIONS = 8
+
+
+def _num(v: Any, default: float) -> float:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return default if f != f or abs(f) == float("inf") else f
+
+
+def _clean_params(raw: Any) -> list[dict[str, Any]]:
+    """A board's what-if values (plan 2026-12-23 part F): a name a formula uses as [Name], a range and a start."""
+    from services.data_studio.query import _PARAM_NAME
+    out: list[dict[str, Any]] = []
+    for i, p in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(p, dict) or len(out) >= MAX_PARAMS:
+            continue
+        name = str(p.get("name") or "").strip()
+        if not _PARAM_NAME.match(name) or any(x["name"].lower() == name.lower() for x in out):
+            continue
+        lo, hi = _num(p.get("min"), 0.0), _num(p.get("max"), 100.0)
+        if hi <= lo:
+            lo, hi = min(lo, hi), max(lo, hi) + (1.0 if lo == hi else 0.0)
+        step = _num(p.get("step"), (hi - lo) / 100)
+        step = step if 0 < step <= hi - lo else (hi - lo) / 100
+        out.append({"id": str(p.get("id") or f"p{i + 1}")[:40], "name": name, "min": lo, "max": hi, "step": step,
+                    "value": max(lo, min(hi, _num(p.get("value"), lo)))})
+    return out
+
+
+def _clean_switches(raw: Any) -> list[dict[str, Any]]:
+    """A board's switches: which field (a grouping) or which number (a value) the board's tiles of one kind of
+    record use, picked by the viewer from a short list."""
+    out: list[dict[str, Any]] = []
+    for i, s in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(s, dict) or len(out) >= MAX_SWITCHES or s.get("slot") not in ("value", "grouping"):
+            continue
+        opts = []
+        for o in s.get("options") or []:
+            if isinstance(o, dict) and len(opts) < MAX_OPTIONS and (o.get("field") or s["slot"] == "value"):
+                agg = o.get("aggregation") if o.get("aggregation") in ("count", "sum", "avg", "median", "min", "max", "distinct") else None
+                opts.append({"label": str(o.get("label") or o.get("field") or "Records")[:60],
+                             "field": str(o["field"])[:120] if o.get("field") else None, **({"aggregation": agg} if agg else {})})
+        if len(opts) < 2:
+            continue
+        v = int(_num(s.get("value"), 0))
+        out.append({"id": str(s.get("id") or f"s{i + 1}")[:40], "name": str(s.get("name") or "Show")[:60],
+                    "record": str(s.get("record") or "")[:120], "slot": s["slot"], "options": opts,
+                    "value": v if 0 <= v < len(opts) else 0})
     return out
 
 

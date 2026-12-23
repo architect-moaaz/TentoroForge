@@ -198,3 +198,70 @@ def test_a_matrix_exports_with_its_subtotals_and_grand_total(cat):
     assert t["rows"][0] == ["South (subtotal)", None, 41.0, 4.0, 45.0]
     assert t["rows"][-1] == ["Grand total", None, 51.0, 29.0, 80.0]
     assert X.to_csv(t).decode("utf-8-sig").splitlines()[-1] == "Grand total,,51.0,29.0,80.0"
+
+
+# ── F: what-if values and switches ────────────────────────────────────────
+
+def test_a_formula_names_a_what_if_value_and_says_what_it_was(cat):
+    q = {"from": {"record": "sa01.sales"}, "dimensions": [{"field": "region"}],
+         "calcs": [{"key": "after", "label": "After discount", "expression": "[Amount] * (1 - [Discount] / 100)"}],
+         "measures": [{"key": "t", "aggregation": "sum", "field": "after"}], "params": {"Discount": 10}}
+    out = Q.run(ORG, cat, q)
+    assert {r[0]: r[1] for r in out["rows"]} == {"North": 31.5, "South": 40.5}
+    assert "with Discount at 10" in out["how"]
+    with pytest.raises(Q.QueryProblem, match="no field “Discount”"):
+        Q.check(cat, {**q, "params": {}})
+    for bad in ({"Discount": "ten"}, {"Discount": float("nan")}, {"x]; drop": 1}, {f"p{i}": i for i in range(9)}):
+        with pytest.raises(Q.QueryProblem):
+            Q.check(cat, {**q, "params": bad})
+
+
+BOARD = {"tiles": [
+    {"id": "t1", "kind": "report", "title": "By region", "query": {
+        "from": {"record": "sa01.sales"}, "dimensions": [{"field": "region"}],
+        "calcs": [{"key": "after", "label": "After discount", "expression": "[Amount] * (1 - [Discount] / 100)"}],
+        "measures": [{"key": "t", "aggregation": "sum", "field": "after"}]}},
+    {"id": "t2", "kind": "report", "title": "Sales", "query": {
+        "from": {"record": "sa01.sales"}, "dimensions": [{"field": "region"}],
+        "measures": [{"key": "t", "aggregation": "sum", "field": "amount"}]}}],
+    "params": [{"id": "p1", "name": "Discount", "min": 0, "max": 50, "step": 5, "value": 0}],
+    "switches": [{"id": "s1", "name": "Split by", "record": "sa01.sales", "slot": "grouping",
+                  "options": [{"label": "Region", "field": "region"}, {"label": "Channel", "field": "channel"}]},
+                 {"id": "s2", "name": "Show", "record": "sa01.sales", "slot": "value",
+                  "options": [{"label": "Takings", "field": "amount"}, {"label": "Sales", "field": None, "aggregation": "count"}]}]}
+
+
+def test_a_board_slider_and_switch_change_every_tile_that_reads_that_record(cat):
+    from services.data_studio import boards as B
+    from services.data_studio import items as I
+    body = I.clean("board", BOARD)
+    assert body["params"][0]["value"] == 0 and len(body["switches"]) == 2
+    first = B.run(ORG, cat, body, {})
+    t1 = {r[0]: r[1] for r in first["tiles"][0]["rows"]}
+    assert t1 == {"North": 35.0, "South": 45.0} and first["params"] == {"p1": 0.0}
+    slid = B.run(ORG, cat, body, {}, params={"p1": 80}, switches={"s1": 1, "s2": 1})
+    assert slid["params"] == {"p1": 50.0}, "kept inside its range"
+    assert slid["switches"] == {"s1": 1, "s2": 1}
+    t2 = slid["tiles"][1]
+    assert t2["columns"][0]["label"] == "Channel" and {r[0]: r[1] for r in t2["rows"]} == {"Shop": 3, "Web": 3}
+    t1 = slid["tiles"][0]          # its value is switched to a count too, its grouping to channel
+    assert {r[0]: r[1] for r in t1["rows"]} == {"Shop": 3, "Web": 3}
+
+
+def test_a_switch_to_a_field_a_report_lacks_is_said_on_the_tile(cat):
+    from services.data_studio import boards as B
+    from services.data_studio import items as I
+    body = I.clean("board", {**BOARD, "switches": [{"id": "s1", "name": "Split by", "record": "sa01.sales", "slot": "grouping",
+                                                     "options": [{"label": "Region", "field": "region"}, {"label": "Gone", "field": "gone"}]}]})
+    got = B.run(ORG, cat, body, {}, switches={"s1": 1})
+    assert "cannot use" in got["tiles"][1]["note"] and got["tiles"][1]["columns"][0]["label"] == "Region"
+
+
+def test_a_board_keeps_only_well_made_what_if_values_and_switches():
+    from services.data_studio import items as I
+    body = I.clean("board", {"tiles": [], "params": [{"name": "x]y", "min": 0, "max": 1}, {"name": "Rate", "min": 5, "max": 5, "value": 9},
+                                                      {"name": "rate", "min": 0, "max": 1}],
+                             "switches": [{"name": "One", "slot": "value", "record": "a.b", "options": [{"label": "x", "field": "f"}]},
+                                          {"name": "Bad", "slot": "nope", "options": []}]})
+    assert [p["name"] for p in body["params"]] == ["Rate"] and body["params"][0]["max"] == 6.0 and body["params"][0]["value"] == 6.0
+    assert "switches" not in body

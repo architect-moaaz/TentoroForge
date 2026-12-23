@@ -56,6 +56,39 @@ SHOWN_AS = ("share", "running_total", "moving_average", "rank", "change", "pct_c
 MATRIX_ROWS = 3
 MATRIX_HEADS = 50
 MATRIX_LINES = 5000
+#: What-if values a formula may name as `[Name]` (plan 2026-12-23 part F): a board's sliders, set by the viewer.
+MAX_PARAMS = 6
+_PARAM_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9 _%-]{0,39}$")
+
+
+def check_params(raw: Any) -> dict[str, float]:
+    """`{"Discount": 12}`: what-if values by name, each a finite number; anything else is a QueryProblem."""
+    if not raw:
+        return {}
+    if not isinstance(raw, dict) or len(raw) > MAX_PARAMS:
+        raise QueryProblem(f"A report takes at most {MAX_PARAMS} what-if values, each a name and a number.")
+    out = {}
+    for k, v in raw.items():
+        name = str(k).strip()
+        if not _PARAM_NAME.match(name):
+            raise QueryProblem(f"“{name[:40]}” can't be the name of a what-if value; use letters, numbers and spaces.")
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            raise QueryProblem(f"The what-if value “{name}” has to be a number.") from None
+        if f != f or abs(f) == float("inf"):
+            raise QueryProblem(f"The what-if value “{name}” has to be a number.")
+        out[name] = f
+    return out
+
+
+def _param_out(params: dict[str, float], name: str) -> Any:
+    """A what-if value as a formula reads it: a number written by Python from a float, never text a person typed."""
+    from services.data_studio import formula as FX
+    for k, v in (params or {}).items():
+        if k.lower() == name.lower():
+            return FX.Out(f"CAST({float(v)!r} AS DOUBLE)", FX.NUMBER)
+    return None
 #: A colour rule on a value: above or below a figure is good, a warning or bad.
 RULE_OPS = ("gt", "gte", "lt", "lte")
 TONES = ("good", "warn", "bad")
@@ -232,7 +265,7 @@ def _formula_names(record: RecordType) -> dict[str, Field]:
     return out
 
 
-def check_calcs(record: RecordType, raw: Any) -> list[dict[str, Any]]:
+def check_calcs(record: RecordType, raw: Any, params: dict[str, float] | None = None) -> list[dict[str, Any]]:
     """The report's calculations, each read and given a kind; a QueryProblem
     names the one that cannot be worked out, and why."""
     from services.data_studio import formula as FX
@@ -259,13 +292,13 @@ def check_calcs(record: RecordType, raw: Any) -> list[dict[str, Any]]:
                 return FX.Out('"calc"', earlier[n]["kind"])
             f = names.get(n)
             if f is None:
-                return None
+                return _param_out(params or {}, name)
             if f.sensitive:
                 raise FX.FormulaProblem(f"“{f.label}” is sensitive in {record.app_name}, so Data Studio does not use it.")
             return FX.Out(_q(f.name), _formula_kind(f))
         try:
             out, _ = FX.compile(str(c.get("expression") or ""), resolve,
-                                known=sorted({f.label for f in record.fields if not f.sensitive} | set(earlier)))
+                                known=sorted({f.label for f in record.fields if not f.sensitive} | set(earlier) | set(params or {})))
         except FX.FormulaProblem as exc:
             raise QueryProblem(f"“{label}”: {exc}") from None
         done.append({"key": key, "label": label, "expression": str(c.get("expression")).strip(), "kind": out.kind})
@@ -376,7 +409,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         raise QueryProblem(f"There is no “{key}” in your data. You have: {names}.")
     record._cat = cat          # so a field through a link (`carrierId.region`) can be read wherever a field is
 
-    calcs = check_calcs(record, q.get("calcs"))
+    params = check_params(q.get("params"))
+    calcs = check_calcs(record, q.get("calcs"), params)
     cf = {c["key"]: CalcField(c["key"], c["label"], c["kind"], c["expression"]) for c in calcs}
 
     # a list of records: these columns, in this order — no adding up
@@ -507,6 +541,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         out["analyse"] = {"trend": bool(an.get("trend")), "forecast": steps}
     if calcs:
         out["calcs"] = calcs
+    if params:
+        out["params"] = params
     if columns:
         out["columns"] = columns
     if compare:
@@ -921,7 +957,7 @@ class _Sql:
                 return FX.Out(f"({self.calc(earlier[n])})", earlier[n].kind)
             f = names.get(n)
             if f is None:
-                return None
+                return _param_out(self.q.get("params") or {}, name)
             return FX.Out(self.shown(f) if f.kind == "link" else self.col(f), _formula_kind(f))
         out, _ = FX.compile(c.expression, resolve)
         self._calc_sql[c.name] = out.sql
@@ -1638,4 +1674,7 @@ def how(checked: Checked) -> str:
         text += ", with subtotals and a grand total"
     for c in q.get("calcs") or []:
         text += f"; {c['label']} is {c['expression']}"
+    used = [k for k in (q.get("params") or {}) if any(f"[{k.lower()}]" in c["expression"].lower() for c in q.get("calcs") or [])]
+    if used:
+        text += "; with " + " and ".join(f"{k} at {q['params'][k]:g}" for k in used)
     return text + "."
