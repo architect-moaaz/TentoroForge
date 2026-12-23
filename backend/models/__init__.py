@@ -14,7 +14,7 @@ from models.org import (
 from models.auth import PlatformUser
 from models.app_api_key import AppApiKey
 from models.data_studio import (
-    StudioBatch, StudioEvent, StudioItem, StudioItemVersion, StudioLink, StudioRun, StudioSchedule,
+    StudioAccessRequest, StudioBatch, StudioEvent, StudioItem, StudioItemVersion, StudioLink, StudioRun, StudioSchedule,
     StudioSetAside, StudioShare,
 )
 from models.project import (

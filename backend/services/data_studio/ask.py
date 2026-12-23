@@ -23,20 +23,21 @@ You are given the catalogue: every record type (its key, name, app and meaning) 
 
 Reply with ONE JSON object and nothing else, in one of three shapes:
 
-1. {"query": REPORT}
+1. {"query": REPORT}   — when an earlier question of yours was just answered and their choice defined a word they used ("big", "active", "late"), add "term": {"name": "<their word, as a short name>", "definition": "<one plain sentence>", "uses": "where" or "measure"} so they can keep that meaning for next time; never add it otherwise.
 2. {"clarify": {"question": "...", "choices": ["...", "..."]}} — when the question could reasonably mean two or more different things and the answer would differ. Ask one short question with 2–4 choices, in the person's words.
 3. {"cannot": "..."} — when nothing in the catalogue can answer it. Say, in one sentence, what is missing.
 
 REPORT is:
 {"from": {"record": "<record key>"},
- "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share (optional: show as % of the total)"}],
- "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}],
+ "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share|running_total|moving_average|rank|change|pct_change (optional: share is % of the total; the rest run along the first grouping, in the order shown)", "over": <steps for a moving average, 2-12, optional>}],
+ "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}]   (at most two; three for a matrix),
+ "across": {"field": "<field name>", "bucket": "..."}   (optional, a matrix only: the grouping that makes its columns),
  "where": [{"field": "<field name>", "op": "is|is_not|in|gt|gte|lt|lte|between|contains|empty|not_empty", "value": ...}, {"term": "<an agreed term's exact name>"}],
- "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|this_year|last_year|all"},
+ "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|last_quarter|this_year|last_year|month_to_date|quarter_to_date|year_to_date|last_12_months|all"},
  "compare": "previous_period|last_year" or {"target": <number>}   (optional),
  "sort": {"by": "<measure key or dimension field>", "order": "asc|desc"},
  "limit": <number>,
- "show": "auto|number|kpi|bar|line|area|donut|table|stacked|combo|scatter|funnel|treemap|waterfall|heatmap|map",
+ "show": "auto|number|kpi|bar|line|area|donut|table|stacked|combo|scatter|funnel|treemap|waterfall|heatmap|map|matrix",
  "rules": [{"measure": "<measure key>", "op": "gt|gte|lt|lte", "value": <number>, "tone": "good|warn|bad"}]   (optional)}
 
 Rules:
@@ -47,7 +48,8 @@ Rules:
 - When the question uses an agreed term (listed under "Terms"), write {"term": "<its name>"} in "where" instead of copying its conditions; for a term that is a measure, write {"key": "<k>", "term": "<its name>"} as a measure. A term works only on the record type it names.
 - Never use a field marked sensitive.
 - "compared with last month", "vs last year", "how are we doing against the previous period" mean "compare": "previous_period" or "last_year", and the report must have a "period". A "target" is for one value and at most one dimension. Never invent a target the person did not give.
-- Leave "show" as "auto" unless the person names a way of drawing it. What each one needs: number and kpi, no dimensions (kpi is a number against its target); bar, donut (2 to 6 rows), funnel, treemap and waterfall, one dimension and one measure; line and area, a date dimension (a second dimension makes a line or band each); stacked and heatmap, two dimensions and one measure; combo, one dimension and two measures; scatter, two or more measures; map, a latitude and a longitude field. A way that doesn't fit is drawn as the nearest that does, and said.
+- Leave "show" as "auto" unless the person names a way of drawing it. What each one needs: number and kpi, no dimensions (kpi is a number against its target); bar, donut (2 to 6 rows), funnel, treemap and waterfall, one dimension and one measure; line and area, a date dimension (a second dimension makes a line or band each); stacked and heatmap, two dimensions and one measure; combo, one dimension and two measures; scatter, two or more measures; map, a latitude and a longitude field (drawn as dots), or exactly one dimension that is a place field such as a country, with one measure (drawn as bubbles per country); matrix, one to three dimensions as nested rows, optionally one "across" for its columns, any number of plain measures, with subtotals and a grand total. A way that doesn't fit is drawn as the nearest that does, and said.
+- "So far this year", "year to date" and the like are the window year_to_date (quarter_to_date, month_to_date); "the last twelve months" is last_12_months. "Running total", "moving average", "rank" and "change on the month before" are a measure's "as", with a date or other dimension to run along.
 - "analyse": {"trend": true, "forecast": <periods ahead, up to 12>} (optional) draws a trend line and a forecast on a report over time; only when the person asks for a trend, a forecast or a prediction.
 - "rules" colour a value, only when the person asks ("show anything under 1000 in red" means {"op": "lt", "value": 1000, "tone": "bad"}).
 - Prefer the simplest report that answers the question.
@@ -129,14 +131,53 @@ def ask(cat: Catalogue, question: str, *, complete: Callable[..., str] | None = 
                 try:
                     from services.data_studio import terms as T
                     # an answer that copied an agreed term's conditions out is stored as the term, so it follows it
-                    return {"query": Q.check(cat, T.follow_terms(cat, Q.check(cat, reply["query"]).q)).q}
+                    checked = Q.check(cat, T.follow_terms(cat, Q.check(cat, reply["query"]).q))
                 except Q.QueryProblem as exc:
                     last_problem = str(exc)
+                else:
+                    out: dict[str, Any] = {"query": checked.q}
+                    kept = proposal(cat, checked.q, reply.get("term"), terms) if history else None
+                    if kept:
+                        out["term"] = kept
+                    return out
             else:
                 last_problem = "The reply had none of query, clarify or cannot."
         messages = messages + [{"role": "assistant", "content": text},
                                {"role": "user", "content": f"That cannot run: {last_problem} Reply again with one JSON object."}]
     return {"cannot": f"I could not turn that into a report: {last_problem}"}
+
+
+def proposal(cat: Catalogue, query: dict[str, Any], said: Any, terms: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """A term the person may keep after a clarifying question: its name and sentence are the model's, but what it
+    does is taken from the report that ran, by code. Nothing here is ever saved; a proposal that would not be a valid
+    term, or whose name is taken, is simply not offered."""
+    from fastapi import HTTPException
+
+    from services.data_studio import items as I
+
+    if not isinstance(said, dict):
+        return None
+    name = re.sub(r"\s+", " ", str(said.get("name") or "")).strip()[:80]
+    sentence = str(said.get("definition") or "").strip()[:300]
+    if not name or not sentence or any(str(t.get("name") or "").strip().lower() == name.lower() for t in terms or []):
+        return None
+    record = (query.get("from") or {}).get("record")
+    where = [w for w in query.get("where") or [] if isinstance(w, dict) and w.get("field")]
+    measure = None
+    if said.get("uses") == "measure":
+        m = next((m for m in query.get("measures") or [] if m.get("aggregation") != "count" or m.get("field")), None)
+        if not m:
+            return None
+        measure = {"aggregation": m["aggregation"], "field": m.get("field")}
+        where = []
+    elif not where:
+        return None
+    body = {"definition": sentence, "record": record, "where": where, "measure": measure}
+    try:
+        body = I.clean("term", body, cat)
+    except HTTPException:
+        return None
+    return {"name": name, **body}
 
 
 DRAFT_SYSTEM = """You draft a board — a page of reports — for one kind of person in an organisation.

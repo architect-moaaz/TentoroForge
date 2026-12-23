@@ -20,7 +20,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import time
 from typing import Any, Callable
+
+from sqlalchemy import select
 
 from services.data_studio import catalogue as C
 from services.data_studio import store
@@ -30,7 +33,16 @@ STEP_KINDS = {
     "join": "Join columns", "change_type": "Change a column's type", "convert_currency": "Convert a currency",
     "lookup": "Look up from another dataset", "dedupe": "Remove duplicates", "fill_empty": "Fill empty values",
     "calc": "Add a calculated column",
+    # plan 2026-12-23 part D
+    "replace": "Replace values", "unpivot": "Turn columns into rows", "group": "Group and add up",
+    "append": "Add the rows of another dataset", "fill_down": "Fill down", "sort": "Sort the rows",
 }
+#: Ways a group step adds up a column.
+GROUP_HOW = {"sum": "sum(TRY_CAST({c} AS DOUBLE))", "avg": "avg(TRY_CAST({c} AS DOUBLE))", "min": "min({c})", "max": "max({c})",
+             "count": "count({c})", "distinct": "count(DISTINCT {c})"}
+#: A step that needs the rows in the order they came: they carry their place while it runs.
+ORDERED = ("fill_down",)
+_ROW = "__row"
 _FUNCS = {"round", "abs", "upper", "lower", "trim", "coalesce", "concat", "length", "least", "greatest",
           "date_diff", "date_trunc", "strftime", "year", "month", "day", "nullif", "cast", "as", "double",
           "varchar", "date", "integer", "and", "or", "not", "case", "when", "then", "else", "end", "is", "null",
@@ -165,6 +177,77 @@ def _step_sql(step: dict[str, Any], arrow: Any, lookup_ref: Callable[[str], str]
             raise FeedProblem("Name the new column.")
         expr = check_expression(str(step.get("expression") or ""), cols)
         return f"SELECT *, ({expr}) AS {_q(into)} FROM src", []
+    if k == "replace":
+        _need_col(arrow, step.get("column", ""))
+        col, find, put = _q(step["column"]), str(step.get("find") if step.get("find") is not None else ""), str(step.get("with") or "")
+        if step.get("whole", True):
+            # the whole value, any case: "N/A" → "" , "Untd Kingdom" → "United Kingdom"
+            return (f"SELECT * REPLACE (CASE WHEN lower(trim(CAST({col} AS VARCHAR))) = lower(trim(?)) THEN ? "
+                    f"ELSE CAST({col} AS VARCHAR) END AS {col}) FROM src"), [find, put]
+        if not find:
+            raise FeedProblem("Say what to replace.")
+        return f"SELECT * REPLACE (replace(CAST({col} AS VARCHAR), ?, ?) AS {col}) FROM src", [find, put]
+    if k == "unpivot":
+        names = [str(n) for n in step.get("columns") or []]
+        if not names:
+            raise FeedProblem("Pick the columns to turn into rows, like Jan, Feb and Mar.")
+        for n in names:
+            _need_col(arrow, n)
+        name_col = str(step.get("name") or "Attribute").strip() or "Attribute"
+        value_col = str(step.get("value") or "Value").strip() or "Value"
+        import pyarrow as pa
+        numeric = all(pa.types.is_integer(arrow.schema.field(n).type) or pa.types.is_floating(arrow.schema.field(n).type)
+                      or pa.types.is_decimal(arrow.schema.field(n).type) for n in names)
+        cast = "DOUBLE" if numeric else "VARCHAR"      # one column holds them all, so one type
+        inner = "SELECT * REPLACE (" + ", ".join(f"TRY_CAST({_q(n)} AS {cast}) AS {_q(n)}" for n in names) + ") FROM src"
+        return (f"UNPIVOT ({inner}) ON {', '.join(_q(n) for n in names)} "
+                f"INTO NAME {_q(name_col)} VALUE {_q(value_col)}"), []
+    if k == "group":
+        by = [str(n) for n in step.get("by") or []]
+        for n in by:
+            _need_col(arrow, n)
+        adds = []
+        for a in step.get("add") or []:
+            how = str((a or {}).get("how") or "sum")
+            if how not in GROUP_HOW:
+                raise FeedProblem(f"“{how}” is not a way to add up; use sum, avg, min, max, count or distinct.")
+            col = str(a.get("column") or "")
+            if how == "count" and not col:
+                expr = "count(*)"
+            else:
+                _need_col(arrow, col)
+                expr = GROUP_HOW[how].format(c=_q(col))
+            into = str(a.get("into") or (f"{how} of {col}" if col else "Count")).strip()
+            adds.append(f"{expr} AS {_q(into)}")
+        if not by and not adds:
+            raise FeedProblem("Say what to group by and what to add up.")
+        adds = adds or ["count(*) AS \"Count\""]
+        select = ", ".join([_q(n) for n in by] + adds)
+        return f"SELECT {select} FROM src" + (f" GROUP BY {', '.join(_q(n) for n in by)}" if by else ""), []
+    if k == "append":
+        ref = lookup_ref(str(step.get("dataset") or ""))
+        # by name: a column the other one lacks is left empty, a column only it has is added
+        return f"SELECT * FROM src UNION ALL BY NAME SELECT * FROM {ref}", []
+    if k == "fill_down":
+        names = [str(n) for n in (step.get("columns") or ([step["column"]] if step.get("column") else []))]
+        if not names:
+            raise FeedProblem("Pick the column to fill down.")
+        for n in names:
+            _need_col(arrow, n)
+        filled = ", ".join(
+            f"last_value(CASE WHEN {_q(n)} IS NULL OR CAST({_q(n)} AS VARCHAR) = '' THEN NULL ELSE {_q(n)} END IGNORE NULLS) "
+            f"OVER (ORDER BY {_q(_ROW)} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS {_q(n)}" for n in names)
+        return f"SELECT * EXCLUDE ({_q(_ROW)}) REPLACE ({filled}) FROM src ORDER BY {_q(_ROW)}", []
+    if k == "sort":
+        by = step.get("by") or []
+        parts = []
+        for b in by[:6]:
+            b = b if isinstance(b, dict) else {"column": b}
+            _need_col(arrow, str(b.get("column") or ""))
+            parts.append(f"{_q(b['column'])} {'DESC' if b.get('order') == 'desc' else 'ASC'} NULLS LAST")
+        if not parts:
+            raise FeedProblem("Say which column to sort by.")
+        return f"SELECT * FROM src ORDER BY {', '.join(parts)}", []
     raise FeedProblem(f"“{k}” is not a step Data Studio knows.")
 
 
@@ -190,7 +273,11 @@ def apply_steps(org_id: Any, cat: C.Catalogue, arrow: Any, steps: list[dict[str,
         try:
             for st in store.duck_setup(org_id):
                 con.execute(st)
-            con.register("src", arrow)
+            if step.get("kind") in ORDERED:
+                import pyarrow as pa
+                con.register("src", arrow.append_column(_ROW, pa.array(range(arrow.num_rows), type=pa.int64())))
+            else:
+                con.register("src", arrow)
             after = arrow_of(con.execute(sql, params))
         except FeedProblem:
             raise
@@ -214,7 +301,7 @@ def _norm(s: str) -> str:
 def suggest_mapping(columns: list[str], dest: C.RecordType, complete: Callable[..., str] | None = None,
                     samples: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Destination field → column. Same words first; the AI only for the rest."""
-    fields = [f for f in dest.fields if f.kind != "id" and not f.sensitive]
+    fields = [f for f in dest.fields if f.kind != "id" and not f.sensitive and not f.virtual]
     mapping: dict[str, str] = {}
     by_norm = {_norm(c): c for c in columns}
     for f in fields:
@@ -358,11 +445,30 @@ def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dic
     # A required field nothing is matched to is the app's to decide: it may fill
     # it itself (a created-at time, a default). Said, never guessed: if the app
     # does not, it refuses those rows when they are written, in its own words.
-    unmatched = [f.label for f in dest.fields if f.required and f.kind != "id" and not f.sensitive and f.name not in mapping]
+    unmatched = [f.label for f in dest.fields if f.required and f.kind != "id" and not f.sensitive and not f.virtual and f.name not in mapping]
     warnings = [f"Nothing is matched to {', '.join(unmatched)}. {dest.app_name} may fill "
                 f"{'it' if len(unmatched) == 1 else 'them'} itself; if not, it will refuse the rows when they are written."] if unmatched else []
     return {"new": new, "changed": changed, "removed": len(removed), "refused": refused, "rows": rows + removed,
             "to": dest.key, "warnings": warnings}
+
+
+def sample_changes(dest: C.RecordType, p: dict[str, Any], limit: int = 25) -> dict[str, Any]:
+    """The first rows of a plan as a person reads them: which record, and each field from what it is now to what it
+    would become. Nothing is written; this is the plan, said row by row."""
+    def label(name: str) -> str:
+        f = dest.field(name)
+        return f.label if f else name
+
+    out = []
+    for r in (p.get("rows") or [])[:limit]:
+        if r["action"] == "create":
+            out.append({"action": "create", "fields": [{"field": label(k), "after": v} for k, v in (r.get("data") or {}).items()]})
+        elif r["action"] == "update":
+            out.append({"action": "update", "fields": [{"field": label(k), "before": (r.get("before") or {}).get(k), "after": v}
+                                                       for k, v in (r.get("data") or {}).items()]})
+        else:
+            out.append({"action": "delete", "fields": [{"field": label(k), "before": v} for k, v in (r.get("before") or {}).items()]})
+    return {"changes": out, "changes_more": max(0, len(p.get("rows") or []) - limit)}
 
 
 async def write(db: Any, org_id: Any, project: Any, dest: C.RecordType, side: str, email: str, plan_: dict[str, Any],
@@ -440,6 +546,55 @@ async def run_scheduled(db: Any, sched: Any) -> str:
     return out.get("message") or "Ran."
 
 
+def source_digest(org_id: Any, cat: C.Catalogue, record_key: str) -> str | None:
+    """What the copy of this feed's source held at the last copy, or None when it was never recorded (a source read live)."""
+    from services.data_studio import store
+
+    r = cat.record(record_key)
+    if r is None or r.live:
+        return None
+    return (((store.manifest(org_id).get("apps") or {}).get(r.app) or {}).get("tables") or {}).get(r.table, {}).get("digest")
+
+
+async def run_on_changes(org_id: Any) -> list[dict[str, Any]]:
+    """After a copy of the apps' data: run each feed set to "run when the app's data changes" whose source now holds
+    something other than what it held when the feed last ran. A feed seen for the first time only notes what the source
+    holds (turning the choice on never writes anything by itself). One run per feed per copy, so a feed whose own output
+    feeds its source cannot run away."""
+    from database import async_session
+    from models.data_studio import StudioItem
+    from routers.data_studio_feeds import run_feed
+    from services.data_studio import runner as R
+
+    ran: list[dict[str, Any]] = []
+    async with async_session() as db:
+        feeds = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "feed",
+                                                           StudioItem.deleted_at.is_(None)))).scalars().all()
+        todo = [f for f in feeds if (f.body or {}).get("on_change") and not (f.body or {}).get("paused")]
+        if not todo:
+            return ran
+        ctx = await R.context(db, org_id)
+        for f in todo:
+            b = dict(f.body or {})
+            now = source_digest(org_id, ctx.cat, (b.get("from") or {}).get("record") or "")
+            if now is None:
+                continue
+            seen = (b.get("seen") or {}).get("digest")
+            if seen == now:
+                continue
+            if seen is None:
+                f.body = {**b, "seen": {"digest": now, "at": time.time()}}
+                await db.commit()
+                continue
+            out = await run_feed(db, org_id, f, by_user_id=f.owner_id, dry_run=False)
+            await db.refresh(f)
+            if out.get("status") == "done":
+                f.body = {**(f.body or {}), "seen": {"digest": now, "at": time.time()}}
+            ran.append({"feed": str(f.id), "status": out.get("status"), "message": out.get("message")})
+            await db.commit()
+    return ran
+
+
 # ── the AI: a step from words ──────────────────────────────────────────────
 
 STEP_SYSTEM = """You turn what a person wants done to a table into ONE clean-up step.
@@ -453,15 +608,23 @@ Reply with ONE JSON object, one of:
 {"kind":"dedupe","by":["<col>"]}
 {"kind":"fill_empty","column":"<col>","value":"..."}
 {"kind":"calc","into":"<new>","expression":"<arithmetic on \\"quoted column names\\">"}
-Use only column names given, exactly. For a currency rate you do not know, ask by replying {"ask":"<question>"}."""
+{"kind":"replace","column":"<col>","find":"<value>","with":"<value>","whole":true}   (whole false: replace the text wherever it appears)
+{"kind":"unpivot","columns":["<col>","<col>"],"name":"<column for the old column names>","value":"<column for their values>"}
+{"kind":"group","by":["<col>"],"add":[{"column":"<col>","how":"sum|avg|min|max|count|distinct","into":"<new name>"}]}
+{"kind":"append","dataset":"<a dataset's key from the list>"}
+{"kind":"fill_down","columns":["<col>"]}
+{"kind":"sort","by":[{"column":"<col>","order":"asc|desc"}]}
+Use only column names given, exactly; a dataset only by a key from the list. For a currency rate you do not know, ask by replying {"ask":"<question>"}."""
 
 
-def step_from_words(words: str, columns: list[str], complete: Callable[..., str] | None = None) -> dict[str, Any]:
+def step_from_words(words: str, columns: list[str], complete: Callable[..., str] | None = None,
+                    datasets: list[dict[str, str]] | None = None) -> dict[str, Any]:
     if complete is None:
         from services import llm_client
         complete = llm_client.complete
+    sets = f"\nDatasets: {json.dumps(datasets[:60])}" if datasets else ""
     reply = complete(system=STEP_SYSTEM, messages=[{"role": "user", "content":
-                     f"Columns: {json.dumps(columns)}\nWhat to do: {(words or '')[:400]}"}], max_tokens=600)
+                     f"Columns: {json.dumps(columns)}{sets}\nWhat to do: {(words or '')[:400]}"}], max_tokens=600)
     try:
         got = json.loads(reply[reply.index("{"): reply.rindex("}") + 1])
     except ValueError:
@@ -475,4 +638,6 @@ def step_from_words(words: str, columns: list[str], complete: Callable[..., str]
             check_expression(str(got.get("expression") or ""), columns)
         except FeedProblem as exc:
             return {"ask": str(exc)}
+    if got["kind"] in ("append", "lookup") and got.get("dataset") not in {d.get("key") for d in datasets or []}:
+        return {"ask": "Which dataset should its rows come from?"}
     return {"step": got}

@@ -45,8 +45,9 @@ describe("a comparison the report no longer supports is dropped, never sent to b
   it("keeps a target for one ungrouped number, with or without a period", () => {
     expect(consistent({ ...base, period: null, compare: { target: 5 } }).compare).toEqual({ target: 5 });
   });
-  it("drops a target once something is grouped or a second value is added", () => {
-    expect(consistent({ ...base, compare: { target: 5 }, dimensions: [{ field: "s" }] }).compare).toBeNull();
+  it("keeps a target beside one grouping (bars draw the target line), drops it at two or a second value", () => {
+    expect(consistent({ ...base, compare: { target: 5 }, dimensions: [{ field: "s" }] }).compare).toEqual({ target: 5 });
+    expect(consistent({ ...base, compare: { target: 5 }, dimensions: [{ field: "s" }, { field: "t" }] }).compare).toBeNull();
     expect(consistent({ ...base, compare: { target: 5 }, measures: [base.measures[0], { key: "m2", aggregation: "count" }] }).compare).toBeNull();
   });
   it("leaves a report with no comparison alone", () => {

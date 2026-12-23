@@ -41,10 +41,56 @@ AGGREGATIONS = ("count", "sum", "avg", "median", "min", "max", "distinct")
 BUCKETS = ("day", "week", "month", "quarter", "year")
 OPS = ("is", "is_not", "in", "gt", "gte", "lt", "lte", "between", "contains", "empty", "not_empty")
 WINDOWS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month", "last_7_days",
-           "last_30_days", "last_90_days", "this_quarter", "this_year", "last_year", "all")
+           "last_30_days", "last_90_days", "this_quarter", "this_year", "last_year",
+           # plan 2026-12-23 part C: so far this month, quarter or year, the quarter before, the twelve months to today
+           "month_to_date", "quarter_to_date", "year_to_date", "last_quarter", "last_12_months", "all")
 SHOWS = ("auto", "number", "bar", "line", "donut", "table",
          # plan 2026-12-22-data-studio-beyond.md part A: offered only where they fit the answer (`fits`)
-         "kpi", "area", "stacked", "combo", "scatter", "funnel", "treemap", "waterfall", "heatmap", "map")
+         "kpi", "area", "stacked", "combo", "scatter", "funnel", "treemap", "waterfall", "heatmap", "map",
+         # plan 2026-12-23 part B: rows grouped up to three deep, one grouping across, subtotals and a grand total
+         "matrix",
+         # plan 2026-12-23 part I: an ECharts option written as JSON (`visual`), bound to the answer's columns
+         "custom")
+#: How a value can be shown instead of as it is. A share is worked out in SQL; the rest (plan 2026-12-23 part C) along
+#: the first grouping, in the order shown, separately for each value of the second.
+SHOWN_AS = ("share", "running_total", "moving_average", "rank", "change", "pct_change")
+#: A matrix: row groupings, distinct values across, and the most lines read before saying it was cut.
+MATRIX_ROWS = 3
+MATRIX_HEADS = 50
+MATRIX_LINES = 5000
+#: What-if values a formula may name as `[Name]` (plan 2026-12-23 part F): a board's sliders, set by the viewer.
+MAX_PARAMS = 6
+_PARAM_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9 _%-]{0,39}$")
+
+
+def check_params(raw: Any) -> dict[str, float]:
+    """`{"Discount": 12}`: what-if values by name, each a finite number; anything else is a QueryProblem."""
+    if not raw:
+        return {}
+    if not isinstance(raw, dict) or len(raw) > MAX_PARAMS:
+        raise QueryProblem(f"A report takes at most {MAX_PARAMS} what-if values, each a name and a number.")
+    out = {}
+    for k, v in raw.items():
+        name = str(k).strip()
+        if not _PARAM_NAME.match(name):
+            raise QueryProblem(f"“{name[:40]}” can't be the name of a what-if value; use letters, numbers and spaces.")
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            raise QueryProblem(f"The what-if value “{name}” has to be a number.") from None
+        if f != f or abs(f) == float("inf"):
+            raise QueryProblem(f"The what-if value “{name}” has to be a number.")
+        out[name] = f
+    return out
+
+
+def _param_out(params: dict[str, float], name: str) -> Any:
+    """A what-if value as a formula reads it: a number written by Python from a float, never text a person typed."""
+    from services.data_studio import formula as FX
+    for k, v in (params or {}).items():
+        if k.lower() == name.lower():
+            return FX.Out(f"CAST({float(v)!r} AS DOUBLE)", FX.NUMBER)
+    return None
 #: A colour rule on a value: above or below a figure is good, a warning or bad.
 RULE_OPS = ("gt", "gte", "lt", "lte")
 TONES = ("good", "warn", "bad")
@@ -75,6 +121,80 @@ class CalcField:
 class QueryProblem(ValueError):
     """The object asks for something that is not there; the message says what
     is, in words a person can act on."""
+
+
+#: How far a report may reach through links: `carrierId.region` is one step, `claimId.carrierId.region` two.
+MAX_HOPS = 2
+
+
+@dataclass(frozen=True, eq=False)
+class PathField:
+    """A field of a record this one points at (plan 2026-12-23 part A): `carrierId.region` reads the claim's carrier's
+    region; `match_ab12cd34.country` reads the country the same customer has in another app, through a confirmed
+    cross-app link. It stands wherever a field does: grouped by, filtered on, added up, listed."""
+    name: str                     # the path as the report writes it
+    label: str
+    kind: str
+    hops: tuple                   # (link Field, the RecordType it points at), in order
+    final: Field
+    choices: tuple = ()
+    links_to: str = ""
+    sensitive: bool = False
+
+    @property
+    def virtual(self) -> bool:
+        return False
+
+
+def resolve_path(cat: Catalogue | None, record: RecordType, path: str) -> PathField:
+    """`link.field` (or `link.link.field`) from `record`, or a QueryProblem saying which step is not there."""
+    parts = [p for p in str(path or "").split(".")]
+    if cat is None or len(parts) < 2 or any(not p for p in parts):
+        raise QueryProblem(f"{record.label} has no field “{path}”{_nearest(str(path), record)}")
+    if len(parts) - 1 > MAX_HOPS:
+        raise QueryProblem(f"“{path}” reaches too far: a report can go through at most {MAX_HOPS} links.")
+    cur, hops = record, []
+    for step in parts[:-1]:
+        f = cur.field(step)
+        if f is None:
+            raise QueryProblem(f"{cur.label} has no field “{step}”{_nearest(step, cur)}")
+        if f.kind != "link" or not f.links_to:
+            raise QueryProblem(f"“{f.label}” in {cur.label} does not point at another record, so there is nothing to reach "
+                               f"through it.")
+        if f.sensitive:
+            raise QueryProblem(f"“{f.label}” is sensitive in {cur.app_name}, so Data Studio does not use it.")
+        target = cat.record(f.links_to)
+        if target is None:
+            raise QueryProblem(f"What “{f.label}” points at is not in Data Studio any more.")
+        hops.append((f, target))
+        cur = target
+    final = cur.field(parts[-1])
+    if final is None:
+        raise QueryProblem(f"{cur.label} has no field “{parts[-1]}”{_nearest(parts[-1], cur)}")
+    if final.sensitive:
+        raise QueryProblem(f"“{final.label}” is sensitive in {cur.app_name}, so Data Studio does not use it.")
+    if final.kind == "file":
+        raise QueryProblem(f"“{final.label}” holds files, which a report cannot add up or group by.")
+    through = " › ".join(h[0].label for h in hops)
+    return PathField(name=str(path), label=f"{final.label} ({through})", kind=final.kind, hops=tuple(hops), final=final,
+                     choices=tuple(final.choices), links_to=final.links_to)
+
+
+def reachable(cat: Catalogue, record: RecordType) -> list[PathField]:
+    """Every field one link away from `record`, as paths: what a person picks from under "Through …"."""
+    out = []
+    for f in record.fields:
+        if f.kind != "link" or not f.links_to or f.sensitive:
+            continue
+        target = cat.record(f.links_to)
+        for g in target.fields if target else []:
+            if g.sensitive or g.kind in ("file", "id") or g.virtual or g.name == "id":
+                continue
+            try:
+                out.append(resolve_path(cat, record, f"{f.name}.{g.name}"))
+            except QueryProblem:
+                continue
+    return out
 
 
 @dataclass
@@ -114,6 +234,8 @@ def _field(record: RecordType, name: Any, *, purpose: str, calcs: dict[str, Calc
     if calcs and str(name or "") in calcs:
         return calcs[str(name)]
     f = record.field(str(name or ""))
+    if f is None and "." in str(name or ""):
+        return resolve_path(getattr(record, "_cat", None), record, str(name))
     if f is None:
         raise QueryProblem(f"{record.label} has no field “{name}” to {purpose}{_nearest(str(name), record)}")
     if f.sensitive:
@@ -126,7 +248,13 @@ def lookup(record: RecordType, q: dict[str, Any], name: str) -> Any:
     for c in q.get("calcs") or []:
         if c["key"] == name:
             return CalcField(c["key"], c["label"], c["kind"], c["expression"])
-    return record.field(name)
+    f = record.field(name)
+    if f is None and "." in str(name or ""):
+        try:
+            return resolve_path(getattr(record, "_cat", None), record, str(name))
+        except QueryProblem:
+            return None
+    return f
 
 
 def _formula_names(record: RecordType) -> dict[str, Field]:
@@ -139,7 +267,7 @@ def _formula_names(record: RecordType) -> dict[str, Field]:
     return out
 
 
-def check_calcs(record: RecordType, raw: Any) -> list[dict[str, Any]]:
+def check_calcs(record: RecordType, raw: Any, params: dict[str, float] | None = None) -> list[dict[str, Any]]:
     """The report's calculations, each read and given a kind; a QueryProblem
     names the one that cannot be worked out, and why."""
     from services.data_studio import formula as FX
@@ -166,13 +294,13 @@ def check_calcs(record: RecordType, raw: Any) -> list[dict[str, Any]]:
                 return FX.Out('"calc"', earlier[n]["kind"])
             f = names.get(n)
             if f is None:
-                return None
+                return _param_out(params or {}, name)
             if f.sensitive:
                 raise FX.FormulaProblem(f"“{f.label}” is sensitive in {record.app_name}, so Data Studio does not use it.")
             return FX.Out(_q(f.name), _formula_kind(f))
         try:
             out, _ = FX.compile(str(c.get("expression") or ""), resolve,
-                                known=sorted({f.label for f in record.fields if not f.sensitive} | set(earlier)))
+                                known=sorted({f.label for f in record.fields if not f.sensitive} | set(earlier) | set(params or {})))
         except FX.FormulaProblem as exc:
             raise QueryProblem(f"“{label}”: {exc}") from None
         done.append({"key": key, "label": label, "expression": str(c.get("expression")).strip(), "kind": out.kind})
@@ -256,6 +384,21 @@ def _condition(record: RecordType, c: Any, cf: dict[str, CalcField]) -> dict[str
     return {"field": f.name, "op": op, "value": value}
 
 
+def _dimension(record: RecordType, d: Any, cf: dict[str, CalcField]) -> dict[str, Any]:
+    """One grouping, checked: a date is grouped by a step (a month unless said), an amount is never grouped."""
+    d = d if isinstance(d, dict) else {}
+    f = _field(record, d.get("field"), purpose="group by", calcs=cf)
+    bucket = d.get("bucket")
+    if f.kind in _DATES:
+        bucket = bucket if bucket in BUCKETS else "month"
+    elif bucket:
+        bucket = None
+    if f.kind in _NUMERIC + ("file",) and not isinstance(f, CalcField):
+        raise QueryProblem(f"Grouping by “{f.label}” would make one group per amount; "
+                           "group by something like a status, a name or a date instead.")
+    return {"field": f.name, "bucket": bucket}
+
+
 def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     """The object, made safe and complete, or a QueryProblem saying why not."""
     if not isinstance(q, dict):
@@ -266,8 +409,10 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     if record is None:
         names = ", ".join(r.label for r in cat.records()[:12])
         raise QueryProblem(f"There is no “{key}” in your data. You have: {names}.")
+    record._cat = cat          # so a field through a link (`carrierId.region`) can be read wherever a field is
 
-    calcs = check_calcs(record, q.get("calcs"))
+    params = check_params(q.get("params"))
+    calcs = check_calcs(record, q.get("calcs"), params)
     cf = {c["key"]: CalcField(c["key"], c["label"], c["kind"], c["expression"]) for c in calcs}
 
     # a list of records: these columns, in this order — no adding up
@@ -314,24 +459,36 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
                                    f"{ {'sum': 'added up', 'avg': 'averaged', 'median': 'given a middle value'}[agg] }.")
             if agg in ("min", "max") and f.kind not in _NUMERIC + _DATES:
                 raise QueryProblem(f"“{f.label}” has no smallest or largest.")
-        shown_as = "share" if m.get("as") == "share" and agg in ("count", "sum", "distinct") else None
+        shown_as = m.get("as") if m.get("as") in SHOWN_AS else None
+        if shown_as == "share" and agg not in ("count", "sum", "distinct"):
+            shown_as = None                 # a share of an average adds up to nothing
+        over = None
+        if shown_as == "moving_average":
+            try:
+                over = max(2, min(int(m.get("over") or 3), 12))
+            except (TypeError, ValueError):
+                raise QueryProblem("A moving average is over a number of steps, like 3.") from None
         measures.append({"key": mkey, "aggregation": agg, "field": f.name if f else None,
-                         **({"as": shown_as} if shown_as else {}), **({"term": agg_term} if agg_term else {})})
+                         **({"as": shown_as} if shown_as else {}), **({"over": over} if over else {}),
+                         **({"term": agg_term} if agg_term else {})})
     if len(measures) > 6:
         raise QueryProblem("A report shows at most six values at once.")
 
-    dims = []
-    for d in ([] if columns else (q.get("dimensions") or [])[:2]):
-        f = _field(record, (d or {}).get("field"), purpose="group by", calcs=cf)
-        bucket = d.get("bucket")
-        if f.kind in _DATES:
-            bucket = bucket if bucket in BUCKETS else "month"
-        elif bucket:
-            bucket = None
-        if f.kind in _NUMERIC + ("file",) and not isinstance(f, CalcField):
-            raise QueryProblem(f"Grouping by “{f.label}” would make one group per amount; "
-                               "group by something like a status, a name or a date instead.")
-        dims.append({"field": f.name, "bucket": bucket})
+    matrix = not columns and q.get("show") == "matrix"
+    dims = [_dimension(record, d, cf) for d in ([] if columns else (q.get("dimensions") or [])[:MATRIX_ROWS if matrix else 2])]
+    across = None
+    if matrix and isinstance(q.get("across"), dict) and q["across"].get("field"):
+        across = _dimension(record, q["across"], cf)
+        if any(d["field"] == across["field"] and d["bucket"] == across["bucket"] for d in dims):
+            raise QueryProblem("The grouping across is already one of the rows; pick another.")
+    if matrix:
+        if not dims:
+            raise QueryProblem("A matrix needs a grouping for its rows, like the region or the month.")
+        if any(m.get("as") for m in measures):
+            raise QueryProblem("A matrix shows each value as it is, with its subtotals; take out the share or the running total.")
+    if not dims and any(m.get("as") in SHOWN_AS[1:] for m in measures):
+        raise QueryProblem("A running total, a moving average, a rank or a change runs along a grouping; "
+                           "group by something first, like the month.")
 
     where, used_terms, said = [], {}, {}
     for c in q.get("where") or []:
@@ -361,20 +518,30 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         period = {"field": f.name, "window": window, "range": rng}
 
     compare = _check_compare(q.get("compare"), period, measures, dims, columns)
+    if matrix and compare:
+        raise QueryProblem("A matrix is not set beside an earlier period; take out the comparison, or show it as a table.")
 
     sort = q.get("sort") if isinstance(q.get("sort"), dict) else None
     keys = {m["key"] for m in measures} | {d["field"] for d in dims} | set(columns)
     if sort and sort.get("by") not in keys:
         sort = None
     limit = max(1, min(int(q.get("limit") or (LIST_LIMIT if columns else MAX_LIMIT if dims else 1)), MAX_LIMIT))
-    show = "table" if columns and q.get("show") != "map" else q.get("show") if q.get("show") in SHOWS else "auto"
+    show = "table" if columns and q.get("show") not in ("map", "custom") else q.get("show") if q.get("show") in SHOWS else "auto"
     out = {"from": {"record": record.key}, "measures": measures, "dimensions": dims,
            "where": where, "period": period, "sort": sort, "limit": limit, "show": show}
+    if across:
+        out["across"] = across
+    if show == "custom":
+        from services.data_studio import visuals as V
+        try:
+            out["visual"] = V.clean(q.get("visual"))
+        except V.VisualProblem as exc:
+            raise QueryProblem(str(exc)) from exc
     rules = _check_rules(q.get("rules"), measures)
     if rules:
         out["rules"] = rules
     an = q.get("analyse")
-    if isinstance(an, dict) and (an.get("trend") or an.get("forecast")):
+    if isinstance(an, dict) and (an.get("trend") or an.get("forecast")) and not matrix:
         try:
             steps = max(0, min(int(an.get("forecast") or 0), 12))
         except (TypeError, ValueError):
@@ -382,6 +549,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         out["analyse"] = {"trend": bool(an.get("trend")), "forecast": steps}
     if calcs:
         out["calcs"] = calcs
+    if params:
+        out["params"] = params
     if columns:
         out["columns"] = columns
     if compare:
@@ -511,9 +680,24 @@ def comparison_period(p: dict[str, Any], mode: str, today: dt.date | None = None
     t = today or dt.date.today()
     lo, hi = current_period(p, t)
     window = p.get("window") if not (p.get("range") or {}).get("from") and not (p.get("range") or {}).get("to") else None
-    if mode == "last_year":
+    def so_far(months: int) -> tuple[dt.date, dt.date]:
+        # the same stretch so many months before: up to and with the day that matches the last day passed, never past
+        # the start of this one (30 March is set beside all of February, not 1 to 28 February)
+        return _add_months(lo, -months), min(_add_months(hi - dt.timedelta(days=1), -months) + dt.timedelta(days=1), lo)
+
+    if window and window.endswith("_to_date") and (mode == "last_year" or window == "year_to_date"):
+        (plo, phi), said = so_far(12), "the same stretch last year"
+    elif mode == "last_year":
         plo, phi = _add_months(lo, -12), _add_months(hi, -12)
         said = "the same period last year"
+    elif window == "month_to_date":
+        (plo, phi), said = so_far(1), "the same days of the month before"
+    elif window == "quarter_to_date":
+        (plo, phi), said = so_far(3), "the same days of the quarter before"
+    elif window == "last_quarter":
+        plo, phi, said = _add_months(lo, -3), lo, "the quarter before"
+    elif window == "last_12_months":
+        plo, phi, said = _add_months(lo, -12), lo, "the twelve months before"
     elif window in ("this_month", "last_month"):
         plo, phi, said = _add_months(lo, -1), lo, "the month before"
     elif window == "this_quarter":
@@ -563,7 +747,7 @@ def _with_comparison(org_id: Any, cat: Catalogue, checked: "Checked", allowed: A
     con = duckdb.connect()
     try:
         register(con, prep)
-        before = [[_json(v) for v in r] for r in con.execute(sql, params).fetchall()]
+        before = shown_as(checked.q, cols, [[_json(v) for v in r] for r in con.execute(sql, params).fetchall()])
     except duckdb.Error as exc:
         raise QueryProblem(said_plainly(exc, checked, cat)) from exc
     finally:
@@ -632,6 +816,17 @@ def window_range(window: str, today: dt.date | None = None) -> tuple[dt.date | N
         s = dt.date(t.year, 3 * ((t.month - 1) // 3) + 1, 1)
         e = dt.date(t.year + (s.month == 10), (s.month + 3 - 1) % 12 + 1, 1)
         return s, e
+    if window == "last_quarter":
+        e = dt.date(t.year, 3 * ((t.month - 1) // 3) + 1, 1)
+        return _add_months(e, -3), e
+    if window == "month_to_date":
+        return month0, t + dt.timedelta(days=1)
+    if window == "quarter_to_date":
+        return dt.date(t.year, 3 * ((t.month - 1) // 3) + 1, 1), t + dt.timedelta(days=1)
+    if window == "year_to_date":
+        return dt.date(t.year, 1, 1), t + dt.timedelta(days=1)
+    if window == "last_12_months":
+        return _add_months(t, -12) + dt.timedelta(days=1), t + dt.timedelta(days=1)
     if window == "this_year":
         return dt.date(t.year, 1, 1), dt.date(t.year + 1, 1, 1)
     if window == "last_year":
@@ -669,6 +864,8 @@ class _Sql:
         self.q = q or {}
         self._calc_sql: dict[str, str] = {}
         self.joins: list[str] = []
+        #: (alias of the row, link field) → alias of the row it points at, so each step is joined once
+        self._linked: dict[tuple[str, str], str] = {}
         self.params: list[Any] = []
         #: `slices.Slice` (record key → ids it may read, or None for all); None reads every row.
         self.allowed = allowed
@@ -678,7 +875,10 @@ class _Sql:
         self.setup: list[str] = list(store.duck_setup(org_id))
 
     def source(self, record: RecordType) -> str:
-        """Where a record type's rows are read: the copy, or the source itself when read live."""
+        """Where a record type's rows are read: the copy, the source itself when read live, or each part of a combined record."""
+        if record.union:
+            from services.data_studio import combined
+            return combined.sql(self, record)
         if record.live:
             from services.data_studio import sources
             alias = "live_" + "".join(c for c in record.app if c.isalnum())
@@ -707,7 +907,44 @@ class _Sql:
     def col(self, f: Any) -> str:
         if isinstance(f, CalcField):
             return f"({self.calc(f)})"
+        if isinstance(f, PathField):
+            return self.through(f)
+        if getattr(f, "virtual", False):
+            return "t." + _q(f.via_mine)           # the value this record keeps that the link matches on
         return "t." + _q(f.name)
+
+    def link(self, at: str, f: Field, target: RecordType) -> str:
+        """The alias of `target`'s row that `f` (a field of the row at `at`) points at, joined once per step.
+
+        One row per step, never more, so a count or a sum cannot grow by joining: a plain link reads the row whose id
+        it holds; a confirmed cross-app link reads one row of the other app per shared value. Each joined record is
+        read with the person's own row rules there: a row they may not see joins as nothing ("(none)")."""
+        key = (at, f.name)
+        if key in self._linked:
+            return self._linked[key]
+        alias = f"j{len(self.joins) + 1}"
+        if f.virtual:
+            theirs = f"lower(trim(CAST(s.{_q(f.via_theirs)} AS VARCHAR)))"
+            limit = self.restrict("s", target)
+            inner = (f"SELECT * FROM {self.source(target)} AS s WHERE {theirs} IS NOT NULL AND {theirs} <> ''"
+                     + (f" AND {limit}" if limit else "")
+                     + f" QUALIFY row_number() OVER (PARTITION BY {theirs} ORDER BY s.\"id\") = 1")
+            self.joins.append(f"LEFT JOIN ({inner}) AS {alias} ON lower(trim(CAST({alias}.{_q(f.via_theirs)} AS VARCHAR))) "
+                              f"= lower(trim(CAST({at}.{_q(f.via_mine)} AS VARCHAR)))")
+        else:
+            limit = self.restrict(alias, target)
+            self.joins.append(f"LEFT JOIN {self.source(target)} AS {alias} "
+                              f"ON CAST({alias}.\"id\" AS VARCHAR) = CAST({at}.{_q(f.name)} AS VARCHAR)"
+                              + (f" AND {limit}" if limit else ""))
+        self._linked[key] = alias
+        return alias
+
+    def through(self, p: "PathField") -> str:
+        """A field reached through links, as SQL: the steps joined in order, then the field of the last row."""
+        at = "t"
+        for f, target in p.hops:
+            at = self.link(at, f, target)
+        return f"{at}.{_q(p.final.name)}"
 
     def calc(self, c: CalcField) -> str:
         """A calculation as SQL over this report's rows — read by `formula`, never run as written."""
@@ -728,7 +965,7 @@ class _Sql:
                 return FX.Out(f"({self.calc(earlier[n])})", earlier[n].kind)
             f = names.get(n)
             if f is None:
-                return None
+                return _param_out(self.q.get("params") or {}, name)
             return FX.Out(self.shown(f) if f.kind == "link" else self.col(f), _formula_kind(f))
         out, _ = FX.compile(c.expression, resolve)
         self._calc_sql[c.name] = out.sql
@@ -740,11 +977,13 @@ class _Sql:
             target = self.cat.record(f.links_to)
             lab = label_field(target) if target else None
             if target and lab:
-                alias = f"j{len(self.joins) + 1}"
-                limit = self.restrict(alias, target)
-                self.joins.append(f"LEFT JOIN {self.source(target)} AS {alias} "
-                                  f"ON CAST({alias}.\"id\" AS VARCHAR) = CAST({self.col(f)} AS VARCHAR)"
-                                  + (f" AND {limit}" if limit else ""))
+                if isinstance(f, PathField):          # reached through links, and itself a link: one step further
+                    at = "t"
+                    for h, t in f.hops:
+                        at = self.link(at, h, t)
+                    alias = self.link(at, f.final, target)
+                else:
+                    alias = self.link("t", f, target)
                 return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
         return self.col(f)
 
@@ -807,13 +1046,14 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
         f = s.field(name)
         select.append(f"{s.shown(f)} AS c{i}")
         cols.append({"key": name, "label": f.label, "kind": f.kind, "role": "column"})
-    for i, d in enumerate(q["dimensions"]):
+    groupings = list(q["dimensions"]) + ([q["across"]] if q.get("across") else [])
+    for i, d in enumerate(groupings):
         f = s.field(d["field"])
         expr = s.bucket(f, d["bucket"]) if d["bucket"] else s.shown(f)
         select.append(f"{expr} AS d{i}")
         group.append(f"d{i}")
         cols.append({"key": d["field"], "label": f.label, "kind": "date" if d["bucket"] else f.kind,
-                     "bucket": d["bucket"], "role": "dimension"})
+                     "bucket": d["bucket"], "role": "dimension", **({"across": True} if d is q.get("across") else {})})
     def added_up(agg: str, fname: str | None, where: list[dict[str, Any]]) -> str:
         f = s.field(fname) if fname else None
         expr = {"count": "count(*)", "distinct": f"count(DISTINCT {s.col(f)})" if f else "count(*)"}.get(agg)
@@ -838,18 +1078,33 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
             s.params.extend(s.params[bound:])      # the number is written twice below, so its conditions' values are bound twice
             expr = f"round(100.0 * {expr} / NULLIF(sum({expr}) OVER (), 0), 1)"
         select.append(f"{expr} AS {_q(m['key'])}")
-        kind = "percent" if m.get("as") == "share" or m["aggregation"] == "rate" else \
+        kind = "percent" if m.get("as") in ("share", "pct_change") or m["aggregation"] == "rate" else \
+            "number" if m.get("as") == "rank" else \
             f.kind if f and m["aggregation"] in ("sum", "avg", "median", "min", "max") else "number"
-        cols.append({"key": m["key"], "label": measure_label(r, m, q), "kind": kind, "role": "measure"})
+        cols.append({"key": m["key"], "label": measure_label(r, m, q), "kind": kind, "role": "measure",
+                     # how it was added up, so a printed total adds what can be added and leaves the rest
+                     "aggregation": m["aggregation"], **({"as": m["as"]} if m.get("as") else {})})
     conds = [s.cond(c) for c in checked.conditions()]
     if q["period"]:
         conds += s.period(q["period"])
     own = s.restrict("t", r)
     if own:
         conds.append(own)
+    matrix = q.get("show") == "matrix" and bool(group)
+    if matrix:
+        # which groupings a line was added up over: a bit per grouping, the first the highest (GROUPING in DuckDB)
+        select.append(f"grouping({', '.join(group)}) AS _g")
     sql = f"SELECT {', '.join(select)} FROM {s.source(r)} AS t " + " ".join(s.joins)
     if conds:
         sql += " WHERE " + " AND ".join(conds)
+    if matrix:
+        rows_g, across_g = group[:len(q["dimensions"])], group[len(q["dimensions"]):]
+        sets = []
+        for n in range(len(rows_g), -1, -1):        # every depth of the rows, each with and without the grouping across
+            sets += [rows_g[:n] + across_g] + ([rows_g[:n]] if across_g else [])
+        sql += " GROUP BY GROUPING SETS (" + ", ".join("(" + ", ".join(g) + ")" for g in sets) + ")"
+        # the most added-up lines first, so a cut drops detail and never a total
+        return sql + f" ORDER BY _g DESC LIMIT {MATRIX_LINES + 1}", s.params, cols, {"tables": s.tables, "setup": s.setup}
     if group:
         sql += " GROUP BY " + ", ".join(group)
     sort = q.get("sort")
@@ -896,12 +1151,20 @@ def lock_to_the_copy(con: Any) -> None:
     con.execute("SET lock_configuration=true")
 
 
-def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) -> dict[str, Any]:
+#: The most rows a paged report prints (plan 2026-12-23 part G); a screen answer stops at MAX_LIMIT.
+PAGED_MAX = 20_000
+
+
+def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, most: int | None = None) -> dict[str, Any]:
     """Answer a report object: columns, rows, the chart to draw, and how.
-    `allowed` (a `slices.Slice`) limits every record read to the ids it names."""
+    `allowed` (a `slices.Slice`) limits every record read to the ids it names. `most` reads past the screen's limit,
+    up to PAGED_MAX rows, for a paged report; the answer says when there were more (`cut`)."""
     import duckdb
 
     checked = check(cat, q)
+    if most and checked.q.get("show") != "matrix":
+        most = max(1, min(int(most), PAGED_MAX))
+        checked.q["limit"] = most + 1           # one more than printed, to know whether there were more
     sql, params, cols, tables = compile_sql(org_id, cat, checked, allowed)
     con = duckdb.connect()
     try:
@@ -912,10 +1175,21 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
     finally:
         con.close()
     rows = [[_json(v) for v in row] for row in raw]
+    cut = bool(most) and checked.q.get("show") != "matrix" and len(rows) > int(most)
+    if cut:
+        rows = rows[:int(most)]
+        checked.q["limit"] = int(most)
+    grid = None
+    if checked.q.get("show") == "matrix" and rows and len(rows[0]) > len(cols):
+        grid = matrix_of(checked.q, cols, rows)
+        rows = [r[:-1] for r in rows[:MATRIX_LINES] if r[-1] == 0]      # the detail, for a table and the exports
+    rows = shown_as(checked.q, cols, rows)
     said = ""
     if checked.q.get("compare"):
         cols, rows, said = _with_comparison(org_id, cat, checked, allowed, cols, rows)
     can = fits(checked.q, cols, rows)
+    if checked.q.get("show") == "custom":
+        can = ["custom", *can]           # a chart its author wrote fits what its author bound it to
     chart = pick_chart(checked.q, cols, rows)
     note = None
     if chart not in can:
@@ -925,13 +1199,150 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
         chart = can[0]
     out = {"query": checked.q, "columns": cols, "rows": rows, "chart": chart, "fits": can,
            "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    if cut:
+        out["cut"] = True
+    if chart == "custom":
+        from services.data_studio import visuals as V
+        try:
+            out["visual"] = V.bind(checked.q["visual"], cols)
+        except V.VisualProblem as exc:
+            raise QueryProblem(str(exc)) from exc
     from services.data_studio import analysis as AN
-    seen = AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
+    seen = None if grid is not None else AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
     if seen:
         out["analysis"] = seen
     if note:
         out["note"] = note
+    if grid is not None:
+        out["matrix"] = grid
+        if grid["cut"] or grid["heads_cut"]:
+            out["note"] = ("Only part of it is shown: " + ("the first " + f"{MATRIX_LINES:,}" + " lines" if grid["cut"] else "")
+                           + (" and " if grid["cut"] and grid["heads_cut"] else "")
+                           + (f"the {MATRIX_HEADS} largest columns" if grid["heads_cut"] else "")
+                           + ". Filter it, or group by fewer things.")
+    if chart == "map" and not checked.q.get("columns") and not lat_lng(cols):
+        # one place per group (a country): a bubble at its middle; nothing placed is said as a bar, never an empty map
+        from services.data_studio import places
+
+        out["map"] = places.locate(cols, rows)
+        if not out["map"]["points"]:
+            out["chart"] = next((c for c in can if c != "map"), "table")
     return out
+
+
+def _num(v: Any) -> float | None:
+    try:
+        return None if v is None or isinstance(v, bool) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _along(how: str, vals: list[float | None], over: int) -> list[Any]:
+    """One value shown another way, along the rows of one series in the order they are shown."""
+    out: list[Any] = []
+    if how == "running_total":
+        run_ = 0.0
+        for v in vals:
+            run_ += v or 0.0
+            out.append(round(run_, 6))
+    elif how == "moving_average":
+        for n in range(len(vals)):
+            seen = [v for v in vals[max(0, n - over + 1):n + 1] if v is not None]
+            out.append(round(sum(seen) / len(seen), 6) if seen else None)
+    elif how == "rank":
+        known = sorted((v for v in vals if v is not None), reverse=True)
+        out = [None if v is None else known.index(v) + 1 for v in vals]
+    elif how in ("change", "pct_change"):
+        prev: float | None = None
+        for n, v in enumerate(vals):
+            if n == 0 or v is None or prev is None:
+                out.append(None)
+            else:
+                out.append(round(v - prev, 6) if how == "change" else _pct(v, prev))
+            prev = v
+    return out
+
+
+def shown_as(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -> list[list[Any]]:
+    """Each value asked to be shown as a running total, a moving average, a rank or a change, worked out along the
+    first grouping in the order shown, separately for each value of the second (plan 2026-12-23 part C)."""
+    m_idx = [i for i, c in enumerate(cols) if c.get("role") == "measure"]
+    todo = [(i, m) for i, m in zip(m_idx, q.get("measures") or []) if m.get("as") in SHOWN_AS[1:]]
+    if not todo or not rows:
+        return rows
+    rest = [i for i, c in enumerate(cols) if c.get("role") == "dimension"][1:]
+    series: dict[tuple, list[int]] = {}
+    for n, r in enumerate(rows):
+        series.setdefault(tuple(r[i] for i in rest), []).append(n)
+    out = [list(r) for r in rows]
+    for i, m in todo:
+        for members in series.values():
+            for n, v in zip(members, _along(m["as"], [_num(rows[n][i]) for n in members], m.get("over") or 3)):
+                out[n][i] = v
+    return out
+
+
+def matrix_of(q: dict[str, Any], cols: list[dict[str, Any]], raw: list[list[Any]]) -> dict[str, Any]:
+    """A matrix from GROUPING SETS lines: the row groupings nested, a column per value across, a subtotal for every
+    group above the deepest, a total per column and a grand total (plan 2026-12-23 part B)."""
+    nd = len(q["dimensions"])
+    has_across = bool(q.get("across"))
+    k = nd + (1 if has_across else 0)
+    meas = [c for c in cols if c.get("role") == "measure"]
+    cut = len(raw) > MATRIX_LINES
+    at: dict[tuple, dict[str, Any]] = {}
+    for r in raw[:MATRIX_LINES]:
+        g, vals = int(r[-1]), r[:-1]
+        depth = next((j for j in range(nd) if g & (1 << (k - 1 - j))), nd)     # how many row groupings this line keeps
+        whole = not has_across or bool(g & 1)
+        line = at.setdefault((depth, tuple(vals[:depth])), {"cells": {}, "all": None})
+        if whole:
+            line["all"] = vals[k:]
+        else:
+            line["cells"][vals[nd]] = vals[k:]
+    first = 0
+    sort = q.get("sort") or {}
+    m_keys = [c["key"] for c in meas]
+    if sort.get("by") in m_keys:
+        first = m_keys.index(sort["by"])
+
+    def size(line: dict[str, Any] | None) -> float:
+        v = _num(((line or {}).get("all") or [None] * len(meas))[first])
+        return v if v is not None else float("-inf")
+
+    grand = at.get((0, ()), {"cells": {}, "all": None})
+    heads = list(grand["cells"])
+    if has_across:
+        a = q["across"]
+        heads.sort(key=lambda h: (h is None, str(h)) if a.get("bucket") else (-(_num(grand["cells"][h][first]) or 0.0)))
+    heads_cut = len(heads) > MATRIX_HEADS
+    heads = heads[:MATRIX_HEADS]
+
+    def children(depth: int, prefix: tuple) -> list[tuple]:
+        kids = [key for (d, key) in at if d == depth + 1 and key[:depth] == prefix]
+        dim = q["dimensions"][depth]
+        if dim.get("bucket"):
+            kids.sort(key=lambda key: (key[-1] is None, str(key[-1])))
+        elif sort.get("by") == dim["field"]:
+            kids.sort(key=lambda key: (key[-1] is None, str(key[-1])), reverse=sort.get("order") != "asc")
+        else:
+            kids.sort(key=lambda key: size(at.get((depth + 1, key))), reverse=sort.get("order") != "asc")
+        return kids
+
+    lines: list[dict[str, Any]] = []
+
+    def walk(depth: int, prefix: tuple) -> None:
+        for key in children(depth, prefix):
+            line = at[(depth + 1, key)]
+            lines.append({"at": list(key), "level": depth + 1, "total": depth + 1 < nd,
+                          "cells": [line["cells"].get(h) for h in heads], "all": line["all"]})
+            if depth + 1 < nd:
+                walk(depth + 1, key)
+
+    walk(0, ())
+    return {"rows": cols[:nd], "across": cols[nd] if has_across else None, "values": meas, "heads": heads,
+            "lines": lines, "grand": {"cells": [grand["cells"].get(h) for h in heads], "all": grand["all"]},
+            "cut": cut, "heads_cut": heads_cut}
 
 
 # ── drilling (plan 2026-12-22-data-studio-beyond.md part B) ────────────────
@@ -1124,7 +1535,8 @@ def _json(v: Any) -> Any:
 SHOW_WORDS = {"number": "one number", "kpi": "a number against its target", "bar": "bars", "line": "a line",
               "area": "an area", "donut": "a ring", "table": "a table", "stacked": "stacked bars",
               "combo": "bars with a line", "scatter": "dots", "funnel": "a funnel", "treemap": "blocks",
-              "waterfall": "a waterfall", "heatmap": "a heat map", "map": "a map"}
+              "waterfall": "a waterfall", "heatmap": "a heat map", "map": "a map", "matrix": "a matrix",
+              "custom": "a custom chart"}
 
 
 def lat_lng(cols: list[dict[str, Any]]) -> tuple[int, int] | None:
@@ -1160,6 +1572,8 @@ def fits(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -
                 out += ["line", "area", "bar", "waterfall"]
             else:
                 out += ["bar"]
+                if dims[0].get("kind") == "place" and n >= 1:
+                    out.append("map")           # a bubble per country (places.locate)
                 if 2 <= n <= 6:
                     out.append("donut")
                 if 2 <= n <= 12:
@@ -1173,6 +1587,8 @@ def fits(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -
     elif len(dims) == 2 and len(meas) == 1:
         # the second grouping is the series: a line (or a band) each over time, else a stack per bar
         out += ["line", "area", "stacked", "heatmap"] if timed else ["stacked", "heatmap"]
+    if not any(c.get("role") == "compare" for c in cols) and not any(m.get("as") for m in q.get("measures") or []):
+        out.append("matrix")          # rows nested with subtotals: any grouping that adds up as it is
     out.append("table")
     return list(dict.fromkeys(out))
 
@@ -1180,7 +1596,7 @@ def fits(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -
 def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -> str:
     """The chart for the shape (spec §3.4), unless the object asks for one."""
     if q.get("columns"):
-        return "map" if q.get("show") == "map" else "table"
+        return q["show"] if q.get("show") in ("map", "custom") else "table"
     if q.get("show") and q["show"] != "auto":
         return q["show"]
     dims = [c for c in cols if c["role"] == "dimension"]
@@ -1191,6 +1607,8 @@ def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[An
         return "number" if len(rows) == 1 and len(shown) == 1 else "table"
     if dims[0].get("bucket"):
         return "line"
+    if len(dims) == 1 and dims[0].get("kind") == "place" and len(rows) >= 2:
+        return "map"            # places → map (spec §3.4)
     if len(dims) == 1 and not dims[0].get("bucket") and 2 <= len(rows) <= 6 \
             and any(c["role"] == "measure" and c["kind"] == "percent" for c in cols):
         return "donut"          # parts of a whole (spec §3.4): a share, a few categories
@@ -1201,22 +1619,33 @@ def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[An
 
 # ── words ──────────────────────────────────────────────────────────────────
 
+def _as_label(m: dict[str, Any]) -> str:
+    return {"share": " (% of all)", "running_total": " (running total)", "rank": " (rank)", "change": " (change)",
+            "pct_change": " (% change)", "moving_average": f" ({m.get('over') or 3}-step average)"}.get(m.get("as") or "", "")
+
+
 def measure_label(r: RecordType, m: dict[str, Any], q: dict[str, Any] | None = None) -> str:
     if m.get("term"):
-        return f"{m['term']} (% of all)" if m.get("as") == "share" else str(m["term"])
+        return f"{m['term']}{_as_label(m)}"
     f = lookup(r, q or {}, m["field"]) if m.get("field") else None
     name = f.label.lower() if f else ""
     text = {"count": f"Number of {r.label.lower()} records",
             "sum": f"Total {name}", "avg": f"Average {name}", "median": f"Middle {name}",
             "min": f"Smallest {name}", "max": f"Largest {name}",
             "distinct": f"Different {name}"}[m["aggregation"]].strip()
-    return f"{text} (% of all)" if m.get("as") == "share" else text
+    return text + _as_label(m)
 
 
 def _value(v: Any) -> str:
     if isinstance(v, list):
         return ", ".join(str(x) for x in v[:-1]) + (" or " if len(v) > 1 else "") + str(v[-1]) if v else "nothing"
     return f"“{v}”" if isinstance(v, str) else str(v)
+
+
+def _as_words(m: dict[str, Any]) -> str:
+    return {"share": " as a share of the whole", "running_total": " as a running total", "rank": " ranked from the largest",
+            "change": " as the change from the one before", "pct_change": " as the % change from the one before",
+            "moving_average": f" as an average of up to {m.get('over') or 3} steps"}.get(m.get("as") or "", "")
 
 
 def how(checked: Checked) -> str:
@@ -1227,14 +1656,13 @@ def how(checked: Checked) -> str:
         f = lookup(r, q, m["field"]) if m.get("field") else None
         label = f.label.lower() if f else ""
         if m.get("term"):
-            verbs.append(f"worked out {m['term']} as your organisation agreed"
-                         + (" as a share of the whole" if m.get("as") == "share" else ""))
+            verbs.append(f"worked out {m['term']} as your organisation agreed" + _as_words(m))
             continue
         verbs.append({"count": "counted the records", "sum": f"added up {label}", "avg": f"averaged {label}",
                       "median": f"took the middle value of {label}",
                       "min": f"took the smallest {label}", "max": f"took the largest {label}",
                       "distinct": f"counted the different values of {label}"}[m["aggregation"]]
-                     + (" as a share of the whole" if m.get("as") == "share" else ""))
+                     + _as_words(m))
     if q.get("columns"):
         shown = [lookup(r, q, c).label for c in q["columns"]]
         text = f"I listed {', '.join(shown[:-1]) + ' and ' if len(shown) > 1 else ''}{shown[-1]} from {r.label} ({r.app_name})"
@@ -1271,6 +1699,15 @@ def how(checked: Checked) -> str:
             f = lookup(r, q, d["field"])
             parts.append(f"{d['bucket']} of {f.label.lower()}" if d["bucket"] else f.label.lower())
         text += ", grouped by " + " and ".join(parts)
+    if q.get("across"):
+        a = q["across"]
+        f = lookup(r, q, a["field"])
+        text += f", with a column for each {a['bucket'] + ' of ' if a['bucket'] else ''}{f.label.lower()}"
+    if q.get("show") == "matrix" and q["dimensions"]:
+        text += ", with subtotals and a grand total"
     for c in q.get("calcs") or []:
         text += f"; {c['label']} is {c['expression']}"
+    used = [k for k in (q.get("params") or {}) if any(f"[{k.lower()}]" in c["expression"].lower() for c in q.get("calcs") or [])]
+    if used:
+        text += "; with " + " and ".join(f"{k} at {q['params'][k]:g}" for k in used)
     return text + "."

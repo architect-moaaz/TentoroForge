@@ -1,7 +1,7 @@
 // Data Studio — what the backend answers (backend/routers/data_studio.py).
 import { api } from "@/lib/api";
 
-export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent";
+export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent" | "place";
 
 export interface StudioField {
   name: string;
@@ -22,6 +22,10 @@ export interface StudioRecord {
   cut: boolean;
   fields: StudioField[];
   links: string[];
+  /** Fields one link away (`customerId.tier`), offered under "Through …" (plan 2026-12-23 part A). */
+  through?: (Omit<StudioField, "sensitive"> & { via: string })[];
+  /** A combined record: several kinds of record from different apps read as one. */
+  combined?: { parts: string[] };
 }
 
 export interface StudioApp {
@@ -70,12 +74,19 @@ export interface Freshness {
 
 /** Every way an answer can be drawn (backend query.SHOWS). The engine says which fit each answer (`fits`). */
 export type ChartKind = "number" | "kpi" | "bar" | "line" | "area" | "donut" | "table" | "stacked" | "combo" | "scatter"
-  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map";
+  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map" | "matrix" | "custom";
 export const CHART_WORDS: Record<ChartKind, string> = {
   number: "Number", kpi: "Against target", bar: "Bars", line: "Line", area: "Area", donut: "Ring", table: "Table",
   stacked: "Stacked bars", combo: "Bars and line", scatter: "Dots", funnel: "Funnel", treemap: "Blocks",
-  waterfall: "Waterfall", heatmap: "Heat map", map: "Map",
+  waterfall: "Waterfall", heatmap: "Heat map", map: "Map", matrix: "Matrix", custom: "Custom chart",
 };
+
+/** A matrix (backend query.matrix_of): nested row groupings, a column per value across, subtotals and a grand total. */
+export interface MatrixLine { at: unknown[]; level: number; total: boolean; cells: (unknown[] | null)[]; all: unknown[] | null }
+export interface MatrixData {
+  rows: Column[]; across: Column | null; values: Column[]; heads: unknown[];
+  lines: MatrixLine[]; grand: { cells: (unknown[] | null)[]; all: unknown[] | null }; cut: boolean; heads_cut: boolean;
+}
 
 /** A value above or below a figure shown good, as a warning, or bad (backend query._check_rules). */
 export interface ColourRule { measure: string; op: "gt" | "gte" | "lt" | "lte"; value: number; tone: "good" | "warn" | "bad" }
@@ -112,6 +123,8 @@ export interface Explanation {
   label: string; kind: FieldKind; now: number; before: number; change: number; pct: number | null; against: string; said: string;
   splits: { label: string; share: number; top: unknown[]; groups: { group: unknown; now: number; before: number; change: number }[] }[];
 }
+/** Countries placed for the bubble map (backend places.locate). */
+export interface MapData { points: { code: string; name: string; lat: number; lng: number; value: number }[]; unplaced: string[] }
 
 export interface Answer extends Freshness {
   kind: "answer";
@@ -126,6 +139,13 @@ export interface Answer extends Freshness {
   note?: string;
   analysis?: Analysis;
   how: string;
+  /** For a map: one point per country at its middle (no coastlines), and the values that were not a country. */
+  map?: MapData;
+  matrix?: MatrixData;
+  /** A custom chart: the ECharts option as the engine cleaned and bound it (backend visuals.py). */
+  visual?: Record<string, unknown>;
+  /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
+  keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
 
 export interface Clarify {
@@ -224,7 +244,7 @@ export interface Me {
 }
 
 export interface ItemSummary {
-  id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed"; name: string; folder_id: string | null;
+  id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed" | "combined"; name: string; folder_id: string | null;
   owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
@@ -275,7 +295,8 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
-  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
+  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string; map?: MapData; matrix?: MatrixData;
+  visual?: Record<string, unknown>;
   error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;
@@ -289,6 +310,14 @@ export interface BoardView { id: string; name: string; filters: BoardFilter[]; p
 /** How a board is laid out and looks, kept in its body beside the tiles (backend items._clean_board). */
 export interface BoardLook {
   pages?: BoardPage[]; layout?: "flow" | "free"; theme?: ThemeId; density?: "comfortable" | "compact"; views?: BoardView[];
+  params?: BoardParam[]; switches?: BoardSwitch[];
+}
+/** A what-if value a viewer slides; a formula names it as [Name] (backend items._clean_params). */
+export interface BoardParam { id: string; name: string; min: number; max: number; step: number; value: number }
+/** Which field (a grouping) or which number (a value) the tiles of one kind of record use, picked by the viewer. */
+export interface BoardSwitch {
+  id: string; name: string; record?: string; slot?: "value" | "grouping";
+  options: { label: string; field?: string | null; aggregation?: string }[]; value: number;
 }
 
 export type ThemeId = "studio" | "ocean" | "forest" | "sunset" | "berry" | "mono" | "contrast";
@@ -355,6 +384,8 @@ export interface Drill { tile: string; steps: DrillStep[] }
 export interface RunResult {
   tiles: Tile[]; filters: BoardFilter[]; period: string | null; fresh: string; notes: string[];
   rows_mode: "own" | "same" | "link"; filter_options: FilterOption[];
+  /** The what-if values and switch picks the answer used, by id. */
+  params?: Record<string, number>; switches?: Record<string, number>;
 }
 
 const FINER: Record<string, string> = { year: "quarter", quarter: "month", month: "day", week: "day" };
@@ -419,6 +450,7 @@ export interface SourceView extends ItemSummary {
 }
 export const FORMATS = [
   { id: "pdf", name: "PDF", about: "Every tile, with the filters and how fresh the data is on the cover." },
+  { id: "paged", name: "Paged report (PDF)", about: "Every row of one report to 20,000, for paper: headings on each page, page numbers, totals at the end." },
   { id: "xlsx", name: "Excel", about: "A sheet per tile with its data and an Excel chart." },
   { id: "csv", name: "CSV", about: "The rows behind one report." },
   { id: "png", name: "Picture (PNG)", about: "The whole board, sharp enough for slides." },
@@ -427,7 +459,28 @@ export const FORMATS = [
 
 const b2 = (orgId: string) => `/api/orgs/${orgId}/studio`;
 
+export interface AccessRequest {
+  id: string; item_id: string; item_name: string; item_kind: string; who: string;
+  level: "viewer" | "editor"; note: string; status: "pending" | "approved" | "declined";
+  asked_at: string | null; decided_by: string | null; decided_at: string | null;
+}
+
+export interface MatchSide { record: string; field: string; label: string; field_label?: string }
+export interface MatchProposal { a: MatchSide; b: MatchSide; matched_on: string; rate: number; shared: number; of: number; say: string }
+export interface MatchAnswered { id: string; status: "yes" | "no" | "unsure"; matched_on: string | null; rate: number | null; shared: number | null; of: number | null; a: MatchSide; b: MatchSide; in_use: boolean }
+
 export const studio2 = {
+  matches: (orgId: string) => api.get<{ proposals: MatchProposal[]; answered: MatchAnswered[] }>(`${b2(orgId)}/matches`),
+  answerMatch: (orgId: string, a: MatchSide, b: MatchSide, answer: "yes" | "no" | "unsure") =>
+    api.post<MatchAnswered>(`${b2(orgId)}/matches`, { a: { record: a.record, field: a.field }, b: { record: b.record, field: b.field }, answer }),
+  removeMatch: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/matches/${id}`),
+  combinedDraft: (orgId: string, records: string[]) =>
+    api.post<{ fields: { name: string; label: string; kind: string }[]; parts: { record: string; fields: Record<string, string> }[] }>(`${b2(orgId)}/combined/draft`, { records }),
+  askAccess: (orgId: string, id: string, body: { level?: "viewer" | "editor"; note?: string }) =>
+    api.post<AccessRequest>(`${b2(orgId)}/items/${id}/access-requests`, body),
+  accessRequests: (orgId: string) => api.get<{ waiting: AccessRequest[]; mine: AccessRequest[] }>(`${b2(orgId)}/access-requests`),
+  decideAccess: (orgId: string, requestId: string, approve: boolean) =>
+    api.post<AccessRequest>(`${b2(orgId)}/access-requests/${requestId}/decision`, { approve }),
   items: (orgId: string, kind?: string) => api.get<ItemSummary[]>(`${b2(orgId)}/items${kind ? `?kind=${kind}` : ""}`),
   item: (orgId: string, id: string) => api.get<Item>(`${b2(orgId)}/items/${id}`),
   create: (orgId: string, body: { kind: string; name: string; body: Record<string, unknown>; folder_id?: string | null }) =>
@@ -465,8 +518,11 @@ export const studio2 = {
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
-  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null } = {}) =>
+  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null;
+    params?: Record<string, number> | null; switches?: Record<string, number> | null; published?: boolean } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
+  /** A board's draft and published stages: turn them on or off, publish a version (the latest by default). */
+  stage: (orgId: string, id: string, body: { on?: boolean; publish?: number }) => api.post<Item>(`${b2(orgId)}/items/${id}/stage`, body),
   explain: (orgId: string, query: Record<string, unknown>) => api.post<Explanation>(`${b2(orgId)}/explain`, { query }),
   drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>
     api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to }),
@@ -541,7 +597,9 @@ export const WINDOWS: { id: string; label: string }[] = [
   { id: "all", label: "All time" }, { id: "today", label: "Today" }, { id: "this_week", label: "This week" },
   { id: "last_week", label: "Last week" }, { id: "this_month", label: "This month" }, { id: "last_month", label: "Last month" },
   { id: "last_7_days", label: "Last 7 days" }, { id: "last_30_days", label: "Last 30 days" }, { id: "last_90_days", label: "Last 90 days" },
-  { id: "this_quarter", label: "This quarter" }, { id: "this_year", label: "This year" }, { id: "last_year", label: "Last year" },
+  { id: "this_quarter", label: "This quarter" }, { id: "last_quarter", label: "Last quarter" }, { id: "this_year", label: "This year" },
+  { id: "last_year", label: "Last year" }, { id: "month_to_date", label: "Month so far" }, { id: "quarter_to_date", label: "Quarter so far" },
+  { id: "year_to_date", label: "Year so far" }, { id: "last_12_months", label: "Last 12 months" },
 ];
 
 

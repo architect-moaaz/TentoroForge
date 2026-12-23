@@ -144,6 +144,54 @@ def with_filters(cat: Catalogue, q: dict[str, Any], filters: list[dict[str, Any]
 MAX_DRILLS = 6
 
 
+def with_choices(cat: Catalogue, q: dict[str, Any], body: dict[str, Any], params: dict[str, Any] | None,
+                 switches: dict[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
+    """The tile's object with the board's what-if values and switches (plan 2026-12-23 part F) as the viewer set them:
+    each what-if value, kept inside its range, is there for a formula to name; a switch puts the field it is set to
+    in place of the tile's first value or first grouping, on every tile that reads that kind of record."""
+    q = copy.deepcopy(q)
+    said: list[str] = []
+    chosen = {}
+    for p in body.get("params") or []:
+        v = (params or {}).get(p["id"], p.get("value"))
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            v = float(p.get("value") or 0)
+        if v != v:
+            v = float(p.get("value") or 0)
+        chosen[p["name"]] = max(float(p["min"]), min(float(p["max"]), v))
+    if chosen:
+        q["params"] = {**(q.get("params") or {}), **chosen}
+    r = cat.record(((q.get("from") or {}).get("record")) or "")
+    for s in body.get("switches") or []:
+        if r is None or s.get("record") != r.key:
+            continue
+        opts = s.get("options") or []
+        try:
+            pick = int((switches or {}).get(s["id"], s.get("value") or 0))
+        except (TypeError, ValueError):
+            pick = 0
+        opt = opts[pick] if 0 <= pick < len(opts) else (opts[0] if opts else None)
+        if not opt:
+            continue
+        try:
+            f = Q.lookup(r, q, opt["field"]) if opt.get("field") else None
+        except Q.QueryProblem:
+            f = None
+        if opt.get("field") and f is None:
+            said.append(f"“{s['name']}” is set to {opt['label']}, which this report cannot use")
+            continue
+        if s.get("slot") == "grouping" and q.get("dimensions"):
+            q["dimensions"] = [{"field": opt["field"], "bucket": None}] + list(q["dimensions"][1:])
+        elif s.get("slot") == "value" and q.get("measures"):
+            first = q["measures"][0]
+            agg = opt.get("aggregation") or ("count" if not opt.get("field") else
+                                             "sum" if f is not None and f.kind in ("money", "number") else "distinct")
+            q["measures"] = [{"key": first.get("key") or "m1", "aggregation": agg, "field": opt.get("field")}] + list(q["measures"][1:])
+    return q, said
+
+
 def drill_steps(drill: dict[str, Any]) -> list[dict[str, Any]]:
     """A drill's steps, in order: one (`at`, `to`), or several to drill again from a drill."""
     steps = drill.get("steps") if isinstance(drill.get("steps"), list) else [{"at": drill.get("at"), "to": drill.get("to")}]
@@ -162,7 +210,8 @@ def tile_query(tile: dict[str, Any], reports: dict[str, dict[str, Any]]) -> dict
 def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, dict[str, Any]], *,
         allowed: Any = None, filters: list[dict[str, Any]] | None = None, period: str | None = None,
         cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None,
-        page: str | None = None) -> dict[str, Any]:
+        page: str | None = None, params: dict[str, Any] | None = None,
+        switches: dict[str, Any] | None = None, most: int | None = None) -> dict[str, Any]:
     """Every tile's answer. `filters`/`period` override the board's own (the
     viewer's choices in the filter bar); `cut` is a link's fixed cut. `drill`
     ({"tile", "at", "to"}, or {"tile", "steps": [{"at", "to"}, ...]} to drill
@@ -191,6 +240,7 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
             tiles.append({**out, "error": "This report was deleted or you cannot open it."})
             continue
         q2, skipped = with_filters(cat, q, use_filters, use_period, cut)
+        q2, unswitched = with_choices(cat, q2, body, params, switches)
         try:
             if drill:
                 said = []
@@ -199,9 +249,14 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
                     q2 = d["query"]
                     said.append(d["said"])
                 out["drilled"] = "; then ".join(said)
-            res = Q.run(org_id, cat, q2, allowed=allowed)
+            res = Q.run(org_id, cat, q2, allowed=allowed, most=most)
+            if res.get("cut"):
+                out["cut"] = True
             out.update({"columns": res["columns"], "rows": res["rows"], "chart": res["chart"], "how": res["how"],
                         "fits": res["fits"],
+                        **({"map": res["map"]} if res.get("map") else {}),
+                        **({"matrix": res["matrix"]} if res.get("matrix") else {}),
+                        **({"visual": res["visual"]} if res.get("visual") else {}),
                         "title": t.get("title") or res["columns"][-1]["label"] if res["columns"] else t.get("title")})
             if res["query"].get("rules"):
                 out["rules"] = res["query"]["rules"]
@@ -209,7 +264,8 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
                 out["analysis"] = res["analysis"]
                 out["analyse"] = res["query"].get("analyse")
             notes = ([res["note"]] if res.get("note") else []) + \
-                (["Not filtered by " + ", ".join(skipped) + " — this report has no such field."] if skipped else [])
+                (["Not filtered by " + ", ".join(skipped) + " — this report has no such field."] if skipped else []) + \
+                ([s + "." for s in unswitched])
             if notes:
                 out["note"] = " ".join(notes)
         except Q.QueryProblem as exc:
@@ -219,7 +275,18 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
         tiles.append(out)
     if drill and not tiles:
         raise Q.QueryProblem("That tile is not on this board.")
-    return {"tiles": tiles, "filters": use_filters, "period": use_period, **({"page": on} if on else {})}
+    return {"tiles": tiles, "filters": use_filters, "period": use_period, **({"page": on} if on else {}),
+            **({"params": {p["id"]: with_choices(cat, {}, {"params": [p]}, params, None)[0]["params"][p["name"]]
+                           for p in body.get("params") or []}} if body.get("params") else {}),
+            **({"switches": {s["id"]: _pick(s, switches) for s in body.get("switches") or []}} if body.get("switches") else {})}
+
+
+def _pick(s: dict[str, Any], switches: dict[str, Any] | None) -> int:
+    try:
+        n = int((switches or {}).get(s["id"], s.get("value") or 0))
+    except (TypeError, ValueError):
+        n = 0
+    return n if 0 <= n < len(s.get("options") or []) else 0
 
 
 def filter_options(cat: Catalogue, body: dict[str, Any], reports: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:

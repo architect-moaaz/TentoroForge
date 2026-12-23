@@ -205,3 +205,72 @@ async def test_hostile_filters_on_an_editable_link_are_refused_in_words_never_ru
         assert r.status_code < 500
     finally:
         await anyone.aclose()
+
+
+# ── two workers share one count ─────────────────────────────────────────────────────────────────
+
+class _SortedSets:
+    """Just enough of Redis's sorted sets for `Tries` (one shared instance = one Redis server)."""
+
+    def __init__(self):
+        self.data = {}
+
+    def zadd(self, k, m):
+        self.data.setdefault(k, {}).update(m)
+
+    def zremrangebyscore(self, k, lo, hi):
+        self.data[k] = {m: sc for m, sc in self.data.get(k, {}).items() if not (lo <= sc <= hi)}
+
+    def zcard(self, k):
+        return len(self.data.get(k, {}))
+
+    def zpopmax(self, k):
+        d = self.data.get(k, {})
+        if d:
+            d.pop(max(d, key=d.get))
+
+    def zrange(self, k, a, b, withscores=False):
+        return sorted(self.data.get(k, {}).items(), key=lambda x: x[1])[a:b + 1]
+
+    def expire(self, k, s):
+        pass
+
+    def scan_iter(self, pattern):
+        return [k for k in list(self.data) if k.startswith(pattern.rstrip("*"))]
+
+    def delete(self, k):
+        self.data.pop(k, None)
+
+
+def test_a_second_worker_does_not_get_the_limit_again(monkeypatch):
+    """The image runs two workers. Tries counted in one worker's memory must stop the other worker's too."""
+    L.Tries._client = _SortedSets()
+    try:
+        worker_a = L.Tries(3, 600, name="t_shared")
+        worker_b = L.Tries(3, 600, name="t_shared")  # a second process: its own memory, the same Redis
+        for _ in range(3):
+            worker_a.add("link-1")
+        assert worker_a.spent("link-1")
+        assert worker_b.spent("link-1"), "the other worker started counting from zero"
+        assert not worker_b.spent("link-2")
+        worker_b.give_back("link-1")
+        assert not worker_b.spent("link-1")
+        worker_a.forget()
+        assert not worker_b.spent("link-1")
+    finally:
+        L.Tries._client = None
+
+
+def test_a_redis_that_does_not_answer_leaves_each_worker_counting_alone(monkeypatch):
+    class Dead:
+        def __getattr__(self, name):
+            raise ConnectionError("no redis")
+
+    L.Tries._client = Dead()
+    try:
+        t = L.Tries(2, 600, name="t_dead")
+        t.add("k")
+        t.add("k")
+        assert t.spent("k")  # still limited, from this process's own count
+    finally:
+        L.Tries._client = None

@@ -8,10 +8,12 @@ import { ApiError } from "@/lib/api";
 import { download, FORMATS, studio2 } from "@/lib/data-studio";
 import { btn, Busy, Dialog, field, Notice, pick } from "@/components/data-studio/kit";
 
-const ICON: Record<string, typeof FileText> = { pdf: FileText, xlsx: FileSpreadsheet, csv: Sheet, png: FileImage, pptx: Presentation };
+const ICON: Record<string, typeof FileText> = { pdf: FileText, paged: FileText, xlsx: FileSpreadsheet, csv: Sheet, png: FileImage, pptx: Presentation };
 
-export function ExportMenu({ orgId, itemId, name, filters, period, canSchedule, onClose }: {
+export function ExportMenu({ orgId, itemId, name, filters, period, params, switches, canSchedule, onClose }: {
   orgId: string; itemId: string; name: string; filters?: { label: string; value: unknown }[] | null; period?: string | null;
+  /** The viewer's what-if values and switch picks: the file shows what the screen shows. */
+  params?: Record<string, number>; switches?: Record<string, number>;
   canSchedule: boolean; onClose: () => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -20,7 +22,7 @@ export function ExportMenu({ orgId, itemId, name, filters, period, canSchedule, 
   const go = async (format: string) => {
     setBusy(format); setError(null); setDone(null);
     try {
-      await download(`/api/orgs/${orgId}/studio/items/${itemId}/export`, { format, filters, period }, `${name}.${format}`);
+      await download(`/api/orgs/${orgId}/studio/items/${itemId}/export`, { format, filters, period, params, switches }, `${name}.${format === "paged" ? "pdf" : format}`);
       setDone(format);
     } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   };

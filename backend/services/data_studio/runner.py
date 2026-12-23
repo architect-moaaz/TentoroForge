@@ -61,22 +61,39 @@ async def reader_for_user(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUI
     return Reader(email=str(getattr(user, "email", "") or ""), sees_all=role in ("owner", "admin"), who=who)
 
 
+#: How many links away a question can read: a field two links away (`query.MAX_HOPS`), shown by its label one further.
+REACH = 3
+
+
 def touched(cat: Catalogue, queries: list[dict[str, Any]]) -> list[Any]:
-    """Every record type the queries read, linked ones included."""
+    """Every record type the queries can read: the one asked about, every record up to `REACH` links away (a field
+    through links, plan 2026-12-23 part A) and every part of a combined record. Row rules are worked out for each of
+    these; a record left out here would be read whole."""
     out: dict[str, Any] = {}
+    todo: list[tuple[Any, int]] = []
     for q in queries:
         r = cat.record(((q or {}).get("from") or {}).get("record") or "")
-        if r is None:
+        if r is not None:
+            todo.append((r, 0))
+    while todo:
+        r, depth = todo.pop()
+        if r.key in out and depth >= out[r.key][1]:
             continue
-        out[r.key] = r
-        for f in r.fields:
-            if f.links_to and cat.record(f.links_to):
-                out[f.links_to] = cat.record(f.links_to)
-    return list(out.values())
+        out[r.key] = (r, depth)
+        for p in r.union or []:
+            part = cat.record(str(p.get("record") or ""))
+            if part is not None:
+                todo.append((part, depth))            # a part is the combined record itself, not a step away
+        if depth < REACH:
+            for f in r.fields:
+                target = cat.record(f.links_to) if f.links_to else None
+                if target is not None:
+                    todo.append((target, depth + 1))
+    return [r for r, _ in out.values()]
 
 
 async def slice_for(db: AsyncSession, ctx: Context, reader: Reader, queries: list[dict[str, Any]]) -> slices.Slice:
-    records = touched(ctx.cat, queries)
+    records = [r for r in touched(ctx.cat, queries) if not r.union]   # a combined record is read through its parts
     apps = [r for r in records if not r.app.startswith(("src_", "feed_"))]
     out = await slices.for_person(db, email=reader.email, sees_all=reader.sees_all, records=apps,
                                   projects=ctx.projects, sources=ctx.sources())
@@ -164,11 +181,17 @@ async def reports_of(db: AsyncSession, org_id: uuid.UUID, body: dict[str, Any]) 
 async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Reader | None,
                    filters: list[dict[str, Any]] | None = None, period: str | None = None,
                    cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None,
-                   page: str | None = None) -> dict[str, Any]:
+                   page: str | None = None, params: dict[str, Any] | None = None,
+                   switches: dict[str, Any] | None = None, most: int | None = None,
+                   draft: bool = False) -> dict[str, Any]:
     """A report's or a board's answer, as a board-shaped result ({"tiles": [...]}). With `drill`, only the drilled
     tile. The records behind a number are shown only when the rows are the viewer's own: a board that shows its
     owner's numbers, or a link, shares numbers, not the owner's records."""
     ctx = await context(db, org_id)
+    if not draft:
+        # what a board's viewers see: its published version when it has stages (an editor asks for the draft)
+        from services.data_studio import items as I
+        item = await I.live(db, item)
     body = item.body or {}
     if item.kind == "report":
         board = {"tiles": [{"id": "t1", "kind": "report", "title": item.name, "query": body.get("query"), "w": 4, "h": 2}],
@@ -185,7 +208,8 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
                              "Drill down instead, or ask the owner.")
     allowed = await slice_for(db, ctx, reader, queries)
     result = await asyncio.to_thread(B.run, org_id, ctx.cat, board, reports, allowed=allowed,
-                                     filters=filters, period=period, cut=cut, drill=drill, page=page)
+                                     filters=filters, period=period, cut=cut, drill=drill, page=page,
+                                     params=params, switches=switches, most=most)
     apps = {r.app for r in (ctx.cat.record(((q.get("from") or {}).get("record")) or "") for q in queries) if r}
     result["fresh"] = fresh_text(ctx, apps)
     result["notes"] = list(dict.fromkeys(allowed.notes))

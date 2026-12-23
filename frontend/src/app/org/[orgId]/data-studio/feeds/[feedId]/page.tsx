@@ -15,7 +15,7 @@ import { useDebounced } from "@/components/data-studio/ReportBuilder";
 import { Badge, btn, Busy, field, MenuItem, More, Notice, Spinner, StudioPage } from "@/components/data-studio/kit";
 
 type Step = Record<string, any> & { kind: string };
-type Body = { from: { record: string }; steps: Step[]; to: Record<string, any>; mapping: Record<string, string>; promoted?: boolean; paused?: boolean };
+type Body = { from: { record: string }; steps: Step[]; to: Record<string, any>; mapping: Record<string, string>; promoted?: boolean; paused?: boolean; on_change?: boolean };
 
 const STEP_WORDS: Record<string, (s: Step) => string> = {
   keep_where: (s) => `Keep rows where ${(s.where ?? []).map((w: any) => `${w.column} ${w.op} ${w.value ?? ""}`).join(" and ")}`,
@@ -28,6 +28,12 @@ const STEP_WORDS: Record<string, (s: Step) => string> = {
   dedupe: (s) => `Remove duplicates by ${(s.by ?? []).join(", ") || "every column"}`,
   fill_empty: (s) => `Fill empty “${s.column}” with “${s.value}”`,
   calc: (s) => `Add “${s.into}” = ${s.expression}`,
+  replace: (s) => `Replace ${s.whole === false ? "" : "the value "}“${s.find}” in “${s.column}” with “${s.with ?? ""}”`,
+  unpivot: (s) => `Turn ${(s.columns ?? []).join(", ")} into rows of “${s.name ?? "Attribute"}” and “${s.value ?? "Value"}”`,
+  group: (s) => `Group by ${(s.by ?? []).join(", ") || "nothing"} and add up ${(s.add ?? []).map((a: any) => `${a.how} of ${a.column ?? "rows"}`).join(", ") || "a count"}`,
+  append: (s) => `Add the rows of ${s.dataset}`,
+  fill_down: (s) => `Fill ${(s.columns ?? [s.column]).join(", ")} down from the row above`,
+  sort: (s) => `Sort by ${(s.by ?? []).map((b: any) => `${b.column ?? b}${b.order === "desc" ? " (largest first)" : ""}`).join(", ")}`,
 };
 
 function Stage({ n, title, children, className = "" }: { n: number; title: string; children: React.ReactNode; className?: string }) {
@@ -180,7 +186,7 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
           <form className="flex items-center gap-2 rounded-xl bg-ds-wash p-1.5 pl-3" onSubmit={(e) => { e.preventDefault(); if (words.trim()) addStep.mutate(); }}>
             <Sparkles className="h-4 w-4 shrink-0 text-ds-act" aria-hidden="true" />
             <label htmlFor="step-words" className="sr-only">Add a step in words</label>
-            <input id="step-words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="For example: split the full name, keep only this year"
+            <input id="step-words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="For example: split the full name, turn the month columns into rows, fill the region down"
               className="h-9 min-w-0 flex-1 bg-transparent text-sm text-ds-ink outline-none placeholder:text-ds-ink-3" />
             <button type="submit" disabled={addStep.isPending || !words.trim()} className={btn("secondary", "sm")}><Busy on={addStep.isPending} />Add</button>
           </form>
@@ -269,11 +275,38 @@ function Feed({ orgId, feedId }: { orgId: string; feedId: string }) {
               <ul className="space-y-1">{pv.plan.refused_rows.slice(0, 5).map((r: any, i: number) => <li key={i}><b>{r.reason}</b> <span className="opacity-80">{JSON.stringify(r.row).slice(0, 140)}</span></li>)}</ul>
             </div>
           )}
+          {pv.plan?.changes?.length > 0 && (
+            <details className="rounded-xl border border-ds-line bg-ds-paper p-3.5 text-[13px] text-ds-ink-2" data-testid="exact-changes">
+              <summary className="cursor-pointer font-medium text-ds-ink">Exactly what would change ({pv.plan.changes.length}{pv.plan.changes_more ? ` of ${pv.plan.changes.length + pv.plan.changes_more}` : ""} shown)</summary>
+              <p className="mt-1.5">Nothing is written by looking at this. The app’s own rules and workflows run only when the feed really runs.</p>
+              <ul className="mt-2 space-y-2.5">
+                {pv.plan.changes.map((c: any, i: number) => (
+                  <li key={i}>
+                    <b className="text-ds-ink">{c.action === "create" ? "New record" : c.action === "update" ? "Changed record" : "Removed record"}</b>
+                    <ul className="mt-0.5 space-y-0.5">
+                      {c.fields.map((f: any, j: number) => (
+                        <li key={j}>{f.field}: {c.action === "create" ? <span className="text-ds-good">{String(f.after ?? "—")}</span>
+                          : c.action === "delete" ? <span className="text-ds-bad">{String(f.before ?? "—")}</span>
+                          : <><span className="line-through opacity-70">{String(f.before ?? "—")}</span> → <span className="text-ds-ink">{String(f.after ?? "—")}</span></>}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {pv.workflows && (pv.workflows.created?.length || pv.workflows.updated?.length) ? (
             <p className="text-[13px] text-ds-ink-2">The app’s workflows that will run: {[...(pv.workflows.created ?? []).map((w: string) => `${w} (for each new record)`), ...(pv.workflows.updated ?? []).map((w: string) => `${w} (for each change)`)].join("; ")}.</p>
           ) : null}
         </Stage>
       )}
+      <label className="flex items-start gap-2.5 rounded-xl border border-ds-line bg-ds-paper px-4 py-3 text-[14px] text-ds-ink-2">
+        <input type="checkbox" className="mt-1 accent-[var(--ds-act)]" checked={!!body.on_change} onChange={(e) => setBody({ ...body, on_change: e.target.checked })} />
+        <span>
+          <span className="font-medium text-ds-ink">Run this when the app’s data changes</span>
+          <span className="block text-[13px]">After each copy of your apps’ data, this runs if the rows it reads are new or changed. Turning it on writes nothing by itself. Save the feed to keep the choice.</span>
+        </span>
+      </label>
       {!isNew && <Runs orgId={orgId} itemId={feedId} canUndo />}
     </StudioPage>
   );

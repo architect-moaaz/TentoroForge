@@ -82,7 +82,7 @@ async def deliver(db: Any, sched: Any) -> str:
         await alerts.stop(db, sched, "The person who set this up is no longer in the organisation. "
                                      "An owner or admin can schedule it again.", tell_admins=True)
         return sched.last_result
-    result = await R.run_item(db, sched.org_id, item, viewer=creator)
+    result = await R.run_item(db, sched.org_id, item, viewer=creator, most=X.most_rows(sched.format or "pdf"))
     data = await asyncio.to_thread(X.make, sched.format or "pdf", item.name, result, who="Data Studio (scheduled)",
                                    fresh=result.get("fresh") or "", filters_text=_filters_text(result),
                                    complete=llm_client.complete if sched.format == "pptx" else None)

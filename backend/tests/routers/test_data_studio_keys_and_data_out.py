@@ -127,8 +127,15 @@ async def test_odata_lists_describes_and_serves_each_report_tile_and_dataset(stu
         assert sorted(r["region"] for r in sales) == ["Jeddah", "Riyadh", "Riyadh"] and set(sales[0]) == {"Row", "region"}
         page = (await t.get(f"{root}/{names[2]}?$top=2", headers=h)).json()
         assert len(page["value"]) == 2 and "@odata.nextLink" not in page, "$top asked for two: no more pages"
-        filt = await t.get(f"{root}/{names[0]}?$filter=status eq 'Open'", headers=h)
-        assert filt.status_code == 501 and "$filter" in filt.json()["error"]["message"]
+        filt = (await t.get(f"{root}/{names[0]}?$filter=status eq 'Open'", headers=h)).json()["value"]
+        assert [(r["status"], r["n"]) for r in filt] == [("Open", 1.0)], "Excel's filter, folded into the request"
+        riy = (await t.get(f"{root}/{names[2]}?$filter=amount gt 0 and contains(region,'Riy')&$orderby=amount desc", headers=h)).json()
+        assert len(riy["value"]) == 2 and all(r["region"] == "Riyadh" for r in riy["value"])
+        assert [r["amount"] for r in riy["value"]] == sorted((r["amount"] for r in riy["value"]), reverse=True)
+        lower = await t.get(f"{root}/{names[0]}?$filter=tolower(status) eq 'open'", headers=h)
+        assert lower.status_code == 501 and "tolower" in lower.json()["error"]["message"], "never ignored: refused in words"
+        assert (await t.get(f"{root}/{names[0]}?$filter=nope eq 1", headers=h)).status_code == 400
+        assert (await t.get(f"{root}/{names[0]}?$expand=x", headers=h)).status_code == 501
         assert (await t.get(f"{root}/Nothing", headers=h)).status_code == 404
         assert (await t.get(f"{root}/{names[0]}?$select=nope", headers=h)).status_code == 400
 
@@ -222,6 +229,7 @@ def test_postgres_replaces_only_a_table_it_made(monkeypatch):
         def close(self): pass
 
     monkeypatch.setattr(sources, "guard_host", lambda h: h)
+    monkeypatch.setattr(sources, "pinned", lambda h: "203.0.113.7")      # the checked address (no lookup in a test)
     monkeypatch.setattr(X, "execute_values", lambda cur, st, rows, page_size=0: inserted.extend(rows))
     arrow = pa.table({"region": ["Riyadh", "Jeddah"], "amount": [100.0, 250.0], "closed": [True, False]})
     cfg = {"host": "db.example.com", "database": "bi", "user": "u", "password": "p"}

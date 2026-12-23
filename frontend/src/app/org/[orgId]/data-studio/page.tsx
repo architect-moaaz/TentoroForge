@@ -9,6 +9,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronDown, Download, LayoutGrid, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify, type ColourRule } from "@/lib/data-studio";
+import { RequestsWaiting } from "@/components/data-studio/AccessAsk";
 import { ItemList } from "@/components/data-studio/ItemList";
 import { useOverview, useRefresh } from "@/components/data-studio/StudioHeader";
 import { AnswerChart, Insights, Sentence } from "@/components/data-studio/AnswerChart";
@@ -134,6 +135,7 @@ function Ask({ orgId }: { orgId: string }) {
 
       {!answers.length && !ask.isPending && (
         <div className="space-y-10 pt-2">
+          <RequestsWaiting orgId={orgId} />
           <Shelf title="Boards" href={`/org/${orgId}/data-studio/boards`}>
             <ItemList orgId={orgId} kind="board" limit={3} hrefOf={(i) => `/org/${orgId}/data-studio/boards/${i.id}`}
               empty={<Empty icon={<LayoutGrid className="h-5 w-5" />} title="No boards yet"
@@ -171,7 +173,7 @@ function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answe
           <Sentence answer={answer} />
         </div>
         <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
-          analysis={answer.analysis} trend={!!(answer.query as { analyse?: { trend?: boolean } }).analyse?.trend} />
+          analysis={answer.analysis} trend={!!(answer.query as { analyse?: { trend?: boolean } }).analyse?.trend} map={answer.map} matrix={answer.matrix} visual={answer.visual} />
         <Insights analysis={answer.analysis} />
         {canExplain(answer.query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
       </div>
@@ -190,8 +192,34 @@ function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answe
           <p className="mt-2 max-w-2xl leading-relaxed text-ds-ink-2">{answer.how}</p>
           <Link href={`/org/${orgId}/data-studio/data`} className="mt-1 inline-block text-[13px] font-medium text-ds-act hover:underline">See the rows in Your data</Link>
         </details>
+        {answer.keep_as_term && <KeepAsTerm orgId={orgId} term={answer.keep_as_term} />}
       </div>
     </article>
+  );
+}
+
+function KeepAsTerm({ orgId, term }: { orgId: string; term: NonNullable<Answer["keep_as_term"]> }) {
+  const [name, setName] = useState(term.name);
+  const keep = useMutation({
+    mutationFn: () => studio2.create(orgId, { kind: "term", name: name.trim(), body: { definition: term.definition, record: term.record, where: term.where, measure: term.measure } }),
+  });
+  if (keep.isSuccess) {
+    // a term a data owner writes is agreed at once; anyone else's waits for a data owner to agree it (terms.new_body)
+    const waiting = (keep.data.body as { status?: string } | undefined)?.status === "proposed";
+    return <p className="text-[13px] text-ds-ink-2">{waiting
+      ? <>Kept as a proposal. “{keep.data.name}” will mean this everywhere once a data owner agrees it. </>
+      : <>Kept. “{keep.data.name}” now means this everywhere. </>}<Link href={`/org/${orgId}/data-studio/terms`} className="font-medium text-ds-act hover:underline">See your terms</Link></p>;
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-ds-line bg-ds-paper p-3.5 text-[13px] text-ds-ink-2">
+      <p>Keep what you chose as a term, so “<b className="font-semibold text-ds-ink">{name || term.name}</b>” means this the next time anyone asks: <i>{term.definition}</i></p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor="keep-term-name">Name of the term</label>
+        <input id="keep-term-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className="h-9 min-w-0 flex-1 rounded-lg border border-ds-line bg-ds-paper px-3 text-[14px] text-ds-ink outline-none focus:border-ds-act" />
+        <button type="button" className={btn("secondary", "sm")} disabled={!name.trim() || keep.isPending} onClick={() => keep.mutate()}><Busy on={keep.isPending} />Keep as a term</button>
+      </div>
+      {keep.isError && <Notice tone="bad">{keep.error instanceof ApiError ? keep.error.message : "That could not be kept."}</Notice>}
+    </div>
   );
 }
 

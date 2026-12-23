@@ -71,12 +71,13 @@ def _ips(host: str) -> list[Any]:
     return out
 
 
-def guard_host(host: Any) -> str:
-    """The host, if Forge may connect to it; else a SourceProblem saying why, in words."""
+def _vet(host: Any) -> tuple[str, list[Any]]:
+    """The host and the addresses it stands for (one lookup), if Forge may connect to them."""
     h = str(host or "").strip()
     if not h or not (_HOST.match(h) or re.fullmatch(r"\[?[0-9A-Fa-f:.]+\]?", h)) or len(h) > 253:
         raise SourceProblem("That address is not a server name or number. Use the plain address IT gave you, such as db.example.com.")
-    for ip in _ips(h):
+    ips = _ips(h)
+    for ip in ips:
         if getattr(ip, "ipv4_mapped", None):
             ip = ip.ipv4_mapped
         if any(ip in n for n in _ALWAYS_NO) or ip.is_unspecified:
@@ -84,7 +85,22 @@ def guard_host(host: Any) -> str:
         if any(ip in n for n in _PRIVATE) and not _private_ok():
             raise SourceProblem("That address is inside a private network, which Forge cannot reach from outside. "
                                 "Use the server's public address, and ask IT to allow Forge's addresses.")
-    return h
+    return h, ips
+
+
+def guard_host(host: Any) -> str:
+    """The host, if Forge may connect to it; else a SourceProblem saying why, in words."""
+    return _vet(host)[0]
+
+
+def pinned(host: Any) -> str:
+    """The checked address to connect to, instead of the name.
+
+    Checking a name and then connecting by that name looks the name up twice; a name whose answer changes between
+    the two (DNS rebinding) passes the check with a public address and connects to a private one. Connecting to the
+    address that was checked closes that window."""
+    h, ips = _vet(host)
+    return str(ips[0]) if ips else h
 
 
 def guard_port(port: Any, default: int) -> int:
@@ -125,6 +141,11 @@ def http_get(url: str, headers: dict[str, str] | None = None, *, follow: bool = 
 
     def check(request: Any) -> None:
         guard_url(str(request.url))
+        # Connect to the address that was just checked, not to a second lookup of the name (DNS rebinding); the
+        # Host header and the name the certificate is checked against stay the site's own.
+        original = request.url.host
+        request.url = request.url.copy_with(host=pinned(original))
+        request.extensions = {**request.extensions, "sni_hostname": original}
 
     with httpx.Client(timeout=30, follow_redirects=follow, event_hooks={"request": [check]}, transport=transport) as c:
         with c.stream("GET", url, headers=headers or {}) as r:
@@ -426,7 +447,7 @@ class Postgres(Adapter):
         mode = str(cfg.get("sslmode") or "prefer")
         if mode not in ("require", "prefer", "disable", "verify-full", "verify-ca", "allow"):
             raise SourceProblem("The secure-connection setting must be one of: require, prefer, disable.")
-        return make_dsn(host=guard_host(cfg["host"]), port=guard_port(cfg.get("port"), 5432), dbname=str(cfg["database"]),
+        return make_dsn(host=guard_host(cfg["host"]), hostaddr=pinned(cfg["host"]), port=guard_port(cfg.get("port"), 5432), dbname=str(cfg["database"]),
                         user=str(cfg["user"]), password=str(cfg.get("password") or ""), sslmode=mode)
 
     def _con(self, cfg: dict[str, Any]):
@@ -534,7 +555,7 @@ class MySQL(Adapter):
 
     def _con(self, cfg):
         _need(cfg, "host", "database", "user")
-        host, port = guard_host(cfg["host"]), guard_port(cfg.get("port"), 3306)
+        host, port = pinned(cfg["host"]), guard_port(cfg.get("port"), 3306)
         import pymysql
         try:
             return pymysql.connect(host=host, port=port, user=cfg["user"],
@@ -575,7 +596,7 @@ class MySQL(Adapter):
 
     def duck(self, cfg, table, alias):
         _need(cfg, "host", "database", "user")
-        plain = {"host": guard_host(cfg["host"]), "port": guard_port(cfg.get("port"), 3306), "user": cfg["user"],
+        plain = {"host": pinned(cfg["host"]), "port": guard_port(cfg.get("port"), 3306), "user": cfg["user"],
                  "passwd": cfg.get("password") or "", "db": cfg["database"]}
         # DuckDB's MySQL string is space-separated words: a value with a space or a quote in it would be read as more
         # settings, so such a value is not passed live (a copy, read by the driver, takes any value).
@@ -757,7 +778,7 @@ class SFTP(Adapter):
 
     def _open(self, cfg):
         _need(cfg, "host", "user")
-        where = (guard_host(cfg["host"]), guard_port(cfg.get("port"), 22))
+        where = (pinned(cfg["host"]), guard_port(cfg.get("port"), 22))
         import paramiko
         try:
             t = paramiko.Transport(where)
@@ -1037,3 +1058,9 @@ def suggest_mode(t: Table, kind: str) -> tuple[str, str]:
     if kind in ("sftp", "file", "google_sheets", "web_api", "mongodb"):
         return "copy", "Bring in a copy: refreshed on a schedule or when a file lands."
     return "copy", "Bring in a copy: quick to ask about, and it can be joined with your apps’ data."
+
+
+# The warehouse connectors: each uses its driver when the server has it, and says so plainly when it does not.
+from services.data_studio import warehouses as _warehouses  # noqa: E402
+
+ADAPTERS.update({a.kind: a for a in _warehouses.adapters()})

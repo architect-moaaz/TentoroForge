@@ -116,8 +116,12 @@ async def overview(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_u
                 "rows": got.get("rows") if c.who.is_admin else (None if got.get("rows") is None else -1),
                 "error": got.get("error"), "cut": bool(got.get("cut")),
                 "fields": [{"name": f.name, "label": f.label, "kind": f.kind, "sensitive": f.sensitive,
-                            "choices": f.choices, "links_to": f.links_to} for f in r.fields],
+                            "choices": f.choices, "links_to": f.links_to, "same_in_another_app": f.virtual} for f in r.fields],
                 "links": sorted({f.links_to for f in r.fields if f.links_to}),
+                # fields one link away, offered under "Through …" in the builder (plan 2026-12-23 part A)
+                "through": [{"name": p.name, "label": p.label, "kind": p.kind, "choices": list(p.choices),
+                             "links_to": p.links_to, "via": p.hops[0][0].label} for p in Q.reachable(cat, r)],
+                **({"combined": {"parts": [p["record"] for p in r.union]}} if r.union else {}),
             })
         is_app = getattr(a, "kind", "app") == "app"
         apps.append({"short_id": a.short_id, "name": a.name, "kind": getattr(a, "kind", "app"), "records": records,
@@ -156,6 +160,12 @@ async def _copy(org_id: uuid.UUID) -> None:
                     except Exception:  # noqa: BLE001 — one source failing is said on it; the others still copy
                         logger.exception("[studio] source %s refresh failed", item.id)
         slices.forget()
+        # feeds set to "run when the app's data changes" look at what this copy brought
+        from services.data_studio import feeds as F
+        try:
+            await F.run_on_changes(org_id)
+        except Exception:  # noqa: BLE001 — a feed that cannot run is said on the feed; the copy stands
+            logger.exception("[studio] feeds on change for %s failed", org_id)
     except Exception:  # noqa: BLE001 — said in the manifest, never raised into nowhere
         logger.exception("[studio] copy for %s failed", org_id)
         store.update_manifest(org_id, state="error", finished_at=time.time())
@@ -376,7 +386,10 @@ async def ask(org_id: uuid.UUID, body: AskIn, user: PlatformUser = Depends(get_c
     except Q.QueryProblem as exc:
         return {"kind": "cannot", "question": body.question, "cannot": str(exc)}
     record = ctx.cat.record(out["query"]["from"]["record"])
+    # "Keep as a Term": offered only to those who may write terms (a term reaches row rules)
+    keep = said.get("term") if c.who.is_admin else None
     return {"kind": "answer", "question": body.question, **out, "notes": allowed.notes,
+            **({"keep_as_term": keep} if keep else {}),
             **_freshness(ctx.manifest, record.app if record else "")}
 
 
@@ -471,7 +484,25 @@ class ItemPatch(BaseModel):
     note: str | None = None
 
 
-SAVED_KINDS = ("report", "board", "folder", "term")
+SAVED_KINDS = ("report", "board", "folder", "term", "combined")
+#: What decides what everyone's numbers read: only a data owner makes or changes one.
+OWNER_KINDS = ("combined",)
+
+
+class CombineDraftIn(BaseModel):
+    records: list[str]
+
+
+@router.post("/combined/draft")
+async def combined_draft(org_id: uuid.UUID, body: CombineDraftIn, user: PlatformUser = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A first draft of a combined record for the chosen kinds of record: the fields they share. Nothing is saved."""
+    from services.data_studio import combined
+    c = await _ctx(org_id, user, db)
+    if not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners combine records.")
+    cat, _ = await O.catalogue_for(db, org_id)
+    return combined.suggest(cat, body.records[:combined.MAX_PARTS])
 
 
 @router.get("/items")
@@ -489,6 +520,8 @@ async def create_item(org_id: uuid.UUID, body: ItemIn, user: PlatformUser = Depe
         raise HTTPException(status_code=422, detail=f"{body.kind} is not something Data Studio saves here.")
     if not A.allowed_to(c.who, c.settings, "creators"):
         raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio.")
+    if body.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners combine records: it changes what everyone's reports read.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(body.kind, body.body, cat)
     if body.kind == "term":
@@ -512,6 +545,8 @@ async def get_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = D
     item, have = await I.get(db, org_id, item_id, c.who)
     await I.event(db, org_id, item.id, c.who.email, "viewed")
     await db.commit()
+    if not A.at_least(have, "editor"):
+        return I.full(await I.live(db, item), have)        # a viewer sees the published board, never the draft
     return I.full(item, have)
 
 
@@ -524,6 +559,8 @@ async def update_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch,
         return await _change_term(db, c, item, have, body)
     if not A.at_least(have, "editor"):
         raise HTTPException(status_code=403, detail="You can view this, but not change it.")
+    if item.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners change a combined record.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(item.kind, body.body, cat) if body.body is not None else None
     if body.move and body.folder_id:
@@ -646,9 +683,9 @@ async def delete_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser 
                       db: AsyncSession = Depends(get_db)) -> Response:
     c = await _ctx(org_id, user, db)
     item, _ = await I.get(db, org_id, item_id, c.who)
-    if item.kind == "term":
+    if item.kind == "term" or item.kind in OWNER_KINDS:
         if not A.is_data_owner(c.who, c.settings):
-            raise HTTPException(status_code=403, detail="Only the organisation's data owners remove a term.")
+            raise HTTPException(status_code=403, detail=f"Only the organisation's data owners remove a {'term' if item.kind == 'term' else 'combined record'}.")
     else:
         item, _ = await I.get(db, org_id, item_id, c.who, "owner")
     await I.remove(db, item, c.who)
@@ -684,6 +721,8 @@ async def restore_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RestoreIn,
                                                                 note=f"Back to version {body.version}"))
     if not A.at_least(have, "editor"):
         raise HTTPException(status_code=403, detail="You can view this, but not change it.")
+    if item.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners change a combined record.")
     await I.restore(db, item, c.who, body.version)
     await db.commit()
     return I.full(item, have)
@@ -745,6 +784,11 @@ class RunIn(BaseModel):
     drill: dict[str, Any] | None = None
     #: a board with pages: answer this page's tiles only
     page: str | None = None
+    #: the viewer's what-if values by id, and which option each switch is set to (plan 2026-12-23 part F)
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
+    #: an editor looking at what viewers see (a staged board's published version) instead of the draft
+    published: bool = False
 
 
 @router.post("/items/{item_id}/run")
@@ -752,12 +796,13 @@ async def run_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RunIn, user: Pla
                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """A report's or board's answer, for the viewer (or the owner's numbers, when the owner chose that)."""
     c = await _ctx(org_id, user, db)
-    item, _ = await I.get(db, org_id, item_id, c.who)
+    item, have = await I.get(db, org_id, item_id, c.who)
     if item.kind not in ("report", "board"):
         raise HTTPException(status_code=422, detail="Only reports and boards have answers.")
     try:
         return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill,
-                                page=body.page)
+                                page=body.page, params=body.params, switches=body.switches,
+                                draft=A.at_least(have, "editor") and not body.published)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -787,6 +832,25 @@ async def draft_board(org_id: uuid.UUID, body: DraftIn, user: PlatformUser = Dep
     item = await I.create(db, org_id, c.who, "board", got["name"], I.clean("board", got["body"]))
     await db.commit()
     return {**I.full(item, "owner"), "dropped": got.get("dropped", 0)}
+
+
+class StageIn(BaseModel):
+    #: True: edits become a draft, viewers keep what they see now; False: viewers see every save again
+    on: bool | None = None
+    #: the version viewers see from now on (the latest by default); an earlier one is a roll back
+    publish: int | None = None
+
+
+@router.post("/items/{item_id}/stage")
+async def stage_item(org_id: uuid.UUID, item_id: uuid.UUID, body: StageIn, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A board's draft and published stages (plan 2026-12-23 part H): turn them on or off, publish, roll back."""
+    c = await _ctx(org_id, user, db)
+    item, have = await I.get(db, org_id, item_id, c.who, "editor", kind="board")
+    await I.set_stage(db, item, c.who, on=body.on, publish=body.publish if body.publish is not None
+                      else (item.version if body.on is None else None))
+    await db.commit()
+    return I.full(item, have)
 
 
 @router.get("/items/{item_id}/activity")
@@ -830,16 +894,20 @@ class ExportIn(BaseModel):
     tile_id: str | None = None
     filters: list[dict[str, Any]] | None = None
     period: str | None = None
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
 
 
 @router.post("/items/{item_id}/export")
 async def export_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ExportIn,
                       user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
     c = await _ctx(org_id, user, db)
-    item, _ = await I.get(db, org_id, item_id, c.who)
+    item, have = await I.get(db, org_id, item_id, c.who)
     if body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Export as pdf, png, xlsx, csv or pptx.")
-    result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period)
+        raise HTTPException(status_code=422, detail="Export as pdf, a paged pdf, png, xlsx, csv or pptx.")
+    result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period,
+                              params=body.params, switches=body.switches, most=X.most_rows(body.format),
+                              draft=A.at_least(have, "editor"))
     await I.event(db, org_id, item.id, c.who.email, "exported", {"format": body.format})
     await db.commit()
     return await _file(body.format, item.name, result, c.who.email, body.tile_id)
@@ -857,11 +925,11 @@ async def export_answer(org_id: uuid.UUID, body: AnswerExportIn, user: PlatformU
     """An answer on screen, exported before it is saved."""
     c = await _ctx(org_id, user, db)
     if body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Export as pdf, png, xlsx, csv or pptx.")
+        raise HTTPException(status_code=422, detail="Export as pdf, a paged pdf, png, xlsx, csv or pptx.")
     ctx = await R.context(db, org_id)
     allowed = await R.slice_for(db, ctx, c.reader, [body.query])
     try:
-        out = await asyncio.to_thread(Q.run, org_id, ctx.cat, body.query, allowed=allowed)
+        out = await asyncio.to_thread(lambda: Q.run(org_id, ctx.cat, body.query, allowed=allowed, most=X.most_rows(body.format)))
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     record = ctx.cat.record(out["query"]["from"]["record"])
@@ -975,7 +1043,7 @@ async def add_schedule(org_id: uuid.UUID, item_id: uuid.UUID, body: ScheduleIn,
     c = await _ctx(org_id, user, db)
     item, _ = await I.get(db, org_id, item_id, c.who, "editor")
     if item.kind not in ("report", "board") or body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Schedule a report or board as pdf, png, xlsx, csv or pptx.")
+        raise HTTPException(status_code=422, detail="Schedule a report or board as pdf, a paged pdf, png, xlsx, csv or pptx.")
     emails = sorted({e.strip().lower() for e in body.recipients if "@" in (e or "")})
     if not emails and not body.share_with:
         raise HTTPException(status_code=422, detail="Say who receives it.")

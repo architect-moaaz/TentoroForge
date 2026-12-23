@@ -90,9 +90,8 @@ def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
                           "filters": _clean_filters(v.get("filters"), 12),
                           "period": v.get("period") if isinstance(v.get("period"), str) else None,
                           "page": str(v.get("page")) if str(v.get("page")) in page_ids else None})
-    period = body.get("period") if body.get("period") in (None, "all", "today", "this_week", "last_week", "this_month",
-                                                          "last_month", "last_7_days", "last_30_days", "last_90_days",
-                                                          "this_quarter", "this_year", "last_year") else None
+    from services.data_studio.query import WINDOWS
+    period = body.get("period") if body.get("period") is None or (body.get("period") in WINDOWS and body.get("period") != "yesterday") else None
     out = {"tiles": tiles[:40], "filters": filters[:8], "period": period,
            "rows": body.get("rows") if body.get("rows") in ROW_MODES else "own",
            "description": str(body.get("description") or "")[:500]}
@@ -103,6 +102,66 @@ def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
         out["pages"] = pages
     if views:
         out["views"] = views
+    params, switches = _clean_params(body.get("params")), _clean_switches(body.get("switches"))
+    if params:
+        out["params"] = params
+    if switches:
+        out["switches"] = switches
+    return out
+
+
+MAX_PARAMS = 6
+MAX_SWITCHES = 4
+MAX_OPTIONS = 8
+
+
+def _num(v: Any, default: float) -> float:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return default if f != f or abs(f) == float("inf") else f
+
+
+def _clean_params(raw: Any) -> list[dict[str, Any]]:
+    """A board's what-if values (plan 2026-12-23 part F): a name a formula uses as [Name], a range and a start."""
+    from services.data_studio.query import _PARAM_NAME
+    out: list[dict[str, Any]] = []
+    for i, p in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(p, dict) or len(out) >= MAX_PARAMS:
+            continue
+        name = str(p.get("name") or "").strip()
+        if not _PARAM_NAME.match(name) or any(x["name"].lower() == name.lower() for x in out):
+            continue
+        lo, hi = _num(p.get("min"), 0.0), _num(p.get("max"), 100.0)
+        if hi <= lo:
+            lo, hi = min(lo, hi), max(lo, hi) + (1.0 if lo == hi else 0.0)
+        step = _num(p.get("step"), (hi - lo) / 100)
+        step = step if 0 < step <= hi - lo else (hi - lo) / 100
+        out.append({"id": str(p.get("id") or f"p{i + 1}")[:40], "name": name, "min": lo, "max": hi, "step": step,
+                    "value": max(lo, min(hi, _num(p.get("value"), lo)))})
+    return out
+
+
+def _clean_switches(raw: Any) -> list[dict[str, Any]]:
+    """A board's switches: which field (a grouping) or which number (a value) the board's tiles of one kind of
+    record use, picked by the viewer from a short list."""
+    out: list[dict[str, Any]] = []
+    for i, s in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(s, dict) or len(out) >= MAX_SWITCHES or s.get("slot") not in ("value", "grouping"):
+            continue
+        opts = []
+        for o in s.get("options") or []:
+            if isinstance(o, dict) and len(opts) < MAX_OPTIONS and (o.get("field") or s["slot"] == "value"):
+                agg = o.get("aggregation") if o.get("aggregation") in ("count", "sum", "avg", "median", "min", "max", "distinct") else None
+                opts.append({"label": str(o.get("label") or o.get("field") or "Records")[:60],
+                             "field": str(o["field"])[:120] if o.get("field") else None, **({"aggregation": agg} if agg else {})})
+        if len(opts) < 2:
+            continue
+        v = int(_num(s.get("value"), 0))
+        out.append({"id": str(s.get("id") or f"s{i + 1}")[:40], "name": str(s.get("name") or "Show")[:60],
+                    "record": str(s.get("record") or "")[:120], "slot": s["slot"], "options": opts,
+                    "value": v if 0 <= v < len(opts) else 0})
     return out
 
 
@@ -124,6 +183,12 @@ def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, 
         return clean_term(body, cat)
     if kind == "folder":
         return {}
+    if kind == "combined":
+        from services.data_studio import combined
+        try:
+            return combined.clean(body, cat)
+        except combined.Problem as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     return body
 
 
@@ -176,7 +241,10 @@ AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved"
                      "exported", "scheduled", "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone",
                      "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down",
                      "app_chart_changed", "app_chart_placed", "alert_made", "alert_firing", "alert_ok",
-                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off"})
+                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off",
+                     "access_asked", "access_approved", "access_declined", "match_answered", "match_removed",
+                     # board stages (plan 2026-12-23 part H)
+                     "stages_on", "stages_off", "published", "rolled_back"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 
@@ -323,6 +391,8 @@ async def save(db: AsyncSession, item: StudioItem, who: A.Who, *, name: str | No
             await _term_name_is_free(db, item.org_id, name, besides=item.id)
         item.name, changed = name.strip()[:255], True
         item.trusted = False              # a Trusted item renamed is a different thing to the person who trusted it
+    if body is not None and (item.body or {}).get("stage") and "stage" not in body:
+        body = {**body, "stage": item.body["stage"]}   # a board's stage is kept by publishing, never by an edit
     if body is not None and body != (item.body or {}):
         item.body, changed = body, True
         if item.trusted:
@@ -351,7 +421,63 @@ async def restore(db: AsyncSession, item: StudioItem, who: A.Who, version: int) 
                                                          StudioItemVersion.version == version))).scalar_one_or_none()
     if v is None:
         raise HTTPException(status_code=404, detail="There is no such version.")
-    return await save(db, item, who, name=v.name, body=v.body)
+    return await save(db, item, who, name=v.name, body={k: x for k, x in (v.body or {}).items() if k != "stage"})
+
+
+# ── board stages (plan 2026-12-23 part H) ───────────────────────────────────
+# A board with stages keeps two things: the draft its editors change (the item's body, every save a version) and the
+# version its viewers see (`body.stage.published`). Links, embeds, keys and schedules read what is published.
+# Publishing a version, or going back to an earlier one, is audited; neither makes a new version.
+
+def staged(item: Any) -> dict[str, Any] | None:
+    return (item.body or {}).get("stage") if getattr(item, "kind", None) == "board" else None
+
+
+async def live(db: AsyncSession, item: StudioItem) -> Any:
+    """The item as its viewers see it: a staged board as its published version (a copy; the item is untouched)."""
+    st = staged(item)
+    if not st or not st.get("published"):
+        return item
+    v = (await db.execute(select(StudioItemVersion).where(StudioItemVersion.item_id == item.id,
+                                                         StudioItemVersion.version == int(st["published"])))).scalar_one_or_none()
+    if v is None:
+        return item
+    import types
+    copy_ = types.SimpleNamespace(**{c.key: getattr(item, c.key) for c in StudioItem.__table__.columns})
+    copy_.body = {k: x for k, x in (v.body or {}).items() if k != "stage"}
+    copy_.name, copy_.version = v.name, v.version
+    return copy_
+
+
+async def set_stage(db: AsyncSession, item: StudioItem, who: A.Who, *, on: bool | None = None,
+                    publish: int | None = None) -> StudioItem:
+    """Turn stages on (what viewers see now is published) or off (viewers see every save), or publish a version."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    body = dict(item.body or {})
+    st = dict(body.get("stage") or {})
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    if on is False:
+        body.pop("stage", None)
+        await event(db, item.org_id, item.id, who.email, "stages_off", {"version": item.version})
+    else:
+        if on and not st:
+            st = {"published": item.version, "at": now, "by": who.email}
+            await event(db, item.org_id, item.id, who.email, "stages_on", {"version": item.version})
+        if publish is not None:
+            if not st:
+                raise HTTPException(status_code=422, detail="Turn on drafts first: this board shows every save as it is made.")
+            have = (await db.execute(select(StudioItemVersion.version).where(StudioItemVersion.item_id == item.id,
+                                                                            StudioItemVersion.version == publish))).first()
+            if not have:
+                raise HTTPException(status_code=404, detail="There is no such version.")
+            back = publish < int(st.get("published") or 0)
+            st = {"published": publish, "at": now, "by": who.email}
+            await event(db, item.org_id, item.id, who.email, "rolled_back" if back else "published", {"version": publish})
+        body["stage"] = st
+    item.body = body
+    flag_modified(item, "body")
+    return item
 
 
 async def remove(db: AsyncSession, item: StudioItem, who: A.Who) -> None:
