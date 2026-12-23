@@ -21,6 +21,7 @@ import {
   LogOut,
   PencilRuler,
   ShieldCheck,
+  KeyRound,
   Database,
   Menu,
   X,
@@ -277,6 +278,13 @@ function OrgLayout({
                 <ShieldCheck className="h-3.5 w-3.5" />
               </Link>
             )}
+            <Link
+              href="/account/security"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors dark:hover:bg-slate-800"
+              title="Two-step sign-in"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+            </Link>
             <button
               onClick={logout}
               className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors dark:hover:bg-slate-800"

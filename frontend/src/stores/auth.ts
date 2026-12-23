@@ -24,6 +24,8 @@ export interface User {
   orgs: OrgMembership[];
   platform_role?: "super_admin" | null;
   disabled?: boolean;
+  /** Two-step sign-in is on for this login. */
+  two_step?: boolean;
   /** Set while a super admin is acting as this person. */
   impersonated_by?: { id: string; email: string } | null;
 }
@@ -37,9 +39,15 @@ interface AuthState {
    * — otherwise every full page load / deep link bounces an authed user out. */
   hydrated: boolean;
   error: string | null;
+  /** The right password was given and a code is asked for next: the five-minute ticket for it. */
+  twoStepTicket: string | null;
 
   signup: (email: string, name: string, password: string) => Promise<void>;
-  login: (email: string, password: string) => Promise<void>;
+  /** Resolves to "signed_in", or "code" when two-step sign-in asks for the authenticator code next. */
+  login: (email: string, password: string) => Promise<"signed_in" | "code">;
+  /** The second step: the authenticator code, or a recovery code. */
+  loginTwoStep: (code: string) => Promise<void>;
+  cancelTwoStep: () => void;
   logout: () => Promise<void>;
   fetchUser: () => Promise<void>;
   clearError: () => void;
@@ -57,6 +65,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoading: false,
   hydrated: false,
   error: null,
+  twoStepTicket: null,
 
   signup: async (email, name, password) => {
     set({ isLoading: true, error: null });
@@ -82,21 +91,46 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const data = await api.post<{
-        access_token: string;
+        access_token: string | null;
         refresh_token: string | null;
+        two_step_required?: boolean;
+        two_step_token?: string | null;
       }>("/api/auth/login", { email, password });
-      localStorage.setItem("token", data.access_token);
+      if (data.two_step_required && data.two_step_token) {
+        set({ twoStepTicket: data.two_step_token, isLoading: false });
+        return "code";
+      }
+      localStorage.setItem("token", data.access_token!);
       if (data.refresh_token) {
         localStorage.setItem("refresh_token", data.refresh_token);
       }
       set({ token: data.access_token });
       await get().fetchUser();
+      return "signed_in";
     } catch (e) {
       const message = e instanceof ApiError ? e.message : "Login failed";
       set({ error: message, isLoading: false });
       throw e;
     }
   },
+
+  loginTwoStep: async (code) => {
+    set({ isLoading: true, error: null });
+    try {
+      const data = await api.post<{ access_token: string; refresh_token: string | null }>(
+        "/api/auth/login/two-step", { two_step_token: get().twoStepTicket, code });
+      localStorage.setItem("token", data.access_token);
+      if (data.refresh_token) localStorage.setItem("refresh_token", data.refresh_token);
+      set({ token: data.access_token, twoStepTicket: null });
+      await get().fetchUser();
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : "That code didn't work";
+      set({ error: message, isLoading: false });
+      throw e;
+    }
+  },
+
+  cancelTwoStep: () => set({ twoStepTicket: null, error: null }),
 
   logout: async () => {
     try {
