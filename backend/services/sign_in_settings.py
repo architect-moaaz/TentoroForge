@@ -134,6 +134,16 @@ def change_ways(output_dir: str, *, password: bool | None, magic_link: bool | No
         raise SettingsRefused(str(exc)) from exc
 
 
+def change_authenticator(output_dir: str, role: str, level: str) -> dict:
+    """A role's two-step sign-in, through Smith's own seam (`sign_in_change.set_role_authenticator`)."""
+    from services.smith.sign_in_change import SignInRefused, set_role_authenticator
+    svc = _load(output_dir)
+    try:
+        return set_role_authenticator(svc, role, level, asked="App settings → Sign-in", app_root=_app_root(output_dir))
+    except SignInRefused as exc:
+        raise SettingsRefused(str(exc)) from exc
+
+
 def change_provider(output_dir: str, entry_id: str, changes: dict[str, Any]) -> dict | None:
     """One provider's settings, through Smith's own `edit_entry`. Nothing to
     change: nothing written."""
@@ -614,9 +624,16 @@ async def view(db: Any, project: Any) -> dict[str, Any]:
             # The variable names, for the "advanced" disclosure only.
             "names": names,
         })
-    roles = [{"id": str(r.get("id")), "name": str(r.get("name") or r.get("id"))}
-             for r in doc.get("roles") or [] if isinstance(r, dict) and r.get("id")
-             and str(r.get("status") or "").upper() not in ("DEPRECATED", "REMOVED")]
+    from services.smith.sign_in_change import authenticator_of
+    live = [r for r in doc.get("roles") or [] if isinstance(r, dict) and r.get("id")
+            and str(r.get("status") or "").upper() not in ("DEPRECATED", "REMOVED")]
+    name_by = {str(r.get("id")): str(r.get("name") or r.get("id")) for r in doc.get("roles") or [] if isinstance(r, dict)}
+    roles = []
+    for r in live:
+        # TWO-STEP SIGN-IN per role (`signIn.roleRules[].authenticator`), as the runtime combines the rules
+        level, shared = authenticator_of(si, str(r.get("id")))
+        roles.append({"id": str(r.get("id")), "name": str(r.get("name") or r.get("id")), "authenticator": level,
+                      "authenticatorSharedWith": [name_by.get(x, x) for x in shared]})
     return {"password": policy["password"], "magicLink": policy["magicLink"],
             "passwordSaid": si.get("password") is not False, "providers": providers, "roles": roles,
             "addresses": app_addresses(project.output_dir, project.short_id),

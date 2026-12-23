@@ -37,7 +37,13 @@ export type SignInProvider = {
 export type SignInCard = { provider: string; name: string; kind: "oidc" | "saml"; asks: string[]; console: string; steps: string };
 export type SignInSettings = {
   password: boolean; magicLink: boolean; providers: SignInProvider[];
-  roles: { id: string; name: string }[];
+  roles: {
+    id: string; name: string;
+    /** Two-step sign-in for this role's people: an authenticator app's code. */
+    authenticator?: "off" | "optional" | "required";
+    /** Set when only a rule shared with these roles asks for that much. */
+    authenticatorSharedWith?: string[];
+  }[];
   addresses: { kind: string; label: string; address: string }[];
   cards: SignInCard[]; samlBridge: boolean;
 };
@@ -376,6 +382,11 @@ export function SignInSection({ projectId }: { projectId: string }) {
     mutationFn: (b: { password?: boolean; magicLink?: boolean }) => api.put<Answer>(`/api/projects/${projectId}/sign-in`, b),
     onSuccess: (res) => qc.setQueryData(signInKey(projectId), res.view),
   });
+  const twoStep = useMutation({
+    mutationFn: (b: { role: string; level: "off" | "optional" | "required" }) =>
+      api.put<Answer>(`/api/projects/${projectId}/sign-in/authenticator`, b),
+    onSuccess: (res) => qc.setQueryData(signInKey(projectId), res.view),
+  });
   const remove = useMutation({
     mutationFn: (id: string) => api.delete<Answer>(`/api/projects/${projectId}/sign-in/providers/${id}`),
     onSuccess: (res) => { qc.setQueryData(signInKey(projectId), res.view); setOpen(null); },
@@ -401,6 +412,36 @@ export function SignInSection({ projectId }: { projectId: string }) {
         </label>
         {ways.isError && <p className="text-sm text-red-700 dark:text-red-300">{errorText(ways.error)}</p>}
       </div>
+
+      {data.roles.length > 0 && (
+        <div className="space-y-2 rounded-md border p-3" data-sign-in-two-step="">
+          <h4 className="text-sm font-medium">Two-step sign-in</h4>
+          <p className="text-xs text-slate-500">
+            After the password, ask for a six-digit code from an authenticator app on the person&apos;s phone. Each
+            person gets backup codes when they set it up.
+          </p>
+          <ul className="divide-y text-sm">
+            {data.roles.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                <span>
+                  {r.name}
+                  {r.authenticatorSharedWith && r.authenticatorSharedWith.length > 0 && (
+                    <span className="ml-2 text-xs text-slate-500">set by a rule shared with {r.authenticatorSharedWith.join(", ")}</span>
+                  )}
+                </span>
+                <select aria-label={`Two-step sign-in for ${r.name}`} className="rounded-md border bg-transparent px-2 py-1 text-sm"
+                  value={r.authenticator ?? "off"} disabled={twoStep.isPending}
+                  onChange={(e) => twoStep.mutate({ role: r.id, level: e.target.value as "off" | "optional" | "required" })}>
+                  <option value="off">Off</option>
+                  <option value="optional">Each person chooses</option>
+                  <option value="required">Required</option>
+                </select>
+              </li>
+            ))}
+          </ul>
+          {twoStep.isError && <p className="text-sm text-red-700 dark:text-red-300">{errorText(twoStep.error)}</p>}
+        </div>
+      )}
 
       {data.providers.length > 0 && (
         <div className="space-y-2">

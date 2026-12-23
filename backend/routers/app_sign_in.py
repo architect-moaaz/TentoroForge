@@ -46,6 +46,11 @@ class Ways(BaseModel):
     magicLink: bool | None = None
 
 
+class Authenticator(BaseModel):
+    role: str = Field(..., max_length=120)
+    level: Literal["off", "optional", "required"]
+
+
 class NewProvider(BaseModel):
     provider: Literal["google", "microsoft", "linkedin", "okta", "oidc", "saml"]
     name: str = Field("", max_length=60)
@@ -93,6 +98,19 @@ async def set_ways(project_id: uuid.UUID, body: Ways, user: PlatformUser = Depen
     project = await _project(project_id, user, db)
     try:
         out = S.change_ways(project.output_dir, password=body.password, magic_link=body.magicLink)
+        return {"said": out["said"], "view": await S.view(db, project)}
+    except S.SettingsRefused as exc:
+        raise _refused(exc) from exc
+
+
+@router.put("/api/projects/{project_id}/sign-in/authenticator")
+async def set_authenticator(project_id: uuid.UUID, body: Authenticator, user: PlatformUser = Depends(get_current_user),
+                            db: AsyncSession = Depends(get_db)) -> dict:
+    """Two-step sign-in for one role's people: an authenticator app's code off, optional, or required."""
+    from services import sign_in_settings as S
+    project = await _project(project_id, user, db)
+    try:
+        out = S.change_authenticator(project.output_dir, body.role, body.level)
         return {"said": out["said"], "view": await S.view(db, project)}
     except S.SettingsRefused as exc:
         raise _refused(exc) from exc
