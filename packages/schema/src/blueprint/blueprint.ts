@@ -2049,6 +2049,19 @@ export const Field = z.object({
    *  record when the audit level is `regulated`. */
   readers: z.array(z.string()).optional(),
   /**
+   * The roles that see the value unmasked on their OWN rows only, and masked
+   * everywhere else: the rows the entity's scope rule gives the role to
+   * change (an organisation's own members for a "member" rule, the owner for
+   * an "owner" rule). A role is either a reader of every row or of its own.
+   *
+   * Readers were roles alone, so a value an organisation's admin must see on
+   * its own record was readable by every admin of every organisation: on
+   * DITANS anyone who signed up as an employer or agency read the other
+   * organisations' signatory names, emails, phones and licence files
+   * (2026-12-22).
+   */
+  ownReaders: z.array(z.string()).optional(),
+  /**
    * The entity this field points at, when it is a foreign key.
    *
    * Relations were real but unwritten: PartUsage carried `jobId: uuid` with
