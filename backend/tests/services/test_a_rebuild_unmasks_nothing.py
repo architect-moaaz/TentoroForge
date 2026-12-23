@@ -96,3 +96,30 @@ def test_a_first_write_keeps_nothing_and_says_so(tmp_path):
     result = project_sensitive_columns(_doc(), tmp_path)
     assert result["kept"] == [] and result["unmasked"] == [] and result["readersHeld"] == []
     assert "signatoryEmail" in _manifest(tmp_path / "src" / "lib" / "sensitive-columns.ts")["Organisation"]
+
+
+def test_roles_moved_to_own_readers_leave_the_readers_and_their_own_readers_are_carried(tmp_path, monkeypatch):
+    # With #86 the projection takes a field's `ownReaders` out of its `readers`. The app's file
+    # still names those roles as readers of every row; the guard follows the narrowing and never
+    # puts them back, and `ownReaders` (which the file has never held) is written as projected.
+    from services.blueprint import projection
+    live = ["Operations", "Organisation Admin"]
+    target = _write(tmp_path, {"Organisation": {"signatoryEmail": {"mask": "email", "readers": live}}})
+    projected = {"mask": "email", "readers": ["Operations"], "ownReaders": ["Organisation Admin"]}
+    monkeypatch.setattr(projection, "sensitive_columns",
+                        lambda doc: {"Organisation": {"signatoryEmail": dict(projected)}})
+    result = project_sensitive_columns(_doc(), tmp_path)
+    assert _manifest(target)["Organisation"]["signatoryEmail"] == projected
+    assert result["readersHeld"] == [] and result["readersChanged"] == ["Organisation.signatoryEmail"]
+
+
+def test_a_held_column_keeps_its_own_readers(tmp_path, monkeypatch):
+    from services.blueprint import projection
+    target = _write(tmp_path, {"Organisation": {"signatoryEmail": {"mask": "email", "readers": ["Operations"]}}})
+    projected = {"mask": "email", "readers": ["Candidate", "Operations"], "ownReaders": ["Organisation Admin"]}
+    monkeypatch.setattr(projection, "sensitive_columns",
+                        lambda doc: {"Organisation": {"signatoryEmail": dict(projected)}})
+    result = project_sensitive_columns(_doc(), tmp_path)
+    assert _manifest(target)["Organisation"]["signatoryEmail"] == {
+        "mask": "email", "readers": ["Operations"], "ownReaders": ["Organisation Admin"]}
+    assert result["readersHeld"] == ["Organisation.signatoryEmail"]
