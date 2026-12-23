@@ -1073,7 +1073,9 @@ def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = No
         kind = "percent" if m.get("as") in ("share", "pct_change") or m["aggregation"] == "rate" else \
             "number" if m.get("as") == "rank" else \
             f.kind if f and m["aggregation"] in ("sum", "avg", "median", "min", "max") else "number"
-        cols.append({"key": m["key"], "label": measure_label(r, m, q), "kind": kind, "role": "measure"})
+        cols.append({"key": m["key"], "label": measure_label(r, m, q), "kind": kind, "role": "measure",
+                     # how it was added up, so a printed total adds what can be added and leaves the rest
+                     "aggregation": m["aggregation"], **({"as": m["as"]} if m.get("as") else {})})
     conds = [s.cond(c) for c in checked.conditions()]
     if q["period"]:
         conds += s.period(q["period"])
@@ -1141,12 +1143,20 @@ def lock_to_the_copy(con: Any) -> None:
     con.execute("SET lock_configuration=true")
 
 
-def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) -> dict[str, Any]:
+#: The most rows a paged report prints (plan 2026-12-23 part G); a screen answer stops at MAX_LIMIT.
+PAGED_MAX = 20_000
+
+
+def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, most: int | None = None) -> dict[str, Any]:
     """Answer a report object: columns, rows, the chart to draw, and how.
-    `allowed` (a `slices.Slice`) limits every record read to the ids it names."""
+    `allowed` (a `slices.Slice`) limits every record read to the ids it names. `most` reads past the screen's limit,
+    up to PAGED_MAX rows, for a paged report; the answer says when there were more (`cut`)."""
     import duckdb
 
     checked = check(cat, q)
+    if most and checked.q.get("show") != "matrix":
+        most = max(1, min(int(most), PAGED_MAX))
+        checked.q["limit"] = most + 1           # one more than printed, to know whether there were more
     sql, params, cols, tables = compile_sql(org_id, cat, checked, allowed)
     con = duckdb.connect()
     try:
@@ -1157,6 +1167,10 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
     finally:
         con.close()
     rows = [[_json(v) for v in row] for row in raw]
+    cut = bool(most) and checked.q.get("show") != "matrix" and len(rows) > int(most)
+    if cut:
+        rows = rows[:int(most)]
+        checked.q["limit"] = int(most)
     grid = None
     if checked.q.get("show") == "matrix" and rows and len(rows[0]) > len(cols):
         grid = matrix_of(checked.q, cols, rows)
@@ -1175,6 +1189,8 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
         chart = can[0]
     out = {"query": checked.q, "columns": cols, "rows": rows, "chart": chart, "fits": can,
            "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    if cut:
+        out["cut"] = True
     from services.data_studio import analysis as AN
     seen = None if grid is not None else AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
     if seen:

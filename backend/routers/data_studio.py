@@ -880,9 +880,9 @@ async def export_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ExportIn,
     c = await _ctx(org_id, user, db)
     item, _ = await I.get(db, org_id, item_id, c.who)
     if body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Export as pdf, png, xlsx, csv or pptx.")
+        raise HTTPException(status_code=422, detail="Export as pdf, a paged pdf, png, xlsx, csv or pptx.")
     result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period,
-                              params=body.params, switches=body.switches)
+                              params=body.params, switches=body.switches, most=X.most_rows(body.format))
     await I.event(db, org_id, item.id, c.who.email, "exported", {"format": body.format})
     await db.commit()
     return await _file(body.format, item.name, result, c.who.email, body.tile_id)
@@ -900,11 +900,11 @@ async def export_answer(org_id: uuid.UUID, body: AnswerExportIn, user: PlatformU
     """An answer on screen, exported before it is saved."""
     c = await _ctx(org_id, user, db)
     if body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Export as pdf, png, xlsx, csv or pptx.")
+        raise HTTPException(status_code=422, detail="Export as pdf, a paged pdf, png, xlsx, csv or pptx.")
     ctx = await R.context(db, org_id)
     allowed = await R.slice_for(db, ctx, c.reader, [body.query])
     try:
-        out = await asyncio.to_thread(Q.run, org_id, ctx.cat, body.query, allowed=allowed)
+        out = await asyncio.to_thread(lambda: Q.run(org_id, ctx.cat, body.query, allowed=allowed, most=X.most_rows(body.format)))
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     record = ctx.cat.record(out["query"]["from"]["record"])
@@ -1018,7 +1018,7 @@ async def add_schedule(org_id: uuid.UUID, item_id: uuid.UUID, body: ScheduleIn,
     c = await _ctx(org_id, user, db)
     item, _ = await I.get(db, org_id, item_id, c.who, "editor")
     if item.kind not in ("report", "board") or body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Schedule a report or board as pdf, png, xlsx, csv or pptx.")
+        raise HTTPException(status_code=422, detail="Schedule a report or board as pdf, a paged pdf, png, xlsx, csv or pptx.")
     emails = sorted({e.strip().lower() for e in body.recipients if "@" in (e or "")})
     if not emails and not body.share_with:
         raise HTTPException(status_code=422, detail="Say who receives it.")

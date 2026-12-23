@@ -447,6 +447,7 @@ export interface SourceView extends ItemSummary {
 }
 export const FORMATS = [
   { id: "pdf", name: "PDF", about: "Every tile, with the filters and how fresh the data is on the cover." },
+  { id: "paged", name: "Paged report (PDF)", about: "Every row of one report to 20,000, for paper: headings on each page, page numbers, totals at the end." },
   { id: "xlsx", name: "Excel", about: "A sheet per tile with its data and an Excel chart." },
   { id: "csv", name: "CSV", about: "The rows behind one report." },
   { id: "png", name: "Picture (PNG)", about: "The whole board, sharp enough for slides." },

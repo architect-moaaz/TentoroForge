@@ -182,7 +182,7 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
                    filters: list[dict[str, Any]] | None = None, period: str | None = None,
                    cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None,
                    page: str | None = None, params: dict[str, Any] | None = None,
-                   switches: dict[str, Any] | None = None) -> dict[str, Any]:
+                   switches: dict[str, Any] | None = None, most: int | None = None) -> dict[str, Any]:
     """A report's or a board's answer, as a board-shaped result ({"tiles": [...]}). With `drill`, only the drilled
     tile. The records behind a number are shown only when the rows are the viewer's own: a board that shows its
     owner's numbers, or a link, shares numbers, not the owner's records."""
@@ -204,7 +204,7 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
     allowed = await slice_for(db, ctx, reader, queries)
     result = await asyncio.to_thread(B.run, org_id, ctx.cat, board, reports, allowed=allowed,
                                      filters=filters, period=period, cut=cut, drill=drill, page=page,
-                                     params=params, switches=switches)
+                                     params=params, switches=switches, most=most)
     apps = {r.app for r in (ctx.cat.record(((q.get("from") or {}).get("record")) or "") for q in queries) if r}
     result["fresh"] = fresh_text(ctx, apps)
     result["notes"] = list(dict.fromkeys(allowed.notes))

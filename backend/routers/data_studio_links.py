@@ -178,9 +178,10 @@ async def export_link(token: str, body: LinkExportIn, db: AsyncSession = Depends
     await _check(link, body)
     if not link.allow_export:
         raise HTTPException(status_code=403, detail="Exporting is turned off for this link.")
+    from services.data_studio import export as X
     result = await R.run_item(db, item.org_id, item, viewer=None, cut=link.cut or [],
                               filters=body.filters if link.mode == "edit" else None,
-                              period=body.period if link.mode == "edit" else None)
+                              period=body.period if link.mode == "edit" else None, most=X.most_rows(body.format))
     await I.event(db, item.org_id, item.id, f"link …{link.last4}", "link_exported", {"format": body.format})
     await db.commit()
     return await _file(body.format, item.name, result, f"a link (…{link.last4})", body.tile_id)

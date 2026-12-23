@@ -211,7 +211,7 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
         allowed: Any = None, filters: list[dict[str, Any]] | None = None, period: str | None = None,
         cut: list[dict[str, Any]] | None = None, drill: dict[str, Any] | None = None,
         page: str | None = None, params: dict[str, Any] | None = None,
-        switches: dict[str, Any] | None = None) -> dict[str, Any]:
+        switches: dict[str, Any] | None = None, most: int | None = None) -> dict[str, Any]:
     """Every tile's answer. `filters`/`period` override the board's own (the
     viewer's choices in the filter bar); `cut` is a link's fixed cut. `drill`
     ({"tile", "at", "to"}, or {"tile", "steps": [{"at", "to"}, ...]} to drill
@@ -249,7 +249,9 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
                     q2 = d["query"]
                     said.append(d["said"])
                 out["drilled"] = "; then ".join(said)
-            res = Q.run(org_id, cat, q2, allowed=allowed)
+            res = Q.run(org_id, cat, q2, allowed=allowed, most=most)
+            if res.get("cut"):
+                out["cut"] = True
             out.update({"columns": res["columns"], "rows": res["rows"], "chart": res["chart"], "how": res["how"],
                         "fits": res["fits"],
                         **({"map": res["map"]} if res.get("map") else {}),

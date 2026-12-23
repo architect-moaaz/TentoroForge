@@ -15,6 +15,8 @@ import io
 from typing import Any, Callable
 
 FORMATS = {"pdf": "application/pdf", "png": "image/png",
+           # a paged report (plan 2026-12-23 part G): every row to PAGED_MAX, printed for paper
+           "paged": "application/pdf",
            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
            "csv": "text/csv; charset=utf-8",
            "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
@@ -37,7 +39,13 @@ def footer(who: str, fresh: str) -> str:
 
 def filename(name: str, ext: str) -> str:
     safe = "".join(c if c.isalnum() or c in " -_" else "" for c in name).strip().replace(" ", "-") or "export"
-    return f"{safe[:80]}.{ext}"
+    return f"{safe[:80]}.{'pdf' if ext == 'paged' else ext}"
+
+
+def most_rows(fmt: str) -> int | None:
+    """How many rows a format reads: a paged report every row to PAGED_MAX, the rest what a screen shows."""
+    from services.data_studio.query import PAGED_MAX
+    return PAGED_MAX if fmt == "paged" else None
 
 
 # ── CSV ────────────────────────────────────────────────────────────────────
@@ -158,8 +166,10 @@ def board_html(title: str, result: dict[str, Any], *, filters_text: str, foot: s
             f"<footer>{html.escape(foot)}</footer></div></body></html>")
 
 
-def render(html_text: str, fmt: str) -> bytes:
-    """PDF or PNG of one HTML page, drawn by a headless Chromium."""
+def render(html_text: str, fmt: str, *, header: str | None = None, footer: str | None = None,
+           landscape: bool = True) -> bytes:
+    """PDF or PNG of one HTML page, drawn by a headless Chromium. With `header`/`footer`, every printed page carries
+    them, the footer with "Page n of m"."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -167,6 +177,14 @@ def render(html_text: str, fmt: str) -> bytes:
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 900}, device_scale_factor=2 if fmt == "png" else 1)
             page.set_content(html_text, wait_until="load")
+            if fmt == "pdf" and (header or footer):
+                small = "font:8px Inter,Arial,sans-serif;color:#78716c;width:100%;padding:0 12mm;"
+                return page.pdf(format="A4", landscape=landscape, print_background=True, display_header_footer=True,
+                                header_template=f'<div style="{small}">{html.escape(header or "")}</div>',
+                                footer_template=(f'<div style="{small}display:flex;justify-content:space-between">'
+                                                 f'<span>{html.escape(footer or "")}</span><span>Page <span class="pageNumber"></span>'
+                                                 ' of <span class="totalPages"></span></span></div>'),
+                                margin={"top": "16mm", "bottom": "16mm", "left": "10mm", "right": "10mm"})
             if fmt == "pdf":
                 return page.pdf(format="A4", landscape=True, print_background=True,
                                 margin={"top": "10mm", "bottom": "10mm", "left": "8mm", "right": "8mm"})
@@ -363,13 +381,71 @@ def still(t: dict[str, Any]) -> dict[str, Any]:
     from services.data_studio.query import SHOW_WORDS
     if t.get("chart") == "matrix" and t.get("matrix"):
         cols, rows = matrix_table(t["matrix"])
-        return {**t, "chart": "table", "columns": cols, "rows": rows,
+        return {**t, "chart": "table", "columns": cols, "rows": rows, "from_matrix": True,
                 "how": ((t.get("how") or "") + " Each group's subtotal is the line above its members.").strip()}
     to = STILL.get(str(t.get("chart") or ""))
     if not to:
         return t
     said = f"On screen this is {SHOW_WORDS.get(t['chart'], t['chart'])}; here it is {SHOW_WORDS.get(to, to)}."
     return {**t, "chart": to, "how": ((t.get("how") or "") + " " + said).strip()}
+
+
+# ── a paged report (plan 2026-12-23 part G) ─────────────────────────────────
+
+def totals(t: dict[str, Any]) -> list[Any] | None:
+    """The line at the end of a paged report: what can be added up from the rows shown (a count, a total, a smallest
+    and a largest, an amount listed), left empty where it can't (an average of averages is not the average)."""
+    cols, rows = t.get("columns") or [], t.get("rows") or []
+    if t.get("from_matrix") or not rows or not cols:
+        return None            # a matrix carries its own grand total
+    out: list[Any] = []
+    for i, c in enumerate(cols):
+        vals = [r[i] for r in rows if isinstance(r[i], (int, float)) and not isinstance(r[i], bool)]
+        v: Any = None
+        if c.get("role") == "measure" and not c.get("as"):
+            agg = c.get("aggregation")
+            v = sum(vals) if agg in ("count", "sum") else min(vals) if agg == "min" and vals else \
+                max(vals) if agg == "max" and vals else None
+        elif c.get("role") == "column" and c.get("kind") in ("money", "number") and vals:
+            v = sum(vals)
+        out.append(round(v, 2) if isinstance(v, float) else v)
+    if all(v is None for v in out):
+        return None
+    if out[0] is None:
+        out[0] = "Total"
+    return out
+
+
+_PAGED_CSS = """
+*{box-sizing:border-box} body{margin:0;font:10px/1.4 Inter,-apple-system,Segoe UI,Arial,sans-serif;color:#1c1917}
+h1{font-size:18px;margin:0 0 4px} p{margin:0 0 4px;color:#57534e}
+table{border-collapse:collapse;width:100%;margin-top:10px}
+thead{display:table-header-group} tfoot{display:table-row-group} tr{break-inside:avoid;page-break-inside:avoid}
+th{text-align:left;color:#57534e;font-weight:600;border-bottom:1.5px solid #a8a29e;padding:4px 6px;background:#f5f5f4}
+td{padding:3px 6px;border-bottom:1px solid #eeeeea} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.total td{font-weight:700;border-top:1.5px solid #a8a29e;border-bottom:none}
+.more{margin-top:8px}
+"""
+
+
+def paged_html(title: str, t: dict[str, Any], *, filters_text: str) -> str:
+    """Every row of one report for paper: the column headings repeated on each page, the totals at the end."""
+    cols, rows = t.get("columns") or [], t.get("rows") or []
+    num = [c.get("kind") in ("money", "number", "percent") or c.get("role") == "measure" for c in cols]
+    head = "".join(f'<th class="{"n" if num[i] else ""}">{html.escape(c["label"])}</th>' for i, c in enumerate(cols))
+    body = "".join("<tr>" + "".join(f'<td class="{"n" if num[i] else ""}">{html.escape(_value(v, cols[i].get("kind")))}</td>'
+                                    for i, v in enumerate(r)) + "</tr>" for r in rows)
+    tot = totals(t)
+    foot = ("<tfoot><tr class='total'>" + "".join(
+        f'<td class="{"n" if num[i] else ""}">{html.escape(_value(v, cols[i].get("kind")) if not isinstance(v, str) else v)}</td>'
+        for i, v in enumerate(tot)) + "</tr></tfoot>") if tot else ""
+    said = f"{len(rows):,} row{'s' if len(rows) != 1 else ''}"
+    if t.get("cut"):
+        said += f" — the first {len(rows):,}; there are more. Filter the report to print the rest."
+    return (f"<!doctype html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title><style>{_PAGED_CSS}</style></head>"
+            f"<body><h1>{html.escape(title)}</h1><p>{html.escape(filters_text)}</p><p>{html.escape(t.get('how') or '')}</p>"
+            f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody>{foot}</table>"
+            f"<p class='more'>{html.escape(said)}</p></body></html>")
 
 
 def make(fmt: str, title: str, result: dict[str, Any], *, who: str, fresh: str, filters_text: str,
@@ -390,4 +466,11 @@ def make(fmt: str, title: str, result: dict[str, Any], *, who: str, fresh: str, 
         return to_xlsx(title, result, foot=foot)
     if fmt == "pptx":
         return to_pptx(title, result, foot=foot, lines=takeaways(result, complete))
+    if fmt == "paged":
+        tile = next((t for t in result.get("tiles") or [] if t.get("kind") == "report" and not t.get("error")), None)
+        if tile is None:
+            raise ValueError("There are no rows to print.")
+        name = title if len(result.get("tiles") or []) == 1 else f"{title} — {tile.get('title') or ''}".rstrip(" —")
+        return render(paged_html(name, tile, filters_text=filters_text), "pdf", header=name, footer=foot,
+                      landscape=len(tile.get("columns") or []) > 6)
     return render(board_html(title, result, filters_text=filters_text, foot=foot), fmt)
