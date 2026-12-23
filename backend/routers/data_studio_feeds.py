@@ -42,16 +42,38 @@ router = APIRouter(prefix="/api/orgs/{org_id}/studio", tags=["data-studio"],
 SIDES = ("test", "production", "preview")
 
 
-def _source_arrow(org_id: uuid.UUID, ctx: R.Context, key: str) -> Any:
+def _source_arrow(org_id: uuid.UUID, ctx: R.Context, key: str, allowed: Any = None) -> Any:
+    """The source's rows, only those its reader may see when `allowed` is given (a feed reads as a report would)."""
     r = ctx.cat.record(key)
     if r is None:
         raise F.FeedProblem("Pick where the rows come from.")
     if r.live:
         arrow, _ = sources.adapter(r.live["kind"]).read(r.live["cfg"], r.live["table"])
-        return arrow
-    if not store.has_table(org_id, r.app, r.table):
+    elif not store.has_table(org_id, r.app, r.table):
         raise F.FeedProblem(f"{r.label} has not been copied yet — press “Refresh data” first.")
-    return store.read_table(org_id, r.app, r.table)
+    else:
+        arrow = store.read_table(org_id, r.app, r.table)
+    return F.only_allowed(arrow, allowed.for_record(r.key) if allowed is not None else None, r.label)
+
+
+def _reads(b: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every record a feed reads, as queries, for working out its reader's row rules: its source, each dataset a
+    lookup or an append reads, and the destination (whose rows a preview shows as they are now)."""
+    keys = [(b.get("from") or {}).get("record")] + [s.get("dataset") for s in b.get("steps") or []
+                                                   if s.get("kind") in ("lookup", "append")]
+    if (b.get("to") or {}).get("kind") == "app":
+        keys.append((b.get("to") or {}).get("record"))
+    return [{"from": {"record": str(k)}} for k in keys if k]
+
+
+def _restricted(ctx: R.Context, allowed: Any, b: dict[str, Any]) -> list[str]:
+    """The records this feed reads that its reader sees only some rows of (by label)."""
+    out = []
+    for q in _reads(b)[:-1] if (b.get("to") or {}).get("kind") == "app" else _reads(b):
+        r = ctx.cat.record(q["from"]["record"])
+        if r is not None and allowed.for_record(r.key) is not None:
+            out.append(r.label)
+    return out
 
 
 def _clean_body(body: dict[str, Any]) -> dict[str, Any]:
@@ -126,12 +148,15 @@ async def preview(org_id: uuid.UUID, body: PreviewIn, user: PlatformUser = Depen
     ("11 match, 2 need you"); and what a run would do — nothing is written."""
     from services import llm_client
 
-    await _ctx(org_id, user, db)
+    c = await _ctx(org_id, user, db)
     ctx = await R.context(db, org_id)
     b = _clean_body(body.body)
+    # the person trying a feed sees what a report would show them: only the rows their rules allow, of the source,
+    # of every dataset a step reads, and of the destination as it is now
+    allowed = await R.slice_for(db, ctx, c.reader, _reads(b))
     try:
-        src = await asyncio.to_thread(_source_arrow, org_id, ctx, b["from"]["record"])
-        out, steps = await asyncio.to_thread(F.apply_steps, org_id, ctx.cat, src, b["steps"])
+        src = await asyncio.to_thread(_source_arrow, org_id, ctx, b["from"]["record"], allowed)
+        out, steps = await asyncio.to_thread(F.apply_steps, org_id, ctx.cat, src, b["steps"], allowed)
     except (F.FeedProblem, sources.SourceProblem) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     result: dict[str, Any] = {"steps": steps, "columns": out.column_names, "rows_in": src.num_rows, "rows_out": out.num_rows,
@@ -153,7 +178,8 @@ async def preview(org_id: uuid.UUID, body: PreviewIn, user: PlatformUser = Depen
                 p = await asyncio.to_thread(F.plan, org_id, ctx.cat, b, out)
                 result["plan"] = {"new": p["new"], "changed": p["changed"], "removed": p["removed"],
                                   "refused": len(p["refused"]), "refused_rows": p["refused"][:20],
-                                  "warnings": p.get("warnings") or [], **F.sample_changes(dest, p)}
+                                  "warnings": p.get("warnings") or [],
+                                  **F.sample_changes(dest, p, may_read=allowed.for_record(dest.key))}
             except F.FeedProblem as exc:
                 result["plan_problem"] = str(exc)
     return result
@@ -271,9 +297,17 @@ async def run_feed(db: AsyncSession, org_id: uuid.UUID, item: Any, *, by_user_id
             item.body = b
             return await finish("paused", "Paused: the feed's owner can no longer write into apps. "
                                           "An owner or admin can take it over or turn it off.")
+    # a feed runs as its owner and reads what its owner may: a dataset or file it fills holds no row they could not
+    # see in a report. Rows missing from what they see are not missing, so such a feed never removes any.
+    allowed = await R.slice_for(db, ctx, owner, _reads(b))
+    partial = _restricted(ctx, allowed, b)
+    if partial and (b.get("to") or {}).get("kind") == "app" and (b.get("to") or {}).get("remove_missing"):
+        return await finish("failed", f"The feed's owner sees only some rows of {', '.join(partial)}, so it can't tell "
+                                      "which rows are really missing. Turn off removing missing rows, or have someone "
+                                      "who sees every row own the feed.")
     try:
-        src = await asyncio.to_thread(_source_arrow, org_id, ctx, (b.get("from") or {}).get("record") or "")
-        out, _ = await asyncio.to_thread(F.apply_steps, org_id, ctx.cat, src, b.get("steps") or [])
+        src = await asyncio.to_thread(_source_arrow, org_id, ctx, (b.get("from") or {}).get("record") or "", allowed)
+        out, _ = await asyncio.to_thread(F.apply_steps, org_id, ctx.cat, src, b.get("steps") or [], allowed)
         run.rows_in = src.num_rows
         p = await asyncio.to_thread(F.plan, org_id, ctx.cat, b, out)
     except (F.FeedProblem, sources.SourceProblem) as exc:
