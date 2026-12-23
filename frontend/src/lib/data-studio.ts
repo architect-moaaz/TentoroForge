@@ -229,6 +229,34 @@ export function freshness(f: Pick<Freshness, "source" | "synced_at">): string {
   return `${where} · updated ${ago}`;
 }
 
+/** Names that tell items apart. Two boards drafted a minute apart were both "Customer Reviewer /
+ *  Approver Board", and the key form, Health and "Add it to" showed two identical lines (2026-12-23).
+ *  A name used once is shown as it is; a repeated one says when each was made, and a number if
+ *  that is the same too. */
+export function namesApart<T extends { id: string; name: string; created_at?: string | null }>(items: T[]): (item: T) => string {
+  const key = (n: string) => n.trim().toLowerCase();
+  const count = new Map<string, number>();
+  for (const i of items) count.set(key(i.name), (count.get(key(i.name)) ?? 0) + 1);
+  const made = (at?: string | null) => {
+    const d = at ? new Date(at) : null;
+    return d && !Number.isNaN(d.getTime())
+      ? d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  };
+  const label = new Map<string, string>();
+  const used = new Map<string, number>();
+  const ordered = [...items].sort((a, b) => Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? ""));
+  for (const i of ordered) {
+    if ((count.get(key(i.name)) ?? 0) < 2) { label.set(i.id, i.name); continue; }
+    const when = made(i.created_at);
+    let text = when ? `${i.name} · made ${when}` : i.name;
+    const seen = (used.get(key(text)) ?? 0) + 1;
+    used.set(key(text), seen);
+    if (seen > 1 || !when) text = `${text} (${seen > 1 ? seen : ordered.filter((o) => key(o.name) === key(i.name)).indexOf(i) + 1})`;
+    label.set(i.id, text);
+  }
+  return (item) => label.get(item.id) ?? item.name;
+}
+
 /** A few questions worth asking, from what the organisation's apps actually keep. */
 export function suggestions(o: Overview | undefined): string[] {
   const out: string[] = [];
@@ -261,7 +289,7 @@ export interface Me {
 
 export interface ItemSummary {
   id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed" | "combined"; name: string; folder_id: string | null;
-  owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
+  owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null; created_at?: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
     chart?: ChartKind; record?: string | null;
@@ -880,10 +908,10 @@ export type Health = {
   copy: { state?: string; finished_at: string | null; refresh_minutes: number; old: boolean };
   apps: { short_id: string; name: string; copied_at: string | null; from?: string; rows: number; tables: number;
           failed: { table: string; said: string }[]; error?: string | null }[];
-  feeds: { id: string; name: string; kind: string; last: null | { status: string; at: string | null; rows_in: number; set_aside: number; said: string | null } }[];
+  feeds: { id: string; name: string; kind: string; last: null | { status: string; at: string | null; dry_run?: boolean; rows_in: number; rows_written?: number; set_aside: number; said: string | null } }[];
   schedules: Alert[];
   ask: { usd: number; calls: number };
-  boards: { most: { id: string; name: string; opens_30d: number }[]; unused: { id: string; name: string; opens_30d: number }[] };
+  boards: { most: { id: string; name: string; opens_30d: number; created_at?: string | null }[]; unused: { id: string; name: string; opens_30d: number; created_at?: string | null }[] };
 };
 
 // ── Studio keys (plan 2026-12-22, part 4) ───────────────────────────────────

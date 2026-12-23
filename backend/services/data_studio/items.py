@@ -316,7 +316,8 @@ async def listing(db: AsyncSession, org_id: uuid.UUID, who: A.Who, kind: str | N
 def summary(item: StudioItem, have: str) -> dict[str, Any]:
     return {"id": str(item.id), "kind": item.kind, "name": item.name, "folder_id": str(item.folder_id) if item.folder_id else None,
             "owner_id": str(item.owner_id), "trusted": item.trusted, "version": item.version, "level": have,
-            "updated_at": item.updated_at.isoformat() if item.updated_at else None, "glance": glance(item)}
+            "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+            "created_at": item.created_at.isoformat() if item.created_at else None, "glance": glance(item)}
 
 
 def glance(item: StudioItem) -> dict[str, Any]:

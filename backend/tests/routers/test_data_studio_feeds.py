@@ -79,6 +79,9 @@ async def test_a_feed_is_tried_then_run_through_the_app_and_undone(studio, app_d
     tried = (await o.post(f"{b}/feeds/{fid}/run", json={"dry_run": True})).json()
     assert tried["dry_run"] and "Nothing was written" in tried["message"]
     assert not [c for c in app_door if c["op"] in ("create", "update")]      # trying wrote nothing
+    # Health says it was a try, and what it would write — not "done" over the rows it read (2026-12-23)
+    [hf] = [x for x in (await o.get(f"{b}/health")).json()["feeds"] if x["id"] == fid]
+    assert hf["last"]["dry_run"] is True and hf["last"]["rows_written"] == 2
 
     ran = (await o.post(f"{b}/feeds/{fid}/run", json={})).json()
     assert ran["status"] == "done" and (ran["new"], ran["changed"], ran["set_aside"]) == (1, 1, 1)
@@ -91,6 +94,8 @@ async def test_a_feed_is_tried_then_run_through_the_app_and_undone(studio, app_d
     assert len(pile) == 1 and "CL-10" in json.dumps(pile[0]["row"])
     runs = (await o.get(f"{b}/items/{fid}/runs")).json()
     assert [r["dry_run"] for r in runs] == [False, True]
+    [hf] = [x for x in (await o.get(f"{b}/health")).json()["feeds"] if x["id"] == fid]
+    assert hf["last"]["dry_run"] is False and hf["last"]["rows_written"] == 2
 
     undone = (await o.post(f"{b}/runs/{ran['run_id']}/undo", json={})).json()
     assert undone["put_back"] == 2 and undone["skipped"] == []

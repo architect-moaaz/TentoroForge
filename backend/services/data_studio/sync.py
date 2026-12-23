@@ -54,18 +54,24 @@ def plain(v: Any) -> Any:
 
 def columns_to_copy(record: RecordType, present: Iterable[str]) -> list[tuple[str, str]]:
     """`(column, name)` pairs to copy: every non-sensitive catalogue field the
-    table really has, plus its id and timestamps. Never a sensitive one."""
+    table really has, plus its id and timestamps. Never a sensitive one.
+
+    A design field stored in one of those columns is copied under its own name
+    as well. An app can name one `createdAt`, kept in `created_at`: the copy held only
+    `created_at`, so the catalogue dropped `createdAt` and every tile counting
+    "this month" by it said "has no field createdAt" (forge-v3, 2026-12-23).
+    Pairs are told apart by the name they are copied as, not by the column."""
     have = set(present)
     out: list[tuple[str, str]] = []
     for c in _ALWAYS:
         if c in have:
             out.append((c, c))
-    seen = {c for c, _ in out}
+    named = {n for _, n in out}
     for f in record.fields:
-        if f.sensitive or f.virtual or f.column not in have or f.column in seen:
+        if f.sensitive or f.virtual or f.column not in have or f.name in named:
             continue
         out.append((f.column, f.name))
-        seen.add(f.column)
+        named.add(f.name)
     return out
 
 

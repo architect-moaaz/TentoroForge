@@ -2,7 +2,7 @@
 
 import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   LayoutDashboard,
@@ -312,7 +312,35 @@ export default function OrgLayoutWrapper({
   const { orgId } = use(params);
   return (
     <AuthGuard>
-      <OrgLayout orgId={orgId}>{children}</OrgLayout>
+      {ORG_ID.test(orgId) ? <OrgLayout orgId={orgId}>{children}</OrgLayout> : <OrgBySlug slug={orgId} />}
     </AuthGuard>
+  );
+}
+
+const ORG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// AN ORGANISATION CAN BE OPENED BY ITS SHORT NAME. The sidebar shows "/acme-1a2b"
+// under the name, so people type /org/acme-1a2b/…, but every org API takes the id:
+// the page asked /api/orgs/acme-1a2b, got a 422, and Data Studio said "Not copied
+// yet" over data that was there (2026-12-23). The short name is looked up among the
+// person's own organisations and the same page opens under the id.
+function OrgBySlug({ slug }: { slug: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { data: orgs, isError } = useQuery({
+    queryKey: ["orgs"],
+    queryFn: () => api.get<Org[]>("/api/orgs"),
+  });
+  const found = orgs?.find((o) => o.slug.toLowerCase() === slug.toLowerCase());
+  useEffect(() => {
+    if (!found) return;
+    const rest = pathname.slice(`/org/${slug}`.length);
+    router.replace(`/org/${found.id}${rest}${window.location.search}${window.location.hash}`);
+  }, [found, pathname, slug, router]);
+  if (found || (!orgs && !isError)) return <div className="p-8 text-sm text-gray-500">Opening the organisation…</div>;
+  return (
+    <div className="p-8 text-sm text-gray-700">
+      You are not in an organisation called “{slug}”. <Link href="/" className="font-medium text-indigo-600 hover:underline">See your organisations</Link>
+    </div>
   );
 }

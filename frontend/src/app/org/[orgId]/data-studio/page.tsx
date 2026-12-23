@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronDown, Download, LayoutGrid, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify, type ColourRule } from "@/lib/data-studio";
+import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify, type ColourRule, namesApart } from "@/lib/data-studio";
 import { RequestsWaiting } from "@/components/data-studio/AccessAsk";
 import { ItemList } from "@/components/data-studio/ItemList";
 import { useOverview, useRefresh } from "@/components/data-studio/StudioHeader";
@@ -240,6 +240,7 @@ function AnswerActions({ orgId, answer, canCreate }: { orgId: string; answer: An
   });
   const q = typeof window !== "undefined" ? btoa(unescape(encodeURIComponent(JSON.stringify(answer.query)))) : "";
   const mine = (boards ?? []).filter((b) => b.level !== "viewer");
+  const boardName = namesApart(mine);
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       <button type="button" aria-expanded={panel === "export"} className={btn("quiet", "sm")} onClick={() => setPanel(panel === "export" ? null : "export")}>
@@ -260,7 +261,7 @@ function AnswerActions({ orgId, answer, canCreate }: { orgId: string; answer: An
           <span className="text-[13px] text-ds-ink-2">Add it to</span>
           {mine.map((b) => (
             <button key={b.id} type="button" disabled={add.isPending} onClick={() => add.mutate(b.id)}
-              className="rounded-full border border-ds-line bg-ds-paper px-3 py-1 text-[13px] text-ds-ink hover:border-ds-act">{b.name}</button>
+              className="rounded-full border border-ds-line bg-ds-paper px-3 py-1 text-[13px] text-ds-ink hover:border-ds-act">{boardName(b)}</button>
           ))}
           <button type="button" disabled={add.isPending} onClick={() => add.mutate(null)} className="inline-flex items-center gap-1 rounded-full bg-ds-act-soft px-3 py-1 text-[13px] font-medium text-ds-act">
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />A new board
