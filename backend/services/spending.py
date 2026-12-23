@@ -280,10 +280,9 @@ def balance(rows: Iterable[Mapping[str, Any]], policy: Mapping[str, Any], *, org
 # The check before work starts
 # --------------------------------------------------------------------------- #
 
-def estimate_build_usd(rows: Iterable[Mapping[str, Any]], *, days: int = 30, org: str = "") -> float:
-    """What a build is expected to cost: the median of the organisation's
-    builds from the last `days` (an application's build-phase rows, at least
-    `BUILD_CALLS` of them), else the platform's, else `DEFAULT_BUILD_USD`."""
+def build_costs(rows: Iterable[Mapping[str, Any]], *, days: int = 30) -> dict[str, tuple[float, str]]:
+    """Each application's build spend in the last `days` — its build-phase rows, at least `BUILD_CALLS` of them,
+    so a stray call is not a build — and its organisation: {app: (usd, org)}."""
     since = time.time() - days * 86400
     per_app: dict[str, list[float]] = {}
     per_app_org: dict[str, str] = {}
@@ -294,7 +293,16 @@ def estimate_build_usd(rows: Iterable[Mapping[str, Any]], *, days: int = 30, org
         per_app.setdefault(app, []).append(cost_of(r))
         if r.get("org"):
             per_app_org[app] = str(r["org"])
-    builds = {app: sum(c) for app, c in per_app.items() if len(c) >= BUILD_CALLS}
+    return {app: (sum(c), per_app_org.get(app, "")) for app, c in per_app.items() if len(c) >= BUILD_CALLS}
+
+
+def estimate_build_usd(rows: Iterable[Mapping[str, Any]], *, days: int = 30, org: str = "") -> float:
+    """What a build is expected to cost: the median of the organisation's
+    builds from the last `days` (an application's build-phase rows, at least
+    `BUILD_CALLS` of them), else the platform's, else `DEFAULT_BUILD_USD`."""
+    costs = build_costs(rows, days=days)
+    builds = {app: usd for app, (usd, _o) in costs.items()}
+    per_app_org = {app: o for app, (_u, o) in costs.items() if o}
     if org:
         own = [v for app, v in builds.items() if per_app_org.get(app) == str(org)]
         if own:
@@ -415,5 +423,5 @@ def standing(rows: Iterable[Mapping[str, Any]], *, org: str = "", user: str = ""
 
 __all__ = ["PERIODS", "PLATFORM", "SCOPE_KINDS", "DEFAULT_BUILD_USD", "TURN_USD", "BUILD_CALLS",
            "period_bounds", "parse_at", "cost_of", "attributed", "within", "of_scope", "report",
-           "empty_policy", "scope_key", "parse_scope", "clean_limits", "balance", "estimate_build_usd",
+           "empty_policy", "scope_key", "parse_scope", "clean_limits", "balance", "estimate_build_usd", "build_costs",
            "check", "standing"]
