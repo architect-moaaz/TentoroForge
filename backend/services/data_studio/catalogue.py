@@ -23,8 +23,10 @@ _KINDS: dict[str, str] = {
     "uuid": "id", "id": "id",
     "string": "text", "text": "text", "email": "text", "phone": "text", "url": "text",
     "image": "file", "file": "file", "document": "file",
+    "country": "place", "countrycode": "place", "country_code": "place",
 }
 #: Types Studio never copies or offers: they hold nothing a person reads.
+_PLACE_NAMES = {"country", "countrycode", "countryname", "nation", "billingcountry", "shippingcountry"}
 _SKIP = {"vector", "embedding", "json", "jsonb", "object", "array", "location", "geo", "geopoint"}
 
 
@@ -52,6 +54,11 @@ class Field:
     links_to: str = ""  # record type key this field points at (kind "link")
     description: str = ""
     required: bool = False
+    #: A field that is not a column but a confirmed link to the same thing in another app (spec §3.3): `via_mine` is the
+    #: field of this record, `via_theirs` the field of `links_to`, that hold the same value. Never copied, never written.
+    virtual: bool = False
+    via_mine: str = ""
+    via_theirs: str = ""
 
 
 @dataclass
@@ -108,6 +115,29 @@ class Catalogue:
     def record(self, key: str) -> RecordType | None:
         return next((r for r in self.records() if r.key == key), None)
 
+    def add_matches(self, matches: list[dict[str, Any]]) -> int:
+        """Apply the organisation's confirmed cross-app links: each puts a field on both records that reads the other
+        record's label through the value they share. Returns how many were applied; one that no longer fits (a record or
+        field gone, a field that is sensitive, both in one app) is left out and the rest still apply."""
+        done = 0
+        for m in matches or []:
+            ra, rb = self.record(str((m.get("a") or {}).get("record"))), self.record(str((m.get("b") or {}).get("record")))
+            if ra is None or rb is None or ra.app == rb.app:
+                continue
+            fa, fb = ra.field(str((m.get("a") or {}).get("field"))), rb.field(str((m.get("b") or {}).get("field")))
+            if fa is None or fb is None or fa.sensitive or fb.sensitive or fa.virtual or fb.virtual:
+                continue
+            name = "match_" + str(m.get("id") or "")[:8]
+            for here, there, mine, theirs in ((ra, rb, fa, fb), (rb, ra, fb, fa)):
+                if here.field(name) is None:
+                    here.fields.append(Field(
+                        name=name, column="", label=f"{there.label} ({there.app_name})", kind="link", links_to=there.key,
+                        description=f"The same one in {there.app_name}, matched on {mine.label.lower()}.",
+                        virtual=True, via_mine=mine.name, via_theirs=theirs.name))
+                    self.links.append(Link(source=here.key, field=name, target=there.key))
+            done += 1
+        return done
+
     def as_dict(self) -> dict[str, Any]:
         out = {"apps": [asdict(a) for a in self.apps], "links": [asdict(l) for l in self.links]}
         for a in out["apps"]:
@@ -124,7 +154,11 @@ def _kind(f: dict, linked: bool) -> str | None:
         return "link"
     if f.get("enumValues") or f.get("options"):
         return "choice"
-    return _KINDS.get(t, "text")
+    got = _KINDS.get(t, "text")
+    # a text field called "country" holds places (the map draws it); a Blueprint may also say so with the type
+    if got == "text" and re.sub(r"[^a-z]", "", str(f.get("name") or "").lower()) in _PLACE_NAMES:
+        return "place"
+    return got
 
 
 def from_blueprint(short_id: str, app_name: str, output_dir: str, doc: dict) -> tuple[App, list[Link]]:
@@ -203,7 +237,9 @@ def for_the_model(cat: Catalogue, *, examples: dict[str, list[str]] | None = Non
             bits = [f.kind]
             if f.choices:
                 bits.append("one of " + ", ".join(f.choices[:12]))
-            if f.links_to:
+            if f.virtual:
+                bits.append(f"the same one in {f.links_to}, matched on a value both keep; group or filter by it to bring in that app's names")
+            elif f.links_to:
                 bits.append("points at " + f.links_to)
             if f.sensitive:
                 bits.append("sensitive: never shown or used")

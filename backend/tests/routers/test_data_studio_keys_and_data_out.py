@@ -222,6 +222,7 @@ def test_postgres_replaces_only_a_table_it_made(monkeypatch):
         def close(self): pass
 
     monkeypatch.setattr(sources, "guard_host", lambda h: h)
+    monkeypatch.setattr(sources, "pinned", lambda h: "203.0.113.7")      # the checked address (no lookup in a test)
     monkeypatch.setattr(X, "execute_values", lambda cur, st, rows, page_size=0: inserted.extend(rows))
     arrow = pa.table({"region": ["Riyadh", "Jeddah"], "amount": [100.0, 250.0], "closed": [True, False]})
     cfg = {"host": "db.example.com", "database": "bi", "user": "u", "password": "p"}

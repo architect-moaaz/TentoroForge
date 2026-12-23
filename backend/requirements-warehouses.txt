@@ -1,0 +1,8 @@
+# Optional: the drivers Data Studio's warehouse connectors use (services/data_studio/warehouses.py).
+# Not part of the base image: install the ones you use, and the connector lights up. Each is NOT VERIFIED against a real
+# account (2026-12-22): try it with a read-only login first.
+pyodbc>=5          # SQL Server (also needs Microsoft's "ODBC Driver 18 for SQL Server" on the machine)
+oracledb>=2        # Oracle
+snowflake-connector-python>=3.7   # Snowflake
+google-cloud-bigquery>=3          # BigQuery (pulls in pyarrow support)
+databricks-sql-connector>=3       # Databricks

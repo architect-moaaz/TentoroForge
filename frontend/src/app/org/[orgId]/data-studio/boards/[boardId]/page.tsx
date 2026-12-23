@@ -30,6 +30,7 @@ import { EmbedOnApp } from "@/components/data-studio/EmbedOnApp";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { BoardGrid } from "@/components/data-studio/BoardGrid";
 import { ShareDialog } from "@/components/data-studio/ShareDialog";
+import { NoAccess } from "@/components/data-studio/AccessAsk";
 import { ExportMenu } from "@/components/data-studio/ExportMenu";
 import { Versions } from "@/components/data-studio/Versions";
 import { Badge, btn, Busy, Dialog, Empty, MenuItem, More, Notice, Spinner, StudioPage } from "@/components/data-studio/kit";
@@ -39,7 +40,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const search = useSearchParams();
   const qc = useQueryClient();
   const { data: overview } = useOverview(orgId);
-  const { data: item } = useQuery({ queryKey: ["studio-item", orgId, boardId], queryFn: () => studio2.item(orgId, boardId) });
+  const { data: item, error: itemError } = useQuery({ queryKey: ["studio-item", orgId, boardId], queryFn: () => studio2.item(orgId, boardId), retry: false });
   const [filters, setFilters] = useState<BoardFilter[] | null>(null);
   const [picked, setPicked] = useState<{ tile: Tile; p: Picked } | null>(null);
   const [drill, setDrill] = useState<{ tile: Tile; steps: DrillStep[] } | null>(null);
@@ -93,6 +94,7 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
   const drillTile = drilled.data?.tiles[0];
   const startEditing = () => { setEditing(true); setDraft((item?.body?.tiles as Tile[]) ?? []); setLookDraft(saved); };
 
+  if (itemError instanceof ApiError && itemError.status === 403) return <StudioPage orgId={orgId}><NoAccess orgId={orgId} itemId={boardId} what="board" /></StudioPage>;
   if (!item) return <StudioPage orgId={orgId} wide><Spinner label="Opening the board" /></StudioPage>;
   return (
     <StudioPage orgId={orgId} wide>

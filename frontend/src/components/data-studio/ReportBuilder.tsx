@@ -50,7 +50,7 @@ const FUNCS: { id: string; w: string; needs?: "number" | "order" }[] = [
 const OPS = [{ id: "is", w: "is" }, { id: "is_not", w: "is not" }, { id: "gt", w: "is over" }, { id: "lt", w: "is under" },
   { id: "contains", w: "contains" }, { id: "empty", w: "is empty" }, { id: "not_empty", w: "is filled in" }];
 const KIND_ICON: Record<string, typeof Hash> = {
-  money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type,
+  money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type, place: MapIcon,
 };
 const SHOW_ICON: Record<ChartKind, typeof Hash> = {
   number: Hash, kpi: Gauge, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
@@ -717,7 +717,7 @@ function Result({ orgId, answer, error, loading, stale, onGenerate, listMode, on
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
             <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
-              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} />
+              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} map={answer.map} />
             <Insights analysis={answer.analysis} />
             {!stale && canExplain(answer.query as Query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
             {answer.note && <Notice tone="warn">{answer.note}</Notice>}

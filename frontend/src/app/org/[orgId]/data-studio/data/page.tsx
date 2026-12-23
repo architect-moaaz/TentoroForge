@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Boxes, Lock, Plus, Search, X } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, show, studio, studio2, type Condition, type StudioApp, type StudioRecord } from "@/lib/data-studio";
+import { Matches } from "@/components/data-studio/Matches";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { Badge, btn, Empty, Facts, Notice, pick, Spinner, StudioPage } from "@/components/data-studio/kit";
 
@@ -52,6 +53,7 @@ function YourData({ orgId }: { orgId: string }) {
         <p className="text-[15px] text-ds-ink-2">Everything your apps keep, and how it connects. Pick a kind of record to see its rows.</p>
       </div>
       {isLoading && <Spinner />}
+      {overview?.me?.is_admin && <Matches orgId={orgId} />}
       {overview && !overview.apps.length && (
         <Empty icon={<Boxes className="h-5 w-5" />} title="No app has data yet" body="Build an app in Forge and use it for a while. Its records show up here, ready to ask about." />
       )}

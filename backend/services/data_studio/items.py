@@ -176,7 +176,8 @@ AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved"
                      "exported", "scheduled", "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone",
                      "app_prepared", "rows_mode", "term_proposed", "term_agreed", "term_turned_down",
                      "app_chart_changed", "app_chart_placed", "alert_made", "alert_firing", "alert_ok",
-                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off"})
+                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off",
+                     "access_asked", "access_approved", "access_declined", "match_answered", "match_removed"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 

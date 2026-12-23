@@ -707,6 +707,8 @@ class _Sql:
     def col(self, f: Any) -> str:
         if isinstance(f, CalcField):
             return f"({self.calc(f)})"
+        if getattr(f, "virtual", False):
+            return "t." + _q(f.via_mine)           # the value this record keeps that the link matches on
         return "t." + _q(f.name)
 
     def calc(self, c: CalcField) -> str:
@@ -739,6 +741,18 @@ class _Sql:
         if f.kind == "link" and f.links_to:
             target = self.cat.record(f.links_to)
             lab = label_field(target) if target else None
+            if target and lab and f.virtual:
+                # a confirmed link to the same thing in another app: one row of that app per shared value (never two,
+                # so a count cannot grow), and only the rows this person may read there
+                alias = f"j{len(self.joins) + 1}"
+                theirs = f"lower(trim(CAST(s.{_q(f.via_theirs)} AS VARCHAR)))"
+                limit = self.restrict("s", target)
+                inner = (f"SELECT * FROM {self.source(target)} AS s WHERE {theirs} IS NOT NULL AND {theirs} <> ''"
+                         + (f" AND {limit}" if limit else "")
+                         + f" QUALIFY row_number() OVER (PARTITION BY {theirs} ORDER BY s.\"id\") = 1")
+                self.joins.append(f"LEFT JOIN ({inner}) AS {alias} ON lower(trim(CAST({alias}.{_q(f.via_theirs)} AS VARCHAR))) "
+                                  f"= lower(trim(CAST(t.{_q(f.via_mine)} AS VARCHAR)))")
+                return f"COALESCE(CAST({alias}.{_q(lab.name)} AS VARCHAR), '(none)')"
             if target and lab:
                 alias = f"j{len(self.joins) + 1}"
                 limit = self.restrict(alias, target)
@@ -931,6 +945,13 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None) 
         out["analysis"] = seen
     if note:
         out["note"] = note
+    if chart == "map" and not checked.q.get("columns") and not lat_lng(cols):
+        # one place per group (a country): a bubble at its middle; nothing placed is said as a bar, never an empty map
+        from services.data_studio import places
+
+        out["map"] = places.locate(cols, rows)
+        if not out["map"]["points"]:
+            out["chart"] = next((c for c in can if c != "map"), "table")
     return out
 
 
@@ -1160,6 +1181,8 @@ def fits(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -
                 out += ["line", "area", "bar", "waterfall"]
             else:
                 out += ["bar"]
+                if dims[0].get("kind") == "place" and n >= 1:
+                    out.append("map")           # a bubble per country (places.locate)
                 if 2 <= n <= 6:
                     out.append("donut")
                 if 2 <= n <= 12:
@@ -1191,6 +1214,8 @@ def pick_chart(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[An
         return "number" if len(rows) == 1 and len(shown) == 1 else "table"
     if dims[0].get("bucket"):
         return "line"
+    if len(dims) == 1 and dims[0].get("kind") == "place" and len(rows) >= 2:
+        return "map"            # places → map (spec §3.4)
     if len(dims) == 1 and not dims[0].get("bucket") and 2 <= len(rows) <= 6 \
             and any(c["role"] == "measure" and c["kind"] == "percent" for c in cols):
         return "donut"          # parts of a whole (spec §3.4): a share, a few categories

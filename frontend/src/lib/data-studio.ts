@@ -1,7 +1,7 @@
 // Data Studio — what the backend answers (backend/routers/data_studio.py).
 import { api } from "@/lib/api";
 
-export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent";
+export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent" | "place";
 
 export interface StudioField {
   name: string;
@@ -112,6 +112,8 @@ export interface Explanation {
   label: string; kind: FieldKind; now: number; before: number; change: number; pct: number | null; against: string; said: string;
   splits: { label: string; share: number; top: unknown[]; groups: { group: unknown; now: number; before: number; change: number }[] }[];
 }
+/** Countries placed for the bubble map (backend places.locate). */
+export interface MapData { points: { code: string; name: string; lat: number; lng: number; value: number }[]; unplaced: string[] }
 
 export interface Answer extends Freshness {
   kind: "answer";
@@ -126,6 +128,10 @@ export interface Answer extends Freshness {
   note?: string;
   analysis?: Analysis;
   how: string;
+  /** For a map: one point per country at its middle (no coastlines), and the values that were not a country. */
+  map?: MapData;
+  /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
+  keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
 
 export interface Clarify {
@@ -275,7 +281,7 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
-  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
+  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string; map?: MapData;
   error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;
@@ -427,7 +433,26 @@ export const FORMATS = [
 
 const b2 = (orgId: string) => `/api/orgs/${orgId}/studio`;
 
+export interface AccessRequest {
+  id: string; item_id: string; item_name: string; item_kind: string; who: string;
+  level: "viewer" | "editor"; note: string; status: "pending" | "approved" | "declined";
+  asked_at: string | null; decided_by: string | null; decided_at: string | null;
+}
+
+export interface MatchSide { record: string; field: string; label: string; field_label?: string }
+export interface MatchProposal { a: MatchSide; b: MatchSide; matched_on: string; rate: number; shared: number; of: number; say: string }
+export interface MatchAnswered { id: string; status: "yes" | "no" | "unsure"; matched_on: string | null; rate: number | null; shared: number | null; of: number | null; a: MatchSide; b: MatchSide; in_use: boolean }
+
 export const studio2 = {
+  matches: (orgId: string) => api.get<{ proposals: MatchProposal[]; answered: MatchAnswered[] }>(`${b2(orgId)}/matches`),
+  answerMatch: (orgId: string, a: MatchSide, b: MatchSide, answer: "yes" | "no" | "unsure") =>
+    api.post<MatchAnswered>(`${b2(orgId)}/matches`, { a: { record: a.record, field: a.field }, b: { record: b.record, field: b.field }, answer }),
+  removeMatch: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/matches/${id}`),
+  askAccess: (orgId: string, id: string, body: { level?: "viewer" | "editor"; note?: string }) =>
+    api.post<AccessRequest>(`${b2(orgId)}/items/${id}/access-requests`, body),
+  accessRequests: (orgId: string) => api.get<{ waiting: AccessRequest[]; mine: AccessRequest[] }>(`${b2(orgId)}/access-requests`),
+  decideAccess: (orgId: string, requestId: string, approve: boolean) =>
+    api.post<AccessRequest>(`${b2(orgId)}/access-requests/${requestId}/decision`, { approve }),
   items: (orgId: string, kind?: string) => api.get<ItemSummary[]>(`${b2(orgId)}/items${kind ? `?kind=${kind}` : ""}`),
   item: (orgId: string, id: string) => api.get<Item>(`${b2(orgId)}/items/${id}`),
   create: (orgId: string, body: { kind: string; name: string; body: Record<string, unknown>; folder_id?: string | null }) =>

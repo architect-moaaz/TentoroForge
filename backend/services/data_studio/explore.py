@@ -27,7 +27,7 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
     checked = Q.check(cat, {"from": {"record": record_key}, "where": where or []})
     s = Q._Sql(org_id, cat, record, allowed)
     have = set(copied) if copied is not None else None
-    shown = [f for f in record.fields if f.kind != "id" and (f.sensitive or have is None or f.name in have)]
+    shown = [f for f in record.fields if f.kind != "id" and (f.sensitive or f.virtual or have is None or f.name in have)]
     select, cols = [], []
     for i, f in enumerate(shown):
         if f.sensitive:
