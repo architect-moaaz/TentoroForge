@@ -37,6 +37,7 @@ from services.data_studio import org as O
 from services.data_studio import query as Q
 from services.data_studio import runner as R
 from services.data_studio import schedules as S
+from services.data_studio import terms as T
 from services.data_studio import slices, store, sync
 from services.features import feature_gate
 from services.org_access import require_org_member
@@ -86,12 +87,13 @@ def _freshness(manifest: dict[str, Any], app: str) -> dict[str, Any]:
 
 
 async def _terms(db: AsyncSession, org_id: uuid.UUID) -> list[dict[str, Any]]:
-    """The organisation's agreed terms (every member's questions use them)."""
+    """The organisation's agreed terms (every member's questions use them). A proposal waiting for a data owner is not
+    among them: the AI is never told a meaning the organisation hasn't agreed."""
     from models.data_studio import StudioItem
 
     rows = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "term",
                                                       StudioItem.deleted_at.is_(None)))).scalars().all()
-    return [{"name": t.name, "body": t.body or {}} for t in rows]
+    return [{"name": t.name, "body": T.definition(t.body)} for t in T.agreed_only(list(rows))]
 
 
 # ── the map, the copy, Explore, a question ─────────────────────────────────
@@ -125,7 +127,8 @@ async def overview(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_u
     return {"apps": apps, "links": [l.__dict__ for l in cat.links],
             "state": "copying" if str(org_id) in _COPYING else m.get("state", "empty"),
             "updated_at": m.get("finished_at"),
-            "me": {"user_id": str(c.who.user_id), "is_admin": c.who.is_admin,
+            "me": {"user_id": str(c.who.user_id), "email": c.who.email, "is_admin": c.who.is_admin,
+                   "is_data_owner": A.is_data_owner(c.who, c.settings),
                    "can_create": A.allowed_to(c.who, c.settings, "creators"),
                    "can_connect": A.allowed_to(c.who, c.settings, "connectors"),
                    "can_write": A.allowed_to(c.who, c.settings, "writers"),
@@ -252,6 +255,43 @@ async def run_query(org_id: uuid.UUID, body: QueryIn, user: PlatformUser = Depen
     return {**out, **_freshness(ctx.manifest, record.app if record else ""), "notes": allowed.notes}
 
 
+class DrillIn(BaseModel):
+    query: dict[str, Any]
+    at: list[dict[str, Any]]
+    to: str
+
+
+@router.post("/drill")
+async def drill(org_id: uuid.UUID, body: DrillIn, user: PlatformUser = Depends(get_current_user),
+                db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A report on screen drilled into a clicked group: down a level, or the records behind it (the viewer's rows)."""
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    try:
+        d = Q.drill(ctx.cat, body.query, body.at, body.to)
+        allowed = await R.slice_for(db, ctx, c.reader, [d["query"]])
+        out = await asyncio.to_thread(Q.run, org_id, ctx.cat, d["query"], allowed=allowed)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record = ctx.cat.record(out["query"]["from"]["record"])
+    return {**out, "drilled": d["said"], **_freshness(ctx.manifest, record.app if record else ""), "notes": allowed.notes}
+
+
+@router.post("/explain")
+async def explain(org_id: uuid.UUID, body: QueryIn, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Why a number moved against an earlier period, split by each kind of thing in its record (the viewer's rows)."""
+    from services.data_studio import analysis as AN
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    allowed = await R.slice_for(db, ctx, c.reader, [body.query])
+    try:
+        out = await asyncio.to_thread(AN.explain, org_id, ctx.cat, body.query, allowed=allowed)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {**out, "notes": allowed.notes}
+
+
 # ── the report builder's functions and calculations ─────────────────────────
 
 @router.get("/functions")
@@ -355,7 +395,7 @@ async def ask(org_id: uuid.UUID, body: AskIn, user: PlatformUser = Depends(get_c
 async def get_settings(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
                        db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     c = await _ctx(org_id, user, db)
-    return {**c.settings, "can_change": c.who.is_admin}
+    return {**c.settings, "can_change": c.who.is_admin, "is_data_owner": A.is_data_owner(c.who, c.settings)}
 
 
 class SettingsIn(BaseModel):
@@ -363,6 +403,10 @@ class SettingsIn(BaseModel):
     connectors: str | None = None
     writers: str | None = None
     links: bool | None = None
+    #: Besides owners and admins, who agrees terms and marks items Trusted: [{principal_kind, principal_id}].
+    data_owners: list[dict[str, Any]] | None = None
+    #: How old (minutes) the copy of the apps may get before it is made again.
+    refresh_minutes: int | None = None
 
 
 @router.put("/settings")
@@ -379,8 +423,21 @@ async def put_settings(org_id: uuid.UUID, body: SettingsIn, user: PlatformUser =
             current[k] = v
     if body.links is not None:
         current["links"] = bool(body.links)
+    if body.data_owners is not None:
+        owners = []
+        for p in body.data_owners[:50]:
+            kind, pid = str((p or {}).get("principal_kind") or ""), str((p or {}).get("principal_id") or "")[:64]
+            if kind not in A.DATA_OWNER_KINDS or not pid:
+                raise HTTPException(status_code=422, detail="A data owner is a person, a role or a team.")
+            owners.append({"principal_kind": kind, "principal_id": pid})
+        current["data_owners"] = list({(o["principal_kind"], o["principal_id"]): o for o in owners}.values())
+    if body.refresh_minutes is not None:
+        if not 15 <= body.refresh_minutes <= 1440:
+            raise HTTPException(status_code=422, detail="The copy is made again every 15 minutes to once a day (1440).")
+        current["refresh_minutes"] = int(body.refresh_minutes)
     c.org.settings = {**(c.org.settings or {}), "studio": current}
-    await I.event(db, org_id, None, c.who.email, "settings", current)
+    await I.event(db, org_id, None, c.who.email, "settings",
+                  {k: v for k, v in current.items() if k != "data_owners"} | {"data_owners": len(current.get("data_owners") or [])})
     await db.commit()
     return current
 
@@ -419,6 +476,8 @@ class ItemPatch(BaseModel):
     body: dict[str, Any] | None = None
     folder_id: uuid.UUID | None = None
     move: bool = False
+    #: For a term: why the change is proposed, for the data owner who reviews it.
+    note: str | None = None
 
 
 SAVED_KINDS = ("report", "board", "folder", "term")
@@ -439,10 +498,18 @@ async def create_item(org_id: uuid.UUID, body: ItemIn, user: PlatformUser = Depe
         raise HTTPException(status_code=422, detail=f"{body.kind} is not something Data Studio saves here.")
     if not A.allowed_to(c.who, c.settings, "creators"):
         raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio.")
-    if body.kind == "term" and not c.who.is_admin:
-        raise HTTPException(status_code=403, detail="Terms are agreed for everyone, so owners and admins write them.")
     cat, _ = await O.catalogue_for(db, org_id)
-    item = await I.create(db, org_id, c.who, body.kind, body.name, I.clean(body.kind, body.body, cat), body.folder_id)
+    clean_body = I.clean(body.kind, body.body, cat)
+    if body.kind == "term":
+        # a data owner's new term is agreed at once (nothing uses it yet); anyone else's waits for one
+        owner = A.is_data_owner(c.who, c.settings)
+        item = await I.create(db, org_id, c.who, "term", body.name, T.new_body(clean_body, c.who, owner), None)
+        if not owner:
+            await I.event(db, org_id, item.id, c.who.email, "term_proposed", {"name": item.name, "new": True})
+            await T.tell_data_owners(db, org_id, c.settings, item, c.who, f"proposed a new term, “{item.name}”")
+        await db.commit()
+        return I.full(item, "owner")
+    item = await I.create(db, org_id, c.who, body.kind, body.name, clean_body, body.folder_id)
     await db.commit()
     return I.full(item, "owner")
 
@@ -461,10 +528,11 @@ async def get_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = D
 async def update_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch,
                       user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     c = await _ctx(org_id, user, db)
-    item, have = await I.get(db, org_id, item_id, c.who, "editor")
-    if item.kind == "term" and not c.who.is_admin:
-        # A term reaches row rules (`runner.dataset_rows`): who may change one decides what others see.
-        raise HTTPException(status_code=403, detail="Terms are agreed for everyone, so owners and admins change them.")
+    item, have = await I.get(db, org_id, item_id, c.who)
+    if item.kind == "term":
+        return await _change_term(db, c, item, have, body)
+    if not A.at_least(have, "editor"):
+        raise HTTPException(status_code=403, detail="You can view this, but not change it.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(item.kind, body.body, cat) if body.body is not None else None
     if body.move and body.folder_id:
@@ -475,11 +543,123 @@ async def update_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch,
     return I.full(item, have)
 
 
+async def _change_term(db: AsyncSession, c: Ctx, item: Any, have: str, body: ItemPatch) -> dict[str, Any]:
+    """A change to a term. An agreed term reaches every report, tile and row rule that names it — who may change one
+    decides what others see — so a change waits beside it, changing nothing, until a data owner accepts it. A term
+    still proposed is changed in place by whoever proposed it, or a data owner."""
+    owner = A.is_data_owner(c.who, c.settings)
+    if not (owner or A.allowed_to(c.who, c.settings, "creators")):
+        raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio, "
+                                                    "and so propose terms.")
+    if T.status(item.body) == "proposed" and not owner and (item.body or {}).get("proposed_by") != c.who.email:
+        raise HTTPException(status_code=403, detail="Only the person who proposed this term, or a data owner, changes it before it is agreed.")
+    cat, _ = await O.catalogue_for(db, c.org.id)
+    clean_body = I.clean("term", body.body, cat) if body.body is not None else None
+    if T.status(item.body) == "proposed":
+        await I.save(db, item, c.who, name=body.name, body=T.propose(item, c.who, clean_body, None))
+        await db.commit()
+        return I.full(item, have)
+    if body.name and body.name.strip().lower() != item.name.strip().lower():
+        await I._term_name_is_free(db, item.org_id, body.name, besides=item.id)
+    new_body = T.propose(item, c.who, clean_body, body.name, body.note or "")
+    if new_body != (item.body or {}):
+        item.body = new_body             # waiting beside the agreed definition: not a new version of it
+        await I.event(db, item.org_id, item.id, c.who.email, "term_proposed", {"name": item.name})
+        await T.tell_data_owners(db, item.org_id, c.settings, item, c.who, f"proposed a change to “{item.name}”")
+    await db.commit()
+    return I.full(item, have)
+
+
+async def _term(db: AsyncSession, c: Ctx, item_id: uuid.UUID) -> Any:
+    item, _ = await I.get(db, c.org.id, item_id, c.who, kind="term")
+    return item
+
+
+@router.post("/terms/{item_id}/accept")
+async def accept_term(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A data owner agrees a proposed term, or the change waiting on an agreed one; a rename reaches everything
+    that names it."""
+    c = await _ctx(org_id, user, db)
+    if not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners agree terms.")
+    item = await _term(db, c, item_id)
+    # checked again against the apps as they are now: a field may have gone since the change was proposed
+    cat, _ = await O.catalogue_for(db, org_id)
+    p = (item.body or {}).get("proposal")
+    I.clean("term", (p or {}).get("body") if p else T.definition(item.body), cat)
+    await T.accept(db, item, c.who)
+    await db.commit()
+    return I.full(item, await A.level(db, item, c.who) or "viewer")
+
+
+@router.post("/terms/{item_id}/turn-down")
+async def turn_down_term(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Clear the change waiting on a term (a data owner, or whoever proposed it); a proposed term turned down is removed."""
+    c = await _ctx(org_id, user, db)
+    item = await _term(db, c, item_id)
+    body = item.body or {}
+    by = (body.get("proposal") or {}).get("by") or body.get("proposed_by")
+    if not (A.is_data_owner(c.who, c.settings) or by == c.who.email):
+        raise HTTPException(status_code=403, detail="Only a data owner, or whoever proposed it, turns a change down.")
+    kept = await T.turn_down(db, item, c.who)
+    await db.commit()
+    return {"removed": kept is None, **({"item": I.full(kept, await A.level(db, kept, c.who) or "viewer")} if kept else {})}
+
+
+@router.get("/terms/{item_id}/impact")
+async def term_impact(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What agreeing the waiting change would move, before and after — worked out on the rows this person may see,
+    as every number in Studio is (a data owner who isn't an admin does not read rows their apps would not show them)."""
+    c = await _ctx(org_id, user, db)
+    item = await _term(db, c, item_id)
+    if not (item.body or {}).get("proposal") and T.status(item.body) != "proposed":
+        return {"reports": [], "row_rules": [], "more": 0, "own_rows": False, "nothing_waiting": True}
+    ctx = await R.context(db, org_id)
+    everything = await T._all(db, org_id)
+    allowed = await R.slice_for(db, ctx, c.reader, T.impact_queries(item, everything))
+    out = await asyncio.to_thread(T.impact, org_id, ctx.cat, item, everything, allowed=allowed)
+    visible = []
+    hidden = 0
+    by_id = {str(i.id): i for i in everything}
+    for r in out["reports"]:
+        if await A.level(db, by_id[r["id"]], c.who):
+            visible.append(r)
+        else:
+            hidden += 1
+    return {**out, "reports": visible, "hidden": hidden}
+
+
+@router.get("/items/{item_id}/lineage")
+async def item_lineage(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """The terms (and, for a board, reports) an item uses, and for a term what uses it."""
+    c = await _ctx(org_id, user, db)
+    item, _ = await I.get(db, org_id, item_id, c.who)
+    return await T.lineage(db, item, c.who)
+
+
+@router.get("/items/{item_id}/usage")
+async def item_usage(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """How much an item is opened: in the last 30 and 90 days, by how many people, and when last."""
+    c = await _ctx(org_id, user, db)
+    item, _ = await I.get(db, org_id, item_id, c.who)
+    return await I.usage(db, item)
+
+
 @router.delete("/items/{item_id}", status_code=204)
 async def delete_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
                       db: AsyncSession = Depends(get_db)) -> Response:
     c = await _ctx(org_id, user, db)
-    item, _ = await I.get(db, org_id, item_id, c.who, "owner")
+    item, _ = await I.get(db, org_id, item_id, c.who)
+    if item.kind == "term":
+        if not A.is_data_owner(c.who, c.settings):
+            raise HTTPException(status_code=403, detail="Only the organisation's data owners remove a term.")
+    else:
+        item, _ = await I.get(db, org_id, item_id, c.who, "owner")
     await I.remove(db, item, c.who)
     await db.commit()
     return Response(status_code=204)
@@ -501,10 +681,18 @@ class RestoreIn(BaseModel):
 async def restore_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RestoreIn,
                        user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     c = await _ctx(org_id, user, db)
-    item, have = await I.get(db, org_id, item_id, c.who, "editor")
-    if item.kind == "term" and not c.who.is_admin:
-        # A term reaches row rules (`runner.dataset_rows`): who may change one decides what others see.
-        raise HTTPException(status_code=403, detail="Terms are agreed for everyone, so owners and admins change them.")
+    item, have = await I.get(db, org_id, item_id, c.who)
+    if item.kind == "term":
+        # an earlier meaning is proposed again, like any change: it waits for a data owner
+        from models.data_studio import StudioItemVersion
+        v = (await db.execute(select(StudioItemVersion).where(StudioItemVersion.item_id == item.id,
+                                                             StudioItemVersion.version == body.version))).scalar_one_or_none()
+        if v is None:
+            raise HTTPException(status_code=404, detail="There is no such version.")
+        return await _change_term(db, c, item, have, ItemPatch(name=v.name, body=T.definition(v.body),
+                                                                note=f"Back to version {body.version}"))
+    if not A.at_least(have, "editor"):
+        raise HTTPException(status_code=403, detail="You can view this, but not change it.")
     await I.restore(db, item, c.who, body.version)
     await db.commit()
     return I.full(item, have)
@@ -546,9 +734,13 @@ class TrustIn(BaseModel):
 @router.post("/items/{item_id}/trust")
 async def trust(org_id: uuid.UUID, item_id: uuid.UUID, body: TrustIn, user: PlatformUser = Depends(get_current_user),
                 db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Mark an item Trusted — the organisation's data owners (its owners and admins)."""
-    c = await _ctx(org_id, user, db, OrgMemberRole.admin)
+    """Mark an item Trusted — the organisation's data owners (its owners and admins, and whoever it added)."""
+    c = await _ctx(org_id, user, db)
+    if not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners mark things Trusted.")
     item, have = await I.get(db, org_id, item_id, c.who)
+    if item.kind not in ("report", "board", "source"):
+        raise HTTPException(status_code=422, detail="Reports, boards and sources are marked Trusted; a term is agreed instead.")
     item.trusted = body.trusted
     await I.event(db, org_id, item.id, c.who.email, "trusted" if body.trusted else "untrusted")
     await db.commit()
@@ -558,6 +750,10 @@ async def trust(org_id: uuid.UUID, item_id: uuid.UUID, body: TrustIn, user: Plat
 class RunIn(BaseModel):
     filters: list[dict[str, Any]] | None = None
     period: str | None = None
+    #: {"tile": id, "at": [{"field", "value"}], "to": "down" | "records"}: one tile, drilled
+    drill: dict[str, Any] | None = None
+    #: a board with pages: answer this page's tiles only
+    page: str | None = None
 
 
 @router.post("/items/{item_id}/run")
@@ -568,7 +764,11 @@ async def run_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RunIn, user: Pla
     item, _ = await I.get(db, org_id, item_id, c.who)
     if item.kind not in ("report", "board"):
         raise HTTPException(status_code=422, detail="Only reports and boards have answers.")
-    return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period)
+    try:
+        return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill,
+                                page=body.page)
+    except Q.QueryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 class DraftIn(BaseModel):

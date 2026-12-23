@@ -317,13 +317,14 @@ def secret_findings(doc: dict) -> list[Any]:
         for f in e.get("fields") or []:
             if not isinstance(f, dict) or not f.get("sensitive") or str(f.get("mask") or "") != "full":
                 continue
-            if f.get("readers"):
+            if f.get("readers") or f.get("ownReaders"):
                 continue
             out.append(Finding(EDGE, section="data.entities", artifact_id=str(e.get("id") or ""),
                                detail=f"{e.get('name')}.{f.get('name')} is a secret (`mask: \"full\"`) and names no "
                                       f"`readers`, so every role that can read a {e.get('name')} can read it: "
                                       f"{', '.join(readers)}. Name in `readers` only the role(s) that must see the "
-                                      f"value — the person it is meant for — and the others will see the mask."))
+                                      f"value — the person it is meant for — and the others will see the mask; a role that must see "
+                                      f"it only on its own {e.get('name')} rows goes in `ownReaders`."))
     return out
 
 

@@ -12,6 +12,7 @@
 
 import { db } from "@/db";
 import { eq, isNull, ilike, or, and, desc, asc, count, countDistinct, sum, avg, min, max, gte, lt, inArray, sql, getTableName, getTableColumns, type SQL } from "drizzle-orm";
+import { ne, gt, lte, isNotNull } from "drizzle-orm";
 // FK-role authority — decides which columns to auto-fill from the current user.
 // A `domain` FK (target != users) is NEVER user-filled; only `actor` columns are.
 // Absent-table (registry-less app) → legacy name-based fallback below.
@@ -20,6 +21,7 @@ import type { PgTableWithColumns } from "drizzle-orm/pg-core";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { windowStart, priorWindow } from "./data-engine/aggregate-window";
+import { windowEnd } from "./data-engine/aggregate-window";
 // Slice-4 encrypt-at-rest. sensitiveColumnsFor() returns {} for entities
 // with no sensitive columns, so every helper below is a no-op fast-path on
 // non-sensitive entities — zero overhead for plain CRUD.
@@ -204,6 +206,73 @@ function _canReaderUnmask(spec: SensitiveColumnSpec, role: string | undefined): 
   return spec.readers.includes(role);
 }
 
+/** The roles that read a column on their own rows only (`ownReaders`). Read
+ *  loosely: a manifest from an older projection does not declare the key. */
+function _ownReaders(spec: SensitiveColumnSpec): string[] {
+  return (spec as { ownReaders?: string[] }).ownReaders ?? [];
+}
+
+/**
+ * READERS OF THEIR OWN ROWS. A field's `ownReaders` see its value on the rows
+ * that are theirs and the mask on every other row. Readers were roles alone,
+ * so a value an organisation's admin must see on its own record was read by
+ * the admins of every organisation: on DITANS anyone who signed up as an
+ * employer or agency read the other organisations' signatory names, emails,
+ * phones and licence files (2026-12-22).
+ *
+ * A row is the actor's own when a scope rule that applies to their role gives
+ * it to them to change: an organisation's members under a "member" rule, the
+ * owner under an "owner" rule, the workspace's people under "workspace". A
+ * role exempt from every rule, or an entity with no scope rule, owns no row by
+ * this test: "own" is never "every row".
+ *
+ * The rows of one read are asked about together, one query per entity: every
+ * row's check is made before the read's first wait, and the batch runs after.
+ */
+const _ownBatches = new WeakMap<DataEngineContext, Map<string, { ids: Set<string>; result: Promise<Set<string>> }>>();
+
+function _isOwnRow(entityName: string, id: unknown, ctx: DataEngineContext): Promise<boolean> {
+  if (id === null || id === undefined || id === "" || !ctx.user?.id) return Promise.resolve(false);
+  let pending = _ownBatches.get(ctx);
+  if (!pending) {
+    pending = new Map();
+    _ownBatches.set(ctx, pending);
+  }
+  let batch = pending.get(entityName);
+  if (!batch) {
+    const ids = new Set<string>();
+    const open = pending;
+    const result = Promise.resolve().then(() => {
+      open.delete(entityName);
+      return _ownRowsAmong(entityName, [...ids], ctx);
+    });
+    batch = { ids, result };
+    pending.set(entityName, batch);
+  }
+  batch.ids.add(String(id));
+  return batch.result.then((own) => own.has(String(id)));
+}
+
+/** Which of `ids` are the actor's own rows of `entityName` (see _isOwnRow). */
+async function _ownRowsAmong(entityName: string, ids: string[], ctx: DataEngineContext): Promise<Set<string>> {
+  const entity = getEntity(entityName);
+  const idCol = (entity?.table as any)?.id;
+  const role = ctx.user?.role;
+  if (!entity || idCol === undefined || ids.length === 0) return new Set();
+  const applying = ownershipRulesFor(entityName).filter((r) =>
+    r.kind !== "attribution" && appliesTo(r, role) && !(role && (r.unscopedRoles || []).includes(role)));
+  if (applying.length === 0) return new Set();
+  const conds = scopeConditions(entityName, entity, ctx, 0, "write");
+  if (conds.length === 0) return new Set();
+  try {
+    const rows: any[] = await db.select({ id: idCol }).from(entity.table).where(allOf([inArray(idCol, ids as any), ...conds])!);
+    return new Set(rows.map((r) => String(r.id)));
+  } catch (e) {
+    console.error(`[data-engine] could not tell which ${entityName} rows are the reader's own — masking them`, e);
+    return new Set();
+  }
+}
+
 /** Structured audit line for every unmask decision the runtime honours.
  *  We deliberately log to console (picked up by Next.js / Vercel / your
  *  log drain) rather than writing to a table here — persisting the audit
@@ -284,6 +353,11 @@ function _fold(fn: string, values: unknown[]): number | null {
   if (fn === "sum") return nums.reduce((a, b) => a + b, 0);
   if (!nums.length) return null;
   if (fn === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
+  if (fn === "median") {
+    const sorted = [...nums].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
   return fn === "min" ? Math.min(...nums) : Math.max(...nums);
 }
 
@@ -440,12 +514,18 @@ async function _maskOrUnmaskOnRead<T extends Record<string, any>>(
   const specs = sensitiveColumnsFor(entityName);
   const keys = Object.keys(specs);
   if (keys.length === 0 || record == null) return record;
+  // Asked once per row, and only when one of its columns is read by this
+  // role on its own rows alone — asked before this read's first wait, so the
+  // rows of one list are answered by one query.
+  const role = ctx.user?.role;
+  const ownAsked = !!role && keys.some((c) => !_canReaderUnmask(specs[c], role) && _ownReaders(specs[c]).includes(role));
+  const own = ownAsked ? await _isOwnRow(entityName, (record as any).id, ctx) : false;
   const seen: string[] = [];
   for (const col of keys) {
     const spec = specs[col];
     const encKey = `${col}_encrypted`;
     const maskKey = `${col}_mask`;
-    const allowed = _canReaderUnmask(spec, ctx.user?.role);
+    const allowed = _canReaderUnmask(spec, role) || (own && !!role && _ownReaders(spec).includes(role));
     // A ROW NOT SEALED YET IS STILL HELD IN THE CLEAR. Sign-up wrote a new
     // professional's name in the plain column and the seal pass only runs at
     // the next start; this read took the empty `_encrypted` and returned
@@ -2284,9 +2364,12 @@ export type QuerySource = {
   measures: QueryMeasure[];
   dimensions?: QueryDimension[];
   filter?: Record<string, unknown>;
+  /** Conditions beyond equality, every one of which a row meets — Data Studio's words (QueryCondition). */
+  where?: QueryCondition[];
   timeField?: string;
   /** The period the widget always reads on `timeField` — "today", "week",
-   *  "month", "last_7_days", "last_30_days", "year". Applied with `range`. */
+   *  "month", "last_7_days", "last_30_days", "year", or one of Data Studio's
+   *  names ("last_month", "this_quarter"…). Applied with `range`. */
   window?: string;
   range?: { from?: string | Date | null; to?: string | Date | null };
   sort?: { by: string; order?: "asc" | "desc" };
@@ -2294,6 +2377,71 @@ export type QuerySource = {
 };
 
 export type QueryRow = Record<string, string | number | boolean | null>;
+
+export type QueryCondition = {
+  field: string;
+  op: "is" | "is_not" | "in" | "gt" | "gte" | "lt" | "lte" | "between" | "contains" | "empty" | "not_empty";
+  value?: unknown;
+};
+
+/** A column that keeps dates or moments: its bounds are compared as dates. */
+function _isDateColumn(col: any): boolean {
+  const t = String(col?.columnType ?? "");
+  return col?.dataType === "date" || /^PgDate|^PgTimestamp/i.test(t);
+}
+
+/** A column that keeps text: compared without regard to capitals, as Data Studio does. */
+function _isTextColumn(col: any): boolean {
+  return col?.dataType === "string" && !_isDateColumn(col);
+}
+
+/**
+ * One condition as SQL, on the entity's own column. A value names the reader as
+ * a filter does ("$user.id"). An unknown op or a value of the wrong shape adds
+ * a condition that matches nothing — never one that quietly matches everything.
+ */
+export function conditionSql(c: QueryCondition, cols: Record<string, any>, ctx: DataEngineContext = {}): SQL | null {
+  const col = cols[c.field];
+  if (col === undefined) return null;
+  const nothing = sql`false`;
+  const own = (v: unknown) => (withReader({ [c.field]: v }, ctx, cols) as Record<string, unknown>)[c.field];
+  const bound = (v: unknown) => {
+    const x = own(v);
+    if (_isDateColumn(col) && (typeof x === "string" || x instanceof Date)) {
+      const d = asDate(x as any);
+      return d ? dateBound(col, d) : x;
+    }
+    return x;
+  };
+  const text = _isTextColumn(col);
+  switch (c.op) {
+    case "empty": return or(isNull(col), sql`${col}::text = ''`) as SQL;
+    case "not_empty": return and(isNotNull(col), sql`${col}::text <> ''`) as SQL;
+    case "contains": return c.value === undefined || c.value === null ? nothing : ilike(sql`${col}::text` as any, `%${String(own(c.value))}%`);
+    case "in": {
+      if (!Array.isArray(c.value) || !c.value.length) return nothing;
+      const vals = c.value.map(own);
+      return text ? inArray(sql`lower(${col}::text)` as any, vals.map((v) => String(v).toLowerCase())) : inArray(col, vals as any[]);
+    }
+    case "between": {
+      if (!Array.isArray(c.value) || c.value.length !== 2) return nothing;
+      return and(gte(col, bound(c.value[0]) as any), lte(col, bound(c.value[1]) as any)) as SQL;
+    }
+    case "is": case "is_not": {
+      if (c.value === undefined) return nothing;
+      const v = own(c.value);
+      if (text && typeof v === "string") {
+        return c.op === "is" ? sql`lower(${col}::text) = lower(${v})` : sql`lower(${col}::text) <> lower(${v})`;
+      }
+      return c.op === "is" ? eq(col, v as any) : ne(col, v as any);
+    }
+    case "gt": return c.value === undefined ? nothing : gt(col, bound(c.value) as any);
+    case "gte": return c.value === undefined ? nothing : gte(col, bound(c.value) as any);
+    case "lt": return c.value === undefined ? nothing : lt(col, bound(c.value) as any);
+    case "lte": return c.value === undefined ? nothing : lte(col, bound(c.value) as any);
+  }
+  return nothing;
+}
 
 const _QUERY_BUCKETS = new Set(["day", "week", "month", "quarter", "year"]);
 const _QUERY_MAX_ROWS = 1000;
@@ -2403,6 +2551,7 @@ export async function resolveQuery(
       m.aggregation === "sum" ? sum(c) :
       m.aggregation === "avg" ? avg(c) :
       m.aggregation === "min" ? min(c) :
+      m.aggregation === "median" ? sql`percentile_cont(0.5) within group (order by ${c})` :
                                 max(c);
   });
 
@@ -2410,6 +2559,12 @@ export async function resolveQuery(
     if (cols[k] === undefined || v === undefined) continue;
     if (Array.isArray(v)) { if (v.length) conds.push(inArray(cols[k], v as any[])); }
     else conds.push(eq(cols[k], v as any));
+  }
+  // Conditions beyond equality (a Studio report's): a condition on a column the entity lacks is a chart that
+  // cannot be right, so it reads nothing rather than everything.
+  for (const c of source.where || []) {
+    const cond = c && cols[c.field] !== undefined ? conditionSql(c, cols, ctx) : sql`false`;
+    if (cond) conds.push(cond);
   }
   const timeField = source.timeField && cols[source.timeField] !== undefined
     ? source.timeField
@@ -2424,6 +2579,8 @@ export async function resolveQuery(
   // Today" counted every drink ever logged without it (m1dck85j).
   const windowFrom = timeField ? windowStart(source.window) : null;
   if (windowFrom) conds.push(gte(cols[timeField!], dateBound(cols[timeField!], windowFrom) as any));
+  const windowTo = timeField ? windowEnd(source.window) : null;
+  if (windowTo) conds.push(lt(cols[timeField!], dateBound(cols[timeField!], windowTo) as any));
 
   // Sort: an explicit measure key or dimension field; else chronological on a
   // bucketed axis; else the first measure, largest first (a ranking).

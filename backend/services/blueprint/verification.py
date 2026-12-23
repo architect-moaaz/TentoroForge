@@ -1130,7 +1130,7 @@ def _query_findings(widget: dict, src: dict, entity: dict) -> list[str]:
             continue
         if col and fields and col not in fields:
             out.append(f"measure {m.get('key')!r}: {col!r} is not a column on {name}")
-        elif col and agg in ("sum", "avg") and fields and not _numeric(fields[col]):
+        elif col and agg in ("sum", "avg", "median") and fields and not _numeric(fields[col]):
             out.append(f"measure {m.get('key')!r}: {agg} over {col!r}, which is "
                        f"not a number on {name}")
         if widget.get("unit") == "percent" and agg in MAGNITUDE_AGGREGATIONS + ("count_distinct",):
@@ -1152,6 +1152,10 @@ def _query_findings(widget: dict, src: dict, entity: dict) -> list[str]:
         col = src.get(key)
         if col and fields and col not in fields:
             out.append(f"{key} {col!r} is not a column on {name}")
+    for c in src.get("where") or []:
+        col = (c or {}).get("field")
+        if fields and col not in fields:
+            out.append(f"a condition on {col!r}, which is not a column on {name}")
     # A PERIOD NEEDS A DATE TO COUNT BACK ON: `window` with no `timeField` and
     # no bucketed date would silently read every record.
     if src.get("window") and not src.get("timeField") and not any(d.get("bucket") for d in dims):

@@ -86,9 +86,11 @@ def test_a_comparison_that_is_not_one_is_refused(bad):
         Q.check(_cat(), {**BASE, "compare": bad, "period": _p("this_year")})
 
 
-def test_a_target_is_for_one_number_only():
-    with pytest.raises(Q.QueryProblem, match="take out the grouping"):
-        Q.check(_cat(), {**BASE, "dimensions": [{"field": "status"}], "compare": {"target": 5}})
+def test_a_target_is_for_one_value_and_one_grouping_at_most():
+    # one grouping takes a target (a line across the bars, 2026-12-22 "beyond Power BI" part A); two do not
+    assert Q.check(_cat(), {**BASE, "dimensions": [{"field": "status"}], "compare": {"target": 5}}).q["compare"] == {"target": 5.0}
+    with pytest.raises(Q.QueryProblem, match="take out the second grouping"):
+        Q.check(_cat(), {**BASE, "dimensions": [{"field": "status"}, {"field": "dateFiled"}], "compare": {"target": 5}})
     with pytest.raises(Q.QueryProblem, match="keep one value"):
         Q.check(_cat(), {**BASE, "measures": [{"aggregation": "count"}, {"aggregation": "sum", "field": "approvedPayoutAmount"}], "compare": {"target": 5}})
 

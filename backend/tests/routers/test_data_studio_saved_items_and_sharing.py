@@ -146,7 +146,8 @@ async def test_a_board_runs_its_tiles_under_one_filter_bar(studio):
     tiles = {t["title"]: t for t in out["tiles"]}
     assert dict(tiles["By status"]["rows"]) == {"Settled": 3}
     assert tiles["Paid"]["rows"] == [[3900.0]] and tiles["Note"]["kind"] == "text"
-    assert {"label": "Status", "choices": ["Open", "Settled"]} in out["filter_options"]
+    status = next(o for o in out["filter_options"] if o["label"] == "Status")
+    assert status["choices"] == ["Open", "Settled"] and status["kind"] == "choice" and status["shown"]
 
 
 @pytest.mark.asyncio
@@ -225,7 +226,9 @@ async def test_terms_are_agreed_by_admins_and_a_board_can_be_drafted(studio, mon
             "where": [{"field": "status", "op": "is", "value": "Open"}]}
     assert (await o.post(f"{b}/items", json={"kind": "term", "name": "Open claim", "body": term})).status_code == 201
     await o.put(f"{b}/settings", json={"creators": "everyone"})
-    assert (await m.post(f"{b}/items", json={"kind": "term", "name": "x", "body": term})).status_code == 403
+    # anyone who may create may propose a term (2026-12-22); it counts in no number until a data owner agrees it
+    proposed = await m.post(f"{b}/items", json={"kind": "term", "name": "x", "body": term})
+    assert proposed.status_code == 201 and proposed.json()["body"]["status"] == "proposed"
     reply = {"name": "Claims manager", "tiles": [
         {"title": "Open claims", "w": 1, "query": {"from": {"record": "ab12.claims"}, "measures": [{"aggregation": "count"}],
                                                     "where": [{"field": "status", "op": "is", "value": "Open"}]}},

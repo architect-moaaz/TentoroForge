@@ -10,6 +10,10 @@ manage every item, so nothing is ever left with nobody able to open it.
 The organisation decides who may create in Studio at all, who may connect
 outside sources, who may write into apps, and whether links are allowed
 (`Organization.settings["studio"]`).
+
+Its **data owners** agree Terms and mark items Trusted (2026-12-22): always its
+owners and admins, and anyone the organisation adds — a person, a role or a team
+(`data_owners`, a list of principals like a share's).
 """
 from __future__ import annotations
 
@@ -22,7 +26,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 LEVELS = {"owner": 3, "editor": 2, "viewer": 1}
 PRINCIPALS = ("user", "member_role", "role", "team")
-DEFAULT_SETTINGS = {"creators": "admins", "connectors": "admins", "writers": "admins", "links": True}
+DEFAULT_SETTINGS = {"creators": "admins", "connectors": "admins", "writers": "admins", "links": True,
+                    "data_owners": [], "refresh_minutes": 60}
+#: Who besides owners and admins may be a data owner: a person, an organisation role or a team.
+DATA_OWNER_KINDS = ("user", "role", "team")
 
 
 @dataclass
@@ -69,6 +76,15 @@ def settings(org: Any) -> dict[str, Any]:
     return {**DEFAULT_SETTINGS, **{k: v for k, v in raw.items() if k in DEFAULT_SETTINGS}}
 
 
+def is_data_owner(who_: Who, org_settings: dict[str, Any]) -> bool:
+    """Agrees Terms and marks items Trusted: owners and admins always, and whoever the organisation added."""
+    if who_.is_admin:
+        return True
+    mine = who_.principals()
+    return any((str(p.get("principal_kind")), str(p.get("principal_id"))) in mine
+               for p in org_settings.get("data_owners") or [] if isinstance(p, dict))
+
+
 def allowed_to(who_: Who, org_settings: dict[str, Any], what: str) -> bool:
     """`what`: creators | connectors | writers. "admins" or "everyone"."""
     rule = org_settings.get(what, "admins")
@@ -81,6 +97,8 @@ async def level(db: AsyncSession, item: Any, who_: Who, *, _depth: int = 0) -> s
 
     if item.owner_id == who_.user_id or who_.is_admin:
         return "owner"
+    if getattr(item, "kind", None) == "term":
+        return "viewer"           # a term is the organisation's definition, not data: every member reads it
     mine = who_.principals()
     best = 0
     for sh in (await db.execute(select(StudioShare).where(StudioShare.item_id == item.id))).scalars().all():

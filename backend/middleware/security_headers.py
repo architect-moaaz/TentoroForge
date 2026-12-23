@@ -28,10 +28,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # The phone preview's built screens (`/phone/serve`) are framed by the same editor,
         # and so is the page an instant page runs in (`/preview/frame`).
         is_preview_serve = "/preview/serve" in path or path.endswith("/preview/frame") or is_phone_picture(path)
+        # A Data Studio board on an app page (plan 2026-12-22 §4.4): framed by the organisation's own apps, at any
+        # address they are published at. What it answers in a frame is a redirect or a line of words, never a person's
+        # data; the rows are read by the board's page with a grant of their own.
+        is_board_frame = path.startswith("/api/studio-embeds/")
 
         # Security headers
         response.headers["X-Content-Type-Options"] = "nosniff"
-        if not is_preview_serve:
+        if not is_preview_serve and not is_board_frame:
             response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -52,6 +56,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if is_preview_serve:
             from services.preview_origin import editor_origins
             frame_ancestors = "; frame-ancestors 'self' " + " ".join(editor_origins())
+        elif is_board_frame:
+            frame_ancestors = "; frame-ancestors *"
         else:
             frame_ancestors = "; frame-ancestors 'none'"
         if is_phone_picture(path):

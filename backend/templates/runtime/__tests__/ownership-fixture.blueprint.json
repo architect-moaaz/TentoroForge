@@ -308,6 +308,29 @@
             "type": "timestamp"
           }
         ]
+      },
+      {
+        "name": "Organisation",
+        "table": "organisations",
+        "fields": [
+          {
+            "name": "id",
+            "type": "uuid",
+            "primaryKey": true
+          },
+          {
+            "name": "name",
+            "type": "text"
+          },
+          {
+            "name": "signatoryEmail",
+            "type": "text"
+          },
+          {
+            "name": "createdAt",
+            "type": "timestamp"
+          }
+        ]
       }
     ]
   },
@@ -445,6 +468,20 @@
           "admin"
         ],
         "note": "An application is its candidate's; the opening it is for is one a candidate may read after it closes."
+      },
+      {
+        "entity": "Organisation",
+        "column": "id",
+        "unscopedRoles": [
+          "admin"
+        ],
+        "note": "Anyone reads an organisation's profile; only its members change it, and only they read its signatory's address.",
+        "kind": "scope",
+        "scope": "member",
+        "members": "OrgMember",
+        "memberColumn": "organisationId",
+        "memberEmailColumn": "email",
+        "reads": "everyone"
       }
     ]
   }

@@ -122,6 +122,10 @@ from routers.data_studio_sources import router as data_studio_sources_router
 from routers.data_studio_feeds import router as data_studio_feeds_router
 from routers.data_studio_access import router as data_studio_access_router
 from routers.data_studio_matches import router as data_studio_matches_router
+from routers.data_studio_app_charts import router as data_studio_app_charts_router
+from routers.data_studio_alerts import router as data_studio_alerts_router
+from routers.data_studio_keys import feeds as data_studio_key_feeds_router, manage as data_studio_keys_router
+from routers.data_studio_embeds import frame as data_studio_embed_frame_router, manage as data_studio_embeds_router
 from routers.admin import router as admin_router
 from routers.admin_agents import router as admin_agents_router
 from routers.admin_credits import router as admin_credits_router
@@ -328,6 +332,12 @@ app.include_router(data_studio_sources_router)
 app.include_router(data_studio_feeds_router)
 app.include_router(data_studio_access_router)
 app.include_router(data_studio_matches_router)
+app.include_router(data_studio_app_charts_router)
+app.include_router(data_studio_alerts_router)
+app.include_router(data_studio_keys_router)
+app.include_router(data_studio_key_feeds_router)
+app.include_router(data_studio_embeds_router)
+app.include_router(data_studio_embed_frame_router)
 app.include_router(admin_router)
 app.include_router(admin_agents_router)
 app.include_router(admin_credits_router)

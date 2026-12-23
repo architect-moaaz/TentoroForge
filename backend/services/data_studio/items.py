@@ -21,14 +21,58 @@ from services.data_studio import access as A
 
 TILE_KINDS = ("report", "text")
 ROW_MODES = ("own", "same")
+# plan 2026-12-22-data-studio-beyond.md part E: pages, free layout, a look, phone, saved views
+LAYOUTS = ("flow", "free")
+THEMES = ("studio", "ocean", "forest", "sunset", "berry", "mono", "contrast")
+DENSITIES = ("comfortable", "compact")
+GRID = 12               # a free layout's columns
+MAX_PAGES, MAX_VIEWS = 12, 20
+
+
+def _int(v: Any, lo: int, hi: int, default: int) -> int:
+    try:
+        return max(lo, min(int(v), hi))
+    except (TypeError, ValueError):
+        return default
+
+
+def _pos(p: Any) -> dict[str, int] | None:
+    """A tile's place on a free layout: column, row, width and height in grid cells."""
+    if not isinstance(p, dict):
+        return None
+    w = _int(p.get("w"), 1, GRID, 4)
+    return {"x": _int(p.get("x"), 0, GRID - w, 0), "y": _int(p.get("y"), 0, 400, 0), "w": w, "h": _int(p.get("h"), 1, 12, 3)}
+
+
+def _clean_filters(raw: Any, limit: int = 8) -> list[dict[str, Any]]:
+    out = []
+    for f in raw or []:
+        if isinstance(f, dict) and f.get("label"):
+            op = f.get("op") if f.get("op") in ("is", "in", "between", "gte", "lte", "contains") else None
+            out.append({"label": str(f["label"])[:80], "value": f.get("value"), **({"op": op} if op else {})})
+    return out[:limit]
 
 
 def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
+    pages = []
+    for i, pg in enumerate(body.get("pages") or []):
+        if isinstance(pg, dict) and len(pages) < MAX_PAGES:
+            pid = str(pg.get("id") or f"p{i + 1}")[:40]
+            if pid not in {x["id"] for x in pages}:
+                pages.append({"id": pid, "name": str(pg.get("name") or f"Page {len(pages) + 1}")[:60]})
+    page_ids = [p["id"] for p in pages]
     tiles = []
     for i, t in enumerate(body.get("tiles") or []):
         if not isinstance(t, dict) or t.get("kind", "report") not in TILE_KINDS:
             continue
-        tiles.append({
+        extra: dict[str, Any] = {}
+        if page_ids:
+            extra["page"] = str(t.get("page")) if str(t.get("page")) in page_ids else page_ids[0]
+        if _pos(t.get("pos")):
+            extra["pos"] = _pos(t.get("pos"))
+        if t.get("phone") is False:
+            extra["phone"] = False
+        tiles.append({**extra,
             "id": str(t.get("id") or f"t{i + 1}")[:40],
             "kind": t.get("kind", "report"),
             "report_id": str(t["report_id"]) if t.get("report_id") else None,
@@ -38,16 +82,28 @@ def _clean_board(body: dict[str, Any]) -> dict[str, Any]:
             "w": max(1, min(int(t.get("w") or 2), 4)),
             "h": max(1, min(int(t.get("h") or 1), 3)),
         })
-    filters = []
-    for f in body.get("filters") or []:
-        if isinstance(f, dict) and f.get("label"):
-            filters.append({"label": str(f["label"])[:80], "value": f.get("value")})
+    filters = _clean_filters(body.get("filters"))
+    views = []
+    for i, v in enumerate(body.get("views") or []):
+        if isinstance(v, dict) and str(v.get("name") or "").strip() and len(views) < MAX_VIEWS:
+            views.append({"id": str(v.get("id") or f"v{i + 1}")[:40], "name": str(v["name"]).strip()[:60],
+                          "filters": _clean_filters(v.get("filters"), 12),
+                          "period": v.get("period") if isinstance(v.get("period"), str) else None,
+                          "page": str(v.get("page")) if str(v.get("page")) in page_ids else None})
     period = body.get("period") if body.get("period") in (None, "all", "today", "this_week", "last_week", "this_month",
                                                           "last_month", "last_7_days", "last_30_days", "last_90_days",
                                                           "this_quarter", "this_year", "last_year") else None
-    return {"tiles": tiles[:40], "filters": filters[:8], "period": period,
-            "rows": body.get("rows") if body.get("rows") in ROW_MODES else "own",
-            "description": str(body.get("description") or "")[:500]}
+    out = {"tiles": tiles[:40], "filters": filters[:8], "period": period,
+           "rows": body.get("rows") if body.get("rows") in ROW_MODES else "own",
+           "description": str(body.get("description") or "")[:500]}
+    for k, allowed in (("layout", LAYOUTS), ("theme", THEMES), ("density", DENSITIES)):
+        if body.get(k) in allowed and body.get(k) != allowed[0]:
+            out[k] = body[k]
+    if pages:
+        out["pages"] = pages
+    if views:
+        out["views"] = views
+    return out
 
 
 def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, Any]:
@@ -65,33 +121,63 @@ def clean(kind: str, body: dict[str, Any] | None, cat: Any = None) -> dict[str, 
     if kind == "board":
         return _clean_board(body)
     if kind == "term":
-        out = {"definition": str(body.get("definition") or "")[:1000], "record": str(body.get("record") or ""),
-               "where": body.get("where") if isinstance(body.get("where"), list) else [],
-               "measure": body.get("measure") if isinstance(body.get("measure"), dict) else None}
-        if any(isinstance(w, dict) and w.get("term") for w in out["where"]) or (out["measure"] or {}).get("term"):
-            raise HTTPException(status_code=422, detail="A term cannot be built from another term.")
-        if out["measure"]:
-            out["measure"] = {"aggregation": str(out["measure"].get("aggregation") or ""), "field": out["measure"].get("field")}
-        if cat is not None and out["record"]:
-            try:
-                Q.check(cat, {"from": {"record": out["record"]}, "where": out["where"],
-                              "measures": [out["measure"]] if out["measure"] else None})
-            except Q.QueryProblem as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-        elif out["where"] or out["measure"]:
-            raise HTTPException(status_code=422, detail="Say which kind of record this term is about.")
-        return out
+        return clean_term(body, cat)
     if kind == "folder":
         return {}
     return body
 
 
+def clean_term(body: dict[str, Any], cat: Any = None) -> dict[str, Any]:
+    """A term's definition as stored: which records (conditions), a number (a way to add up, with its own conditions),
+    a rate (one agreed number over another, on the same record), or only words. Never built from another term,
+    except a rate from two numbers. Its review state (status, proposal) is the routes' to set, never the body's."""
+    from services.data_studio import query as Q
+
+    body = body if isinstance(body, dict) else {}
+    out = {"definition": str(body.get("definition") or "")[:1000], "record": str(body.get("record") or ""),
+           "where": body.get("where") if isinstance(body.get("where"), list) else [],
+           "measure": body.get("measure") if isinstance(body.get("measure"), dict) else None,
+           "rate": body.get("rate") if isinstance(body.get("rate"), dict) else None}
+    if any(isinstance(w, dict) and w.get("term") for w in out["where"]) or (out["measure"] or {}).get("term"):
+        raise HTTPException(status_code=422, detail="A term cannot be built from another term.")
+    if out["rate"]:
+        top, bottom = (str(out["rate"].get(k) or "").strip() for k in ("top", "bottom"))
+        if not top or not bottom:
+            raise HTTPException(status_code=422, detail="A rate says which agreed number goes on top and which below.")
+        if out["measure"] or out["where"]:
+            raise HTTPException(status_code=422, detail="A rate is one number over another; put any conditions in those numbers.")
+        out["rate"] = {"top": top[:255], "bottom": bottom[:255]}
+    if out["measure"]:
+        out["measure"] = {"aggregation": str(out["measure"].get("aggregation") or ""), "field": out["measure"].get("field")}
+    if (out["where"] or out["measure"] or out["rate"]) and not out["record"]:
+        raise HTTPException(status_code=422, detail="Say which kind of record this term is about.")
+    if cat is not None and out["record"]:
+        try:
+            if out["rate"]:
+                for side in ("top", "bottom"):
+                    t = (getattr(cat, "terms", None) or {}).get(out["rate"][side].lower())
+                    if t is None or Q.term_kind(t) != "number":
+                        raise Q.QueryProblem(f"“{out['rate'][side]}” is not an agreed number, so a rate can’t divide by it.")
+                    if t.get("record") != out["record"]:
+                        raise Q.QueryProblem(f"“{t['name']}” is about another kind of record; both numbers of a rate are about the same one.")
+            Q.check(cat, {"from": {"record": out["record"]}, "where": out["where"],
+                          "measures": [out["measure"]] if out["measure"] else None})
+        except Q.QueryProblem as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not out["definition"].strip() and not (out["where"] or out["measure"] or out["rate"]):
+        raise HTTPException(status_code=422, detail="Say what the term means — in words, as a rule, or both.")
+    return out
+
+
 #: What Data Studio does that the organisation's admins should find in the platform's own audit trail, beside
 #: everything else they audit: who can see what changes, data leaves, a connection is made, or an app's records are
 #: written. (Opening and saving are in the item's own activity, not here: they are too many to be a trail.)
-AUDITED = frozenset({"shared", "trusted", "settings", "store_moved", "link_made", "link_revoked", "exported", "scheduled",
-                     "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone", "app_prepared", "rows_mode",
-                     "access_asked", "access_approved", "access_declined", "match_answered", "match_removed"})
+AUDITED = frozenset({"shared", "trusted", "untrusted", "settings", "store_moved", "link_made", "link_revoked", "link_opened",
+                     "exported", "scheduled", "deleted", "rows_added", "cell_changed", "feed_promoted", "feed_undone",
+                     "app_prepared", "rows_mode", "access_asked", "access_approved", "access_declined", "match_answered", "match_removed",
+                     "term_proposed", "term_agreed", "term_turned_down",
+                     "app_chart_changed", "app_chart_placed", "alert_made", "alert_firing", "alert_ok",
+                     "schedule_changed", "schedule_removed", "schedule_stopped", "key_made", "key_revoked", "embed_made", "embed_off"})
 AUDITED_KINDS = ("source", "feed", "term", "board", "report")       # "created" is audited for these only (folders are noise)
 
 
@@ -188,8 +274,10 @@ def glance(item: StudioItem) -> dict[str, Any]:
                     "to_kind": to.get("kind"), "side": to.get("side"), "paused": bool(body.get("paused"))}
         if item.kind == "term":
             # a term's words and what it is about: text its author wrote, never a value from the data
+            from services.data_studio import query as Q
             return {"record": body.get("record") or None, "means": str(body.get("definition") or "")[:240],
-                    "number": bool(body.get("measure"))}
+                    "number": bool(body.get("measure")), "term_kind": Q.term_kind(body),
+                    "status": body.get("status") or "agreed", "proposal": bool(body.get("proposal"))}
         if item.kind == "source":
             tables = body.get("tables") or []
             return {"source_kind": body.get("kind"), "tables": sum(1 for t in tables if t.get("use", True))}
@@ -235,12 +323,14 @@ async def save(db: AsyncSession, item: StudioItem, who: A.Who, *, name: str | No
         if item.kind == "term":
             await _term_name_is_free(db, item.org_id, name, besides=item.id)
         item.name, changed = name.strip()[:255], True
+        item.trusted = False              # a Trusted item renamed is a different thing to the person who trusted it
     if body is not None and body != (item.body or {}):
         item.body, changed = body, True
         if item.trusted:
             item.trusted = False          # a changed Trusted item waits to be trusted again (spec §4.1)
-    if folder_id is not ...:
+    if folder_id is not ... and folder_id != item.folder_id:
         item.folder_id, changed = folder_id, True
+        item.trusted = False              # moved into another folder, it is shared differently
     if changed:
         item.version = (item.version or 1) + 1
         item.updated_at = dt.datetime.now(dt.timezone.utc)
@@ -293,3 +383,25 @@ async def set_shares(db: AsyncSession, item: StudioItem, who: A.Who, have: str, 
     for kind, pid, lvl in dict.fromkeys(clean_list):
         db.add(StudioShare(item_id=item.id, principal_kind=kind, principal_id=pid, level=lvl))
     await event(db, item.org_id, item.id, who.email, "shared", {"count": len(clean_list)})
+
+
+# ── how much an item is used ───────────────────────────────────────────────
+
+#: What counts as someone opening an item: in Studio, or through one of its links.
+OPENED = ("viewed", "link_opened")
+
+
+async def usage(db: AsyncSession, item: StudioItem) -> dict[str, Any]:
+    """Opens in the last 30 and 90 days, how many different people (a link counts as one), and the last open."""
+    now = dt.datetime.now(dt.timezone.utc)
+    out: dict[str, Any] = {}
+    for days in (30, 90):
+        since = now - dt.timedelta(days=days)
+        row = (await db.execute(select(func.count(StudioEvent.id), func.count(func.distinct(StudioEvent.actor)))
+                                .where(StudioEvent.item_id == item.id, StudioEvent.action.in_(OPENED),
+                                       StudioEvent.at >= since))).one()
+        out[f"opens_{days}d"], out[f"people_{days}d"] = int(row[0] or 0), int(row[1] or 0)
+    last = (await db.execute(select(func.max(StudioEvent.at)).where(StudioEvent.item_id == item.id,
+                                                                   StudioEvent.action.in_(OPENED)))).scalar_one_or_none()
+    out["last_opened"] = last.isoformat() if last else None
+    return out

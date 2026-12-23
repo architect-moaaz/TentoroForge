@@ -123,6 +123,8 @@ const orgMembers = makeTable(tableOf("OrgMember"), fieldsOf("OrgMember"));
 const openings = makeTable(tableOf("Opening"), fieldsOf("Opening"));
 // Application: a candidate's; the opening it is for stays readable to them after it closes.
 const applications = makeTable(tableOf("Application"), fieldsOf("Application"));
+// Organisation: everyone reads its profile; its signatory's address is its own members' to read.
+const organisations = makeTable(tableOf("Organisation"), fieldsOf("Organisation"));
 const BURJEEL = "org-burjeel";
 const MEDSTAFF = "org-medstaff";
 const GUEST_ONE = "6f1c2b8e-0000-4000-8000-000000000001";
@@ -178,6 +180,10 @@ const ROWS: Record<string, any[]> = {
     { id: "o1", organisationId: BURJEEL, title: "ICU Staff Nurse", status: "live", createdAt: d(1) },
     { id: "o2", organisationId: BURJEEL, title: "Charge Nurse", status: "draft", createdAt: d(2) },
     { id: "o3", organisationId: MEDSTAFF, title: "Locum Pharmacist", status: "closed", createdAt: d(3) },
+  ],
+  [organisations.__name]: [
+    { id: BURJEEL, name: "Burjeel", signatoryEmail: "signatory@burjeel.example", createdAt: d(1) },
+    { id: MEDSTAFF, name: "MedStaff", signatoryEmail: "signatory@medstaff.example", createdAt: d(2) },
   ],
   [applications.__name]: [
     { id: "app1", candidateId: ALICE, openingId: "o3", createdAt: d(4) },
@@ -325,8 +331,10 @@ const STUBS: Record<string, string> = {
     "export const isDomainFk = () => false;\n",
   // Cart's guest token is marked sensitive, as TCommerce's is: the guest
   // tests below prove it is still stored as it is, or no visitor matches it.
+  // An organisation's signatory address: staff read every one, a recruiter only their own organisation's.
   "./sensitive-columns":
-    "export const sensitiveColumnsFor = (e) => /^carts?$/i.test(e) ? { guestToken: { mask: 'full', readers: [] } } : {};\n",
+    "export const sensitiveColumnsFor = (e) => /^carts?$/i.test(e) ? { guestToken: { mask: 'full', readers: [] } }\n" +
+    "  : /^organisations?$/i.test(e) ? { signatoryEmail: { mask: 'email', readers: ['admin'], ownReaders: ['Recruiter'] } } : {};\n",
   "./searchable-columns": "export const searchableColumnsFor = () => [];\n",
   "./sensitive-crypto":
     "export const encryptSensitive = async (v) => v;\n" +
@@ -389,6 +397,7 @@ engine.registerEntity(listings.__name, listings, { slug: listings.__name });
 engine.registerEntity(orgMembers.__name, orgMembers, { slug: orgMembers.__name });
 engine.registerEntity(openings.__name, openings, { slug: openings.__name });
 engine.registerEntity(applications.__name, applications, { slug: applications.__name });
+engine.registerEntity(organisations.__name, organisations, { slug: organisations.__name, aliases: ["Organisation"] });
 
 // ── Assertions ─────────────────────────────────────────────────────────────
 
@@ -925,6 +934,49 @@ console.log("row_access: a rule ANDs with the ownership predicate, never replace
 }
 
 RULES({});
+
+console.log("own readers: a field read on the reader's own rows, masked on everyone else's");
+{
+  // DITANS, 2026-12-22: readers were roles alone, so anyone who signed up as an employer read every
+  // organisation's signatory details. A recruiter now reads their own organisation's and the mask of the rest.
+  const rania = { user: { id: "u-rania", email: "rania@burjeel.example", role: "Recruiter" } };
+  const both = { user: { id: "u-both", email: "both@example.test", role: "Recruiter" } };
+  const outsider = { user: { id: "u-new", email: "new@nowhere.example", role: "Recruiter" } };
+  const byId = (rows: any[]) => Object.fromEntries(rows.map((r) => [r.id, r.signatoryEmail]));
+  // Count the engine's id-only selects on this table: the own-row question, asked once for the whole list.
+  const select = fakeDb.select;
+  let ownQueries = 0;
+  (fakeDb as any).select = (shape?: Shape) => {
+    const b = select(shape);
+    const from = b.from;
+    b.from = (t: any) => { if (t === organisations && shape && Object.keys(shape).join() === "id") ownQueries++; return from(t); };
+    return b;
+  };
+  const list = await engine.query(organisations.__name, {}, rania);
+  (fakeDb as any).select = select;
+  eqJson(ownQueries, 1, "the rows of one list are asked about together, in one query");
+  eqJson(ids(list.data), [BURJEEL, MEDSTAFF].sort(), "every organisation's profile is still read by everyone");
+  eqJson(byId(list.data), { [BURJEEL]: "signatory@burjeel.example", [MEDSTAFF]: "s•••@medstaff.example" },
+    "a Burjeel recruiter reads Burjeel's signatory and the mask of MedStaff's");
+  eqJson((await engine.findById(organisations.__name, MEDSTAFF, rania)).signatoryEmail, "s•••@medstaff.example",
+    "one record behaves as the list does");
+  eqJson((await engine.findById(organisations.__name, BURJEEL, rania)).signatoryEmail, "signatory@burjeel.example",
+    "and gives the member their own");
+  eqJson(byId((await engine.query(organisations.__name, {}, both)).data),
+    { [BURJEEL]: "signatory@burjeel.example", [MEDSTAFF]: "signatory@medstaff.example" },
+    "a member of both reads both");
+  eqJson(byId((await engine.query(organisations.__name, {}, outsider)).data),
+    { [BURJEEL]: "s•••@burjeel.example", [MEDSTAFF]: "s•••@medstaff.example" },
+    "a recruiter of no organisation reads only masks");
+  eqJson(byId((await engine.query(organisations.__name, {}, asAdmin)).data),
+    { [BURJEEL]: "signatory@burjeel.example", [MEDSTAFF]: "signatory@medstaff.example" },
+    "a reader of every row reads every row");
+  eqJson(byId((await engine.query(organisations.__name, {}, { user: { id: "u-cand", email: "rania@burjeel.example", role: "candidate" } })).data),
+    { [BURJEEL]: "s•••@burjeel.example", [MEDSTAFF]: "s•••@medstaff.example" },
+    "a role in neither list reads masks, even with a member's address");
+  eqJson(byId((await engine.query(organisations.__name, {}, {})).data),
+    { [BURJEEL]: "s•••@burjeel.example", [MEDSTAFF]: "s•••@medstaff.example" }, "and so does a visitor");
+}
 
 console.log("foreign-key names: a name never reads around the scope of the entity it names");
 {
