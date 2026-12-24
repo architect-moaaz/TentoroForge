@@ -1889,6 +1889,32 @@
                         "type": "string"
                       }
                     },
+                    "maskWhere": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
                     "references": {
                       "$ref": "#/properties/pages/items/properties/sections/items/properties/entity",
                       "description": "Stable ENTITY identifier (§12)"
@@ -3597,6 +3623,23 @@
                     },
                     "description": "With `readsUnclaimed`: only the rows nobody holds yet whose column has one of these values are readable, e.g. {\"status\": \"ready_for_pickup\"}: a driver sees an order only once it is ready, not while it is being placed or cooked."
                   },
+                  "visitorsWhere": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "description": "With `reads` \"everyone\" or \"visitors\": a signed-out visitor reads only the rows whose column has one of these values, e.g. {\"status\": \"live\"}. Signed-in people are unaffected."
+                  },
                   "readsFor": {
                     "type": "object",
                     "additionalProperties": {
@@ -3644,7 +3687,7 @@
                       },
                       "additionalProperties": false
                     },
-                    "description": "For a role named in `unscopedRoles` that should still read only some rows: per role, the rows in the states `where` names, plus the rows one of their own records (`referencedBy`) points at. Writes keep the exemption. Use it where a role browses what is published (open listings) but must not read drafts or internal records, and still needs the ones it is involved in after they close."
+                    "description": "For a role named in `unscopedRoles` that should still read only some rows: per role, the rows in the states `where` names, plus the rows one of their own records (`referencedBy`) points at. Writes, and the reads of a process acting for them, keep the exemption. Use it where a role browses what is published (open listings) but must not read drafts or internal records, and still needs the ones it is involved in after they close."
                   },
                   "actorColumn": {
                     "type": "string",

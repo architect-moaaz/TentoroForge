@@ -129,7 +129,7 @@ async function attachFkLabels(entityName: string, entity: any, rows: any[], ctx:
       const shape: Record<string, any> = { id: cols.id };
       for (const [, field] of props) {
         shape[field] = cols[field];
-        if (specs[field]) for (const k of [`${field}_encrypted`, `${field}_mask`]) if (cols[k]) shape[k] = cols[k];
+        if (specs[field]) for (const k of [`${field}_encrypted`, `${field}_mask`, ..._maskWhereColumns(specs[field])]) if (cols[k]) shape[k] = cols[k];
       }
       const where = allOf([inArray(cols.id, ids as any), ...await accessConditions(targetName, target, ctx, "read")])!;
       const found: any[] = await db.select(shape).from(target.table).where(where);
@@ -210,6 +210,63 @@ function _canReaderUnmask(spec: SensitiveColumnSpec, role: string | undefined): 
  *  loosely: a manifest from an older projection does not declare the key. */
 function _ownReaders(spec: SensitiveColumnSpec): string[] {
   return (spec as { ownReaders?: string[] }).ownReaders ?? [];
+}
+
+/**
+ * MASKED ON SOME ROWS ONLY (`maskWhere`). An employer's name is public on the
+ * job board, and is the one thing a confidential employer must keep from it:
+ * readers were per column, so the name was either masked for every employer
+ * or shown for the confidential ones too (DITANS, 2026-12-24). A column with
+ * `maskWhere` is masked only on the rows whose columns hold one of those
+ * values; on every other row anyone reads it. Its readers (and its own
+ * readers, on their own rows) read it on every row.
+ */
+type MaskWhere = Record<string, unknown>;
+function _maskWhere(spec: SensitiveColumnSpec | undefined): MaskWhere | undefined {
+  const w = (spec as { maskWhere?: MaskWhere } | undefined)?.maskWhere;
+  return w && typeof w === "object" && Object.keys(w).length ? w : undefined;
+}
+
+/** Whether a row is one its column is masked on. A column with no
+ *  `maskWhere` is masked on every row; a row read without one of the columns
+ *  the condition names is treated as matching — it fails closed. */
+function _maskedOnRow(spec: SensitiveColumnSpec, row: Record<string, any>): boolean {
+  const where = _maskWhere(spec);
+  if (!where) return true;
+  return Object.entries(where).every(([field, want]) => {
+    if (!(field in row)) return true;
+    const v = row[field];
+    const wants = Array.isArray(want) ? want : [want];
+    return wants.some((w) => w === v || (v !== null && v !== undefined && String(w) === String(v)));
+  });
+}
+
+/** The same test in SQL, for an expression that groups rows (a dimension):
+ *  true on the rows the column is masked on. A column the table lacks makes
+ *  every row masked. */
+function _maskedOnRowSql(cols: any, where: MaskWhere): SQL {
+  const each = Object.entries(where).map(([field, want]) => {
+    const c = cols[field];
+    if (c === undefined) return sql`true`;
+    const wants = (Array.isArray(want) ? want : [want]) as any[];
+    return inArray(c, wants);
+  });
+  return each.length === 1 ? each[0] : (and(...each) as SQL);
+}
+
+/** The columns a read must also fetch so `maskWhere` can be decided per row. */
+function _maskWhereColumns(spec: SensitiveColumnSpec | undefined): string[] {
+  return Object.keys(_maskWhere(spec) ?? {});
+}
+
+/** A dimension's expression as this reader may group by it: a column masked
+ *  on some rows reads as empty on those rows, for a reader who may not read it
+ *  there. A reader of every row, or a column masked nowhere, groups as is. */
+function _dimensionFor(entityName: string, cols: any, field: string, expr: any, ctx: DataEngineContext): any {
+  const spec = sensitiveColumnsFor(entityName)[field];
+  const where = _maskWhere(spec);
+  if (!spec || !where || _canReaderUnmask(spec, ctx.user?.role)) return expr;
+  return sql`CASE WHEN ${_maskedOnRowSql(cols, where)} THEN NULL ELSE ${expr} END`;
 }
 
 /**
@@ -525,7 +582,8 @@ async function _maskOrUnmaskOnRead<T extends Record<string, any>>(
     const spec = specs[col];
     const encKey = `${col}_encrypted`;
     const maskKey = `${col}_mask`;
-    const allowed = _canReaderUnmask(spec, role) || (own && !!role && _ownReaders(spec).includes(role));
+    const allowed = _canReaderUnmask(spec, role) || (own && !!role && _ownReaders(spec).includes(role))
+      || !_maskedOnRow(spec, record);
     // A ROW NOT SEALED YET IS STILL HELD IN THE CLEAR. Sign-up wrote a new
     // professional's name in the plain column and the seal pass only runs at
     // the next start; this read took the empty `_encrypted` and returned
@@ -770,6 +828,17 @@ function scopeConditions(
     // who hold no role at all; scoped to its vendor, a marketplace showed a
     // guest no products and every category "0 products" (Ecom L1,
     // 2026-10-11). `reads: "everyone"` lifts the rule from reads only.
+    // A VISITOR READS WHAT IS PUBLISHED (`visitorsWhere`). A rule that lifts for
+    // visitors lifted for every row: DITANS's public job board is "visitors",
+    // and a signed-out read of a job by id returned drafts, internal jobs and
+    // their agency fees (2026-12-24). Named states keep a visitor to them.
+    // Read loosely: rules projected before the key existed do not declare it.
+    const visitorsWhere = (rule as { visitorsWhere?: Record<string, unknown> }).visitorsWhere;
+    if (op === "read" && !ctx.user?.id && (rule.reads === "everyone" || rule.reads === "visitors")
+        && visitorsWhere && Object.keys(visitorsWhere).length) {
+      conds.push(_statesCondition(entityName, cols, visitorsWhere, "visitorsWhere"));
+      continue;
+    }
     if (op === "read" && rule.reads === "everyone") continue;
     // A PUBLIC LISTING IN A SCOPED WORKSPACE. DITANS's job board is browsed
     // signed out, while an employer's workspace lists only its own jobs; scoped
@@ -781,7 +850,14 @@ function scopeConditions(
     // agency fees (2026-12-17). For reads they reach the rows in the states the
     // rule names and the rows one of their own records points at; their writes
     // keep the exemption (the processes that act on a job for them still run).
-    const narrowed = op === "read" && role ? rule.readsFor?.[role] : undefined;
+    // A PROCESS ACTING FOR THEM KEEPS IT. A candidate's Submit Application
+    // looks up the employer's hiring people to tell them; narrowed to the
+    // people a candidate's own records name, it would tell no one (DITANS,
+    // 2026-12-24). A process's reads go back to no one but its own steps —
+    // its reply is a receipt — so `readsFor` narrows what a person reads, and
+    // a process acting for them reads as their role's exemption allows.
+    const inProcess = String(ctx.via ?? "").startsWith("workflow");
+    const narrowed = op === "read" && role && !inProcess ? rule.readsFor?.[role] : undefined;
     if (narrowed) {
       conds.push(readsForCondition(entityName, cols, narrowed, ctx, depth));
       continue;
@@ -865,6 +941,20 @@ function scopeConditions(
   return conds;
 }
 
+/** The rows whose columns each hold one of the named values. A column the
+ *  table does not carry matches nothing: it fails closed, and says so. */
+function _statesCondition(entityName: string, cols: any, where: Record<string, unknown>, label: string): SQL {
+  const each = Object.entries(where).map(([field, want]) => {
+    const c = cols[field];
+    if (c === undefined) {
+      console.error(`[data-engine] ${label} on ${entityName} names "${field}", which the table does not carry.`);
+      return sql`false`;
+    }
+    return inArray(c, (Array.isArray(want) ? want : [want]) as any[]);
+  });
+  return each.length === 1 ? each[0] : (and(...each) as SQL);
+}
+
 /**
  * The rows a `readsFor` entry lets its role read: those in the named states, or
  * pointed at by a record that is this person's under that record's own rule. A
@@ -880,18 +970,7 @@ function readsForCondition(
   depth: number,
 ): SQL {
   const parts: SQL[] = [];
-  const states = Object.entries(spec.where ?? {});
-  if (states.length) {
-    const each = states.map(([field, want]) => {
-      const c = cols[field];
-      if (c === undefined) {
-        console.error(`[data-engine] readsFor on ${entityName} names "${field}", which the table does not carry.`);
-        return sql`false`;
-      }
-      return inArray(c, (Array.isArray(want) ? want : [want]) as any[]);
-    });
-    parts.push(each.length === 1 ? each[0] : (and(...each) as SQL));
-  }
+  if (Object.keys(spec.where ?? {}).length) parts.push(_statesCondition(entityName, cols, spec.where!, "readsFor"));
   const idCol = cols.id;
   for (const ref of depth < 3 && idCol !== undefined ? spec.referencedBy ?? [] : []) {
     const target = getEntity(ref.table);
@@ -2256,7 +2335,7 @@ export async function resolveSeries(
 
   // Group expression: a whitelisted date_trunc bucket, or the raw column.
   const bucket = source.bucket && _SERIES_BUCKETS.has(source.bucket) ? source.bucket : undefined;
-  const labelExpr: any = bucket ? sql`date_trunc(${bucket}, ${groupCol})` : groupCol;
+  const labelExpr: any = bucket ? sql`date_trunc(${bucket}, ${groupCol})` : _dimensionFor(source.entity, cols, source.groupBy as string, groupCol, ctx);
 
   const conds: SQL[] = [...scope];
   for (const [k, v] of Object.entries(withReader(source.filter, ctx, cols))) {
@@ -2539,7 +2618,7 @@ export async function resolveQuery(
           ].filter(Boolean) as SQL[];
           return sql`WHEN ${sql.join(conds, sql` AND `)} THEN ${sql.raw(String(k))}`;
         }), sql` `)} END`
-      : bucket ? sql`date_trunc('${sql.raw(bucket)}', ${cols[d.field]})` : cols[d.field];
+      : bucket ? sql`date_trunc('${sql.raw(bucket)}', ${cols[d.field]})` : _dimensionFor(source.entity, cols, d.field, cols[d.field], ctx);
     shape[`d${i}`] = expr;
     groupExprs.push(expr);
   });
@@ -2844,6 +2923,14 @@ export async function resolveSearch(
       if (primaryPlainCol !== undefined) {
         selectShape[primaryCol] = primaryPlainCol;
       }
+      // A SENSITIVE TITLE IS NOT SHOWN TO WHO MAY NOT READ IT. The title and its
+      // snippet came back as stored: a column masked on every row, or on the
+      // rows `maskWhere` names (a confidential employer's name), was returned in
+      // the clear to anyone who searched. The columns its condition names are
+      // fetched with it, and the title is blanked on the rows it is masked on.
+      const titleSpec = sensitiveColumnsFor(entityName)[primaryCol];
+      const titleHidden = !!titleSpec && !_canReaderUnmask(titleSpec, ctx.user?.role);
+      if (titleHidden) for (const k of _maskWhereColumns(titleSpec)) if (cols[k] !== undefined) selectShape[`__mw_${k}`] = cols[k];
       let qb = (_db as any).select(selectShape).from(entity.table);
       qb = qb.where(conds.length === 1 ? conds[0] : and(...conds));
       qb = qb.orderBy(desc(rankExpr));
@@ -2852,13 +2939,18 @@ export async function resolveSearch(
       // >20 rows from any one entity.
       qb = qb.limit(limit);
       const rows: any[] = await qb;
-      return rows.map((r) => ({
-        id: r.id,
-        entity: entityName,
-        snippet: String(r.snippet ?? ""),
-        rank: Number(r.rank ?? 0),
-        ...(primaryPlainCol !== undefined ? { [primaryCol]: r[primaryCol] } : {}),
-      }));
+      return rows.map((r) => {
+        const cond: Record<string, any> = {};
+        for (const k of _maskWhereColumns(titleSpec)) if (`__mw_${k}` in r) cond[k] = r[`__mw_${k}`];
+        const blank = titleHidden && _maskedOnRow(titleSpec!, cond);
+        return {
+          id: r.id,
+          entity: entityName,
+          snippet: blank ? "" : String(r.snippet ?? ""),
+          rank: Number(r.rank ?? 0),
+          ...(primaryPlainCol !== undefined ? { [primaryCol]: blank ? null : r[primaryCol] } : {}),
+        };
+      });
     } catch {
       return [];
     }
