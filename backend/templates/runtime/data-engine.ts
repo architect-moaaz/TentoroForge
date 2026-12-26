@@ -270,14 +270,26 @@ function _maskWhereColumns(spec: SensitiveColumnSpec | undefined): string[] {
   return Object.keys(_maskWhere(spec) ?? {});
 }
 
-/** A dimension's expression as this reader may group by it: a column masked
- *  on some rows reads as empty on those rows, for a reader who may not read it
- *  there. A reader of every row, or a column masked nowhere, groups as is. */
-function _dimensionFor(entityName: string, cols: any, field: string, expr: any, ctx: DataEngineContext): any {
+/** A field as this reader may chart it — group, bucket, band, order or total
+ *  by: a column masked on some rows reads as empty on those rows, for a reader
+ *  who may not read it there. A reader of every row, or a column not masked by
+ *  row, is the column itself. Every chart shape goes through here: grouping
+ *  alone did, and the same column by month, in bands, or as a tile's maximum
+ *  still read the hidden rows. */
+function _asRead(entityName: string, cols: any, field: string, ctx: DataEngineContext): any {
   const spec = sensitiveColumnsFor(entityName)[field];
   const where = _maskWhere(spec);
-  if (!spec || !where || _canReaderUnmask(spec, ctx.user?.role)) return expr;
-  return sql`CASE WHEN ${_maskedOnRowSql(cols, where)} THEN NULL ELSE ${expr} END`;
+  const col = cols[field];
+  if (!spec || !where || col === undefined || _canReaderUnmask(spec, ctx.user?.role)) return col;
+  // mapWith: the value is still decoded as the column's own (a date stays a date).
+  return sql`CASE WHEN ${_maskedOnRowSql(cols, where)} THEN NULL ELSE ${col} END`.mapWith(col);
+}
+
+/** The least or greatest of a field as this reader may read it, decoded as the
+ *  column's own: over an expression, drizzle would hand a date back as text. */
+function _extreme(fn: "min" | "max", col: any, read: any): any {
+  const e = fn === "min" ? min(read) : max(read);
+  return read === col ? e : (e as any).mapWith(col);
 }
 
 /**
@@ -2106,12 +2118,13 @@ async function computeSimple(
   const cols = entity.table as any;
 
   // Build the aggregate expression — count() needs no column; others need m.field.
+  const read = m.fn === "count" ? undefined : _asRead(entityName, cols, m.field!, ctx);
   const agg =
     m.fn === "count" ? count() :
-    m.fn === "sum"   ? sum(cols[m.field!]) :
-    m.fn === "avg"   ? avg(cols[m.field!]) :
-    m.fn === "min"   ? min(cols[m.field!]) :
-                       max(cols[m.field!]);
+    m.fn === "sum"   ? sum(read) :
+    m.fn === "avg"   ? avg(read) :
+    m.fn === "min"   ? _extreme("min", cols[m.field!], read) :
+                       _extreme("max", cols[m.field!], read);
 
   // Accumulate WHERE conditions (ownership + window / explicit range + filters).
   // A KPI tile is a read like any other: "12 open invoices" computed over every
@@ -2289,8 +2302,8 @@ export async function resolveSeries(
     const fld = source.agg?.field;
     if (!fld || cols[fld] === undefined) return [];
     const orderName = source.orderByCol || "createdAt";
-    const orderCol = cols[orderName];
-    if (orderCol === undefined) return [];
+    if (cols[orderName] === undefined) return [];
+    const orderCol = _asRead(source.entity, cols, orderName, ctx); // it is the label, too
     const conds: SQL[] = [...scope];
     for (const [k, v] of Object.entries(withReader(source.filter, ctx, cols))) {
       if (cols[k] !== undefined) conds.push(eq(cols[k], v as any));
@@ -2313,7 +2326,7 @@ export async function resolveSeries(
       }
       // SUM(field) OVER (ORDER BY orderCol) — one running total per row.
       // Kept as `sql` fragment because drizzle doesn't model window fns yet.
-      const running = sql<number>`SUM(${cols[fld]}) OVER (ORDER BY ${orderCol})`;
+      const running = sql<number>`SUM(${_asRead(source.entity, cols, fld, ctx)}) OVER (ORDER BY ${orderCol})`;
       let q = (_db as any).select({ label: orderCol, value: running }).from(entity.table);
       if (conds.length) q = q.where(conds.length === 1 ? conds[0] : and(...conds));
       q = q.orderBy(orderCol);
@@ -2337,16 +2350,20 @@ export async function resolveSeries(
   // sum/avg/min/max need a real column that exists on the table.
   if (fn !== "count" && (!source.agg?.field || cols[source.agg.field] === undefined)) return [];
 
+  const read = fn === "count" ? undefined : _asRead(source.entity, cols, source.agg!.field!, ctx);
   const aggExpr =
     fn === "count" ? count() :
-    fn === "sum"   ? sum(cols[source.agg!.field!]) :
-    fn === "avg"   ? avg(cols[source.agg!.field!]) :
-    fn === "min"   ? min(cols[source.agg!.field!]) :
-                     max(cols[source.agg!.field!]);
+    fn === "sum"   ? sum(read) :
+    fn === "avg"   ? avg(read) :
+    fn === "min"   ? _extreme("min", cols[source.agg!.field!], read) :
+                     _extreme("max", cols[source.agg!.field!], read);
 
   // Group expression: a whitelisted date_trunc bucket, or the raw column.
   const bucket = source.bucket && _SERIES_BUCKETS.has(source.bucket) ? source.bucket : undefined;
-  const labelExpr: any = bucket ? sql`date_trunc(${bucket}, ${groupCol})` : _dimensionFor(source.entity, cols, source.groupBy as string, groupCol, ctx);
+  // The bucket is inlined, as resolveQuery's is: bound, it was $1 in SELECT and
+  // $2 in GROUP BY, which Postgres refuses, and every series by date was empty.
+  const groupRead = _asRead(source.entity, cols, source.groupBy as string, ctx);
+  const labelExpr: any = bucket ? sql`date_trunc('${sql.raw(bucket)}', ${groupRead})` : groupRead;
 
   const conds: SQL[] = [...scope];
   for (const [k, v] of Object.entries(withReader(source.filter, ctx, cols))) {
@@ -2616,6 +2633,7 @@ export async function resolveQuery(
   const bands = dims.map((d) => validRanges(d));
   dims.forEach((d, i) => {
     const bucket = d.bucket && _QUERY_BUCKETS.has(d.bucket) ? d.bucket : undefined;
+    const read = _asRead(source.entity, cols, d.field, ctx);
     // The bucket is whitelisted above, so it is inlined as a literal: the same
     // expression then appears verbatim in SELECT and GROUP BY, where two bound
     // parameters would read to Postgres as two different expressions.
@@ -2624,25 +2642,25 @@ export async function resolveQuery(
     const expr = bands[i].length
       ? sql`CASE ${sql.join(bands[i].map((r, k) => {
           const conds = [
-            r.from !== undefined ? sql`${cols[d.field]} >= ${sql.raw(String(Number(r.from)))}` : null,
-            r.to !== undefined ? sql`${cols[d.field]} < ${sql.raw(String(Number(r.to)))}` : null,
+            r.from !== undefined ? sql`${read} >= ${sql.raw(String(Number(r.from)))}` : null,
+            r.to !== undefined ? sql`${read} < ${sql.raw(String(Number(r.to)))}` : null,
           ].filter(Boolean) as SQL[];
           return sql`WHEN ${sql.join(conds, sql` AND `)} THEN ${sql.raw(String(k))}`;
         }), sql` `)} END`
-      : bucket ? sql`date_trunc('${sql.raw(bucket)}', ${cols[d.field]})` : _dimensionFor(source.entity, cols, d.field, cols[d.field], ctx);
+      : bucket ? sql`date_trunc('${sql.raw(bucket)}', ${read})` : read;
     shape[`d${i}`] = expr;
     groupExprs.push(expr);
   });
   measures.forEach((m, i) => {
-    const c = m.field ? cols[m.field] : undefined;
+    const c = m.field ? _asRead(source.entity, cols, m.field, ctx) : undefined;
     shape[`m${i}`] =
       m.aggregation === "count" ? (c ? count(c) : count()) :
       m.aggregation === "count_distinct" ? countDistinct(c) :
       m.aggregation === "sum" ? sum(c) :
       m.aggregation === "avg" ? avg(c) :
-      m.aggregation === "min" ? min(c) :
+      m.aggregation === "min" ? _extreme("min", cols[m.field!], c) :
       m.aggregation === "median" ? sql`percentile_cont(0.5) within group (order by ${c})` :
-                                max(c);
+                                _extreme("max", cols[m.field!], c);
   });
 
   for (const [k, v] of Object.entries(withReader(source.filter, ctx, cols))) {
@@ -2700,7 +2718,7 @@ export async function resolveQuery(
       dims.forEach((_, i) => { rowShape[`d${i}`] = shape[`d${i}`]; });
       measures.forEach((m, i) => {
         if (sealedOf[i]) rowShape[`s${i}`] = sealedOf[i];
-        else if (m.field) rowShape[`v${i}`] = cols[m.field];
+        else if (m.field) rowShape[`v${i}`] = _asRead(source.entity, cols, m.field, ctx);
       });
       let rq = (_db as any).select(rowShape).from(entity.table);
       if (conds.length) rq = rq.where(conds.length === 1 ? conds[0] : and(...conds));
