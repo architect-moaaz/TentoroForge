@@ -1531,6 +1531,7 @@ export function SmithPanel({
       ) : openGate === "product_model" && gates.data ? (
         // THE SECOND: what it is made of, module by module.
         <ProductModelReview
+          projectId={projectId}
           doc={bp}
           gates={gates.data}
           busy={busy || checkingPayments}

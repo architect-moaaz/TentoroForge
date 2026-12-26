@@ -64,7 +64,7 @@ class Warehouse(Adapter):
         return None if _has(self.module) else self.pip
 
     def _driver_missing(self) -> None:
-        raise SourceProblem(f"Connecting to {self.title} needs its connector ({self.pip}) on the Forge server, "
+        raise SourceProblem(f"Connecting to {self.title} needs its connector ({self.needs or self.pip}) on the Forge server, "
                             "which this server does not have yet. Ask Forge support to add it.")
 
     def _connect(self, cfg: dict[str, Any]) -> Any:
@@ -131,9 +131,29 @@ class Warehouse(Adapter):
             con.close()
 
 
+#: The ODBC driver SQL Server connects through. pyodbc alone imports; without this driver every connection fails.
+ODBC_DRIVER = "ODBC Driver 18 for SQL Server"
+
+
+def _odbc_has(driver: str) -> bool:
+    try:
+        import pyodbc
+        return driver in pyodbc.drivers()
+    except Exception:  # noqa: BLE001 — no unixODBC, or no pyodbc: the driver is not there
+        return False
+
+
 class SqlServer(Warehouse):
     kind, title, group = "sqlserver", "SQL Server", "Databases"
     module, pip = "pyodbc", "pyodbc and Microsoft's ODBC driver"
+
+    @property
+    def needs(self) -> str | None:                       # type: ignore[override]
+        # pyodbc is in the image; Microsoft's driver is installed only by accepting Microsoft's licence
+        if not _has(self.module):
+            return self.pip
+        return None if _odbc_has(ODBC_DRIVER) else f"Microsoft's “{ODBC_DRIVER}”"
+
     fields = [{"key": "host", "label": "Address"}, {"key": "port", "label": "Port", "default": "1433"},
               {"key": "database", "label": "Database"}, {"key": "user", "label": "Login"},
               {"key": "password", "label": "Password", "secret": True}, {"key": "schema", "label": "Schema", "default": "dbo"}]
@@ -314,3 +334,9 @@ class Databricks(Warehouse):
 
 def adapters() -> list[Adapter]:
     return [SqlServer(), Oracle(), Snowflake(), BigQuery(), Databricks()]
+
+
+# Registered here, not in `sources`: by now both modules are whole, whichever was imported first.
+from services.data_studio import sources as _sources  # noqa: E402
+
+_sources.ADAPTERS.update({a.kind: a for a in adapters()})

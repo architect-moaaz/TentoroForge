@@ -256,15 +256,39 @@ def _sample(arrow: Any, n: int = 3) -> list[dict[str, Any]]:
     return [{k: _json(v) for k, v in r.items()} for r in arrow.slice(0, n).to_pylist()]
 
 
-def apply_steps(org_id: Any, cat: C.Catalogue, arrow: Any, steps: list[dict[str, Any]]) -> tuple[Any, list[dict[str, Any]]]:
-    """The table after every step, and each step's rows before and after."""
+def only_allowed(arrow: Any, ids: frozenset[str] | None, label: str = "these rows") -> Any:
+    """The rows of `arrow` a person may read: all when `ids` is None, else those whose id is in `ids`. A table with
+    no id column cannot be told apart row by row, so a person with row rules on it reads none of it."""
+    if ids is None:
+        return arrow
+    if "id" not in arrow.column_names:
+        raise FeedProblem(f"Row rules apply to {label}, and it has no id column to apply them by, so it can't be read here.")
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    return arrow.filter(pc.is_in(pc.cast(arrow["id"], pa.string()), value_set=pa.array(sorted(ids), type=pa.string())))
+
+
+def apply_steps(org_id: Any, cat: C.Catalogue, arrow: Any, steps: list[dict[str, Any]],
+                allowed: Any = None) -> tuple[Any, list[dict[str, Any]]]:
+    """The table after every step, and each step's rows before and after. `allowed` (a `slices.Slice`) limits every
+    dataset a lookup or an append reads to the rows its reader may see, as a report's would be."""
     import duckdb
+
+    limits: dict[str, list[str]] = {}
 
     def lookup_ref(key: str) -> str:
         r = cat.record(key)
         if r is None or not store.has_table(org_id, r.app, r.table):
             raise FeedProblem("The dataset to look up from is not there (or has not been copied yet).")
-        return "read_parquet('" + store.table_ref(org_id, r.app, r.table).replace("'", "''") + "')"
+        ref = "read_parquet('" + store.table_ref(org_id, r.app, r.table).replace("'", "''") + "')"
+        ids = allowed.for_record(r.key) if allowed is not None else None
+        if ids is None:
+            return ref
+        if not any(f.name == "id" for f in r.fields):
+            raise FeedProblem(f"Row rules apply to {r.label}, and it has no id column to apply them by, so a feed can't read it.")
+        name = f"allow_{len(limits) + 1}"
+        limits[name] = sorted(ids)
+        return f"(SELECT * FROM {ref} WHERE CAST(\"id\" AS VARCHAR) IN (SELECT id FROM {name}))"
 
     previews = []
     for i, step in enumerate(steps or []):
@@ -273,6 +297,10 @@ def apply_steps(org_id: Any, cat: C.Catalogue, arrow: Any, steps: list[dict[str,
         try:
             for st in store.duck_setup(org_id):
                 con.execute(st)
+            if limits:
+                import pyarrow as pa
+                for name, ids in limits.items():
+                    con.register(name, pa.table({"id": pa.array(ids, type=pa.string())}))
             if step.get("kind") in ORDERED:
                 import pyarrow as pa
                 con.register("src", arrow.append_column(_ROW, pa.array(range(arrow.num_rows), type=pa.int64())))
@@ -452,9 +480,13 @@ def plan(org_id: Any, cat: C.Catalogue, body: dict[str, Any], arrow: Any) -> dic
             "to": dest.key, "warnings": warnings}
 
 
-def sample_changes(dest: C.RecordType, p: dict[str, Any], limit: int = 25) -> dict[str, Any]:
+def sample_changes(dest: C.RecordType, p: dict[str, Any], limit: int = 25,
+                   may_read: frozenset[str] | None = None) -> dict[str, Any]:
     """The first rows of a plan as a person reads them: which record, and each field from what it is now to what it
-    would become. Nothing is written; this is the plan, said row by row."""
+    would become. Nothing is written; this is the plan, said row by row. A record the person may not read (outside
+    `may_read`, when given) is counted, never shown: its values now are not theirs to see."""
+    if may_read is not None:
+        p = {**p, "rows": [r for r in p.get("rows") or [] if r["action"] == "create" or str(r.get("id")) in may_read]}
     def label(name: str) -> str:
         f = dest.field(name)
         return f.label if f else name

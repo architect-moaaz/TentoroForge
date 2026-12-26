@@ -18,9 +18,23 @@ class LoginRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    access_token: str
+    #: Absent when the password was right and a second step is still asked for (`two_step_required`).
+    access_token: str | None = None
     refresh_token: str | None = None
     token_type: str = "bearer"
+    two_step_required: bool = False
+    #: A five-minute ticket for `POST /api/auth/login/two-step`; it says the password was right, nothing more.
+    two_step_token: str | None = None
+
+
+class TwoStepLogin(BaseModel):
+    two_step_token: str
+    #: The six digits from the authenticator app, or one recovery code.
+    code: str
+
+
+class TwoStepCode(BaseModel):
+    code: str
 
 
 class RefreshRequest(BaseModel):
@@ -72,6 +86,8 @@ class UserResponse(BaseModel):
     orgs: list[OrgMembership] = []
     platform_role: str | None = None
     disabled: bool = False
+    #: Two-step sign-in is on for this login.
+    two_step: bool = False
     #: Set when this session is a super admin acting as the person.
     impersonated_by: ImpersonatedBy | None = None
 

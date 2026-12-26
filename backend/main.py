@@ -94,6 +94,7 @@ from routers.agent_tunnel import router as agent_tunnel_router
 from routers.ai_features import router as ai_features_router
 from routers.portal import router as portal_router
 from routers.health import router as health_router
+from routers.status import router as status_router
 from routers.quality import router as quality_router
 from routers.runtime_exceptions import router as runtime_exceptions_router
 from routers.incidents import router as incidents_router
@@ -234,6 +235,7 @@ app.add_middleware(
 
 # Register routers
 app.include_router(health_router)
+app.include_router(status_router)
 app.include_router(quality_router)
 app.include_router(runtime_exceptions_router)
 app.include_router(incidents_router)
@@ -507,6 +509,12 @@ async def _start_connection_health():
     app.state.connection_health = asyncio.create_task(health.watch_forever())
 
 
+async def _start_status_checks():
+    """Forge's status page: each part checked once a minute — see `services.status_page`."""
+    from services import status_page
+    app.state.status_checks = asyncio.create_task(status_page.watch_forever())
+
+
 async def _start_studio_clock():
     """Data Studio's scheduled exports and feeds, and old copies refreshed — see `services.data_studio.clock`."""
     from services.data_studio import clock
@@ -571,7 +579,7 @@ async def _run_the_loops_once():
     app.state.leading = asyncio.create_task(leader.run_when_leading([
         _start_timer_scheduler, _follow_open_mobile_builds, _start_lost_run_watch,
         _start_dev_server_reaper, _start_domain_watch, _start_test_clock, _start_job_recovery,
-        _start_insights_worker, _start_studio_clock, _start_connection_health,
+        _start_insights_worker, _start_studio_clock, _start_connection_health, _start_status_checks,
     ]))
 
 
