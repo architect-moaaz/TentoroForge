@@ -309,15 +309,15 @@ export const desc = (c) => c;
 export const asc = (c) => c;
 export const count = () => ({ __agg: "count" });
 export const countDistinct = (c) => ({ __agg: "countDistinct", c });
-export const sum = (c) => ({ __agg: "sum", c });
-export const avg = (c) => ({ __agg: "avg", c });
-export const min = (c) => ({ __agg: "min", c });
-export const max = (c) => ({ __agg: "max", c });
+export const sum = (c) => ({ __agg: "sum", c, mapWith() { return this; } });
+export const avg = (c) => ({ __agg: "avg", c, mapWith() { return this; } });
+export const min = (c) => ({ __agg: "min", c, mapWith() { return this; } });
+export const max = (c) => ({ __agg: "max", c, mapWith() { return this; } });
 export const inArray = (col, vals) => ({ op: "in", col: col.__col, vals });
 export const getTableName = (t) => t.__name;
 export const getTableColumns = (t) => ({ ...t });
 export function sql(strings, ...values) {
-  return { op: "raw", text: strings.raw.join("?"), values };
+  return { op: "raw", text: strings.raw.join("?"), values, mapWith() { return this; } };
 }
 sql.join = (parts) => ({ op: "raw", text: "join", parts });
 sql.raw = (text) => ({ op: "raw", text, values: [] });
@@ -1006,33 +1006,53 @@ console.log("maskWhere: a column masked on some rows only");
   ROWS[organisations.__name] = before;
 }
 
-console.log("maskWhere: a chart groups by the masked column in one expression");
+console.log("maskWhere: every chart shape reads the masked column as the reader may");
 {
-  // The expression is in SELECT and in GROUP BY. A value bound there is $1 in one and $2 in the other, which
-  // Postgres reads as two expressions and refuses, so no value in it may be bound.
+  // A chart's expression is in SELECT and in GROUP BY. A value bound there is $1 in one and $2 in the other, which
+  // Postgres reads as two expressions and refuses, so no value in it may be bound. And only plain grouping asked
+  // whether the row was masked: by month, in bands, as a total or a tile, the hidden rows were still read.
   const written = (n: any): string =>
     n?.__col ? n.__col
-      : n?.parts ? n.parts.map(written).join(", ")
+      : n?.__agg ? `${n.__agg}(${n.c ? written(n.c) : ""})`
+      : n?.parts ? n.parts.map(written).join(" ")
       : n?.op === "raw" ? n.text.split("?").map((t: string, i: number) => t + (i < (n.values ?? []).length ? written(n.values[i]) : "")).join("")
       : n?.op === "and" ? n.conds.map(written).join(" and ")
       : "<bound>";
   const select = fakeDb.select;
-  const grouped = async (user: any, run: (ctx: any) => Promise<any>) => {
+  const sent = async (user: any, run: (ctx: any) => Promise<any>) => {
     let shown: any, by: any[] = [];
     const chain: any = new Proxy({}, { get: (_t, k) =>
-      k === "then" ? (ok: any) => ok([]) : (...a: any[]) => { if (k === "groupBy") by = a; return chain; } });
+      k === "then" ? (done: any) => done([]) : (...a: any[]) => { if (k === "groupBy") by = a; return chain; } });
     (fakeDb as any).select = (shape: any) => { shown ??= shape; return chain; };
     try { await run({ user }); } finally { (fakeDb as any).select = select; }
-    return [written(shown.label ?? shown.d0), by.map(written).join("; ")];
+    return { shown: Object.values(shown).map(written), by: by.map(written) };
   };
-  const query = (ctx: any) => engine.resolveQuery({ op: "query", entity: organisations.__name,
-    dimensions: [{ field: "name" }], measures: [{ key: "n", aggregation: "count" }] } as any, ctx);
-  const series = (ctx: any) => engine.resolveSeries({ entity: organisations.__name, groupBy: "name", agg: { fn: "count" } } as any, ctx);
-  const masked = "CASE WHEN alwaysConfidential IN (true) THEN NULL ELSE name END";
+  const n = { key: "n", aggregation: "count" };
+  const query = (x: any) => (ctx: any) => engine.resolveQuery({ op: "query", entity: organisations.__name, measures: [n], ...x } as any, ctx);
+  const series = (x: any) => (ctx: any) => engine.resolveSeries({ op: "series", entity: organisations.__name, ...x } as any, ctx);
+  const m = "CASE WHEN alwaysConfidential IN (true) THEN NULL ELSE name END";
   const recruiter = { id: "u-new", email: "new@nowhere.example", role: "Recruiter" };
-  eqJson(await grouped(recruiter, query), [masked, masked], "a query's dimension binds no value");
-  eqJson(await grouped(recruiter, series), [masked, masked], "nor does a series label");
-  eqJson(await grouped(asAdmin.user, query), ["name", "name"], "a reader of every row groups by the column itself");
+  const shapes: Array<[string, (ctx: any) => Promise<any>, (c: string) => { shown: string[]; by: string[] }]> = [
+    ["a query's group", query({ dimensions: [{ field: "name" }] }), (c) => ({ shown: [c, "count()"], by: [c] })],
+    ["a query's month", query({ dimensions: [{ field: "name", bucket: "month" }] }),
+      (c) => ({ shown: [`date_trunc('month', ${c})`, "count()"], by: [`date_trunc('month', ${c})`] })],
+    ["a query's band", query({ dimensions: [{ field: "name", ranges: [{ to: 5 }] }] }),
+      (c) => ({ shown: [`CASE WHEN ${c} < 5 THEN 0 END`, "count()"], by: [`CASE WHEN ${c} < 5 THEN 0 END`] })],
+    ["a query's totals", query({ measures: ["count", "sum", "avg", "min", "max", "median"].map((a) => ({ key: a, field: "name", aggregation: a })) }),
+      (c) => ({ shown: ["count()", `sum(${c})`, `avg(${c})`, `min(${c})`, `max(${c})`, `percentile_cont(0.5) within group (order by ${c})`], by: [] })],
+    ["a series' label", series({ groupBy: "name" }), (c) => ({ shown: [c, "count()"], by: [c] })],
+    ["a series' month", series({ groupBy: "name", bucket: "month" }),
+      (c) => ({ shown: [`date_trunc('month', ${c})`, "count()"], by: [`date_trunc('month', ${c})`] })],
+    ["a series' total", series({ groupBy: "id", agg: { fn: "max", field: "name" } }), (c) => ({ shown: ["id", `max(${c})`], by: ["id"] })],
+    ["a running total", series({ agg: { fn: "running_sum", field: "name" }, orderByCol: "name" }),
+      (c) => ({ shown: [c, `SUM(${c}) OVER (ORDER BY ${c})`], by: [] })],
+    ["a tile", (ctx) => engine.resolveAggregate({ op: "aggregate", entity: organisations.__name, metrics: { top: { fn: "max", field: "name" } } } as any, ctx),
+      (c) => ({ shown: [`max(${c})`], by: [] })],
+  ];
+  for (const [what, run, want] of shapes) {
+    eqJson(await sent(recruiter, run), want(m), `${what} is empty on the rows it is masked on, and binds no value`);
+    eqJson(await sent(asAdmin.user, run), want("name"), `${what} is the column itself to a reader of every row`);
+  }
 }
 
 console.log("visitorsWhere: a visitor reads what is published");
