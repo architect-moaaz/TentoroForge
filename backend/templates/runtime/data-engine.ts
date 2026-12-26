@@ -248,10 +248,21 @@ function _maskedOnRowSql(cols: any, where: MaskWhere): SQL {
   const each = Object.entries(where).map(([field, want]) => {
     const c = cols[field];
     if (c === undefined) return sql`true`;
-    const wants = (Array.isArray(want) ? want : [want]) as any[];
-    return inArray(c, wants);
+    // WRITTEN IN, NOT BOUND. The expression is in SELECT and in GROUP BY, where
+    // two bound parameters would read to Postgres as two different expressions
+    // and it refuses the query. The values are the Blueprint's, never a person's.
+    const wants = (Array.isArray(want) ? want : [want]).map((v) => sql.raw(_sqlLiteral(v)));
+    return wants.length ? sql`${c} IN (${sql.join(wants, sql`, `)})` : sql`false`;
   });
   return each.length === 1 ? each[0] : (and(...each) as SQL);
+}
+
+/** A string, number or boolean as SQL text, for an expression that must read
+ *  the same wherever it appears. */
+function _sqlLiteral(v: unknown): string {
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return `'${String(v).replace(/'/g, "''")}'`;
 }
 
 /** The columns a read must also fetch so `maskWhere` can be decided per row. */

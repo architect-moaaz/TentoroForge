@@ -320,6 +320,7 @@ export function sql(strings, ...values) {
   return { op: "raw", text: strings.raw.join("?"), values };
 }
 sql.join = (parts) => ({ op: "raw", text: "join", parts });
+sql.raw = (text) => ({ op: "raw", text, values: [] });
 `;
 
 const STUBS: Record<string, string> = {
@@ -1003,6 +1004,35 @@ console.log("maskWhere: a column masked on some rows only");
   for (const r of ROWS[organisations.__name]) if (r.id === MEDSTAFF) r.alwaysConfidential = false;
   eqJson((await engine.findById(organisations.__name, MEDSTAFF, {})).name, "MedStaff", "a row the condition does not hold on is read by anyone");
   ROWS[organisations.__name] = before;
+}
+
+console.log("maskWhere: a chart groups by the masked column in one expression");
+{
+  // The expression is in SELECT and in GROUP BY. A value bound there is $1 in one and $2 in the other, which
+  // Postgres reads as two expressions and refuses, so no value in it may be bound.
+  const written = (n: any): string =>
+    n?.__col ? n.__col
+      : n?.parts ? n.parts.map(written).join(", ")
+      : n?.op === "raw" ? n.text.split("?").map((t: string, i: number) => t + (i < (n.values ?? []).length ? written(n.values[i]) : "")).join("")
+      : n?.op === "and" ? n.conds.map(written).join(" and ")
+      : "<bound>";
+  const select = fakeDb.select;
+  const grouped = async (user: any, run: (ctx: any) => Promise<any>) => {
+    let shown: any, by: any[] = [];
+    const chain: any = new Proxy({}, { get: (_t, k) =>
+      k === "then" ? (ok: any) => ok([]) : (...a: any[]) => { if (k === "groupBy") by = a; return chain; } });
+    (fakeDb as any).select = (shape: any) => { shown ??= shape; return chain; };
+    try { await run({ user }); } finally { (fakeDb as any).select = select; }
+    return [written(shown.label ?? shown.d0), by.map(written).join("; ")];
+  };
+  const query = (ctx: any) => engine.resolveQuery({ op: "query", entity: organisations.__name,
+    dimensions: [{ field: "name" }], measures: [{ key: "n", aggregation: "count" }] } as any, ctx);
+  const series = (ctx: any) => engine.resolveSeries({ entity: organisations.__name, groupBy: "name", agg: { fn: "count" } } as any, ctx);
+  const masked = "CASE WHEN alwaysConfidential IN (true) THEN NULL ELSE name END";
+  const recruiter = { id: "u-new", email: "new@nowhere.example", role: "Recruiter" };
+  eqJson(await grouped(recruiter, query), [masked, masked], "a query's dimension binds no value");
+  eqJson(await grouped(recruiter, series), [masked, masked], "nor does a series label");
+  eqJson(await grouped(asAdmin.user, query), ["name", "name"], "a reader of every row groups by the column itself");
 }
 
 console.log("visitorsWhere: a visitor reads what is published");
