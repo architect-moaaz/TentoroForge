@@ -2062,6 +2062,20 @@ export const Field = z.object({
    */
   ownReaders: z.array(z.string()).optional(),
   /**
+   * Masked ONLY on the rows whose columns hold one of these values, and read
+   * by anyone on every other row; `readers` (and `ownReaders`, on their own
+   * rows) read it on every row. Use it for a value that is public on most rows
+   * and must be kept on a few, e.g. `{"alwaysConfidential": true}` on an
+   * employer's name.
+   *
+   * Readers were per column, so a confidential employer's name was either
+   * masked for every employer on the job board or shown for the confidential
+   * ones too (DITANS, 2026-12-24).
+   */
+  maskWhere: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))]))
+    .optional(),
+  /**
    * The entity this field points at, when it is a foreign key.
    *
    * Relations were real but unwritten: PartUsage carried `jobId: uuid` with
@@ -2758,6 +2772,16 @@ export const RecordScopeRule = z.object({
     .describe("With `readsUnclaimed`: only the rows nobody holds yet whose column has one of these values are readable, e.g. {\"status\": \"ready_for_pickup\"}: a driver sees an order only once it is ready, not while it is being placed or cooked.")
     .optional(),
   /**
+   * A VISITOR READS WHAT IS PUBLISHED. A rule whose `reads` lets signed-out
+   * visitors in let them read every row: DITANS's job board is "visitors", and
+   * a signed-out read of a job by id returned drafts, internal jobs and their
+   * agency fees (2026-12-24).
+   */
+  visitorsWhere: z
+    .record(z.string(), z.union([z.string(), z.array(z.string())]))
+    .describe("With `reads` \"everyone\" or \"visitors\": a signed-out visitor reads only the rows whose column has one of these values, e.g. {\"status\": \"live\"}. Signed-in people are unaffected.")
+    .optional(),
+  /**
    * A ROLE THE RULE EXEMPTS MAY STILL READ ONLY SOME ROWS. DITANS's candidates
    * were exempt from the organisation scope on jobs so they could browse the
    * board, and so read every job: drafts, confidential ones, agency fees
@@ -2783,8 +2807,8 @@ export const RecordScopeRule = z.object({
     )
     .describe(
       "For a role named in `unscopedRoles` that should still read only some rows: per role, the rows in the " +
-      "states `where` names, plus the rows one of their own records (`referencedBy`) points at. Writes keep the " +
-      "exemption. Use it where a role browses what is published (open listings) but must not read drafts or " +
+      "states `where` names, plus the rows one of their own records (`referencedBy`) points at. Writes, and the " +
+      "reads of a process acting for them, keep the exemption. Use it where a role browses what is published (open listings) but must not read drafts or " +
       "internal records, and still needs the ones it is involved in after they close.",
     )
     .optional(),
