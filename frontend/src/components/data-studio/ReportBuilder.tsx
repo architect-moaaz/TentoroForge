@@ -10,6 +10,8 @@ import {
   AreaChart, BarChart3, Braces, Calendar, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
   Gauge, Grid3x3, GripVertical, Hash, LayoutGrid, Link2, List, ListChecks, Map as MapIcon, Palette, Pencil, PieChart, Play, Plus,
   Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, TableProperties, Trash2, TrendingUp, Type, Waves, X,
+  CalendarDays, CandlestickChart, ChartColumn, ChartGantt, CircleDashed, Cloud, Earth, GalleryVerticalEnd, GitFork, ListTree,
+  Network, SunMedium, Target, Workflow, AlignLeft,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { ago, bucketRange, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
@@ -59,9 +61,12 @@ const KIND_ICON: Record<string, typeof Hash> = {
   money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type, place: MapIcon,
 };
 const SHOW_ICON: Record<ChartKind, typeof Hash> = {
-  number: Hash, kpi: Gauge, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
+  number: Hash, kpi: Target, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
   stacked: ChartBarStacked, combo: ChartNoAxesCombined, scatter: ScatterChart, funnel: Filter, treemap: LayoutGrid,
   waterfall: Waves, heatmap: Grid3x3, map: MapIcon, matrix: TableProperties, custom: Braces,
+  gauge: Gauge, ring: CircleDashed, bullet: AlignLeft, cards: GalleryVerticalEnd, histogram: ChartColumn, boxplot: CandlestickChart,
+  sankey: Workflow, sunburst: SunMedium, tree: GitFork, breakdown: ListTree, graph: Network, calendar: CalendarDays,
+  gantt: ChartGantt, regions: Earth, wordcloud: Cloud,
 };
 /** How a value can be shown (backend query.SHOWN_AS); a share is of a count or a total only. */
 const SHOWN_AS: { id: ShownAs | ""; w: string; needsRows?: boolean; addsUp?: boolean }[] = [

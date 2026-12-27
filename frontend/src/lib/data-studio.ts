@@ -1,7 +1,9 @@
 // Data Studio — what the backend answers (backend/routers/data_studio.py).
 import { api } from "@/lib/api";
 
-export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent" | "place";
+export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent" | "place"
+  /** a histogram's band ("1,000 to 1,500"): its edges are on the column, in the kind of the field it spreads (`of`) */
+  | "range";
 
 export interface StudioField {
   name: string;
@@ -64,6 +66,13 @@ export interface Column {
   bucket?: string | null;
   sensitive?: boolean;
   why?: string;
+  /** How a measure was added up (backend compile_sql). */
+  aggregation?: string;
+  /** A histogram's bands: each one's edges, in the kind of the field spread (`of`). */
+  edges?: [number, number][];
+  of?: FieldKind;
+  /** A box plot's part: the smallest, the lower quarter, the middle, the upper quarter, the largest, how many. */
+  spread?: "min" | "q1" | "median" | "q3" | "max" | "n";
 }
 
 export interface Freshness {
@@ -74,11 +83,16 @@ export interface Freshness {
 
 /** Every way an answer can be drawn (backend query.SHOWS). The engine says which fit each answer (`fits`). */
 export type ChartKind = "number" | "kpi" | "bar" | "line" | "area" | "donut" | "table" | "stacked" | "combo" | "scatter"
-  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map" | "matrix" | "custom";
+  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map" | "matrix" | "custom"
+  | "gauge" | "ring" | "bullet" | "cards" | "histogram" | "boxplot" | "sankey" | "sunburst" | "tree" | "breakdown"
+  | "graph" | "calendar" | "gantt" | "regions" | "wordcloud";
 export const CHART_WORDS: Record<ChartKind, string> = {
   number: "Number", kpi: "Against target", bar: "Bars", line: "Line", area: "Area", donut: "Ring", table: "Table",
   stacked: "Stacked bars", combo: "Bars and line", scatter: "Dots", funnel: "Funnel", treemap: "Blocks",
   waterfall: "Waterfall", heatmap: "Heat map", map: "Map", matrix: "Matrix", custom: "Custom chart",
+  gauge: "Dial", ring: "Progress ring", bullet: "Bullet", cards: "Number cards", histogram: "Histogram",
+  boxplot: "Box plot", sankey: "Flows", sunburst: "Sunburst", tree: "Tree", breakdown: "Breakdown",
+  graph: "Network", calendar: "Calendar", gantt: "Timeline", regions: "Filled map", wordcloud: "Word cloud",
 };
 
 /** A matrix (backend query.matrix_of): nested row groupings, a column per value across, subtotals and a grand total. */
@@ -650,6 +664,22 @@ export function sayAnswer(a: Pick<Answer, "chart" | "columns" | "rows" | "query"
   if (!mea) return [`Here ${a.rows.length === 1 ? "is the 1 row" : `are the ${a.rows.length.toLocaleString()} rows`} that match.`];
   const [m, mi] = mea;
   const fig = (v: unknown) => ({ n: show(v, m.kind) });
+  if (a.chart === "histogram" && dim && dim[0].kind === "range") {
+    // the band most records fall in, and how many records there are
+    const counts = a.rows.map((r) => Number(r[mi]) || 0);
+    const all = counts.reduce((x, y) => x + y, 0);
+    const most = counts.indexOf(Math.max(...counts));
+    return [`Of `, { n: all.toLocaleString() }, ` records, the most (`, { n: counts[most].toLocaleString() }, `) have ${dim[0].label.toLowerCase()} from ${String(a.rows[most][dim[1]])}.`];
+  }
+  const middle = cols.find(([c]) => c.spread === "median");
+  if (a.chart === "boxplot" && middle) {
+    const [c, ci] = middle;
+    const name = c.label.replace(/^Middle /, "");
+    if (!dim) return [`The middle ${name} is `, { n: show(a.rows[0][ci], c.kind) }, `; half of them are between `,
+      { n: show(a.rows[0][cols.find(([x]) => x.spread === "q1")![1]], c.kind) }, ` and `, { n: show(a.rows[0][cols.find(([x]) => x.spread === "q3")![1]], c.kind) }, `.`];
+    const top = a.rows.reduce((b, r) => (Number(r[ci]) > Number(b[ci]) ? r : b), a.rows[0]);
+    return [`${show(top[dim[1]], dim[0].kind)} has the highest middle ${name}, `, { n: show(top[ci], c.kind) }, `.`];
+  }
   if (!dim || a.chart === "number") {
     const moved = comparison(a.columns, a.rows[0], m.key);
     return [`${m.label}: `, fig(a.rows[0][mi]), ...(moved ? [", ", { n: moved.change }, ` ${moved.against}`] : []), "."];

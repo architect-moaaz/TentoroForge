@@ -25,12 +25,12 @@ def _c(key, role, kind="number", label=None, bucket=None):
 # ── what fits ──────────────────────────────────────────────────────────────
 
 def test_one_number_fits_a_number_or_a_number_against_a_target():
-    assert Q.fits({}, [_c("n", "measure")], [[4]]) == ["number", "kpi", "table"]
+    assert Q.fits({}, [_c("n", "measure")], [[4]]) == ["number", "kpi", "gauge", "table"]
 
 
 def test_a_few_categories_fit_bars_a_ring_a_funnel_blocks_and_a_waterfall():
     cols = [_c("status", "dimension", "choice"), _c("n", "measure")]
-    assert Q.fits({}, cols, [["Open", 1], ["Settled", 3]]) == ["bar", "donut", "funnel", "treemap", "waterfall", "matrix", "table"]
+    assert Q.fits({}, cols, [["Open", 1], ["Settled", 3]]) == ["bar", "donut", "funnel", "treemap", "waterfall", "breakdown", "tree", "matrix", "table"]
 
 
 def test_many_categories_are_not_offered_a_ring_or_a_funnel():
@@ -53,7 +53,7 @@ def test_two_groupings_over_time_fit_a_line_each():
 
 def test_two_groupings_fit_stacked_bars_and_a_heat_map():
     cols = [_c("carrier", "dimension", "text"), _c("status", "dimension", "choice"), _c("n", "measure")]
-    assert Q.fits({}, cols, [["a", "Open", 1]]) == ["stacked", "heatmap", "matrix", "table"]
+    assert Q.fits({}, cols, [["a", "Open", 1]]) == ["stacked", "heatmap", "sankey", "sunburst", "breakdown", "tree", "matrix", "table"]
 
 
 def test_two_values_fit_bars_with_a_line_and_dots():
