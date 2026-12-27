@@ -23,6 +23,7 @@ const tables: Record<string, any> = {
   customers: { __name: "customers", id: 1, fullName: 1, email: 1, taxId: 1, passwordHash: 1 },
   bulletins: { __name: "bulletins", id: 1, title: 1 },
   users: { __name: "users", id: 1, email: 1, password: 1 },
+  forgeEvents: { __name: "forge_events", id: 1, payload: 1 },
 };
 
 // The session the route sees, swapped per case.
@@ -35,7 +36,10 @@ const db = {
 installHarness({
   stubs: {
     "@/db": "export const db = globalThis.__db;",
-    "@/db/schema": "export const customers = globalThis.__tables.customers; export const bulletins = globalThis.__tables.bulletins; export const users = globalThis.__tables.users;",
+    "@/db/schema": "export const customers = globalThis.__tables.customers; export const bulletins = globalThis.__tables.bulletins; export const users = globalThis.__tables.users; export const forgeEvents = globalThis.__tables.forgeEvents;",
+    // Which ROWS is the engine's answer (what-the-application-hides.pg.test.mts runs
+    // the real one): here every row of a table it knows, and who it was asked for.
+    "@/lib/data-engine": "export const rowsForExport = async (t, ctx, limit) => { globalThis.__readAs = ctx; return t.__name === 'forge_events' ? null : globalThis.__db.select().from(t).limit(limit); };",
     "@/auth": "export const auth = async () => globalThis.__session;",
     // The application's own say: refuses what `__closed` names.
     "@/lib/app-hooks/access": "export async function mayUse(actor, ask) { globalThis.__asked = [actor, ask]; return (globalThis.__closed || []).includes(ask.entity) ? { refused: 'This section is closed to you' } : true; }",
@@ -116,5 +120,16 @@ eqJson(res.status, 200, "and stays open to a visitor nobody signed in as (only a
 (globalThis as any).__closed = [];
 res = await call("customers", { user: { id: "u-1", role: "Admin" } });
 eqJson(res.status, 200, "allowed, it exports as before");
+
+
+// ── whose rows ────────────────────────────────────────────────────────────
+eqJson((globalThis as any).__readAs, { user: { id: "u-1", role: "Admin" }, via: "export" },
+       "the engine is asked for the rows this person may read");
+res = await call("bulletins", { user: { id: "u-2", role: "Reception" } });
+eqJson((globalThis as any).__readAs.user, { id: "u-2", role: "Reception" }, "on a public entity too, a signed-in person is read as themselves");
+res = await call("bulletins");
+eqJson((globalThis as any).__readAs.user, undefined, "and a visitor as nobody");
+res = await call("forge_events", { user: { id: "u-1", role: "Admin" } });
+eqJson(res.status, 404, "a table of the platform's own is not exported");
 
 done("export");

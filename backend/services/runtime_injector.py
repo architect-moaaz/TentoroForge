@@ -1599,7 +1599,9 @@ def data_api_route_text(output_path: Path) -> str | None:
 APP_HOOK_FILES: tuple[str, ...] = ("src/lib/app-hooks/messages.ts", "src/lib/app-hooks/access.ts",
                                    # how its email looks, its AI steps, and what its shell says (2026-12-12)
                                    "src/lib/app-hooks/email.ts", "src/lib/app-hooks/ai.ts",
-                                   "src/lib/app-hooks/shell.ts")
+                                   "src/lib/app-hooks/shell.ts",
+                                   # what a reader is not shown because of another record (2026-12-27)
+                                   "src/lib/app-hooks/reads.ts")
 
 
 def place_app_hooks(output_path: Path) -> list[str]:
