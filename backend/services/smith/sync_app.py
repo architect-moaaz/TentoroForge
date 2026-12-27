@@ -109,6 +109,9 @@ RUNTIME_FILES: tuple[tuple[str, str], ...] = (
     # built with, so a closed section went on leaking through its export.
     ("app-access.ts", "src/lib/app-access.ts"),
     ("api-export/route.ts", "src/app/api/export/[entity]/route.ts"),
+    # A message already sent is read with what the application hides from its
+    # reader (`app-hooks/reads.ts`); an app kept the route it was built with.
+    ("api-notifications/route.ts", "src/app/api/notifications/route.ts"),
     ("api-files/download-route.ts", "src/app/api/files/[id]/route.ts"),
     ("api-files/preview-route.ts", "src/app/api/files/preview/route.ts"),
     ("api-files/upload-route.ts", "src/app/api/files/upload/route.ts"),
@@ -649,7 +652,7 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     # THE APPLICATION'S SEAMS: the engine and the routes above call them, so an
     # app without them gets the platform's default — and an app WITH them keeps
     # its own, always.
-    if (root / "src" / "lib" / "workflows").is_dir() or dst.is_file():
+    if (root / "src" / "lib" / "workflows").is_dir() or dst.is_file() or (root / "src" / "lib" / "data-engine.ts").is_file():
         changed += place_app_hooks(root)
     changed += place_key_door(root)
     if doc is not None:

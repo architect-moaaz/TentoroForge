@@ -10,13 +10,15 @@
 import { db } from "@/db";
 import { auth } from "@/auth";
 import { forgeNotifications } from "@/db/schema/_forge_notifications";
+import { hideFromReader } from "@/lib/data-engine";
 import { and, desc, eq, isNull, or, type SQL } from "drizzle-orm";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function mine(): Promise<SQL | null> {
-  const user = (await auth())?.user as { id?: unknown; role?: unknown } | undefined;
+type Person = { id?: unknown; role?: unknown } | undefined;
+
+async function mine(user: Person): Promise<SQL | null> {
   if (!user?.id) return null;
   const byUser = eq(forgeNotifications.userId, String(user.id));
   const role = user.role ? String(user.role) : "";
@@ -24,12 +26,15 @@ async function mine(): Promise<SQL | null> {
 }
 
 export async function GET(): Promise<Response> {
-  const scope = await mine();
+  const user = (await auth())?.user as Person;
+  const scope = await mine(user);
   if (!scope) return Response.json([], { status: 401 });
   try {
     const rows = await db.select().from(forgeNotifications).where(scope)
       .orderBy(desc(forgeNotifications.createdAt)).limit(50);
-    return Response.json(rows);
+    // What the application hides from them (`app-hooks/reads.ts`) is hidden in a
+    // message already sent, too. Failing, it answers none rather than all.
+    return Response.json(await hideFromReader(forgeNotifications as any, rows, { user: user as any }));
   } catch (err) {
     console.error("[api/notifications] GET", err);
     return Response.json([]);
@@ -37,7 +42,7 @@ export async function GET(): Promise<Response> {
 }
 
 export async function PATCH(req: Request): Promise<Response> {
-  const scope = await mine();
+  const scope = await mine((await auth())?.user as Person);
   if (!scope) return Response.json({ ok: false }, { status: 401 });
   try {
     const { id, all, read } = await req.json();

@@ -350,6 +350,11 @@ def _refresh_platform_files(output_dir: Path) -> None:
         dst = output_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(src.read_bytes())
+    # The engine above imports the application's own hooks; an app published
+    # without a Blueprint beside it is not brought current below.
+    if (output_dir / "src" / "lib" / "data-engine.ts").is_file():
+        from services.runtime_injector import place_app_hooks
+        place_app_hooks(output_dir)
     _ensure_test_ribbon(output_dir)
     _ensure_viewer_time(output_dir)
     _ensure_nav_progress(output_dir)

@@ -135,8 +135,10 @@ async function attachFkLabels(entityName: string, entity: any, rows: any[], ctx:
       const found: any[] = await db.select(shape).from(target.table).where(where);
       const byId = new Map<string, Record<string, any>>();
       const labelReads: ReadAudit = [];
-      for (const f of found) {
-        const seen = await _maskOrUnmaskOnRead(targetName, { ...f }, ctx, labelReads);
+      const read: any[] = [];
+      for (const f of found) read.push(await _maskOrUnmaskOnRead(targetName, { ...f }, ctx, labelReads));
+      await _hideOnRows(target.table, read, ctx);
+      for (const seen of read) {
         let visible: Record<string, any> = seen;
         try {
           const { filterFields } = await import("@/lib/rules");
@@ -144,7 +146,7 @@ async function attachFkLabels(entityName: string, entity: any, rows: any[], ctx:
         } catch {
           /* rules not available: the row as read */
         }
-        byId.set(String(f.id), visible);
+        byId.set(String(seen.id), visible);
       }
       await _flushReadAudit(labelReads);
       for (const [fkProp, field] of props) {
@@ -276,13 +278,141 @@ function _maskWhereColumns(spec: SensitiveColumnSpec | undefined): string[] {
  *  row, is the column itself. Every chart shape goes through here: grouping
  *  alone did, and the same column by month, in bands, or as a tile's maximum
  *  still read the hidden rows. */
-function _asRead(entityName: string, cols: any, field: string, ctx: DataEngineContext): any {
+function _asRead(entityName: string, cols: any, field: string, ctx: DataEngineContext, hides: HideRule[]): any {
+  return _unlessHidden(hides, field, _asMasked(entityName, cols, field, ctx), cols[field]);
+}
+
+function _asMasked(entityName: string, cols: any, field: string, ctx: DataEngineContext): any {
   const spec = sensitiveColumnsFor(entityName)[field];
   const where = _maskWhere(spec);
   const col = cols[field];
   if (!spec || !where || col === undefined || _canReaderUnmask(spec, ctx.user?.role)) return col;
   // mapWith: the value is still decoded as the column's own (a date stays a date).
   return sql`CASE WHEN ${_maskedOnRowSql(cols, where)} THEN NULL ELSE ${col} END`.mapWith(col);
+}
+
+// ─── What the application hides from this reader ─────────────────────────
+//
+// A SECRET THAT HANGS ON ANOTHER RECORD. `maskWhere` reads the row's own
+// columns; an application's copy of its employer's name is confidential because
+// its JOB is, and only until the stage that job names. Each of DITANS's 66
+// pages would have had to remember that, and /api/read and /api/data showed
+// what a page left out (2026-12-27). The application answers once, in
+// `src/lib/app-hooks/reads.ts`, with a condition in SQL, so the rows, the
+// filters, the search, the order and the charts are all held to the one answer.
+
+type HideRule = { when: SQL | true; fields: Record<string, unknown> };
+const NOTHING_HIDDEN: HideRule[] = [];
+
+/** The application's hook file, or null for an app without one. One that is
+ *  there and does not load fails the read: what it hides is not known. */
+async function _readsHook(): Promise<any | null> {
+  try {
+    return await import("@/lib/app-hooks/reads");
+  } catch (e: any) {
+    const missing = /MODULE_NOT_FOUND/.test(String(e?.code ?? "")) && /app-hooks\/reads|'@\/lib'/.test(String(e?.message ?? ""));
+    if (missing) return null;
+    throw e;
+  }
+}
+
+/** What is hidden from this reader on `table`. A hook that throws, or answers
+ *  what is not a rule, hides every field it could have. */
+async function _hidesFor(table: PgTableWithColumns<any>, ctx: DataEngineContext): Promise<HideRule[]> {
+  if (String(ctx.via ?? "").startsWith("workflow")) return NOTHING_HIDDEN;
+  const hook = await _readsHook();
+  const name = getTableName(table as any);
+  const may: readonly string[] = hook?.HIDEABLE?.[name] ?? [];
+  if (!may.length) return NOTHING_HIDDEN;
+  try {
+    const rules = await hook.hideOnRead(ctx.user ?? null, { table: name, columns: getTableColumns(table as any) });
+    if (rules === null || rules === undefined) return NOTHING_HIDDEN;
+    if (!Array.isArray(rules)) throw new Error("hideOnRead answers a list of rules, or null");
+    for (const rule of rules) {
+      if (!rule?.fields || typeof rule.fields !== "object") throw new Error("a rule names its fields");
+      if (rule.when !== true && typeof (rule.when as any)?.getSQL !== "function") throw new Error("a rule's `when` is SQL, or true");
+      const strange = Object.keys(rule.fields).find((f) => !may.includes(f) && !f.endsWith("Label"));
+      if (strange) throw new Error(`${strange} is not listed in HIDEABLE.${name}`);
+    }
+    return rules;
+  } catch (err) {
+    console.error(`[app-hooks] hideOnRead failed for ${name}; ${may.join(", ")} read as empty:`, err);
+    return [{ when: true, fields: Object.fromEntries(may.map((f) => [f, null])) }];
+  }
+}
+
+/** True, in SQL, on the rows `field` is hidden on; null when it never is. An
+ *  answer of NULL is hidden. */
+function _hiddenSql(hides: HideRule[], field: string | undefined): SQL | null {
+  const on = field ? hides.filter((h) => field in h.fields) : [];
+  if (!on.length) return null;
+  if (on.some((h) => h.when === true)) return sql`true`;
+  return sql`(${sql.join(on.map((h) => sql`COALESCE((${h.when as SQL}), true)`), sql` OR `)})`;
+}
+
+/** `read` (of the column `col`), empty on the rows it is hidden on. */
+function _unlessHidden(hides: HideRule[], field: string | undefined, read: any, col: any = read): any {
+  const hidden = read === undefined ? null : _hiddenSql(hides, field);
+  return hidden ? sql`CASE WHEN ${hidden} THEN NULL ELSE ${read} END`.mapWith(col) : read;
+}
+
+/** What keeps a condition on these fields from finding the rows they are
+ *  hidden on: asking for the value would tell what it is. */
+function _notHidden(hides: HideRule[], fields: Iterable<string | undefined>): SQL[] {
+  const out: SQL[] = [];
+  for (const f of new Set(fields)) {
+    const hidden = _hiddenSql(hides, f);
+    if (hidden) out.push(sql`NOT ${hidden}`);
+  }
+  return out;
+}
+
+/** The rows with what is hidden from this reader replaced, in place. One query
+ *  for the lot; a row that cannot be asked about is hidden. */
+async function _hideOnRows<T extends Record<string, any>>(
+  table: PgTableWithColumns<any>, rows: T[], ctx: DataEngineContext, known?: HideRule[],
+): Promise<T[]> {
+  if (!rows.length) return rows;
+  const hides = known ?? await _hidesFor(table, ctx);
+  if (!hides.length) return rows;
+  const cols = getTableColumns(table as any) as Record<string, any>;
+  // Per rule, the ids it does NOT hide.
+  const shown = hides.map(() => new Set<string>());
+  const ids = [...new Set(rows.map((r) => r?.id).filter((id) => id !== null && id !== undefined))];
+  if (cols.id && ids.length && hides.some((h) => h.when !== true)) {
+    try {
+      const shape: Record<string, any> = { id: cols.id };
+      hides.forEach((h, i) => { if (h.when !== true) shape[`h${i}`] = sql`(${sql`COALESCE((${h.when}), true)`})`; });
+      const found: any[] = await (_testDb ?? db).select(shape).from(table).where(inArray(cols.id, ids as any));
+      for (const f of found) hides.forEach((_, i) => { if (f[`h${i}`] === false) shown[i].add(String(f.id)); });
+    } catch (err) {
+      console.error(`[app-hooks] what is hidden on ${getTableName(table as any)} could not be read; its fields read as empty:`, err);
+      for (const s of shown) s.clear();
+    }
+  }
+  for (const row of rows) {
+    hides.forEach((h, i) => {
+      if (shown[i].has(String(row?.id))) return;
+      for (const [field, instead] of Object.entries(h.fields)) {
+        if (field in cols && !(field in row)) continue;
+        let value: unknown = instead;
+        if (typeof instead === "function") {
+          try { value = instead((row as any)[field], row); } catch { value = null; }
+        }
+        (row as any)[field] = value === undefined ? null : value;
+        for (const beside of [`${field}_mask`, `${field}_encrypted`, `${field}_search`]) delete (row as any)[beside];
+      }
+    });
+  }
+  return rows;
+}
+
+/** Rows a platform route read itself (a person's notifications), with what the
+ *  application hides from them replaced. */
+export async function hideFromReader<T extends Record<string, any>>(
+  table: PgTableWithColumns<any>, rows: T[], ctx: DataEngineContext,
+): Promise<T[]> {
+  return _hideOnRows(table, rows, ctx);
 }
 
 /** The least or greatest of a field as this reader may read it, decoded as the
@@ -1686,7 +1816,9 @@ export async function create(
 
   // Never return the raw ciphertext; mask or unmask per Slice-4 read policy.
   await _maskOrUnmaskOnRead(entityName, record, ctx);
-  return { data: record, event };
+  // A copy: the events above still carry the record as it is.
+  const [answer] = await _hideOnRows(entity.table, [{ ...record }], ctx);
+  return { data: answer, event };
 }
 
 export async function update(
@@ -1714,6 +1846,15 @@ export async function update(
   // Strip system fields
   const { id: _, createdAt, updatedAt, created_at, updated_at, ...cleanData } = data;
   withoutSignInColumns(entityName, cleanData);
+  // WHAT THEY CANNOT SEE THEY DO NOT CHANGE: a form sends back the row it was
+  // given, and the word shown instead would have been saved over the value.
+  const hides = await _hidesFor(entity.table, ctx);
+  if (hides.length) {
+    const HIDDEN = Symbol("hidden");
+    const asked = hides.map((h) => ({ when: h.when, fields: Object.fromEntries(Object.keys(h.fields).map((f) => [f, () => HIDDEN])) }));
+    const [seen] = await _hideOnRows(entity.table, [{ ...existing } as Record<string, any>], ctx, asked);
+    for (const f of Object.keys(cleanData)) if (seen[f] === (HIDDEN as unknown)) delete cleanData[f];
+  }
   await assertReachableThrough(entityName, cleanData, ctx);
   // A PERSON OF SEVERAL WORKSPACES MOVES A ROW ONLY BETWEEN THEIRS.
   for (const rule of ownershipRulesFor(entityName)) {
@@ -1795,7 +1936,9 @@ export async function update(
   fireRuleEffects(ruleEffects, record, ctx, entity.table).catch(console.error);
 
   await _maskOrUnmaskOnRead(entityName, record, ctx);
-  return { data: record, event };
+  // A copy: the events above still carry the record as it is.
+  const [answer] = await _hideOnRows(entity.table, [{ ...record }], ctx);
+  return { data: answer, event };
 }
 
 export async function remove(
@@ -1814,6 +1957,10 @@ export async function remove(
     throw new ValidationError([`${entityName} is a ledger: rows are added, never removed.`]);
   }
   await _requireReason(entityName, ctx);
+  // What the answer says of it, read while it is still there: as any read of it
+  // would be. The row went back as the table held it.
+  const data = await _maskOrUnmaskOnRead(entityName, { ...existing } as Record<string, any>, ctx);
+  await _hideOnRows(entity.table, [data], ctx);
 
   await withAudit(
     async (tx: any) => { await tx.delete(entity.table).where(where); return existing; },
@@ -1827,7 +1974,7 @@ export async function remove(
   // R1: durable bus row ("<slug>.deleted") — non-fatal, fire-and-forget.
   _persistEvent("deleted", entityName, { entity: existing, user: ctx.user }, entity.table);
 
-  return { data: existing, event };
+  return { data, event };
 }
 
 export async function findById(
@@ -1850,6 +1997,7 @@ export async function findById(
   // Slice-4: mask or unmask sensitive columns before we hand the record to
   // the rules-based field-level filter (which never sees the ciphertext).
   await _maskOrUnmaskOnRead(entityName, record, ctx);
+  await _hideOnRows(entity.table, [record], ctx);
 
   // Apply field-level read access
   let visible: Record<string, any> = record;
@@ -1906,6 +2054,7 @@ export async function findByIds(
   const reads: ReadAudit = [];
   await Promise.all(data.map((r: any) => _maskOrUnmaskOnRead(entityName, r, ctx, reads)));
   await _flushReadAudit(reads);
+  await _hideOnRows(entity.table, data, ctx);
   let visible = data;
   try {
     const { filterFields } = await import("@/lib/rules");
@@ -1934,13 +2083,14 @@ export async function query(
   // whenever a filter was also present. Collecting the conditions and applying
   // them once removes the failure mode rather than ordering around it.
   const conditions: SQL[] = await accessConditions(entityName, entity, ctx, "read");
+  const hides = await _hidesFor(entity.table, ctx);
 
   // Search — the OR across search fields is ONE condition, so it ANDs with the
   // filters and with the ownership predicate instead of competing with them.
   if (search && entity.searchFields.length > 0) {
     const searchConditions = entity.searchFields
       .filter(f => entity.table[f])
-      .map(f => ilike(entity.table[f], `%${search}%`));
+      .map(f => allOf([ilike(entity.table[f], `%${search}%`), ..._notHidden(hides, [f])])!);
     if (searchConditions.length > 0) {
       conditions.push(or(...searchConditions) as SQL);
     }
@@ -1950,7 +2100,7 @@ export async function query(
   if (filters) {
     for (const [key, value] of Object.entries(withReader(filters, ctx, entity.table))) {
       if (value !== undefined && value !== "" && value !== "undefined" && entity.table[key]) {
-        conditions.push(eq(entity.table[key], value));
+        conditions.push(eq(entity.table[key], value), ..._notHidden(hides, [key]));
       }
     }
   }
@@ -1961,7 +2111,7 @@ export async function query(
   if (where) q = q.where(where);
 
   // Sort
-  const sortCol = sort && entity.table[sort] ? entity.table[sort] : entity.table.createdAt;
+  const sortCol = sort && entity.table[sort] ? _unlessHidden(hides, sort, entity.table[sort]) : entity.table.createdAt;
   if (sortCol) {
     q = q.orderBy(order === "asc" ? asc(sortCol) : desc(sortCol));
   }
@@ -1982,6 +2132,7 @@ export async function query(
   const reads: ReadAudit = [];
   await Promise.all(data.map((r: any) => _maskOrUnmaskOnRead(entityName, r, ctx, reads)));
   await _flushReadAudit(reads);
+  await _hideOnRows(entity.table, data, ctx, hides);
 
   // Apply field-level read access
   let filtered = data;
@@ -2082,6 +2233,7 @@ export function __setTestDb(d: any) { _testDb = d; }
  * does not resolve.
  */
 async function joinedCondition(column: any, spec: unknown, ctx: DataEngineContext): Promise<SQL | null> {
+  // (the caller keeps a hidden `column` out; the target's own hidden fields are kept out here)
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) return null;
   const { in: targetName, where } = spec as { in?: unknown; where?: Record<string, unknown> };
   const target = typeof targetName === "string" ? getEntity(targetName) : undefined;
@@ -2092,6 +2244,7 @@ async function joinedCondition(column: any, spec: unknown, ctx: DataEngineContex
     if (tcols[k] === undefined) return null;
     tconds.push(eq(tcols[k], v as any));
   }
+  tconds.push(..._notHidden(await _hidesFor(target.table, ctx), Object.keys(where || {})));
   tconds.push(...(await accessConditions(targetName as string, target, ctx, "read")));
   const _db = _testDb ?? db;
   const sub = (_db as any).select({ id: tcols.id }).from(target.table);
@@ -2116,9 +2269,10 @@ async function computeSimple(
   if (m.fn !== "count" && !m.field) return 0;
 
   const cols = entity.table as any;
+  const hides = await _hidesFor(entity.table, ctx);
 
   // Build the aggregate expression — count() needs no column; others need m.field.
-  const read = m.fn === "count" ? undefined : _asRead(entityName, cols, m.field!, ctx);
+  const read = m.fn === "count" ? undefined : _asRead(entityName, cols, m.field!, ctx, hides);
   const agg =
     m.fn === "count" ? count() :
     m.fn === "sum"   ? sum(read) :
@@ -2134,6 +2288,7 @@ async function computeSimple(
   const start = range ? range.start : windowStart(m.window);
   if (start && dateCol) conds.push(gte(dateCol, dateBound(dateCol, start) as any));
   if (range?.end && dateCol) conds.push(lt(dateCol, dateBound(dateCol, range.end) as any));
+  conds.push(..._notHidden(hides, [...Object.keys(m.filter || {}), (start || range?.end) && dateCol ? m.dateField || "createdAt" : undefined]));
   for (const [k, v] of Object.entries(withReader(m.filter, ctx, cols))) {
     if (cols[k] !== undefined && (v === null || typeof v !== "object")) { conds.push(eq(cols[k], v as any)); continue; }
     const joined = cols[k] !== undefined ? await joinedCondition(cols[k], v, ctx) : null;
@@ -2146,7 +2301,7 @@ async function computeSimple(
 
   const _db = _testDb ?? db;
   const where = conds.length ? (conds.length === 1 ? conds[0] : and(...conds)) : undefined;
-  const sealed = m.fn !== "count" ? _sealedColumn(entityName, cols, m.field) : null;
+  const sealed = m.fn !== "count" ? _unlessHidden(hides, m.field, _sealedColumn(entityName, cols, m.field) ?? undefined) : null;
   if (sealed) {
     let rq = (_db as any).select({ sealed, ...(cols.id ? { __id: cols.id } : {}) }).from(entity.table);
     if (where) rq = rq.where(where);
@@ -2290,7 +2445,9 @@ export async function resolveSeries(
   // A chart is a read. A revenue-by-month series over every tenant's rows
   // leaks the same data a list would, aggregated into a shape that looks
   // harmless.
-  const scope = await accessConditions(source.entity, entity, ctx, "read");
+  const hides = await _hidesFor(entity.table, ctx);
+  const scope = [...await accessConditions(source.entity, entity, ctx, "read"),
+                 ..._notHidden(hides, Object.keys(source.filter || {}))];
 
   const fn = source.agg?.fn || "count";
 
@@ -2303,14 +2460,14 @@ export async function resolveSeries(
     if (!fld || cols[fld] === undefined) return [];
     const orderName = source.orderByCol || "createdAt";
     if (cols[orderName] === undefined) return [];
-    const orderCol = _asRead(source.entity, cols, orderName, ctx); // it is the label, too
+    const orderCol = _asRead(source.entity, cols, orderName, ctx, hides); // it is the label, too
     const conds: SQL[] = [...scope];
     for (const [k, v] of Object.entries(withReader(source.filter, ctx, cols))) {
       if (cols[k] !== undefined) conds.push(eq(cols[k], v as any));
     }
     try {
       const _db = _testDb ?? db;
-      const sealedRun = _sealedColumn(source.entity, cols, fld);
+      const sealedRun = _unlessHidden(hides, fld, _sealedColumn(source.entity, cols, fld) ?? undefined);
       if (sealedRun) {
         // The running total of a sealed value, kept here (see _openSealedNumbers).
         let rq = (_db as any).select({ label: orderCol, sealed: sealedRun }).from(entity.table);
@@ -2326,7 +2483,7 @@ export async function resolveSeries(
       }
       // SUM(field) OVER (ORDER BY orderCol) — one running total per row.
       // Kept as `sql` fragment because drizzle doesn't model window fns yet.
-      const running = sql<number>`SUM(${_asRead(source.entity, cols, fld, ctx)}) OVER (ORDER BY ${orderCol})`;
+      const running = sql<number>`SUM(${_asRead(source.entity, cols, fld, ctx, hides)}) OVER (ORDER BY ${orderCol})`;
       let q = (_db as any).select({ label: orderCol, value: running }).from(entity.table);
       if (conds.length) q = q.where(conds.length === 1 ? conds[0] : and(...conds));
       q = q.orderBy(orderCol);
@@ -2350,7 +2507,7 @@ export async function resolveSeries(
   // sum/avg/min/max need a real column that exists on the table.
   if (fn !== "count" && (!source.agg?.field || cols[source.agg.field] === undefined)) return [];
 
-  const read = fn === "count" ? undefined : _asRead(source.entity, cols, source.agg!.field!, ctx);
+  const read = fn === "count" ? undefined : _asRead(source.entity, cols, source.agg!.field!, ctx, hides);
   const aggExpr =
     fn === "count" ? count() :
     fn === "sum"   ? sum(read) :
@@ -2362,7 +2519,7 @@ export async function resolveSeries(
   const bucket = source.bucket && _SERIES_BUCKETS.has(source.bucket) ? source.bucket : undefined;
   // The bucket is inlined, as resolveQuery's is: bound, it was $1 in SELECT and
   // $2 in GROUP BY, which Postgres refuses, and every series by date was empty.
-  const groupRead = _asRead(source.entity, cols, source.groupBy as string, ctx);
+  const groupRead = _asRead(source.entity, cols, source.groupBy as string, ctx, hides);
   const labelExpr: any = bucket ? sql`date_trunc('${sql.raw(bucket)}', ${groupRead})` : groupRead;
 
   const conds: SQL[] = [...scope];
@@ -2373,7 +2530,8 @@ export async function resolveSeries(
   try {
     const _db = _testDb ?? db;
     let rows: Array<{ label: unknown; value: unknown }>;
-    const sealedAgg = fn !== "count" ? _sealedColumn(source.entity, cols, source.agg?.field) : null;
+    const sealedAgg = fn !== "count"
+      ? _unlessHidden(hides, source.agg?.field, _sealedColumn(source.entity, cols, source.agg?.field) ?? undefined) : null;
     if (sealedAgg) {
       // Grouped here, by the same label expression (see _openSealedNumbers).
       let rq = (_db as any).select({ label: labelExpr, sealed: sealedAgg, ...(cols.id ? { __id: cols.id } : {}) })
@@ -2391,7 +2549,9 @@ export async function resolveSeries(
     } else {
       let q = (_db as any).select({ label: labelExpr, value: aggExpr }).from(entity.table);
       if (conds.length) q = q.where(conds.length === 1 ? conds[0] : and(...conds));
-      q = q.groupBy(labelExpr);
+      // By its place, when the application's condition is in it: that condition may
+      // hold the reader's id, and bound twice Postgres reads two expressions.
+      q = q.groupBy(_hiddenSql(hides, source.groupBy) ? sql.raw("1") : labelExpr);
       rows = await q;
     }
 
@@ -2621,7 +2781,9 @@ export async function resolveQuery(
   const entity = getEntity(source.entity);
   if (!entity) return [];
   const cols = entity.table as any;
-  const conds: SQL[] = await accessConditions(source.entity, entity, ctx, "read");
+  const hides = await _hidesFor(entity.table, ctx);
+  const conds: SQL[] = [...await accessConditions(source.entity, entity, ctx, "read"),
+                        ..._notHidden(hides, [...Object.keys(source.filter || {}), ...(source.where || []).map((c) => c?.field)])];
 
   const measures = (source.measures || []).filter((m) =>
     m && m.key && (m.aggregation === "count" || (m.field && cols[m.field] !== undefined)));
@@ -2633,7 +2795,7 @@ export async function resolveQuery(
   const bands = dims.map((d) => validRanges(d));
   dims.forEach((d, i) => {
     const bucket = d.bucket && _QUERY_BUCKETS.has(d.bucket) ? d.bucket : undefined;
-    const read = _asRead(source.entity, cols, d.field, ctx);
+    const read = _asRead(source.entity, cols, d.field, ctx, hides);
     // The bucket is whitelisted above, so it is inlined as a literal: the same
     // expression then appears verbatim in SELECT and GROUP BY, where two bound
     // parameters would read to Postgres as two different expressions.
@@ -2649,10 +2811,11 @@ export async function resolveQuery(
         }), sql` `)} END`
       : bucket ? sql`date_trunc('${sql.raw(bucket)}', ${read})` : read;
     shape[`d${i}`] = expr;
-    groupExprs.push(expr);
+    // By its place in the SELECT when the application's condition is in it (see resolveSeries).
+    groupExprs.push(_hiddenSql(hides, d.field) ? sql.raw(String(i + 1)) : expr);
   });
   measures.forEach((m, i) => {
-    const c = m.field ? _asRead(source.entity, cols, m.field, ctx) : undefined;
+    const c = m.field ? _asRead(source.entity, cols, m.field, ctx, hides) : undefined;
     shape[`m${i}`] =
       m.aggregation === "count" ? (c ? count(c) : count()) :
       m.aggregation === "count_distinct" ? countDistinct(c) :
@@ -2677,6 +2840,7 @@ export async function resolveQuery(
   const timeField = source.timeField && cols[source.timeField] !== undefined
     ? source.timeField
     : dims.find((d) => d.bucket)?.field;
+  if (timeField && (source.range || source.window)) conds.push(..._notHidden(hides, [timeField]));
   if (timeField && source.range) {
     const from = asDate(source.range.from);
     const to = asDate(source.range.to);
@@ -2701,13 +2865,13 @@ export async function resolveQuery(
   const order = source.sort?.order ?? (sortMeasure >= 0 || (!sortBy && !ordered0) ? "desc" : "asc");
   const sortExpr =
     sortMeasure >= 0 ? shape[`m${sortMeasure}`] :
-    sortDim >= 0 ? shape[`d${sortDim}`] :
-    ordered0 ? shape.d0 :
+    sortDim >= 0 ? (_hiddenSql(hides, dims[sortDim].field) ? groupExprs[sortDim] : shape[`d${sortDim}`]) :
+    ordered0 ? (_hiddenSql(hides, dims[0].field) ? groupExprs[0] : shape.d0) :
     dims.length ? shape.m0 : undefined;
   const limit = Math.min(Math.max(source.limit ?? _QUERY_MAX_ROWS, 1), _QUERY_MAX_ROWS);
 
   let raw: any[];
-  const sealedOf = measures.map((m) => _sealedColumn(source.entity, cols, m.field));
+  const sealedOf = measures.map((m) => _unlessHidden(hides, m.field, _sealedColumn(source.entity, cols, m.field) ?? undefined));
   try {
     const _db = _testDb ?? db;
     if (sealedOf.some(Boolean)) {
@@ -2718,7 +2882,7 @@ export async function resolveQuery(
       dims.forEach((_, i) => { rowShape[`d${i}`] = shape[`d${i}`]; });
       measures.forEach((m, i) => {
         if (sealedOf[i]) rowShape[`s${i}`] = sealedOf[i];
-        else if (m.field) rowShape[`v${i}`] = _asRead(source.entity, cols, m.field, ctx);
+        else if (m.field) rowShape[`v${i}`] = _asRead(source.entity, cols, m.field, ctx, hides);
       });
       let rq = (_db as any).select(rowShape).from(entity.table);
       if (conds.length) rq = rq.where(conds.length === 1 ? conds[0] : and(...conds));
@@ -2902,14 +3066,19 @@ export async function resolveSearch(
     // Pick a primary display column: the first searchable column that
     // exists on the table. Callers get {id, snippet, rank, <primary>: value}.
     const primaryCol = wanted.find((c) => cols[c] !== undefined) || wanted[0];
+    const hides = await _hidesFor(entity.table, ctx);
 
     // Build the tsvector expression: OR the requested `_search` columns
     // together so a single tsquery match on any covered column returns
     // the row. Skips columns the drizzle table doesn't carry (registry
     // drift safety — never blow up).
+    // A field hidden from this reader holds no words on the rows it is hidden on.
     const vectorCols = wanted
-      .map((c) => cols[`${c}_search`])
-      .filter((v) => v !== undefined);
+      .filter((c) => cols[`${c}_search`] !== undefined)
+      .map((c) => {
+        const hidden = _hiddenSql(hides, c);
+        return hidden ? sql`CASE WHEN ${hidden} THEN ''::tsvector ELSE ${cols[`${c}_search`]} END` : cols[`${c}_search`];
+      });
     if (vectorCols.length === 0) return [];
 
     // Combine multiple _search columns via ||. Single-column path avoids
@@ -2928,7 +3097,7 @@ export async function resolveSearch(
     // string when the caller opted out.
     const primaryPlainCol = cols[primaryCol];
     const snippetExpr = wantSnippet && primaryPlainCol !== undefined
-      ? sql<string>`ts_headline('english', coalesce(${primaryPlainCol}, ''), ${tsq})`
+      ? sql<string>`ts_headline('english', coalesce(${_unlessHidden(hides, primaryCol, primaryPlainCol)}, ''), ${tsq})`
       : sql<string>`''`;
 
     // Ownership predicate first — a search that matches rows the caller may
@@ -2938,7 +3107,7 @@ export async function resolveSearch(
       ...await accessConditions(entityName, entity, ctx, "read"),
     ];
     for (const [k, v] of Object.entries(withReader(source.filter, ctx, cols))) {
-      if (cols[k] !== undefined) conds.push(eq(cols[k], v as any));
+      if (cols[k] !== undefined) conds.push(eq(cols[k], v as any), ..._notHidden(hides, [k]));
     }
 
     try {
@@ -2968,6 +3137,7 @@ export async function resolveSearch(
       // >20 rows from any one entity.
       qb = qb.limit(limit);
       const rows: any[] = await qb;
+      await _hideOnRows(entity.table, rows, ctx, hides);
       return rows.map((r) => {
         const cond: Record<string, any> = {};
         for (const k of _maskWhereColumns(titleSpec)) if (`__mw_${k}` in r) cond[k] = r[`__mw_${k}`];
@@ -3036,7 +3206,8 @@ export async function resolveSimilar(
   const column = (entity.table as any)[col.property];
   const literal = `[${vector.join(",")}]`;
   const distance = sql<number>`(${column} <=> ${literal}::vector)`;
-  const where = allOf([sql`${column} IS NOT NULL`,
+  const hides = await _hidesFor(entity.table, ctx);
+  const where = allOf([sql`${column} IS NOT NULL`, ..._notHidden(hides, [col.property]),
                        ...await accessConditions(source.entity, entity, ctx, "read")]);
   const limit = Math.min(Math.max(Number(source.limit) || _SIMILAR_DEFAULT_LIMIT, 1), _SIMILAR_MAX_LIMIT);
 
@@ -3056,6 +3227,7 @@ export async function resolveSimilar(
   const reads: ReadAudit = [];
   await Promise.all(out.map((r) => _maskOrUnmaskOnRead(source.entity, r, ctx, reads)));
   await _flushReadAudit(reads);
+  await _hideOnRows(entity.table, out, ctx, hides);
   await attachFkLabels(source.entity, entity, out, ctx);
   return out;
 }
