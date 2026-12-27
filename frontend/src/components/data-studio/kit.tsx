@@ -4,6 +4,7 @@
 // globals.css. One place decides how Studio looks; the screens decide what it says.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Loader2, MoreHorizontal, X } from "lucide-react";
 import { StudioHeader } from "@/components/data-studio/StudioHeader";
 
@@ -159,7 +160,10 @@ export function Dialog({ title, onClose, children, width = "max-w-lg", footer }:
     window.addEventListener("keydown", key);
     return () => { window.removeEventListener("keydown", key); before?.focus?.(); };
   }, []);
-  return (
+  // Drawn on <body>, not where it is opened. Studio's header is blurred (backdrop-filter), and a blurred box
+  // becomes the frame of every `fixed` thing inside it: the "Who can do what" dialog, opened from the
+  // header, was shut inside the header's strip, cut off after its first row (forge-v3, 2026-12-27).
+  const dialog = (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ds-ink/30 p-4 backdrop-blur-[2px] sm:p-10" onClick={onClose}>
       <section ref={box} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} onClick={(e) => e.stopPropagation()}
         className={`ds-rise w-full ${width} rounded-2xl border border-ds-line bg-ds-paper text-ds-ink shadow-[0_24px_60px_-20px_rgba(27,42,64,0.35)]`}>
@@ -172,6 +176,7 @@ export function Dialog({ title, onClose, children, width = "max-w-lg", footer }:
       </section>
     </div>
   );
+  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
 }
 
 // ── a small menu for the less-used actions ───────────────────────────────
