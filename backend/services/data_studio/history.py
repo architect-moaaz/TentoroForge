@@ -166,7 +166,7 @@ def words(r: RecordType, since: dt.date, until: dt.date | None, added: int, remo
         return f"{when}, nothing changed in {r.label.lower()} records."
     parts = [f"{n:,} {w}" for n, w in ((added, "added"), (removed, "removed"), (changed, "changed")) if n]
     leads = per and changed and len(per) > 1 and per[0]["count"] > per[1]["count"]
-    most = f" (most often {per[0]['label']})" if leads else f" ({per[0]['label']})" if per and changed and len(per) == 1 else ""
+    most = f" (most often {per[0]['label']})" if leads else f" (all in {per[0]['label']})" if per and changed and len(per) == 1 else ""
     return f"{when}: {', '.join(parts)} {r.label.lower()} record{'s' if added + removed + changed != 1 else ''}{most}."
 
 

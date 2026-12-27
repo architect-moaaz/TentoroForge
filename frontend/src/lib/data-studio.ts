@@ -599,6 +599,7 @@ export const studio2 = {
   historyDays: (orgId: string, record: string) => api.get<HistoryDays>(`${b2(orgId)}/history/records/${encodeURIComponent(record)}`),
   historyChanges: (orgId: string, record: string, since: string, until?: string | null) => api.post<HistoryChanges>(`${b2(orgId)}/history/changes`, { record, since, until: until ?? null }),
   historyRecord: (orgId: string, record: string, id: string) => api.post<RecordStory>(`${b2(orgId)}/history/record`, { record, id }),
+  thisWeek: (orgId: string) => api.get<ThisWeek>(`${b2(orgId)}/insights`),
   understand: (orgId: string, record: string, outcome: Outcome, where?: Condition[]) =>
     api.post<Drivers>(`${b2(orgId)}/understand`, { record, outcome, where: where ?? null }),
   predict: (orgId: string, record: string, outcome: Outcome) => api.post<Predictions>(`${b2(orgId)}/predict`, { record, outcome }),
@@ -630,6 +631,21 @@ export interface Predictions {
   left_out: string[]; learned_from: number; scored: number; likely?: number | null; rows: Prediction[];
   weights?: { field: string; label: string; weight: number }[]; ids?: string[]; said?: string; note?: string;
 }
+
+// ── This week in your data (plan 2026-12-27, part 5) ──────────────────────
+
+export interface WeekInsight {
+  record: string; name: string; app: string; when?: string;
+  kind: "count" | "amount" | "mix" | "changes"; field?: string; value?: string; up: boolean; score: number;
+  said: string; why?: string | null;
+  /** The nine 7-day totals ending today, oldest first (count and amount). */
+  series?: number[];
+  /** The report that shows it, to open as a report. */
+  query?: Record<string, unknown>;
+  since?: string;
+}
+
+export interface ThisWeek { from: string; to: string; said: string; insights: WeekInsight[]; looked: number; quiet: string[]; not_read: string[]; notes?: string[] }
 
 /** The fields an outcome can be named on: a choice, a yes/no, or a number — never a sensitive one. */
 export function outcomeFields(rec: StudioRecord | undefined): StudioField[] {

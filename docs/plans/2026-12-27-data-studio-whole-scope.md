@@ -15,7 +15,7 @@ first, then the other six.
 | 3 | History | dated snapshots of the copy, so "as at" a past day can be asked and compared | done |
 | 4 | Predictions | per-record predictions (will this customer leave, will this invoice be late) with reasons; seasonal forecasts | done |
 | 6 | Drivers | what drives a number ("what makes customers leave"), segments that stand out | done |
-| 5 | Insights | a "this week in your data" page: what changed, what is unusual, what drives it | to do |
+| 5 | Insights | a "this week in your data" page: what changed, what is unusual, what drives it | done |
 
 ## Part 7 — what was built
 
@@ -124,4 +124,19 @@ first, then the other six.
   (level, trend and the season's pattern) is tried beside Holt's trend and used when its one-step error is at least a
   tenth smaller; the answer then says it follows the pattern of each year (or week).
 - Nothing is written to the apps; numpy and scikit-learn were already dependencies.
+
+## Part 5 — what was built
+
+- A new **This week** tab (after Ask): what moved in the 7 days ending today across every app, the most surprising
+  first (`insights.week`, `GET /insights`), over only the person's rows.
+- For each kind of record with a date that says when it happened (placed, created, filed… else its first date):
+  - how many came in, against the 7 days before and the eight weeks before that, said only when it is far from the
+    usual (robust z ≥ 2) or the most or fewest in nine weeks, never on fewer than 5 a week. "Why it changed" is
+    added when one grouping made most of it;
+  - each money amount added up the same way, left out when it only moved with the count;
+  - a choice or yes/no whose share moved (z ≥ 2.5 and at least 5 points), the value that rose said first;
+  - where the copy from a week ago was kept (part 3), how many records were removed and changed since. Only new ones
+    are left to the count.
+- Each card shows the nine weeks as small bars and opens as a report giving the same number (the last 7 days set
+  beside the 7 before). Steady kinds of record are listed as steady, and a quiet week is said as one.
 

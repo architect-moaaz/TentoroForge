@@ -259,6 +259,21 @@ async def quality(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_us
     return {**out, "can_fix": A.allowed_to(c.who, c.settings, "writers"), "notes": allowed.notes}
 
 
+@router.get("/insights")
+async def this_week(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """This week in your data (plan 2026-12-27 part 5): what moved in the last 7 days across every app, the most
+    surprising first, over the rows this person may see."""
+    from services.data_studio import insights as IN
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    have = [r.key for r in ctx.cat.records() if not r.live and (r.union or store.has_table(org_id, r.app, r.table))]
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": k}} for k in sorted(have)])
+    out = await asyncio.to_thread(IN.week, org_id, ctx.cat, allowed=allowed)
+    return {**out, "notes": allowed.notes}
+
+
 @router.get("/quality/records/{record_key}")
 async def quality_of(org_id: uuid.UUID, record_key: str, user: PlatformUser = Depends(get_current_user),
                      db: AsyncSession = Depends(get_db)) -> dict[str, Any]:

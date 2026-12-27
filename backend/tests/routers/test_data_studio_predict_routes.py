@@ -44,3 +44,17 @@ async def test_understand_and_predict_answer_and_say_what_they_cannot(studio):
     # a member reads only the two claims the app lets them: too few to learn from, and said
     few = await studio.member.post(f"{b}/predict", json={"record": "ab12.claims", "outcome": settled})
     assert few.status_code == 422 and "it takes 30" in few.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_this_week_answers_over_the_persons_rows(studio):
+    o, b = studio.owner, studio.base
+    today = dt.date.today()
+    rows = [{"id": f"k{i}", "claimNumber": f"CL-{i:03d}", "carrierId": "c1", "status": "Open", "approvedPayoutAmount": 10.0,
+             "dateFiled": today - dt.timedelta(days=i // (6 if i < 42 else 2))} for i in range(150)]
+    store.write_table(uuid.UUID(studio.org), "ab12", "claims", pa.Table.from_pylist(rows))
+    got = (await o.get(f"{b}/insights")).json()
+    assert got["looked"] >= 1 and got["said"].startswith("The 7 days from ")
+    assert any(x["record"] == "ab12.claims" and x["kind"] == "count" for x in got["insights"])
+    mine = (await studio.member.get(f"{b}/insights")).json()       # two claims only: nothing to say about them
+    assert not any(x["record"] == "ab12.claims" and x["kind"] == "count" for x in mine["insights"])
