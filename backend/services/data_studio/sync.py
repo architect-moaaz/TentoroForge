@@ -137,7 +137,12 @@ def copy_app(org_id: uuid.UUID, app: App, url: str, source: str,
                     continue
                 arrow, cut = copy_table(rows(record.table, [c for c, _ in pairs]), [n for _, n in pairs])
                 store.write_table(org_id, app.short_id, record.table, arrow)
-                tables[record.table] = {"rows": arrow.num_rows, "cut": cut, "fields": [n for _, n in pairs], "digest": digest_of(arrow)}
+                digest = digest_of(arrow)
+                tables[record.table] = {"rows": arrow.num_rows, "cut": cut, "fields": [n for _, n in pairs], "digest": digest}
+                try:                     # the day's copy, for "as at" (plan 2026-12-27 part 3); never fails the copy
+                    store.keep_history(org_id, app.short_id, record.table, arrow, digest)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[studio] %s.%s: today's copy not kept for history: %s", app.short_id, record.table, exc)
             except Exception as exc:  # noqa: BLE001 — one table failing is said, the rest still copy
                 logger.warning("[studio] %s.%s not copied: %s", app.short_id, record.table, exc)
                 tables[record.table] = {"rows": 0, "error": _plain_error(exc)}

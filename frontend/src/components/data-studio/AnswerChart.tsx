@@ -9,6 +9,7 @@ import { ChevronRight } from "lucide-react";
 import { comparison, sayAnswer, show, toneOf, type Analysis, type Answer, type ColourRule, type Column, type MapData, type MatrixData, type MatrixLine } from "@/lib/data-studio";
 import { CustomVisual } from "@/components/data-studio/CustomVisual";
 import { Combo, Funnel, Kpi, MapDots, Scatter, SeriesLine, Stacked, TONE, TONE_SOFT, Treemap, Waterfall, type Picked } from "@/components/data-studio/charts";
+import { BoxPlot, Breakdown, Bullet, Calendar, Cards, Gantt, Gauge, Graph, Histogram, Regions, Ring, Sankey, Sunburst, Tree, WordCloud } from "@/components/data-studio/charts-more";
 
 const MAX_BARS = 12;
 
@@ -47,9 +48,26 @@ export function AnswerChart({ chart, columns, rows, compact = false, rules, onPi
   const p = { columns, rows, compact, onPick };
   if (chart === "matrix" && matrix) return <Matrix m={matrix} compact={compact} rules={rules} />;
   if (chart === "custom" && visual) return <CustomVisual option={visual} columns={columns} rows={rows} compact={compact} />;
+  if (chart === "regions" && map?.points.length && measures.length) return <Regions map={map} m={measures[0][0]} compact={compact} />;
   if (chart === "map" && map?.points.length && measures.length) return <BubbleMap map={map} m={measures[0][0]} compact={compact} />;
   if (chart === "map") return <MapDots {...p} />;
   if (chart === "kpi" && measures.length && !dims.length) return <Kpi columns={columns} rows={rows} rules={rules} compact={compact} />;
+  if (chart === "gauge" && measures.length && !dims.length) return <Gauge {...p} rules={rules} />;
+  if (chart === "ring" && measures.length && !dims.length) return <Ring {...p} rules={rules} />;
+  if (chart === "cards" && measures.length && !dims.length) return <Cards {...p} rules={rules} />;
+  if (chart === "bullet" && measures.length && dims.length <= 1 && columns.some((c) => c.key.endsWith("__target"))) return <Bullet {...p} rules={rules} />;
+  if (chart === "histogram" && dims.length === 1 && dims[0][0].kind === "range") return <Histogram {...p} />;
+  if (chart === "boxplot" && columns.some((c) => c.spread === "median")) return <BoxPlot {...p} />;
+  if (chart === "gantt") return <Gantt {...p} />;
+  if (dims.length >= 1 && measures.length === 1 && !dims.some(([c]) => c.kind === "range")) {
+    if (chart === "sankey" && dims.length >= 2) return <Sankey {...p} />;
+    if (chart === "sunburst") return <Sunburst {...p} />;
+    if (chart === "tree") return <Tree {...p} />;
+    if (chart === "breakdown") return <Breakdown {...p} />;
+    if (chart === "graph" && dims.length === 2) return <Graph {...p} />;
+    if (chart === "calendar" && dims[0][0].bucket === "day") return <Calendar {...p} />;
+    if (chart === "wordcloud" && one) return <WordCloud {...p} />;
+  }
   if ((chart === "line" || chart === "area") && dims.length === 2 && measures.length === 1) return <SeriesLine {...p} area={chart === "area"} />;
   if (chart === "stacked" && dims.length === 2 && measures.length === 1) return <Stacked {...p} />;
   if (chart === "heatmap" && dims.length === 2 && measures.length === 1) return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} heat />;

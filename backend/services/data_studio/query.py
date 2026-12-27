@@ -50,7 +50,19 @@ SHOWS = ("auto", "number", "bar", "line", "donut", "table",
          # plan 2026-12-23 part B: rows grouped up to three deep, one grouping across, subtotals and a grand total
          "matrix",
          # plan 2026-12-23 part I: an ECharts option written as JSON (`visual`), bound to the answer's columns
-         "custom")
+         "custom",
+         # plan 2026-12-27 part 7: a dial, a progress ring, a bullet against its target, number cards; how one value is
+         # spread (a histogram, a box plot); groupings as flows, rings within rings, a tree, a breakdown, a network;
+         # days on a calendar, spans on a timeline, countries filled in, words sized by their value
+         "gauge", "ring", "bullet", "cards", "histogram", "boxplot", "sankey", "sunburst", "tree", "breakdown",
+         "graph", "calendar", "gantt", "regions", "wordcloud")
+#: Ways that nest groupings, so they take up to three (as a matrix does).
+DEEP = ("sankey", "sunburst", "tree", "breakdown")
+#: Ways that spread one value out over its records instead of adding it up: they are answered by their own SQL.
+SPREADS = ("histogram", "boxplot")
+#: The most bars a histogram is cut into, and the most boxes a box plot draws.
+MAX_BINS = 30
+MAX_BOXES = 30
 #: How a value can be shown instead of as it is. A share is worked out in SQL; the rest (plan 2026-12-23 part C) along
 #: the first grouping, in the order shown, separately for each value of the second.
 SHOWN_AS = ("share", "running_total", "moving_average", "rank", "change", "pct_change")
@@ -475,7 +487,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         raise QueryProblem("A report shows at most six values at once.")
 
     matrix = not columns and q.get("show") == "matrix"
-    dims = [_dimension(record, d, cf) for d in ([] if columns else (q.get("dimensions") or [])[:MATRIX_ROWS if matrix else 2])]
+    deep = matrix or q.get("show") in DEEP
+    dims = [_dimension(record, d, cf) for d in ([] if columns else (q.get("dimensions") or [])[:MATRIX_ROWS if deep else 2])]
     across = None
     if matrix and isinstance(q.get("across"), dict) and q["across"].get("field"):
         across = _dimension(record, q["across"], cf)
@@ -517,7 +530,10 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             window = "all"
         period = {"field": f.name, "window": window, "range": rng}
 
+    as_at = _check_as_at(q.get("as_at"))
     compare = _check_compare(q.get("compare"), period, measures, dims, columns)
+    if isinstance(compare, dict) and compare.get("as_at") and as_at and compare["as_at"] >= as_at:
+        raise QueryProblem("Compare with a day before the one this report is as at.")
     if matrix and compare:
         raise QueryProblem("A matrix is not set beside an earlier period; take out the comparison, or show it as a table.")
 
@@ -526,7 +542,7 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     if sort and sort.get("by") not in keys:
         sort = None
     limit = max(1, min(int(q.get("limit") or (LIST_LIMIT if columns else MAX_LIMIT if dims else 1)), MAX_LIMIT))
-    show = "table" if columns and q.get("show") not in ("map", "custom") else q.get("show") if q.get("show") in SHOWS else "auto"
+    show = "table" if columns and q.get("show") not in ("map", "custom", "gantt") else q.get("show") if q.get("show") in SHOWS else "auto"
     out = {"from": {"record": record.key}, "measures": measures, "dimensions": dims,
            "where": where, "period": period, "sort": sort, "limit": limit, "show": show}
     if across:
@@ -555,6 +571,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         out["columns"] = columns
     if compare:
         out["compare"] = compare
+    if as_at:
+        out["as_at"] = as_at
     return Checked(record, out, used_terms, said, measure_where, rates)
 
 
@@ -623,13 +641,31 @@ def tone_of(rules: list[dict[str, Any]], measure: str, v: Any) -> str | None:
     return None
 
 
+def _check_as_at(raw: Any) -> str | None:
+    """A past day the records are read as at (plan 2026-12-27 part 3), as YYYY-MM-DD, or None for now."""
+    if raw in (None, "", False):
+        return None
+    d = _date(raw)
+    if d is None:
+        raise QueryProblem("“As at” needs a day, like 2026-11-30.")
+    if d >= dt.date.today():
+        return None                      # today or later is now
+    return d.isoformat()
+
+
 def _check_compare(raw: Any, period: dict[str, Any] | None, measures: list[dict[str, Any]],
                    dims: list[dict[str, Any]], columns: list[str]) -> Any:
-    """`"previous_period"`, `"last_year"` or `{"target": n}`, or a QueryProblem saying what it needs."""
+    """`"previous_period"`, `"last_year"`, `{"target": n}` or `{"as_at": day}`, or a QueryProblem saying what it
+    needs."""
     if raw in (None, "", False):
         return None
     if columns or not measures:
         raise QueryProblem("Only a report that adds things up can be compared; a list of records cannot.")
+    if isinstance(raw, dict) and "as_at" in raw:
+        day = _check_as_at(raw.get("as_at"))
+        if day is None:
+            raise QueryProblem("Compare with how it was on a day before today, like 2026-11-30.")
+        return {"as_at": day}
     if isinstance(raw, dict) and "target" in raw:
         try:
             target = float(raw["target"])
@@ -733,15 +769,27 @@ def _with_comparison(org_id: Any, cat: Catalogue, checked: "Checked", allowed: A
     cmp_ = checked.q["compare"]
     measures = [c for c in cols if c["role"] == "measure"]
     first_m = next(i for i, c in enumerate(cols) if c["role"] == "measure")
-    if isinstance(cmp_, dict):
+    if isinstance(cmp_, dict) and "target" in cmp_:
         target = cmp_["target"]
         extra = [{"key": f"{measures[0]['key']}__target", "label": "Target", "kind": measures[0]["kind"], "role": "compare"},
                  {"key": f"{measures[0]['key']}__change", "label": "Against the target", "kind": "percent", "role": "compare"}]
         out = [r + [target, _pct(r[first_m], target)] for r in rows]
         return cols + extra, out, f"compared with a target of {target:,.2f}".rstrip("0").rstrip(".")
-    plo, phi, said = comparison_period(checked.q["period"], cmp_, today)
     q2 = copy.deepcopy(checked.q)
-    q2["period"] = {"field": checked.q["period"]["field"], "window": None, "range": {"from": plo.isoformat(), "to": phi.isoformat()}}
+    q2.pop("compare", None)
+    if isinstance(cmp_, dict):
+        # the same report, read as the copy held it at the end of an earlier day; the same dates, not moved with it
+        day = dt.date.fromisoformat(cmp_["as_at"])
+        p = checked.q.get("period")
+        if p and p.get("window") not in (None, "all"):
+            lo, hi = window_range(p["window"], as_of(checked.q) or today)
+            q2["period"] = {"field": p["field"], "window": None, "range": {"from": lo and lo.isoformat(), "to": hi and hi.isoformat()}}
+        q2["as_at"] = cmp_["as_at"]
+        said = f"as it was on {day:%d %b %Y}"
+        plo = phi = None
+    else:
+        plo, phi, said = comparison_period(checked.q["period"], cmp_, as_of(checked.q) or today)
+        q2["period"] = {"field": checked.q["period"]["field"], "window": None, "range": {"from": plo.isoformat(), "to": phi.isoformat()}}
     c2 = Checked(checked.record, q2, checked.terms, checked.said, checked.measure_where, checked.rates)
     sql, params, _cols2, prep = compile_sql(org_id, cat, c2, allowed)
     con = duckdb.connect()
@@ -785,10 +833,17 @@ def _with_comparison(org_id: Any, cat: Catalogue, checked: "Checked", allowed: A
             prev = m[i] if m else (0 if checked.q["measures"][n]["aggregation"] in ("count", "sum", "distinct") else None)
             add += [prev, _pct(r[i], prev)]
         out.append(r + add)
+    if plo is None:
+        return cols + extra, out, f"compared with {said}"
     return cols + extra, out, f"compared with {said}: {plo:%d %b %Y} to {(phi - dt.timedelta(days=1)):%d %b %Y}"
 
 
 # ── periods ────────────────────────────────────────────────────────────────
+
+def as_of(q: dict[str, Any]) -> dt.date | None:
+    """The day a report's "this month" or "last 7 days" counts from: its as-at day, or None for today."""
+    return _date(q.get("as_at")) if q.get("as_at") else None
+
 
 def window_range(window: str, today: dt.date | None = None) -> tuple[dt.date | None, dt.date | None]:
     """[from, to) for a named window."""
@@ -847,6 +902,18 @@ def _parquet(org_id: Any, record: RecordType) -> str:
     return "read_parquet('" + store.table_ref(org_id, record.app, record.table).replace("'", "''") + "')"
 
 
+def _kept(org_id: Any, record: RecordType, as_at: str) -> str:
+    """One record type as Data Studio's copy held it at the end of `as_at` (the last day kept on or before it)."""
+    day, file_day = store.history_day(org_id, record.app, record.table, as_at)
+    if day is None:
+        if file_day is None:
+            raise QueryProblem(f"Data Studio has not kept any earlier days of {record.label} yet: it keeps one each "
+                               "day from the first “Refresh data”.")
+        raise QueryProblem(f"Data Studio has kept {record.label} since {dt.date.fromisoformat(file_day):%d %b %Y}; "
+                           "pick that day or later.")
+    return "read_parquet('" + store.history_ref(org_id, record.app, record.table, file_day).replace("'", "''") + "')"
+
+
 def label_field(record: RecordType) -> Field | None:
     """What names one row of a record type to a person: its label field, else a name or title."""
     f = record.field(record.label_field) if record.label_field else None
@@ -880,6 +947,9 @@ class _Sql:
             from services.data_studio import combined
             return combined.sql(self, record)
         if record.live:
+            if self.q.get("as_at"):
+                raise QueryProblem(f"{record.label} is read live from {record.app_name}, so Data Studio keeps no "
+                                   "earlier days of it.")
             from services.data_studio import sources
             alias = "live_" + "".join(c for c in record.app if c.isalnum())
             stmts, ref = sources.adapter(record.live["kind"]).duck(record.live["cfg"], record.live["table"], alias)
@@ -887,6 +957,14 @@ class _Sql:
                 if st not in self.setup:
                     self.setup.append(st)
             return f"(SELECT * FROM {ref})"
+        if self.q.get("as_at"):
+            try:
+                return _kept(self.org_id, record, self.q["as_at"])
+            except QueryProblem:
+                if record.key == self.record.key:
+                    raise
+                # a record this one links to, kept only since later: its names as they are now, not no answer
+                return _parquet(self.org_id, record)
         return _parquet(self.org_id, record)
 
     def restrict(self, alias: str, record: RecordType) -> str | None:
@@ -1023,7 +1101,7 @@ class _Sql:
 
     def period(self, p: dict[str, Any]) -> list[str]:
         f = self.field(p["field"])
-        lo, hi = window_range(p["window"]) if p.get("window") else (None, None)
+        lo, hi = window_range(p["window"], as_of(self.q)) if p.get("window") else (None, None)
         rng = p.get("range") or {}
         lo = rng.get("from") or lo
         hi = rng.get("to") or hi
@@ -1037,10 +1115,112 @@ class _Sql:
         return out
 
 
+def spread_of(checked: Checked) -> dict[str, Any] | None:
+    """The value a histogram or a box plot spreads out — the first one worked out from a number field — or None when
+    this report can't be drawn that way (it is then drawn the nearest way it can, and said). A histogram spreads one
+    value over all the records; a box plot, over each group of one grouping. Neither is set beside an earlier period."""
+    q = checked.q
+    if q.get("show") not in SPREADS or q.get("columns") or q.get("compare"):
+        return None
+    if len(q["dimensions"]) > (0 if q["show"] == "histogram" else 1):
+        return None
+    for m in q["measures"]:
+        if m.get("field") and m["aggregation"] in ("sum", "avg", "median", "min", "max") and not m.get("as") \
+                and not checked.measure_where.get(m["key"]):
+            f = lookup(checked.record, q, m["field"])
+            if f is not None and f.kind in _NUMERIC:
+                return m
+    return None
+
+
+def _spread_sql(s: "_Sql", checked: Checked, m: dict[str, Any]) -> tuple[str, list[Any], list[dict[str, Any]], dict[str, list[str]]]:
+    """A histogram: each record's value put in one of a few equal bands of a round width (1, 2 or 5 of a power of
+    ten), counted. A box plot: each group's smallest, lower quarter, middle, upper quarter and largest value. Both
+    read every record the person may see, through the report's own conditions and period."""
+    r, q = checked.record, checked.q
+    f = s.field(m["field"])
+    x = f"TRY_CAST({s.col(f)} AS DOUBLE)"
+    name = f.label.lower()
+    sel, cols = [f"{x} AS x"], []
+    for d in q["dimensions"][:1]:
+        fd = s.field(d["field"])
+        sel.append(f"{s.bucket(fd, d['bucket']) if d['bucket'] else s.shown(fd)} AS d0")
+        cols.append({"key": d["field"], "label": fd.label, "kind": "date" if d["bucket"] else fd.kind,
+                     "bucket": d["bucket"], "role": "dimension"})
+    conds = [s.cond(c) for c in checked.conditions()]
+    if q["period"]:
+        conds += s.period(q["period"])
+    own = s.restrict("t", r)
+    if own:
+        conds.append(own)
+    conds.append(f"{x} IS NOT NULL")
+    inner = f"SELECT {', '.join(sel)} FROM {s.source(r)} AS t " + " ".join(s.joins) + " WHERE " + " AND ".join(conds)
+    counted = {"key": "n", "label": measure_label(r, {"aggregation": "count"}), "kind": "number", "role": "measure",
+               "aggregation": "count"}
+    if q["show"] == "histogram":
+        # the band width: the range over about log2(n)+1 bands (Sturges), rounded up to 1, 2 or 5 of a power of ten
+        sql = (f"WITH v AS ({inner}), b AS (SELECT min(x) AS lo, max(x) AS hi, count(*) AS n FROM v), "
+               f"k AS (SELECT lo, hi, CASE WHEN hi > lo THEN (hi - lo) / least({MAX_BINS}, greatest(5, ceil(log2(n) + 1))) END AS raw FROM b), "
+               "w AS (SELECT lo, hi, CASE WHEN raw IS NULL THEN NULL ELSE pow(10, floor(log10(raw))) * CASE "
+               "WHEN raw / pow(10, floor(log10(raw))) <= 1 THEN 1 WHEN raw / pow(10, floor(log10(raw))) <= 2 THEN 2 "
+               "WHEN raw / pow(10, floor(log10(raw))) <= 5 THEN 5 ELSE 10 END END AS step FROM k), "
+               "z AS (SELECT lo, hi, step, floor(lo / step) * step AS start FROM w) "
+               "SELECT CASE WHEN z.step IS NULL THEN 0 ELSE least(CAST(floor((v.x - z.start) / z.step) AS BIGINT), "
+               "greatest(CAST(ceil((z.hi - z.start) / z.step) AS BIGINT) - 1, 0)) END AS i, "
+               "any_value(z.step) AS step, any_value(z.start) AS start, any_value(z.lo) AS lo, count(*) AS n "
+               "FROM v, z GROUP BY i ORDER BY i")
+        band = {"key": f.name, "label": f.label, "kind": "range", "of": f.kind, "role": "dimension", "bucket": None}
+        return sql, s.params, [band, counted], {"tables": s.tables, "setup": s.setup}
+    parts = (("min", "min(x)", f"Smallest {name}", "min"), ("q1", "quantile_cont(x, 0.25)", f"Lower quarter of {name}", "p25"),
+             ("median", "median(x)", f"Middle {name}", "median"), ("q3", "quantile_cont(x, 0.75)", f"Upper quarter of {name}", "p75"),
+             ("max", "max(x)", f"Largest {name}", "max"))
+    out = ["d0"] if cols else []
+    for part, expr, label, agg in parts:
+        out.append(f"{expr} AS {_q(m['key'] + '__' + part)}")
+        cols.append({"key": f"{m['key']}__{part}", "label": label, "kind": f.kind, "role": "measure", "aggregation": agg,
+                     "spread": part})
+    out.append("count(*) AS n")
+    cols.append({**counted, "spread": "n"})
+    sql = f"WITH v AS ({inner}) SELECT {', '.join(out)} FROM v"
+    if q["dimensions"]:
+        sql += " GROUP BY d0" + (" ORDER BY d0 ASC" if q["dimensions"][0]["bucket"] else f" ORDER BY {_q(m['key'] + '__median')} DESC NULLS LAST")
+        sql += f" LIMIT {MAX_BOXES}"
+    return sql, s.params, cols, {"tables": s.tables, "setup": s.setup}
+
+
+def _short(v: float) -> str:
+    """A band's edge as people write it: 1,500 or 0.25, never 0.30000000000000004."""
+    v = round(v, 9)
+    return f"{int(v):,}" if v == int(v) else f"{v:,.6f}".rstrip("0").rstrip(".")
+
+
+def bins(cols: list[dict[str, Any]], raw: list[list[Any]]) -> list[list[Any]]:
+    """A histogram's rows — one per band, empty ones kept, so the bars stand side by side — and each band's edges on
+    its column, so a screen can say them in the field's own way (money, a number)."""
+    if not raw:
+        cols[0]["edges"] = []
+        return []
+    step, start, lo = raw[0][1], raw[0][2], raw[0][3]
+    counts = {int(r[0]): int(r[4]) for r in raw}
+    if step is None:                       # every value the same: one band, at that value
+        cols[0]["edges"] = [[lo, lo]]
+        return [[_short(lo), counts.get(0, 0)]]
+    edges, rows = [], []
+    for i in range(max(counts) + 1):
+        a, b = round(start + i * step, 9), round(start + (i + 1) * step, 9)
+        edges.append([a, b])
+        rows.append([f"{_short(a)} to {_short(b)}", counts.get(i, 0)])
+    cols[0]["edges"] = edges
+    return rows
+
+
 def compile_sql(org_id: Any, cat: Catalogue, checked: Checked, allowed: Any = None) -> tuple[str, list[Any], list[dict[str, Any]], dict[str, list[str]]]:
     """SQL, its parameters, the columns it returns, and the id tables it reads."""
     r, q = checked.record, checked.q
     s = _Sql(org_id, cat, r, allowed, q)
+    spread = spread_of(checked)
+    if spread is not None:
+        return _spread_sql(s, checked, spread)
     select, cols, group = [], [], []
     for i, name in enumerate(q.get("columns") or []):
         f = s.field(name)
@@ -1175,6 +1355,9 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, 
     finally:
         con.close()
     rows = [[_json(v) for v in row] for row in raw]
+    spread = spread_of(checked)
+    if spread is not None and checked.q["show"] == "histogram":
+        rows = bins(cols, rows)
     cut = bool(most) and checked.q.get("show") != "matrix" and len(rows) > int(most)
     if cut:
         rows = rows[:int(most)]
@@ -1188,6 +1371,13 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, 
     if checked.q.get("compare"):
         cols, rows, said = _with_comparison(org_id, cat, checked, allowed, cols, rows)
     can = fits(checked.q, cols, rows)
+    if spread is not None:
+        # a histogram or a box plot is offered beside every way the same report fits when it adds its value up
+        import dataclasses
+        added = dataclasses.replace(checked, q={**checked.q, "show": "auto"})
+        plain = compile_sql(org_id, cat, added, allowed)[2]
+        can = [checked.q["show"], *[k for k in fits(added.q, plain, [[None]] * (len(rows) if checked.q["dimensions"] else 1))
+                                    if k != checked.q["show"]]]
     if checked.q.get("show") == "custom":
         can = ["custom", *can]           # a chart its author wrote fits what its author bound it to
     chart = pick_chart(checked.q, cols, rows)
@@ -1208,7 +1398,7 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, 
         except V.VisualProblem as exc:
             raise QueryProblem(str(exc)) from exc
     from services.data_studio import analysis as AN
-    seen = None if grid is not None else AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
+    seen = None if grid is not None or spread is not None else AN.analyse(checked.q, cols, rows, steps=(checked.q.get("analyse") or {}).get("forecast") or 0)
     if seen:
         out["analysis"] = seen
     if note:
@@ -1220,13 +1410,13 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, 
                            + (" and " if grid["cut"] and grid["heads_cut"] else "")
                            + (f"the {MATRIX_HEADS} largest columns" if grid["heads_cut"] else "")
                            + ". Filter it, or group by fewer things.")
-    if chart == "map" and not checked.q.get("columns") and not lat_lng(cols):
+    if chart in ("map", "regions") and not checked.q.get("columns") and not lat_lng(cols):
         # one place per group (a country): a bubble at its middle; nothing placed is said as a bar, never an empty map
         from services.data_studio import places
 
         out["map"] = places.locate(cols, rows)
         if not out["map"]["points"]:
-            out["chart"] = next((c for c in can if c != "map"), "table")
+            out["chart"] = next((c for c in can if c not in ("map", "regions")), "table")
     return out
 
 
@@ -1425,6 +1615,8 @@ def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]
     base = {"from": cq["from"], "where": where, "period": cq["period"]}
     if cq.get("calcs"):
         base["calcs"] = cq["calcs"]
+    if cq.get("as_at"):
+        base["as_at"] = cq["as_at"]                 # a past day's number opens that day's records
     if to == "down":
         dims = cq["dimensions"]
         clicked = {d["field"] for d, _ in picked}
@@ -1440,7 +1632,7 @@ def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]
         out = {**base, "measures": cq["measures"], "dimensions": new_dims,
                "sort": cq["sort"] if cq.get("sort") and cq["sort"].get("by") in keys else None,
                "limit": MAX_LIMIT, "show": "auto"}
-        if cq.get("compare") and not (isinstance(cq["compare"], dict) and len(new_dims) > 1):
+        if cq.get("compare") and not (isinstance(cq["compare"], dict) and "target" in cq["compare"] and len(new_dims) > 1):
             out["compare"] = cq["compare"]
         if cq.get("rules"):
             out["rules"] = cq["rules"]
@@ -1536,7 +1728,11 @@ SHOW_WORDS = {"number": "one number", "kpi": "a number against its target", "bar
               "area": "an area", "donut": "a ring", "table": "a table", "stacked": "stacked bars",
               "combo": "bars with a line", "scatter": "dots", "funnel": "a funnel", "treemap": "blocks",
               "waterfall": "a waterfall", "heatmap": "a heat map", "map": "a map", "matrix": "a matrix",
-              "custom": "a custom chart"}
+              "custom": "a custom chart", "gauge": "a dial", "ring": "a progress ring",
+              "bullet": "a bullet against its target", "cards": "number cards", "histogram": "a histogram",
+              "boxplot": "a box plot", "sankey": "flows", "sunburst": "rings within rings", "tree": "a tree",
+              "breakdown": "a breakdown tree", "graph": "a network", "calendar": "a calendar", "gantt": "a timeline",
+              "regions": "a filled map", "wordcloud": "a word cloud"}
 
 
 def lat_lng(cols: list[dict[str, Any]]) -> tuple[int, int] | None:
@@ -1559,34 +1755,68 @@ def fits(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]) -
     meas = [c for c in cols if c.get("role") == "measure"]
     n = len(rows)
     out: list[str] = []
+    target = any(c.get("role") == "compare" and str(c.get("key") or "").endswith("__target") for c in cols)
+    dated = [m for m in meas if m.get("kind") in _DATES]
+    counted = [m for m in meas if m.get("kind") not in _DATES]
+    # a value worked out from a number field can be spread over its records instead (a histogram, a box plot)
+    spreadable = any(m.get("aggregation") in ("sum", "avg", "median", "min", "max") and m.get("kind") in _NUMERIC
+                     and not m.get("as") for m in meas) and not any(c.get("role") == "compare" for c in cols)
     if q.get("columns"):
-        return (["map", "table"] if lat_lng(cols) else ["table"])
+        if lat_lng(cols):
+            out.append("map")
+        if len([c for c in cols if c.get("kind") in _DATES]) >= 2:
+            out.append("gantt")         # a bar from the first date to the second, a line per record
+        return out + ["table"]
     if not dims:
         if n == 1 and meas:
-            out += ["number", "kpi"] if len(meas) == 1 else ["kpi"]
+            if len(meas) == 1:
+                out += ["number", "kpi", "gauge"]
+                if target or meas[0].get("kind") == "percent":
+                    out.append("ring")
+            else:
+                out += ["kpi", "cards"]
+            if target:
+                out.append("bullet")
+            if spreadable:
+                out += ["histogram", "boxplot"]
         return out + ["table"]
     timed = bool(dims[0].get("bucket"))
     if len(dims) == 1:
         if len(meas) == 1:
             if timed:
                 out += ["line", "area", "bar", "waterfall"]
+                if dims[0].get("bucket") == "day":
+                    out.append("calendar")      # a square per day, coloured by its value
             else:
                 out += ["bar"]
                 if dims[0].get("kind") == "place" and n >= 1:
-                    out.append("map")           # a bubble per country (places.locate)
+                    out += ["map", "regions"]   # a bubble per country (places.locate), or each country filled in
                 if 2 <= n <= 6:
                     out.append("donut")
                 if 2 <= n <= 12:
                     out.append("funnel")
                 if n >= 2:
-                    out += ["treemap", "waterfall"]
+                    out += ["treemap", "waterfall", "breakdown", "tree"]
+                if n >= 5 and dims[0].get("kind") in ("text", "choice", "link"):
+                    out.append("wordcloud")
+            if target and n <= MAX_BOXES:
+                out.append("bullet")
+            if spreadable and n <= MAX_BOXES:
+                out.append("boxplot")
         elif len(meas) >= 2:
-            out += ["combo"] + (["scatter"] if n >= 3 else [])
+            if len(dated) >= 2:
+                out.append("gantt")             # from the first date to the second, a bar per group
+            if len(counted) >= 2:
+                out += ["combo"] + (["scatter"] if n >= 3 else [])
             if lat_lng(cols):
                 out.append("map")
-    elif len(dims) == 2 and len(meas) == 1:
-        # the second grouping is the series: a line (or a band) each over time, else a stack per bar
-        out += ["line", "area", "stacked", "heatmap"] if timed else ["stacked", "heatmap"]
+    elif len(meas) == 1 and len(dims) >= 2:
+        if len(dims) == 2:
+            # the second grouping is the series: a line (or a band) each over time, else a stack per bar
+            out += ["line", "area", "stacked", "heatmap"] if timed else ["stacked", "heatmap"]
+        out += ["sankey", "sunburst", "breakdown", "tree"]
+        if len(dims) == 2 and not timed and 2 <= n <= 400:
+            out.append("graph")                 # each value a dot, each row a line between its two
     if not any(c.get("role") == "compare" for c in cols) and not any(m.get("as") for m in q.get("measures") or []):
         out.append("matrix")          # rows nested with subtotals: any grouping that adds up as it is
     out.append("table")
@@ -1705,6 +1935,8 @@ def how(checked: Checked) -> str:
         text += f", with a column for each {a['bucket'] + ' of ' if a['bucket'] else ''}{f.label.lower()}"
     if q.get("show") == "matrix" and q["dimensions"]:
         text += ", with subtotals and a grand total"
+    if q.get("as_at"):
+        text += f", as the records were at the end of {dt.date.fromisoformat(q['as_at']):%d %b %Y}"
     for c in q.get("calcs") or []:
         text += f"; {c['label']} is {c['expression']}"
     used = [k for k in (q.get("params") or {}) if any(f"[{k.lower()}]" in c["expression"].lower() for c in q.get("calcs") or [])]

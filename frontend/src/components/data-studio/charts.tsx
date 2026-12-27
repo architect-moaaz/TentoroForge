@@ -13,14 +13,14 @@ export const TONE_SOFT = { good: "var(--ds-good-soft)", warn: "var(--ds-warn-sof
 
 /** A point a person clicked: which column and which value (part B filters and drills by it). */
 export interface Picked { column: Column; value: unknown; row: unknown[] }
-type OnPick = ((p: Picked) => void) | undefined;
+export type OnPick = ((p: Picked) => void) | undefined;
 
-const key = (v: unknown) => (v === null || v === undefined ? "" : String(v));
-const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
-const cols = (columns: Column[], role: Column["role"]) => columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === role);
+export const key = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+export const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
+export const cols = (columns: Column[], role: Column["role"]) => columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === role);
 const additive = (m: Column) => m.kind !== "percent" && !/^(Average|Middle|Smallest|Largest)/.test(m.label);
 
-function Legend({ names, colours }: { names: string[]; colours: string[] }) {
+export function Legend({ names, colours }: { names: string[]; colours: string[] }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs text-ds-ink-2">
       {names.map((n, k) => (
