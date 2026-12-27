@@ -266,5 +266,9 @@ async def test_health_is_for_data_owners(studio, mail):
     bid = (await o.post(f"{b}/items", json={"kind": "board", "name": "Quiet board", "body": {"tiles": []}})).json()["id"]
     h = (await o.get(f"{b}/health")).json()
     assert bid in {x["id"] for x in h["boards"]["unused"]}
+    # two boards of one name are told apart by when each was made (2026-12-23)
+    assert all(x["created_at"] for x in h["boards"]["unused"])
+    listed = (await o.get(f"{b}/items", params={"kind": "board"})).json()
+    assert all(i["created_at"] for i in (listed["items"] if isinstance(listed, dict) else listed))
     from services.data_studio import items as I
     assert {"alert_made", "alert_firing", "schedule_stopped", "schedule_changed"} <= I.AUDITED

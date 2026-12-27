@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, BadgeCheck, Cloud, Database, FileSpreadsheet, FolderOpen, Globe, LayoutGrid, Sheet, Warehouse } from "lucide-react";
-import { ago, studio2, type ItemSummary } from "@/lib/data-studio";
+import { ago, namesApart, studio2, type ItemSummary } from "@/lib/data-studio";
 import { Badge, Spinner } from "@/components/data-studio/kit";
 
 const LEVEL = { owner: "Yours", editor: "You can edit", viewer: "You can view" } as const;
@@ -21,6 +21,7 @@ export function ItemList({ orgId, kind, hrefOf, empty, limit, nameOf }: {
   const items = [...(data ?? [])].sort((a, b) => Number(b.trusted) - Number(a.trusted)
     || Date.parse(b.updated_at ?? "") - Date.parse(a.updated_at ?? ""));
   if (!items.length) return <>{empty}</>;
+  const named = namesApart(items);
   return (
     <ul className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(232px,1fr))]">
       {items.slice(0, limit ?? items.length).map((i) => (
@@ -31,7 +32,7 @@ export function ItemList({ orgId, kind, hrefOf, empty, limit, nameOf }: {
               <Glance item={i} nameOf={nameOf} />
             </div>
             <div className="flex flex-1 flex-col gap-2 p-4">
-              <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-ds-ink group-hover:text-ds-act">{i.name}</span>
+              <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-ds-ink group-hover:text-ds-act">{named(i)}</span>
               <span className="mt-auto flex flex-wrap items-center gap-2 text-xs text-ds-ink-2">
                 {i.trusted && <Badge tone="good"><BadgeCheck className="h-3 w-3" />Trusted</Badge>}
                 {i.glance?.paused && <Badge tone="warn">Paused</Badge>}
