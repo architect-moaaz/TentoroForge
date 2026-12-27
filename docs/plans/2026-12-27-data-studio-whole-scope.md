@@ -12,7 +12,7 @@ first, then the other six.
 | 7 | Missing chart kinds | gauge, progress ring, bullet, number cards, histogram, box plot, sankey, sunburst, tree, breakdown (decomposition) tree, network, calendar, timeline (Gantt), filled map, word cloud | done |
 | 1 | Data quality | checks on the apps' data: empty fields, duplicates, values outside their allowed set, stale records; fixes through the app's rules | done |
 | 2 | Bulk changes | select many records in Explore and change them at once, with a preview and Undo | done |
-| 3 | History | dated snapshots of the copy, so "as at" a past day can be asked and compared | to do |
+| 3 | History | dated snapshots of the copy, so "as at" a past day can be asked and compared | done |
 | 4 | Predictions | per-record predictions (will this customer leave, will this invoice be late) with reasons; seasonal forecasts | to do |
 | 6 | Drivers | what drives a number ("what makes customers leave"), segments that stand out | to do |
 | 5 | Insights | a "this week in your data" page: what changed, what is unusual, what drives it | to do |
@@ -77,4 +77,27 @@ first, then the other six.
   records in Explore already picked, the change dialog starting on the problem's field; recent changes with Undo).
   Explore (now `components/data-studio/Explore.tsx`) has a tick box per record, "select all that match", Change and
   Remove: the dialog shows the plan before anything is written, then the result with Undo.
+
+## Part 3 — what was built
+
+- Every "Refresh data" keeps that day's copy of each table (`store.keep_history`, called from `sync.copy_app`; a
+  failure never fails the copy). A day when the table is the same as the last kept file keeps no new file: it points
+  at the earlier one (by the table's digest). `history.json` beside the manifest holds only dates. Every day is kept
+  for 90 days, then the first kept day of each month for 24 months, then nothing; a file no day reads is deleted.
+  Moving the store to the organisation's bucket moves the kept days too. Nothing is kept for a source read live.
+- A report takes `as_at` (a past day): each kind of record it reads is read as the copy held it at the end of that day
+  (the last kept day on or before it), and "this month" and the like count from that day. A linked record kept only
+  since later gives its names as they are now; the record read itself must have the day, or it says the first day
+  kept. "How I got this" says the day. Today or later is now.
+- `compare: {"as_at": day}` sets a report beside how the same report answered at the end of that day (the same
+  dates for its period, not moved), with any grouping. A drill keeps the day. "Why it changed" counts from it. An app
+  chart refuses a past day in words. Ask knows both, and is told today's date.
+- `history.changes`: between the end of one day and another (or now), how many records were added, removed and
+  changed, how many changed in each field, and the first 50 of each, field by field, links by name.
+  `history.story`: one record across every kept day — as first kept, each day something changed and what, added,
+  removed. Both read only the person's rows and never a sensitive field.
+- Routes: `GET /history/records/{key}`, `POST /history/changes`, `POST /history/record`; `POST /explore` takes `as_at`.
+- Screens: the report builder has "As at" (now or a past day) and "Compare with how it was on a day". Explore has a
+  history bar (kept since, "Show it as at" a day — read-only, said — and "What changed since…", with counts, the
+  fields that changed and before → after) and a history button on each row for its story.
 

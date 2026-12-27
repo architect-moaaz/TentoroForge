@@ -14,7 +14,7 @@ import {
   Network, SunMedium, Target, Workflow, AlignLeft,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, bucketRange, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
+import { ago, bucketRange, CHART_WORDS, daysAgo, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
 import { AnswerChart, Insights, Sentence } from "@/components/data-studio/AnswerChart";
 import { canExplain, Why } from "@/components/data-studio/Why";
 import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
@@ -33,8 +33,11 @@ export type Query = {
   across?: { field: string; bucket?: string | null } | null;
   where?: { field: string; op: string; value?: unknown }[];
   period?: { field: string; window?: string | null } | null;
-  /** Beside an earlier period, or a target (one value, one grouping at most): the engine adds the columns. */
-  compare?: "previous_period" | "last_year" | { target: number } | null;
+  /** Beside an earlier period, a target (one value, one grouping at most), or how it was at the end of a past day:
+   *  the engine adds the columns. */
+  compare?: "previous_period" | "last_year" | { target: number } | { as_at: string } | null;
+  /** The records as they were at the end of a past day (YYYY-MM-DD); none for now. */
+  as_at?: string | null;
   /** A value above or below a figure shown good, as a warning, or bad. */
   rules?: ColourRule[];
   /** Over time: draw the trend line, and forecast this many periods ahead. */
@@ -98,7 +101,7 @@ export function consistent(q0: Query): Query {
   if (!c) return q;
   const listLike = !!q.columns?.length || q.measures.length === 0;
   const hasPeriod = !!q.period && !!q.period.window && q.period.window !== "all";
-  const keep = !listLike && (typeof c === "string" ? hasPeriod : (q.dimensions ?? []).length <= 1 && q.measures.length === 1);
+  const keep = !listLike && (typeof c === "string" ? hasPeriod : "as_at" in c ? true : (q.dimensions ?? []).length <= 1 && q.measures.length === 1);
   return keep ? q : { ...q, compare: null };
 }
 
@@ -462,6 +465,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
               </span>
             )}
             {!listMode && <CompareWith query={query} onChange={(compare) => set({ compare })} />}
+            <AsAt query={query} onChange={(as_at) => set({ as_at })} />
             <SortPicker query={query} byName={byName} onSort={(sort) => set({ sort })} listMode={listMode} />
             {!listMode && measures.length > 0 && (
               <ColourRules rules={query.rules ?? []} values={measures.map((m) => ({ key: m.key, label: valueLabel(m, byName) }))}
@@ -643,25 +647,47 @@ function Chip({ label, kind, index, zone, onMove, onRemove, lead, children }: {
 
 /** "Compared with": nothing, the period before, the same period last year, or a target. The earlier
  *  periods need a period to be earlier than; a target is for one number with nothing grouped. */
+const dayBox = "h-8 rounded-md border border-ds-line bg-ds-paper px-2 text-sm tabular-nums text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act";
+
+/** "As at": the records as they were at the end of a past day, or now. */
+function AsAt({ query, onChange }: { query: Query; onChange: (d: string | null) => void }) {
+  return (
+    <span className="flex items-center gap-2 text-ds-ink-2">As at
+      <InlineSelect label="As at" value={query.as_at ? "day" : "now"} boxed
+        options={[{ value: "now", label: "now" }, { value: "day", label: "a past day" }]}
+        onChange={(v) => onChange(v === "now" ? null : query.as_at ?? daysAgo(1))} />
+      {query.as_at && <input type="date" aria-label="As at the end of" value={query.as_at} max={daysAgo(1)}
+        onChange={(e) => onChange(e.target.value || null)} className={dayBox} />}
+    </span>
+  );
+}
+
 function CompareWith({ query, onChange }: { query: Query; onChange: (c: Query["compare"]) => void }) {
   const hasPeriod = !!query.period && !!query.period.window && query.period.window !== "all";
   const oneNumber = (query.dimensions ?? []).length <= 1 && query.measures.length === 1;
-  const now = typeof query.compare === "string" ? query.compare : query.compare ? "target" : "none";
+  const c = query.compare;
+  const now = typeof c === "string" ? c : c && "as_at" in c ? "as_at" : c ? "target" : "none";
   const options = [
     { value: "none", label: "nothing" },
     ...(hasPeriod ? [{ value: "previous_period", label: "the period before" }, { value: "last_year", label: "the same period last year" }] : []),
     ...(oneNumber ? [{ value: "target", label: "a target" }] : []),
+    { value: "as_at", label: "how it was on a day" },
   ];
-  if (options.length === 1) return null;        // nothing to compare with yet: the choice appears when it can be made
+  const before = query.as_at ? (() => { const d = new Date(query.as_at); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); })() : daysAgo(1);
   return (
     <span className="flex items-center gap-2 text-ds-ink-2">Compare with
       <InlineSelect label="Compare with" value={options.some((o) => o.value === now) ? now : "none"} boxed options={options}
-        onChange={(v) => onChange(v === "none" ? null : v === "target" ? { target: typeof query.compare === "object" && query.compare ? query.compare.target : 0 }
+        onChange={(v) => onChange(v === "none" ? null
+          : v === "target" ? { target: c && typeof c === "object" && "target" in c ? c.target : 0 }
+          : v === "as_at" ? { as_at: c && typeof c === "object" && "as_at" in c ? c.as_at : daysAgo(7) }
           : (v as "previous_period" | "last_year"))} />
-      {typeof query.compare === "object" && query.compare && (
-        <input type="number" aria-label="Target" value={Number.isFinite(query.compare.target) ? query.compare.target : 0}
-          onChange={(e) => onChange({ target: Number(e.target.value) })}
-          className="h-8 w-28 rounded-md border border-ds-line bg-ds-paper px-2 text-sm tabular-nums text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act" />
+      {c && typeof c === "object" && "target" in c && (
+        <input type="number" aria-label="Target" value={Number.isFinite(c.target) ? c.target : 0}
+          onChange={(e) => onChange({ target: Number(e.target.value) })} className={`${dayBox} w-28`} />
+      )}
+      {c && typeof c === "object" && "as_at" in c && (
+        <input type="date" aria-label="Compared with the end of" value={c.as_at} max={before}
+          onChange={(e) => e.target.value && onChange({ as_at: e.target.value })} className={dayBox} />
       )}
     </span>
   );

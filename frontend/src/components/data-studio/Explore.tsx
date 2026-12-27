@@ -4,15 +4,16 @@
 
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Lock, Pencil, Plus, Trash2, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, History as Clock, Lock, Pencil, Plus, Trash2, Undo2, X } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { show, studio, studio2, type BulkAsk, type Condition, type StudioRecord } from "@/lib/data-studio";
 import { BulkChange, settable } from "@/components/data-studio/BulkChange";
+import { HistoryBar, Story, useKept } from "@/components/data-studio/History";
 import { btn, Notice, pick } from "@/components/data-studio/kit";
 
 const PAGE = 100;
 
-export function Explore({ orgId, record, canWrite, ids, startWith, pickAll = false }: {
+export function Explore({ orgId, record, canWrite: mayWrite, ids, startWith, pickAll = false }: {
   orgId: string; record: StudioRecord; canWrite: boolean;
   /** Only these records (a quality problem's). */
   ids?: string[] | null;
@@ -31,12 +32,17 @@ export function Explore({ orgId, record, canWrite, ids, startWith, pickAll = fal
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [allOf, setAllOf] = useState(false);
   const [changing, setChanging] = useState<"set" | "remove" | null>(null);
+  const [asAt, setAsAt] = useState<string | null>(null);
+  const [story, setStory] = useState<{ id: string; name: string } | null>(null);
+  const { data: kept } = useKept(orgId, record);
+  const canWrite = mayWrite && !asAt;          // a past day is read, never changed
   const idsKey = ids ? ids.join(",") : "";
-  useEffect(() => { setWhere([]); setSort(null); setOffset(0); setSaid(null); setAdding(null); setPicked(new Set()); setAllOf(pickAll && canWrite); }, [record.key, idsKey, pickAll, canWrite]);
+  useEffect(() => { setWhere([]); setSort(null); setOffset(0); setSaid(null); setAdding(null); setPicked(new Set()); setAllOf(pickAll && mayWrite); setAsAt(null); }, [record.key, idsKey, pickAll, mayWrite]);
+  useEffect(() => { setOffset(0); setPicked(new Set()); setAllOf(false); setEditing(null); }, [asAt]);
   useEffect(() => { if (where.length) { setPicked(new Set()); setAllOf(false); } }, [where]);
   const { data, isFetching, error } = useQuery({
-    queryKey: ["studio-explore", orgId, record.key, where, sort, offset, idsKey],
-    queryFn: () => studio.explore(orgId, { record: record.key, where, sort, offset, ids: ids ?? null }),
+    queryKey: ["studio-explore", orgId, record.key, where, sort, offset, idsKey, asAt],
+    queryFn: () => studio.explore(orgId, { record: record.key, where, sort, offset, ids: ids ?? null, as_at: asAt }),
     enabled: record.rows !== null && record.rows !== undefined,
   });
   const fresh = () => {
@@ -72,10 +78,18 @@ export function Explore({ orgId, record, canWrite, ids, startWith, pickAll = fal
   const ask: BulkAsk = allOf
     ? { record: record.key, where, ids: ids ?? null, every: !where.length && !ids }
     : { record: record.key, ids: [...picked] };
+  const hasStory = !!kept?.first && pageIds.length > 0;
+  const nameAt = Math.max(0, data?.columns.findIndex((c) => !c.sensitive && c.kind === "text") ?? 0);
   const toggle = (id: string) => { const n = new Set(picked); if (n.has(id)) n.delete(id); else n.add(id); setPicked(n); setAllOf(false); };
 
   return (
     <section className="overflow-hidden rounded-2xl border border-ds-line bg-ds-paper">
+      {!ids && <HistoryBar orgId={orgId} record={record} asAt={asAt} onAsAt={setAsAt} />}
+      {asAt && (
+        <div className="border-b border-ds-line bg-ds-warn-soft/50 px-4 py-2.5 text-[13px] text-ds-ink">
+          These are the records as Data Studio’s copy held them at the end of {new Date(`${asAt}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}. They can’t be changed here.
+        </div>
+      )}
       {(choices.length > 0 || where.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 border-b border-ds-line px-4 py-3">
           {where.map((c, i) => (
@@ -127,6 +141,7 @@ export function Explore({ orgId, record, canWrite, ids, startWith, pickAll = fal
                       onChange={() => { setAllOf(false); setPicked(allOnPage ? new Set([...picked].filter((i) => !pageIds.includes(i))) : new Set([...picked, ...pageIds])); }} />
                   </th>
                 )}
+                {hasStory && <th scope="col" className="w-10 border-b border-ds-line px-2 py-2.5"><span className="sr-only">History</span></th>}
                 {data.columns.map((c) => (
                   <th key={c.key} scope="col" className="whitespace-nowrap border-b border-ds-line px-4 py-2.5 text-left text-xs font-semibold text-ds-ink-2">
                     {c.sensitive ? (
@@ -151,6 +166,13 @@ export function Explore({ orgId, record, canWrite, ids, startWith, pickAll = fal
                     {canPick && (
                       <td className="w-10 px-4 py-2.5">
                         {id && <input type="checkbox" aria-label="Select this record" checked={on} disabled={allOf} onChange={() => toggle(id)} />}
+                      </td>
+                    )}
+                    {hasStory && (
+                      <td className="w-10 px-2 py-2.5">
+                        {id && <button type="button" aria-label="This record's history" title="Its history"
+                          onClick={() => setStory({ id, name: String(row[nameAt] ?? id) })}
+                          className="rounded p-1 text-ds-ink-3 hover:bg-ds-wash hover:text-ds-act"><Clock className="h-3.5 w-3.5" /></button>}
                       </td>
                     )}
                     {row.map((v, i) => {
@@ -215,6 +237,7 @@ export function Explore({ orgId, record, canWrite, ids, startWith, pickAll = fal
           {data.columns.some((c) => c.sensitive) && <span className="inline-flex items-center gap-1"><Lock className="h-3 w-3" aria-hidden="true" />Locked columns are sensitive in the app and never copied here.</span>}
         </div>
       )}
+      {story && <Story orgId={orgId} record={record} id={story.id} name={story.name} onClose={() => setStory(null)} />}
       {changing && (
         <BulkChange orgId={orgId} record={record} ask={ask} count={count} remove={changing === "remove"} startWith={startWith}
           onClose={() => setChanging(null)}

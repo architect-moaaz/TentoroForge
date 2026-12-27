@@ -222,6 +222,8 @@ class ExploreIn(BaseModel):
     offset: int = 0
     #: Only these records (a quality problem's, or a person's pick).
     ids: list[str] | None = PField(default=None, max_length=5000)
+    #: The rows as they were at the end of a past day (plan 2026-12-27 part 3).
+    as_at: str | None = None
 
 
 @router.post("/explore")
@@ -236,7 +238,8 @@ async def explore(org_id: uuid.UUID, body: ExploreIn, user: PlatformUser = Depen
     copied = _copied(ctx.manifest, record.app, record.table).get("fields")
     try:
         out = await asyncio.to_thread(E.rows, org_id, ctx.cat, body.record, where=body.where, sort=body.sort,
-                                      offset=body.offset, copied=copied, allowed=allowed, ids=body.ids)
+                                      offset=body.offset, copied=None if body.as_at else copied, allowed=allowed,
+                                      ids=body.ids, as_at=body.as_at)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {**out, **_freshness(ctx.manifest, record.app), "notes": allowed.notes}
@@ -273,6 +276,66 @@ async def quality_of(org_id: uuid.UUID, record_key: str, user: PlatformUser = De
     except Exception as exc:  # noqa: BLE001 — a copy that can't be read is said, never a 500
         raise HTTPException(status_code=409, detail="Its copy could not be read; refresh the data and try again.") from exc
     return {**out, "can_fix": A.allowed_to(c.who, c.settings, "writers") and not record.app.startswith(("src_", "feed_"))}
+
+
+@router.get("/history/records/{record_key}")
+async def history_days(org_id: uuid.UUID, record_key: str, user: PlatformUser = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """The days Data Studio has kept of one kind of record (dates only)."""
+    from services.data_studio import history as H
+
+    await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    try:
+        return H.days(org_id, ctx.cat, record_key)
+    except H.HistoryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class ChangesIn(BaseModel):
+    record: str
+    since: str
+    until: str | None = None
+
+
+@router.post("/history/changes")
+async def history_changes(org_id: uuid.UUID, body: ChangesIn, user: PlatformUser = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What changed in one kind of record between two days, over the records this person may read."""
+    from services.data_studio import history as H
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    if ctx.cat.record(body.record) is None:
+        raise HTTPException(status_code=404, detail="There is no such record type in your data.")
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(H.changes, org_id, ctx.cat, body.record, since=body.since, until=body.until,
+                                       allowed=allowed)
+    except H.HistoryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class StoryIn(BaseModel):
+    record: str
+    id: str
+
+
+@router.post("/history/record")
+async def history_record(org_id: uuid.UUID, body: StoryIn, user: PlatformUser = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """One record across the days kept: each day something about it changed, and what."""
+    from services.data_studio import history as H
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    if ctx.cat.record(body.record) is None:
+        raise HTTPException(status_code=404, detail="There is no such record type in your data.")
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(H.story, org_id, ctx.cat, body.record, body.id, allowed=allowed)
+    except H.HistoryProblem as exc:
+        raise HTTPException(status_code=404 if "not one you can see" in str(exc) else 422, detail=str(exc)) from exc
 
 
 class QueryIn(BaseModel):

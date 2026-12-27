@@ -530,7 +530,10 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
             window = "all"
         period = {"field": f.name, "window": window, "range": rng}
 
+    as_at = _check_as_at(q.get("as_at"))
     compare = _check_compare(q.get("compare"), period, measures, dims, columns)
+    if isinstance(compare, dict) and compare.get("as_at") and as_at and compare["as_at"] >= as_at:
+        raise QueryProblem("Compare with a day before the one this report is as at.")
     if matrix and compare:
         raise QueryProblem("A matrix is not set beside an earlier period; take out the comparison, or show it as a table.")
 
@@ -568,6 +571,8 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         out["columns"] = columns
     if compare:
         out["compare"] = compare
+    if as_at:
+        out["as_at"] = as_at
     return Checked(record, out, used_terms, said, measure_where, rates)
 
 
@@ -636,13 +641,31 @@ def tone_of(rules: list[dict[str, Any]], measure: str, v: Any) -> str | None:
     return None
 
 
+def _check_as_at(raw: Any) -> str | None:
+    """A past day the records are read as at (plan 2026-12-27 part 3), as YYYY-MM-DD, or None for now."""
+    if raw in (None, "", False):
+        return None
+    d = _date(raw)
+    if d is None:
+        raise QueryProblem("“As at” needs a day, like 2026-11-30.")
+    if d >= dt.date.today():
+        return None                      # today or later is now
+    return d.isoformat()
+
+
 def _check_compare(raw: Any, period: dict[str, Any] | None, measures: list[dict[str, Any]],
                    dims: list[dict[str, Any]], columns: list[str]) -> Any:
-    """`"previous_period"`, `"last_year"` or `{"target": n}`, or a QueryProblem saying what it needs."""
+    """`"previous_period"`, `"last_year"`, `{"target": n}` or `{"as_at": day}`, or a QueryProblem saying what it
+    needs."""
     if raw in (None, "", False):
         return None
     if columns or not measures:
         raise QueryProblem("Only a report that adds things up can be compared; a list of records cannot.")
+    if isinstance(raw, dict) and "as_at" in raw:
+        day = _check_as_at(raw.get("as_at"))
+        if day is None:
+            raise QueryProblem("Compare with how it was on a day before today, like 2026-11-30.")
+        return {"as_at": day}
     if isinstance(raw, dict) and "target" in raw:
         try:
             target = float(raw["target"])
@@ -746,15 +769,27 @@ def _with_comparison(org_id: Any, cat: Catalogue, checked: "Checked", allowed: A
     cmp_ = checked.q["compare"]
     measures = [c for c in cols if c["role"] == "measure"]
     first_m = next(i for i, c in enumerate(cols) if c["role"] == "measure")
-    if isinstance(cmp_, dict):
+    if isinstance(cmp_, dict) and "target" in cmp_:
         target = cmp_["target"]
         extra = [{"key": f"{measures[0]['key']}__target", "label": "Target", "kind": measures[0]["kind"], "role": "compare"},
                  {"key": f"{measures[0]['key']}__change", "label": "Against the target", "kind": "percent", "role": "compare"}]
         out = [r + [target, _pct(r[first_m], target)] for r in rows]
         return cols + extra, out, f"compared with a target of {target:,.2f}".rstrip("0").rstrip(".")
-    plo, phi, said = comparison_period(checked.q["period"], cmp_, today)
     q2 = copy.deepcopy(checked.q)
-    q2["period"] = {"field": checked.q["period"]["field"], "window": None, "range": {"from": plo.isoformat(), "to": phi.isoformat()}}
+    q2.pop("compare", None)
+    if isinstance(cmp_, dict):
+        # the same report, read as the copy held it at the end of an earlier day; the same dates, not moved with it
+        day = dt.date.fromisoformat(cmp_["as_at"])
+        p = checked.q.get("period")
+        if p and p.get("window") not in (None, "all"):
+            lo, hi = window_range(p["window"], as_of(checked.q) or today)
+            q2["period"] = {"field": p["field"], "window": None, "range": {"from": lo and lo.isoformat(), "to": hi and hi.isoformat()}}
+        q2["as_at"] = cmp_["as_at"]
+        said = f"as it was on {day:%d %b %Y}"
+        plo = phi = None
+    else:
+        plo, phi, said = comparison_period(checked.q["period"], cmp_, as_of(checked.q) or today)
+        q2["period"] = {"field": checked.q["period"]["field"], "window": None, "range": {"from": plo.isoformat(), "to": phi.isoformat()}}
     c2 = Checked(checked.record, q2, checked.terms, checked.said, checked.measure_where, checked.rates)
     sql, params, _cols2, prep = compile_sql(org_id, cat, c2, allowed)
     con = duckdb.connect()
@@ -798,10 +833,17 @@ def _with_comparison(org_id: Any, cat: Catalogue, checked: "Checked", allowed: A
             prev = m[i] if m else (0 if checked.q["measures"][n]["aggregation"] in ("count", "sum", "distinct") else None)
             add += [prev, _pct(r[i], prev)]
         out.append(r + add)
+    if plo is None:
+        return cols + extra, out, f"compared with {said}"
     return cols + extra, out, f"compared with {said}: {plo:%d %b %Y} to {(phi - dt.timedelta(days=1)):%d %b %Y}"
 
 
 # ── periods ────────────────────────────────────────────────────────────────
+
+def as_of(q: dict[str, Any]) -> dt.date | None:
+    """The day a report's "this month" or "last 7 days" counts from: its as-at day, or None for today."""
+    return _date(q.get("as_at")) if q.get("as_at") else None
+
 
 def window_range(window: str, today: dt.date | None = None) -> tuple[dt.date | None, dt.date | None]:
     """[from, to) for a named window."""
@@ -860,6 +902,18 @@ def _parquet(org_id: Any, record: RecordType) -> str:
     return "read_parquet('" + store.table_ref(org_id, record.app, record.table).replace("'", "''") + "')"
 
 
+def _kept(org_id: Any, record: RecordType, as_at: str) -> str:
+    """One record type as Data Studio's copy held it at the end of `as_at` (the last day kept on or before it)."""
+    day, file_day = store.history_day(org_id, record.app, record.table, as_at)
+    if day is None:
+        if file_day is None:
+            raise QueryProblem(f"Data Studio has not kept any earlier days of {record.label} yet: it keeps one each "
+                               "day from the first “Refresh data”.")
+        raise QueryProblem(f"Data Studio has kept {record.label} since {dt.date.fromisoformat(file_day):%d %b %Y}; "
+                           "pick that day or later.")
+    return "read_parquet('" + store.history_ref(org_id, record.app, record.table, file_day).replace("'", "''") + "')"
+
+
 def label_field(record: RecordType) -> Field | None:
     """What names one row of a record type to a person: its label field, else a name or title."""
     f = record.field(record.label_field) if record.label_field else None
@@ -893,6 +947,9 @@ class _Sql:
             from services.data_studio import combined
             return combined.sql(self, record)
         if record.live:
+            if self.q.get("as_at"):
+                raise QueryProblem(f"{record.label} is read live from {record.app_name}, so Data Studio keeps no "
+                                   "earlier days of it.")
             from services.data_studio import sources
             alias = "live_" + "".join(c for c in record.app if c.isalnum())
             stmts, ref = sources.adapter(record.live["kind"]).duck(record.live["cfg"], record.live["table"], alias)
@@ -900,6 +957,14 @@ class _Sql:
                 if st not in self.setup:
                     self.setup.append(st)
             return f"(SELECT * FROM {ref})"
+        if self.q.get("as_at"):
+            try:
+                return _kept(self.org_id, record, self.q["as_at"])
+            except QueryProblem:
+                if record.key == self.record.key:
+                    raise
+                # a record this one links to, kept only since later: its names as they are now, not no answer
+                return _parquet(self.org_id, record)
         return _parquet(self.org_id, record)
 
     def restrict(self, alias: str, record: RecordType) -> str | None:
@@ -1036,7 +1101,7 @@ class _Sql:
 
     def period(self, p: dict[str, Any]) -> list[str]:
         f = self.field(p["field"])
-        lo, hi = window_range(p["window"]) if p.get("window") else (None, None)
+        lo, hi = window_range(p["window"], as_of(self.q)) if p.get("window") else (None, None)
         rng = p.get("range") or {}
         lo = rng.get("from") or lo
         hi = rng.get("to") or hi
@@ -1550,6 +1615,8 @@ def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]
     base = {"from": cq["from"], "where": where, "period": cq["period"]}
     if cq.get("calcs"):
         base["calcs"] = cq["calcs"]
+    if cq.get("as_at"):
+        base["as_at"] = cq["as_at"]                 # a past day's number opens that day's records
     if to == "down":
         dims = cq["dimensions"]
         clicked = {d["field"] for d, _ in picked}
@@ -1565,7 +1632,7 @@ def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]
         out = {**base, "measures": cq["measures"], "dimensions": new_dims,
                "sort": cq["sort"] if cq.get("sort") and cq["sort"].get("by") in keys else None,
                "limit": MAX_LIMIT, "show": "auto"}
-        if cq.get("compare") and not (isinstance(cq["compare"], dict) and len(new_dims) > 1):
+        if cq.get("compare") and not (isinstance(cq["compare"], dict) and "target" in cq["compare"] and len(new_dims) > 1):
             out["compare"] = cq["compare"]
         if cq.get("rules"):
             out["rules"] = cq["rules"]
@@ -1868,6 +1935,8 @@ def how(checked: Checked) -> str:
         text += f", with a column for each {a['bucket'] + ' of ' if a['bucket'] else ''}{f.label.lower()}"
     if q.get("show") == "matrix" and q["dimensions"]:
         text += ", with subtotals and a grand total"
+    if q.get("as_at"):
+        text += f", as the records were at the end of {dt.date.fromisoformat(q['as_at']):%d %b %Y}"
     for c in q.get("calcs") or []:
         text += f"; {c['label']} is {c['expression']}"
     used = [k for k in (q.get("params") or {}) if any(f"[{k.lower()}]" in c["expression"].lower() for c in q.get("calcs") or [])]

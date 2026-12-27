@@ -55,3 +55,10 @@ describe("a comparison the report no longer supports is dropped, never sent to b
     expect(consistent(plain)).toBe(plain);
   });
 });
+
+describe("comparing with how it was on a day (plan 2026-12-27 part 3)", () => {
+  const q = { from: { record: "r" }, measures: [{ key: "n", aggregation: "count" }] } as Parameters<typeof consistent>[0];
+  it("keeps it with no period and with groupings", () =>
+    expect(consistent({ ...q, compare: { as_at: "2026-11-30" }, dimensions: [{ field: "s" }, { field: "t" }] }).compare).toEqual({ as_at: "2026-11-30" }));
+  it("drops it for a list of records", () => expect(consistent({ ...q, compare: { as_at: "2026-11-30" }, columns: ["x"] }).compare).toBeNull());
+});

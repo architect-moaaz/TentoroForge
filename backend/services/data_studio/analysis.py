@@ -211,9 +211,10 @@ def explain(org_id: Any, cat: Any, q: dict[str, Any], *, allowed: Any = None, to
         raise Q.QueryProblem("An average, a middle value, a rate or a share can't be split into the parts that moved it; "
                              "a count or a total can.")
     mode = cq["compare"] if isinstance(cq.get("compare"), str) else "previous_period"
-    lo, hi, against = Q.comparison_period(p, mode, today)
+    lo, hi, against = Q.comparison_period(p, mode, Q.as_of(cq) or today)
     base = {"from": cq["from"], "measures": [m] if not m.get("term") else [{"key": m["key"], "term": m["term"]}],
-            "where": cq["where"], "period": p, **({"calcs": cq["calcs"]} if cq.get("calcs") else {})}
+            "where": cq["where"], "period": p, **({"calcs": cq["calcs"]} if cq.get("calcs") else {}),
+            **({"as_at": cq["as_at"]} if cq.get("as_at") else {})}
     before_p = {"field": p["field"], "window": None, "range": {"from": lo.isoformat(), "to": hi.isoformat()}}
 
     kinds: list[str] = []

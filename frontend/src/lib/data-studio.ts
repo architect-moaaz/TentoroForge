@@ -183,6 +183,8 @@ export interface ExploreRows extends Freshness {
   rows: unknown[][];
   total: number;
   offset: number;
+  /** The past day these rows are as at, or none for now. */
+  as_at?: string | null;
 }
 
 const base = (orgId: string) => `/api/orgs/${orgId}/studio`;
@@ -191,7 +193,7 @@ export const studio = {
   overview: (orgId: string) => api.get<Overview>(base(orgId)),
   refresh: (orgId: string) => api.post<{ state: string }>(`${base(orgId)}/refresh`),
   prepare: (orgId: string, shortId: string) => api.post<{ changed: string[]; state: Door; note: string }>(`${base(orgId)}/apps/${shortId}/prepare`),
-  explore: (orgId: string, body: { record: string; where?: Condition[]; sort?: { by: string; order: "asc" | "desc" } | null; offset?: number; ids?: string[] | null }) =>
+  explore: (orgId: string, body: { record: string; where?: Condition[]; sort?: { by: string; order: "asc" | "desc" } | null; offset?: number; ids?: string[] | null; as_at?: string | null }) =>
     api.post<ExploreRows>(`${base(orgId)}/explore`, body),
   ask: (orgId: string, question: string, history: { question: string; answer: string }[] = []) =>
     api.post<Answer | Clarify | Cannot>(`${base(orgId)}/ask`, { question, history }),
@@ -594,8 +596,34 @@ export const studio2 = {
   bulkPlan: (orgId: string, body: BulkAsk) => api.post<BulkPlan>(`${b2(orgId)}/bulk/plan`, body),
   bulkApply: (orgId: string, body: BulkAsk & { expect: number }) => api.post<BulkDone>(`${b2(orgId)}/bulk/apply`, body),
   bulkRecent: (orgId: string) => api.get<{ changes: BulkChange[] }>(`${b2(orgId)}/bulk/recent`),
+  historyDays: (orgId: string, record: string) => api.get<HistoryDays>(`${b2(orgId)}/history/records/${encodeURIComponent(record)}`),
+  historyChanges: (orgId: string, record: string, since: string, until?: string | null) => api.post<HistoryChanges>(`${b2(orgId)}/history/changes`, { record, since, until: until ?? null }),
+  historyRecord: (orgId: string, record: string, id: string) => api.post<RecordStory>(`${b2(orgId)}/history/record`, { record, id }),
   bulkUndo: (orgId: string, runId: string) => api.post<{ put_back: number; skipped: string[]; shown: boolean; message: string }>(`${b2(orgId)}/bulk/${runId}/undo`, {}),
 };
+
+/** A day as YYYY-MM-DD, so many days before today (by the person's own calendar). */
+export function daysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export type HistoryDays = { record: string; name: string; days: string[]; first: string | null; last: string | null;
+  keeps: { every_day_for: number; monthly_for_months: number } };
+
+export type FieldMove = { field: string; label: string; before?: unknown; after?: unknown };
+
+export type HistoryChanges = {
+  record: string; name: string; since: string; until: string | null; read_since: string | null; read_until: string | null;
+  now: number; added: number; removed: number; changed: number; words: string;
+  fields: { field: string; label: string; count: number }[];
+  sample: { id: string; name: string | null; fields: FieldMove[] }[];
+  added_sample: { id: string; name: string | null }[]; removed_sample: { id: string; name: string | null }[];
+};
+
+export type RecordStory = { record: string; id: string; first: string | null;
+  steps: { day: string; first?: boolean; added?: boolean; removed?: boolean; fields: FieldMove[] }[] };
 
 export type QualityCheck = "missing" | "not_allowed" | "broken_link" | "duplicate" | "bad_format" | "odd_date" | "unusual";
 

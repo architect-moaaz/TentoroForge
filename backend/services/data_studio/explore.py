@@ -18,15 +18,24 @@ PAGE = 100
 
 def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, Any]] | None = None,
          sort: dict[str, Any] | None = None, limit: int = PAGE, offset: int = 0,
-         copied: list[str] | None = None, allowed: Any = None, ids: list[str] | None = None) -> dict[str, Any]:
+         copied: list[str] | None = None, allowed: Any = None, ids: list[str] | None = None,
+         as_at: str | None = None) -> dict[str, Any]:
     import duckdb
 
     record = cat.record(record_key)
     if record is None:
         raise Q.QueryProblem(f"There is no “{record_key}” in your data.")
-    checked = Q.check(cat, {"from": {"record": record_key}, "where": where or []})
-    s = Q._Sql(org_id, cat, record, allowed)
+    checked = Q.check(cat, {"from": {"record": record_key}, "where": where or [], "as_at": as_at})
+    s = Q._Sql(org_id, cat, record, allowed, {"as_at": checked.q.get("as_at")} if checked.q.get("as_at") else None)
     have = set(copied) if copied is not None else None
+    if checked.q.get("as_at"):
+        # a past day holds the fields it held then: one added since is left out, not an error
+        con = duckdb.connect()
+        try:
+            Q.register(con, {"tables": {}, "setup": s.setup})
+            have = {c[0] for c in con.execute(f"DESCRIBE SELECT * FROM {s.source(record)}").fetchall()}
+        finally:
+            con.close()
     shown = [f for f in record.fields if f.kind != "id" and (f.sensitive or f.virtual or have is None or f.name in have)]
     select, cols = [], []
     for i, f in enumerate(shown):
@@ -68,4 +77,4 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
         con.close()
     return {"record": record_key, "name": record.label, "app": record.app_name, "columns": cols,
             "rows": [[Q._json(v) for v in r[:-1]] for r in data], "ids": [r[-1] for r in data],
-            "total": int(total), "offset": int(offset)}
+            "total": int(total), "offset": int(offset), "as_at": checked.q.get("as_at")}

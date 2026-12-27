@@ -138,6 +138,9 @@ def to_spec(cat: Any, doc: dict, report: dict[str, Any], *, label: str, versions
     if q.get("compare"):
         raise NotForAnApp("It compares with an earlier period, which an app's chart doesn't do yet. "
                           "Make a board and put it on the page instead.")
+    if q.get("as_at"):
+        raise NotForAnApp("It reads the records as they were on a past day, and an app's chart reads them as they are. "
+                          "Make a board and put it on the page instead.")
     if q.get("show") in Q.SPREADS:
         raise NotForAnApp("It spreads each record's value out (a histogram or a box plot), which an app's chart doesn't "
                           "work out yet. Make a board and put it on the page instead.")
