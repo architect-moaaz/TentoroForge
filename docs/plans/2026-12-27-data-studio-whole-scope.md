@@ -13,8 +13,8 @@ first, then the other six.
 | 1 | Data quality | checks on the apps' data: empty fields, duplicates, values outside their allowed set, stale records; fixes through the app's rules | done |
 | 2 | Bulk changes | select many records in Explore and change them at once, with a preview and Undo | done |
 | 3 | History | dated snapshots of the copy, so "as at" a past day can be asked and compared | done |
-| 4 | Predictions | per-record predictions (will this customer leave, will this invoice be late) with reasons; seasonal forecasts | to do |
-| 6 | Drivers | what drives a number ("what makes customers leave"), segments that stand out | to do |
+| 4 | Predictions | per-record predictions (will this customer leave, will this invoice be late) with reasons; seasonal forecasts | done |
+| 6 | Drivers | what drives a number ("what makes customers leave"), segments that stand out | done |
 | 5 | Insights | a "this week in your data" page: what changed, what is unusual, what drives it | to do |
 
 ## Part 7 — what was built
@@ -100,4 +100,28 @@ first, then the other six.
 - Screens: the report builder has "As at" (now or a past day) and "Compare with how it was on a day". Explore has a
   history bar (kept since, "Show it as at" a day — read-only, said — and "What changed since…", with counts, the
   fields that changed and before → after) and a history button on each row for its story.
+
+## Parts 4 and 6 — what was built
+
+- A new **Predict** tab ("Understand and predict"). A person picks a kind of record and an outcome on it: a choice
+  being one value ("Status is Cancelled"), a yes/no, or a number. For a choice they tick the values that mean "not
+  decided yet" (a value like Open is ticked for them); those records are predicted for, never learned from.
+- **What goes with it** (`predict.drivers`, `POST /understand`): for each field, the values (or, for numbers and
+  dates, the quarter bands) where the outcome is far more or less common than usual — only when the difference is
+  more than chance (|z| ≥ 2), at most three per field. Then up to three groups where it is most common, from a decision
+  tree three deep, each said as its conditions with each field once ("Channel is Phone and Amount is 604 to 737").
+  Every row and group names its records and opens them in Explore.
+- **Which are likely to end that way** (`predict.predict`, `POST /predict`): gradient boosting learned from the
+  decided records. A quarter is held back first, and the result is said in plain numbers ("of the fifth it called
+  most likely, 70% had status Cancelled, against 25%"), graded good / fair / weak. Only the fields that help on the
+  held-back records are kept (permutation importance), so a field that tells nothing is not used and not named. Each
+  undecided record gets a likelihood (or an expected number) and the two or three fields that raise it most.
+- **A field that gives the answer away** — one that on its own tells the outcome almost exactly on held-back records,
+  such as a date filled in only once an order is cancelled — is left out of both, and said.
+- Only the person's rows are read (their row rules), a sensitive field is never used, a linked field is read by its
+  name, and too few records (under 30, or under 8 on either side) are said in words.
+- **Seasonal forecasts**: with two whole seasons (two years by month, eight quarters, two weeks by day), Holt-Winters
+  (level, trend and the season's pattern) is tried beside Holt's trend and used when its one-step error is at least a
+  tenth smaller; the answer then says it follows the pattern of each year (or week).
+- Nothing is written to the apps; numpy and scikit-learn were already dependencies.
 

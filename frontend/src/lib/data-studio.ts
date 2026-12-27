@@ -599,10 +599,43 @@ export const studio2 = {
   historyDays: (orgId: string, record: string) => api.get<HistoryDays>(`${b2(orgId)}/history/records/${encodeURIComponent(record)}`),
   historyChanges: (orgId: string, record: string, since: string, until?: string | null) => api.post<HistoryChanges>(`${b2(orgId)}/history/changes`, { record, since, until: until ?? null }),
   historyRecord: (orgId: string, record: string, id: string) => api.post<RecordStory>(`${b2(orgId)}/history/record`, { record, id }),
+  understand: (orgId: string, record: string, outcome: Outcome, where?: Condition[]) =>
+    api.post<Drivers>(`${b2(orgId)}/understand`, { record, outcome, where: where ?? null }),
+  predict: (orgId: string, record: string, outcome: Outcome) => api.post<Predictions>(`${b2(orgId)}/predict`, { record, outcome }),
   bulkUndo: (orgId: string, runId: string) => api.post<{ put_back: number; skipped: string[]; shown: boolean; message: string }>(`${b2(orgId)}/bulk/${runId}/undo`, {}),
 };
 
 /** A day as YYYY-MM-DD, so many days before today (by the person's own calendar). */
+// ── Understand and predict (plan 2026-12-27, parts 4 and 6) ───────────────
+
+/** What a person wants understood: a value a field can have ("Status is Cancelled"), yes/no, or a number. `open`:
+ * the values that mean it isn't decided yet, so those records are predicted for, not learned from. */
+export interface Outcome { field: string; is?: string | boolean; open?: string[] }
+
+export interface Driver { field: string; label: string; when: string; count: number; value: number; usual?: number; times: number | null; said: string; ids: string[] }
+export interface Segment { when: string[]; count: number; value: number; times: number | null; said: string; ids: string[] }
+
+export interface Drivers {
+  record: string; name: string; records: number; usual: number; usual_said: string;
+  outcome: { field: string; kind: "yes_no" | "number"; label: string; words: string };
+  drivers: Driver[]; segments: Segment[]; fields: { field: string; label: string; strength: number }[];
+  left_out: string[]; none: boolean;
+}
+
+export interface Prediction { id: string; name: string; score: number; why: { said: string; up: boolean; by: number }[] }
+
+export interface Predictions {
+  record: string; name: string; outcome: Drivers["outcome"];
+  quality: { grade: "good" | "fair" | "weak"; said: string; auc?: number; lift?: number; held_back: number };
+  left_out: string[]; learned_from: number; scored: number; likely?: number | null; rows: Prediction[];
+  weights?: { field: string; label: string; weight: number }[]; ids?: string[]; said?: string; note?: string;
+}
+
+/** The fields an outcome can be named on: a choice, a yes/no, or a number — never a sensitive one. */
+export function outcomeFields(rec: StudioRecord | undefined): StudioField[] {
+  return (rec?.fields ?? []).filter((f) => !f.sensitive && (f.kind === "choice" || f.kind === "flag" || f.kind === "number" || f.kind === "money" || f.kind === "percent"));
+}
+
 export function daysAgo(n: number): string {
   const d = new Date();
   d.setDate(d.getDate() - n);

@@ -338,6 +338,48 @@ async def history_record(org_id: uuid.UUID, body: StoryIn, user: PlatformUser = 
         raise HTTPException(status_code=404 if "not one you can see" in str(exc) else 422, detail=str(exc)) from exc
 
 
+class UnderstandIn(BaseModel):
+    record: str
+    outcome: dict[str, Any]
+    where: list[dict[str, Any]] | None = None
+    learn_from: list[dict[str, Any]] | None = None
+    predict_for: list[dict[str, Any]] | None = None
+
+
+@router.post("/understand")
+async def understand(org_id: uuid.UUID, body: UnderstandIn, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What goes with an outcome: the values with it far more or less than usual, and the groups where it is most
+    common, each with its records — over only the person's rows (plan 2026-12-27 part 6)."""
+    from services.data_studio import predict as P
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(P.drivers, org_id, ctx.cat, body.record, body.outcome, where=body.where,
+                                       allowed=allowed)
+    except P.PredictProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/predict")
+async def predict(org_id: uuid.UUID, body: UnderstandIn, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Which records are likely to have an outcome: learned from the decided ones, tried on some held back and said,
+    then the undecided ones scored, each with its reasons (plan 2026-12-27 part 4)."""
+    from services.data_studio import predict as P
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(P.predict, org_id, ctx.cat, body.record, body.outcome,
+                                       learn_from=body.learn_from, predict_for=body.predict_for, allowed=allowed)
+    except P.PredictProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 class QueryIn(BaseModel):
     query: dict[str, Any]
 
