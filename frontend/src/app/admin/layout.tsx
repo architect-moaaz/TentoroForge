@@ -66,7 +66,7 @@ function CockpitShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, logout } = useAuthStore();
   return (
-    <div className="fixed inset-0 flex overflow-clip bg-slate-50 dark:bg-slate-950">
+    <div className="fixed inset-x-0 bottom-0 top-[var(--impersonation-bar,0px)] flex overflow-clip bg-slate-50 dark:bg-slate-950">
       <aside className="flex w-[220px] flex-col border-r border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-4 dark:border-slate-800">
           <Link href="/" className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800">
