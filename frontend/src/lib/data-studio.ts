@@ -191,7 +191,7 @@ export const studio = {
   overview: (orgId: string) => api.get<Overview>(base(orgId)),
   refresh: (orgId: string) => api.post<{ state: string }>(`${base(orgId)}/refresh`),
   prepare: (orgId: string, shortId: string) => api.post<{ changed: string[]; state: Door; note: string }>(`${base(orgId)}/apps/${shortId}/prepare`),
-  explore: (orgId: string, body: { record: string; where?: Condition[]; sort?: { by: string; order: "asc" | "desc" } | null; offset?: number }) =>
+  explore: (orgId: string, body: { record: string; where?: Condition[]; sort?: { by: string; order: "asc" | "desc" } | null; offset?: number; ids?: string[] | null }) =>
     api.post<ExploreRows>(`${base(orgId)}/explore`, body),
   ask: (orgId: string, question: string, history: { question: string; answer: string }[] = []) =>
     api.post<Answer | Clarify | Cannot>(`${base(orgId)}/ask`, { question, history }),
@@ -588,6 +588,60 @@ export const studio2 = {
   undo: (orgId: string, runId: string) => api.post<{ message: string }>(`${b2(orgId)}/runs/${runId}/undo`, {}),
   editCell: (orgId: string, record: string, id: string, changes: Record<string, unknown>) => api.post<{ ok: boolean; message: string }>(`${b2(orgId)}/explore/cell`, { record, id, changes }),
   addRows: (orgId: string, record: string, rows: Record<string, unknown>[]) => api.post<{ added: number; results: { row: number; ok: boolean; message: string }[] }>(`${b2(orgId)}/explore/rows`, { record, rows }),
+  // data quality, and changing many records at once
+  quality: (orgId: string) => api.get<QualityAll>(`${b2(orgId)}/quality`),
+  qualityOf: (orgId: string, record: string) => api.get<QualityRecord & { can_fix: boolean }>(`${b2(orgId)}/quality/records/${encodeURIComponent(record)}`),
+  bulkPlan: (orgId: string, body: BulkAsk) => api.post<BulkPlan>(`${b2(orgId)}/bulk/plan`, body),
+  bulkApply: (orgId: string, body: BulkAsk & { expect: number }) => api.post<BulkDone>(`${b2(orgId)}/bulk/apply`, body),
+  bulkRecent: (orgId: string) => api.get<{ changes: BulkChange[] }>(`${b2(orgId)}/bulk/recent`),
+  bulkUndo: (orgId: string, runId: string) => api.post<{ put_back: number; skipped: string[]; shown: boolean; message: string }>(`${b2(orgId)}/bulk/${runId}/undo`, {}),
+};
+
+export type QualityCheck = "missing" | "not_allowed" | "broken_link" | "duplicate" | "bad_format" | "odd_date" | "unusual";
+
+export type QualityProblem = {
+  check: QualityCheck;
+  field: string | null;
+  label: string | null;
+  severity: "fault" | "note";
+  count: number;
+  said: string;
+  /** The records it names (up to 2,000); only on one record's check. */
+  ids?: string[];
+  fix: { kind: "set"; field: string } | { kind: "remove"; keeps: string } | null;
+  values?: [string, number][];
+  choices?: string[];
+  groups?: { value: string; count: number; ids: string[] }[];
+};
+
+export type QualityRecord = {
+  record: string; name: string; app: string;
+  rows: number | null; clean?: number; score: number | null;
+  problems: QualityProblem[]; error?: string;
+};
+
+export type QualityAll = {
+  apps: { app: string; name: string; source: boolean; rows: number; score: number | null; faults: number; records: QualityRecord[] }[];
+  rows: number; score: number | null; can_fix: boolean; notes: string[];
+};
+
+export type BulkAsk = {
+  record: string; ids?: string[] | null; where?: Condition[]; every?: boolean;
+  set?: Record<string, unknown>; remove?: boolean;
+};
+
+export type BulkPlan = {
+  record: string; name: string; app: string; app_name: string; side: string;
+  count: number; already: number; changes: Record<string, unknown>; remove: boolean;
+  sample: { id: string; name: string | null; fields: { field: string; before?: unknown; after?: unknown }[] }[];
+  more: number; warnings: string[]; words: string;
+};
+
+export type BulkDone = { run: string | null; changed: number; removed: number; refused: number; reasons: string[]; shown: boolean; message: string };
+
+export type BulkChange = {
+  id: string; words: string | null; status: string; record: string | null; side: string | null; at: string;
+  changed: number; removed: number; refused: number; undone: boolean; can_undo: boolean;
 };
 
 /** Download an export as the signed-in person (or through a link). */

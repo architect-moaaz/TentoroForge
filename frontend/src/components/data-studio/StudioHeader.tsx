@@ -38,6 +38,7 @@ export function StudioHeader({ orgId }: { orgId: string }) {
   const tabs = [
     { href: root, label: "Ask", exact: true },
     { href: `${root}/data`, label: "Your data" },
+    { href: `${root}/quality`, label: "Quality" },
     { href: `${root}/reports`, label: "Reports" },
     { href: `${root}/boards`, label: "Boards" },
     { href: `${root}/terms`, label: "Terms" },

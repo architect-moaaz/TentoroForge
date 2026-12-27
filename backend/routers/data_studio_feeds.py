@@ -29,6 +29,7 @@ from services.data_studio.aiguard import ai_thread
 from services.data_studio import door
 from services.data_studio import feeds as F
 from services.data_studio import items as I
+from services.data_studio import query as Q
 from services.data_studio import runner as R
 from services.data_studio import schedules as S
 from services.data_studio import slices, sources, store
@@ -606,3 +607,134 @@ async def add_rows(org_id: uuid.UUID, body: RowsIn, user: PlatformUser = Depends
     added = sum(x["ok"] for x in results)
     return {"results": results, "added": added, "shown": in_copy or not added,
             "note": None if (in_copy or not added) else "Added in the app. It shows in reports after the next “Refresh data”."}
+
+
+# ── changing many records at once (plan 2026-12-27, part 2) ─────────────────
+
+class BulkIn(BaseModel):
+    record: str
+    ids: list[str] | None = PField(default=None, max_length=5000)
+    where: list[dict[str, Any]] = PField(default_factory=list)
+    set: dict[str, Any] = PField(default_factory=dict)
+    remove: bool = False
+    #: Every record of the kind (that the person may read), with no filter.
+    every: bool = False
+    #: How many records the person saw in the plan; when the records have changed since, they look again.
+    expect: int | None = None
+
+
+async def _bulk_plan(org_id: uuid.UUID, user: PlatformUser, db: AsyncSession, body: BulkIn):
+    from services.data_studio import bulk as B
+
+    c, ctx, r, project, side = await _writer_for(org_id, user, db, body.record)
+    if project is None:
+        raise HTTPException(status_code=409, detail="This app is not connected, so its records can't be changed here.")
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": r.key}}])
+    try:
+        p = await asyncio.to_thread(B.plan, org_id, ctx.cat, r, ids=body.ids, where=body.where, set_=body.set,
+                                    remove=body.remove, allowed=allowed, every=body.every)
+    except (B.BulkProblem, Q.QueryProblem) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return c, r, project, side, p
+
+
+def _shown(p: dict[str, Any], side: str) -> dict[str, Any]:
+    return {**{k: v for k, v in p.items() if k != "rows"}, "side": side}
+
+
+@router.post("/bulk/plan")
+async def bulk_plan(org_id: uuid.UUID, body: BulkIn, user: PlatformUser = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What a change to many records would do, record by record. Nothing is written."""
+    _, _, project, side, p = await _bulk_plan(org_id, user, db, body)
+    return {**_shown(p, side), "app_name": project.name}
+
+
+@router.post("/bulk/apply")
+async def bulk_apply(org_id: uuid.UUID, body: BulkIn, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Make the change: each record through the app, as the person; kept so it can be undone."""
+    from services.data_studio import bulk as B
+
+    c, r, project, side, p = await _bulk_plan(org_id, user, db, body)
+    if body.expect is not None and body.expect != p["count"]:
+        raise HTTPException(status_code=409, detail=f"These records have changed since you looked: it is now {p['count']:,}, "
+                                                    f"not {body.expect:,}. Look at the change again.")
+    if not p["count"]:
+        return {"run": None, "changed": 0, "removed": 0, "refused": 0, "reasons": [], "shown": True,
+                "message": "Nothing to change: these records already say that."}
+    try:
+        out = await B.apply(db, org_id, project, r, side, c.who.email, p, c.who.user_id)
+    except B.BulkProblem as exc:
+        await db.commit()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await I.event(db, org_id, None, c.who.email, "bulk_changed", {"record": r.key, "run": out["run"], "words": out["message"],
+                                                                 "refused": out["refused"]})
+    await db.commit()
+    slices.forget(r.app)
+    return out
+
+
+@router.get("/bulk/recent")
+async def bulk_recent(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """The last changes made here: the person's own, or everyone's for an owner or admin."""
+    from sqlalchemy import select
+
+    from models.data_studio import StudioRun
+
+    c = await _ctx(org_id, user, db)
+    q = select(StudioRun).where(StudioRun.org_id == org_id, StudioRun.kind == "bulk").order_by(StudioRun.started_at.desc()).limit(20)
+    if not c.who.is_admin:
+        q = q.where(StudioRun.started_by == c.who.user_id)
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for run_ in (await db.execute(q)).scalars().all():
+        started = run_.started_at if run_.started_at.tzinfo else run_.started_at.replace(tzinfo=dt.timezone.utc)
+        out.append({"id": str(run_.id), "words": run_.message or (run_.detail or {}).get("words"), "status": run_.status,
+                    "record": (run_.detail or {}).get("record"), "side": run_.side, "at": started.isoformat(),
+                    "changed": run_.rows_changed, "removed": run_.rows_removed, "refused": run_.rows_set_aside,
+                    "undone": run_.undone_at is not None,
+                    "can_undo": run_.status == "done" and run_.undone_at is None and now - started <= dt.timedelta(days=30)
+                                and (run_.rows_changed or run_.rows_removed) > 0})
+    return {"changes": out}
+
+
+@router.post("/bulk/{run_id}/undo")
+async def bulk_undo(org_id: uuid.UUID, run_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Put back what one change did — never over a record someone has changed since; those are named."""
+    from sqlalchemy import select
+
+    from models.data_studio import StudioBatch, StudioRun
+    from services.data_studio import bulk as B
+
+    run_ = await db.get(StudioRun, run_id)
+    if run_ is None or run_.org_id != org_id or run_.kind != "bulk":
+        raise HTTPException(status_code=404, detail="No such change to undo.")
+    c, ctx, r, project, _ = await _writer_for(org_id, user, db, (run_.detail or {}).get("record") or "")
+    if run_.started_by != c.who.user_id and not c.who.is_admin:
+        raise HTTPException(status_code=403, detail="Only whoever made this change, or an admin, can undo it.")
+    if run_.undone_at is not None:
+        raise HTTPException(status_code=409, detail="This change was already undone.")
+    started = run_.started_at if run_.started_at.tzinfo else run_.started_at.replace(tzinfo=dt.timezone.utc)
+    if dt.datetime.now(dt.timezone.utc) - started > dt.timedelta(days=30):
+        raise HTTPException(status_code=409, detail="Changes can be undone for 30 days.")
+    try:
+        out = await F.undo(db, org_id, project, run_.side or "preview", c.who.email, run_)
+    except door.DoorShut as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    batches = (await db.execute(select(StudioBatch).where(StudioBatch.run_id == run_.id))).scalars().all()
+    back = {b.row_id: b.before or {} for b in batches if b.action == "changed" and b.row_id not in out["skipped"]}
+    shown = await asyncio.to_thread(B.patch_copy, org_id, r, back, set()) if back else False
+    if not out["skipped"]:
+        run_.undone_at = dt.datetime.now(dt.timezone.utc)
+    await I.event(db, org_id, None, c.who.email, "bulk_undone" if not out["skipped"] else "bulk_partly_undone",
+                  {"run": str(run_.id), **out})
+    await db.commit()
+    slices.forget(r.app)
+    names = ", ".join(out["skipped"][:10])
+    removed_back = any(b.action == "removed" for b in batches)
+    return {**out, "shown": shown and not removed_back, "message": f"Put back {out['put_back']:,} record(s)." + (
+        f" Not put back, because they were changed since: {names}." if out["skipped"] else "") + (
+        " Records added back show after the next “Refresh data”." if removed_back and out["put_back"] else "")}

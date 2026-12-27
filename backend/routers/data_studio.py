@@ -220,6 +220,8 @@ class ExploreIn(BaseModel):
     where: list[dict[str, Any]] = PField(default_factory=list)
     sort: dict[str, Any] | None = None
     offset: int = 0
+    #: Only these records (a quality problem's, or a person's pick).
+    ids: list[str] | None = PField(default=None, max_length=5000)
 
 
 @router.post("/explore")
@@ -234,10 +236,43 @@ async def explore(org_id: uuid.UUID, body: ExploreIn, user: PlatformUser = Depen
     copied = _copied(ctx.manifest, record.app, record.table).get("fields")
     try:
         out = await asyncio.to_thread(E.rows, org_id, ctx.cat, body.record, where=body.where, sort=body.sort,
-                                      offset=body.offset, copied=copied, allowed=allowed)
+                                      offset=body.offset, copied=copied, allowed=allowed, ids=body.ids)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {**out, **_freshness(ctx.manifest, record.app), "notes": allowed.notes}
+
+
+@router.get("/quality")
+async def quality(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What is wrong with the apps' data (plan 2026-12-27 part 1), over the rows this person may see."""
+    from services.data_studio import quality as QL
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    have = {r.key for r in ctx.cat.records() if not r.union and (r.live or store.has_table(org_id, r.app, r.table))}
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": k}} for k in sorted(have)])
+    out = await asyncio.to_thread(QL.check_org, org_id, ctx.cat, allowed=allowed, have=have)
+    return {**out, "can_fix": A.allowed_to(c.who, c.settings, "writers"), "notes": allowed.notes}
+
+
+@router.get("/quality/records/{record_key}")
+async def quality_of(org_id: uuid.UUID, record_key: str, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """One kind of record's problems, each with the records it names."""
+    from services.data_studio import quality as QL
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    record = ctx.cat.record(record_key)
+    if record is None or record.union:
+        raise HTTPException(status_code=404, detail="There is no such record type in your data.")
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": record_key}}])
+    try:
+        out = await asyncio.to_thread(QL.check_record, org_id, ctx.cat, record, allowed=allowed)
+    except Exception as exc:  # noqa: BLE001 — a copy that can't be read is said, never a 500
+        raise HTTPException(status_code=409, detail="Its copy could not be read; refresh the data and try again.") from exc
+    return {**out, "can_fix": A.allowed_to(c.who, c.settings, "writers") and not record.app.startswith(("src_", "feed_"))}
 
 
 class QueryIn(BaseModel):

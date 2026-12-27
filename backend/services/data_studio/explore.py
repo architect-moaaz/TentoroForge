@@ -18,7 +18,7 @@ PAGE = 100
 
 def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, Any]] | None = None,
          sort: dict[str, Any] | None = None, limit: int = PAGE, offset: int = 0,
-         copied: list[str] | None = None, allowed: Any = None) -> dict[str, Any]:
+         copied: list[str] | None = None, allowed: Any = None, ids: list[str] | None = None) -> dict[str, Any]:
     import duckdb
 
     record = cat.record(record_key)
@@ -43,6 +43,10 @@ def rows(org_id: Any, cat: Catalogue, record_key: str, *, where: list[dict[str, 
     own = s.restrict("t", record)
     if own:
         conds.append(own)
+    if ids is not None:
+        # only these records (a quality problem's, or the ones a person picked): still only those they may read
+        s.tables["pick_ids"] = sorted({str(i) for i in ids})
+        conds.append('CAST(t."id" AS VARCHAR) IN (SELECT id FROM pick_ids)')
     base = f"FROM {s.source(record)} AS t " + " ".join(s.joins)
     if conds:
         base += " WHERE " + " AND ".join(conds)

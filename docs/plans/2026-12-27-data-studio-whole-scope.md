@@ -7,15 +7,15 @@ in the most simplest and user friendly way."
 Measured against that (not only against Power BI), seven parts were missing. The owner asked for the chart kinds
 first, then the other six.
 
-| # | Part | What it adds |
-|---|------|--------------|
-| 7 | Missing chart kinds | gauge, progress ring, bullet, number cards, histogram, box plot, sankey, sunburst, tree, breakdown (decomposition) tree, network, calendar, timeline (Gantt), filled map, word cloud |
-| 1 | Data quality | checks on the apps' data: empty fields, duplicates, values outside their allowed set, stale records; fixes through the app's rules |
-| 2 | Bulk changes | select many records in Explore and change them at once, with a preview and Undo |
-| 3 | History | dated snapshots of the copy, so "as at" a past day can be asked and compared |
-| 4 | Predictions | per-record predictions (will this customer leave, will this invoice be late) with reasons; seasonal forecasts |
-| 6 | Drivers | what drives a number ("what makes customers leave"), segments that stand out |
-| 5 | Insights | a "this week in your data" page: what changed, what is unusual, what drives it |
+| # | Part | What it adds | Status |
+|---|------|--------------|--------|
+| 7 | Missing chart kinds | gauge, progress ring, bullet, number cards, histogram, box plot, sankey, sunburst, tree, breakdown (decomposition) tree, network, calendar, timeline (Gantt), filled map, word cloud | done |
+| 1 | Data quality | checks on the apps' data: empty fields, duplicates, values outside their allowed set, stale records; fixes through the app's rules | done |
+| 2 | Bulk changes | select many records in Explore and change them at once, with a preview and Undo | done |
+| 3 | History | dated snapshots of the copy, so "as at" a past day can be asked and compared | to do |
+| 4 | Predictions | per-record predictions (will this customer leave, will this invoice be late) with reasons; seasonal forecasts | to do |
+| 6 | Drivers | what drives a number ("what makes customers leave"), segments that stand out | to do |
+| 5 | Insights | a "this week in your data" page: what changed, what is unusual, what drives it | to do |
 
 ## Part 7 — what was built
 
@@ -45,3 +45,36 @@ first, then the other six.
   `test_data_studio_draws_more_ways.py` updated for the new kinds. All 571 Studio tests pass.
 - Looked at in a browser: a standalone page rendering every new kind full size and as a board tile (not the live
   Studio pages, which are served from the main checkout).
+
+## Parts 1 and 2 — what was built
+
+- `quality.check_record` checks one kind of record over the copy, only the rows the person may read, by code (never
+  a model). Faults name their records (up to 2,000; the count is always the whole count):
+  - a field the app needs, empty; a choice that is not one of its choices (case, spaces and dashes aside, as filters
+    match them), with the values found;
+  - a link to a record that is not there (skipped when the other record has no copy);
+  - the same name (the app's label field) or email, phone, reference or code twice, case and spaces aside — the
+    repeats are named, the first of each left out, so removing them keeps one;
+  - an email, phone number or web address that cannot be one (by the field's name or label);
+  - a date before 1900 or more than two years ahead; a number more than 8 robust deviations from the median (at
+    least 20 values).
+  A field the app does not need that is empty on half or more of 10+ records is a note, said and not counted.
+  Sensitive fields are never checked. The score is the share of records with no fault; `check_org` scores every
+  app and kind of record, worst first, and says (rather than fails on) a copy that cannot be read.
+- `bulk.plan` works out a change to many records — picked ids, the Explore filters, or every record — over only the
+  person's rows: each record from what to what, the ones that already say it left out, at most 5,000. A value is
+  read in the field's own kind (a choice as the app spells it, yes/no, a number, a date, a link by the other
+  record's name — asked when two share it) or refused in words; a field the app needs cannot be emptied; sensitive
+  fields cannot be set.
+- `bulk.apply` writes each record through the app's door as the person (`feeds.write`), keeping each before-value in
+  a `bulk` run, so `POST /bulk/{run}/undo` puts the whole change back (`feeds.undo`) — never over a record changed
+  since. A refusal is the app's own words. The copy shows the change, and the undo, at once.
+- Routes: `GET /quality`, `GET /quality/records/{key}`, `POST /bulk/plan`, `POST /bulk/apply` (with `expect`: a
+  change whose records changed since the person looked is refused, to look again), `GET /bulk/recent`,
+  `POST /bulk/{run}/undo` (whoever made it, or an admin, within 30 days). Changing needs the organisation's
+  "writers" permission, as editing a cell does. `POST /explore` takes `ids`.
+- Screens: a Quality tab (score per app and kind of record; each problem with "Show and fix", which opens its
+  records in Explore already picked, the change dialog starting on the problem's field; recent changes with Undo).
+  Explore (now `components/data-studio/Explore.tsx`) has a tick box per record, "select all that match", Change and
+  Remove: the dialog shows the plan before anything is written, then the result with Undo.
+
