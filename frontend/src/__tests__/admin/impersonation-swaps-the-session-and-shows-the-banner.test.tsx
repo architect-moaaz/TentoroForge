@@ -86,6 +86,10 @@ describe("acting as a person", () => {
 
     expect(el.textContent).toContain("Viewing as tester@example.com");
     expect(el.textContent).toContain("admin@tentoro.ai");
+    // The pinned org and cockpit frames start below the bar, so it hides no
+    // page's header: it says its height while it shows, and nothing after.
+    const barHeight = () => document.documentElement.style.getPropertyValue("--impersonation-bar");
+    expect(barHeight()).toMatch(/^\d+px$/);
 
     const back = el.querySelector("button")!;
     expect(back.textContent).toContain("Return to cockpit");
@@ -97,6 +101,7 @@ describe("acting as a person", () => {
     expect(sessionStorage.getItem(COCKPIT_RETURN_KEY)).toBeNull();
     expect(useAuthStore.getState().user?.email).toBe("admin@tentoro.ai");
     expect(el.textContent).toBe("");
+    expect(barHeight()).toBe("");
     expect(push).toHaveBeenCalledWith("/admin/people");
   });
 

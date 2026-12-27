@@ -144,7 +144,9 @@ function OrgLayout({
     // left white below it (forge-v3, 2026-10-09). Pinned to the viewport and
     // clipped (`clip`, not `hidden`: a hidden box can still be scrolled by
     // focus or scrollIntoView), every page scrolls inside `main` instead.
-    <div className="fixed inset-0 flex flex-col overflow-clip bg-slate-50 md:flex-row dark:bg-slate-950">
+    // Its top sits below the "Viewing as" bar while one shows: pinned at 0 the
+    // bar covered the page's own header and tabs (forge-v3, 2026-12-27).
+    <div className="fixed inset-x-0 bottom-0 top-[var(--impersonation-bar,0px)] flex flex-col overflow-clip bg-slate-50 md:flex-row dark:bg-slate-950">
       {/* On a phone: a slim bar with the menu */}
       <div className="flex shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white px-3 py-2 md:hidden dark:border-slate-800 dark:bg-slate-900">
         <button

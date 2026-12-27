@@ -56,6 +56,9 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* Room for the pinned "Viewing as" bar on pages in the flow; the org and
+     cockpit frames are pinned too and start below it themselves. */
+  padding-top: var(--impersonation-bar, 0px);
 }
 
 /* Custom scrollbar (global) */
