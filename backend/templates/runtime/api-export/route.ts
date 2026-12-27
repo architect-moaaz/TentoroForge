@@ -18,6 +18,12 @@
  *     masked: a column of `****` cannot be read, cannot be imported and
  *     cannot be explained.
  *
+ *   * THE ENGINE (`rowsForExport`): which ROWS. The read list says a role may
+ *     read an entity, not that it may read everybody's: a role scoped to its own
+ *     records downloaded the whole table (2026-12-27). Ownership, row access and
+ *     what the application hides (`app-hooks/reads.ts`) apply as on a page, and
+ *     the platform's own tables are not exported.
+ *
  * Beside the declared ones there is a floor that needs no Blueprint: nothing
  * the application AUTHENTICATES with is ever written to a spreadsheet. The
  * platform's own `users` table is not a declared entity, so no projection
@@ -31,6 +37,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { getTableName, getTableColumns, is, Table } from "drizzle-orm";
 import { auth } from "@/auth";
+import { rowsForExport } from "@/lib/data-engine";
 
 export const runtime = "nodejs";
 
@@ -87,6 +94,11 @@ async function sensitive(table: string): Promise<Set<string>> {
   } catch {
     return new Set<string>();
   }
+}
+
+/** Who is signed in, on an entity anyone may read: their own rows of it are theirs here too. */
+async function signedIn(): Promise<unknown> {
+  try { return (await auth())?.user ?? undefined; } catch { return undefined; }
 }
 
 function cell(v: unknown): string {
@@ -176,7 +188,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ entity:
   }
 
   try {
-    const rows = (await db.select().from(table).limit(MAX_ROWS)) as Record<string, unknown>[];
+    // THE ROWS THEIR PAGES WOULD SHOW THEM, and no others: ownership, tenancy and
+    // what the application hides, read by the engine. A role in the read list may
+    // read its OWN rows of the entity, not the table.
+    const rows = (await rowsForExport(table, { user: (user ?? await signedIn()) as any, via: "export" }, MAX_ROWS)) as Record<string, unknown>[] | null;
+    if (!rows) return new Response(`Unknown entity: ${entity}`, { status: 404 });
     const csv = toCsv(carry, rows);
     try {
       const audit = await import("@/lib/audit");

@@ -1319,6 +1319,29 @@ export async function scopeForTable(
 }
 
 
+/**
+ * The rows of `table` this reader may have in a file, as their pages would show
+ * them: the same ownership, and the same fields hidden. Null for a table that is
+ * no record of the application's. The export read the table itself, so a role
+ * that may read ONE of its rows downloaded everybody's (2026-12-27).
+ */
+export async function rowsForExport(
+  table: PgTableWithColumns<any>, ctx: DataEngineContext, limit: number,
+): Promise<Record<string, any>[] | null> {
+  if (!_initialized) {
+    const init = await import("./data-init");
+    await init.ensureDataEngineInitialized();
+  }
+  for (const [name, rec] of _entities) {
+    if (rec.table !== table) continue;
+    const where = allOf(await accessConditions(name, rec, ctx, "read"));
+    const q: any = db.select().from(table);
+    const rows: any[] = await (where ? q.where(where) : q).limit(limit);
+    return _hideOnRows(table, rows, ctx);
+  }
+  return null;
+}
+
 export interface QueryOptions {
   search?: string;
   searchFields?: string[];
@@ -1350,6 +1373,11 @@ const _entities: Map<string, {
 
 let _initialized = false;
 
+/** A table the platform keeps for itself, by its SQL name. */
+export function isPlatformTable(name: string | undefined): boolean {
+  return !!name && (/^_?forge_/.test(name) || name === "workflow_execution_log" || name === "workflow_tasks");
+}
+
 /**
  * Register an entity with the data engine.
  * Called once at startup for each entity.
@@ -1359,6 +1387,12 @@ export function registerEntity(
   table: PgTableWithColumns<any>,
   opts?: { slug?: string; searchFields?: string[]; aliases?: string[] }
 ) {
+  // THE PLATFORM'S OWN TABLES ARE NOT THE APPLICATION'S RECORDS. The data route
+  // registers whatever the schema exports, and an entity no page names is open
+  // to any signed-in role: the event bus, the trail and everyone's
+  // notifications answered whoever asked for them by name (2026-12-27). Their
+  // own routes read them.
+  if (isPlatformTable(getTableName(table as any))) return;
   const columns = Object.keys(table);
   const slug = opts?.slug || name.replace(/([A-Z])/g, "-$1").toLowerCase().replace(/^-/, "");
   // WHAT A SEARCH BOX SEARCHES IS DECLARED, NOT GUESSED. The Blueprint's
