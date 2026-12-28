@@ -58,9 +58,97 @@ def languages(doc: dict) -> list[str]:
     return out
 
 
+_JSX_CODE = re.compile(r"&((#((\d+)|x([\da-fA-F]+)))|(\w+));")
+
+
+def jsx_decoded(text: str) -> str:
+    """`text` with the codes JSX decodes decoded (`&apos;` → '), as `words.mjs`
+    does: the XHTML names (Python's HTML 4 list and `apos`) and `&#…;` numbers."""
+    from html.entities import name2codepoint
+
+    def one(m: re.Match) -> str:
+        num = m.group(4) or m.group(5)
+        code = int(num, 10 if m.group(4) else 16) if num else (39 if m.group(6) == "apos" else name2codepoint.get(m.group(6)))
+        return chr(code) if code is not None and 0 <= code <= 0x10FFFF else m.group(0)
+    return _JSX_CODE.sub(one, text) if "&" in text else text
+
+
+def respelled(table: dict) -> dict:
+    """A word table with each word kept under a code (`browser&apos;s`, as the
+    words reader listed it before it decoded them) under the text the page
+    shows instead, unless that text has its own translation already."""
+    out = {k: v for k, v in table.items() if jsx_decoded(k) == k}
+    for k, v in table.items():
+        out.setdefault(jsx_decoded(k), v)
+    return out
+
+
 def script_fonts(doc: dict) -> dict[str, str]:
     """`{base language: font family}` for the languages that need one."""
     return {base(t): SCRIPT_FONTS[base(t)] for t in languages(doc) if base(t) in SCRIPT_FONTS}
+
+
+#: The two parts of `src/app/tokens.css` that are the LANGUAGES', not the design's, each between its own marks
+#: so a language save writes them and nothing else (review of #98: adding a language rewrote the whole file, and
+#: an app whose file came from an older Forge got a new heading scale it had never had).
+_FACES = ("/* Languages: the faces their scripts need. Written with the app's languages; the rest of this file is the design's. */\n",
+          "/* end of the languages' faces */\n")
+_SCRIPTS = ("/* Languages: text in each language set in its script's face. */\n",
+            "/* end of the languages' scripts */\n")
+
+
+def _marked(marks: tuple[str, str], body: str) -> str:
+    return marks[0] + body + marks[1] if body else ""
+
+
+def _unmarked(text: str, marks: tuple[str, str]) -> str:
+    return re.sub(re.escape(marks[0]) + ".*?" + re.escape(marks[1]), "", text, flags=re.S)
+
+
+def fonts_import(families: list[str]) -> str:
+    """One Google Fonts `@import` for `families`, or "" for none."""
+    if not families:
+        return ""
+    query = "&".join("family=" + f.replace(" ", "+") + ":wght@400;500;600;700" for f in dict.fromkeys(families))
+    return f'@import url("https://fonts.googleapis.com/css2?{query}&display=swap");\n'
+
+
+def script_rules(scripts: dict[str, str]) -> str:
+    """Text in each language set in its script's face, wherever it appears."""
+    return "".join(
+        f':lang({tag}), :lang({tag}) h1, :lang({tag}) h2, :lang({tag}) h3, :lang({tag}) .font-heading {{\n'
+        f'  font-family: "{family}", var(--font-body, ui-sans-serif), system-ui, sans-serif;\n}}\n'
+        for tag, family in scripts.items())
+
+
+def project_script_fonts(doc: dict, app_root: str | Path) -> list[str]:
+    """The languages' part of `src/app/tokens.css`, and only that: the face each
+    language's script needs (an `@import` before the file's rules, as CSS asks)
+    and the rule that sets the language's text in it (at the end). Everything
+    outside the two marked parts is left byte for byte. A script the file
+    already loads and sets outside them, as a file written by an older Forge
+    does, is not added twice. A language taken away takes its marked part with
+    it; what an older file set for it outside the marks stays until the design's
+    own projection writes the file again (`project_design_tokens`). An app with
+    no tokens.css has nothing of the design's to keep: the design's projection
+    writes it whole, and calls this for the languages' part."""
+    path = Path(app_root) / "src" / "app" / "tokens.css"
+    if not path.is_file():
+        from services.blueprint.projection import project_design_tokens
+        return list(project_design_tokens(doc, app_root).get("files") or [])
+    try:
+        text = path.read_text("utf-8")
+    except OSError:
+        return []
+    rest = _unmarked(_unmarked(text, _FACES), _SCRIPTS)
+    need = {tag: family for tag, family in script_fonts(doc).items() if f":lang({tag})" not in rest}
+    families = [f for f in dict.fromkeys(need.values()) if "family=" + f.replace(" ", "+") + ":" not in rest]
+    at = re.match(r"(?:\s*/\*.*?\*/)*\s*", rest, flags=re.S).end()   # after the leading comments: where @import may go
+    new = rest[:at] + _marked(_FACES, fonts_import(families)) + rest[at:] + _marked(_SCRIPTS, script_rules(need))
+    if new == text:
+        return []
+    path.write_text(new, "utf-8")
+    return ["src/app/tokens.css"]
 
 
 def project_languages(doc: dict, app_root: str | Path) -> dict[str, Any]:
@@ -156,6 +244,8 @@ def _project_words(doc: dict, root: Path, tags: list[str]) -> list[str]:
     out: list[str] = []
     for tag in tags[1:]:
         table = words.get(tag) or next((v for k, v in words.items() if base(k) == base(tag)), None)
+        # A word kept under a code is shown decoded, so the page finds it (review of #98).
+        table = {**respelled(table), **table} if table else table
         rel = f"public/words/{tag}.json"
         path = root / rel
         if not table:
@@ -195,5 +285,6 @@ def page_rule(doc: dict) -> str:
     return ""
 
 
-__all__ = ["SCRIPT_FONTS", "base", "languages", "script_fonts", "project_languages", "ensure_languages_module",
+__all__ = ["SCRIPT_FONTS", "base", "languages", "script_fonts", "project_languages", "project_script_fonts",
+           "fonts_import", "script_rules", "jsx_decoded", "respelled", "ensure_languages_module",
            "page_rule"]

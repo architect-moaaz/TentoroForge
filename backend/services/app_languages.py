@@ -33,6 +33,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import subprocess
 import threading
@@ -132,7 +133,7 @@ def _app_root(output_dir: str | Path) -> Path | None:
     return root if root.is_dir() else None
 
 
-def _project(doc: dict, output_dir: str | Path, *, tokens: bool = False) -> list[str]:
+def _project(doc: dict, output_dir: str | Path, *, fonts: bool = False) -> list[str]:
     """What the app reads of its languages, written now: the preview shows
     it at once, a published app with its next publish."""
     root = _app_root(output_dir)
@@ -140,18 +141,23 @@ def _project(doc: dict, output_dir: str | Path, *, tokens: bool = False) -> list
         return []
     from services.blueprint.languages import project_languages
     files = list(project_languages(doc, root).get("files") or [])
-    if tokens:
-        from services.blueprint.projection import project_design_tokens
-        files += list(project_design_tokens(doc, root).get("files") or [])
+    if fonts:
+        # Only the faces the languages' scripts need: the rest of tokens.css is the design's, left as it is
+        # (review of #98: this rewrote the whole file, and an older app's headings changed with a language).
+        from services.blueprint.languages import project_script_fonts
+        files += project_script_fonts(doc, root)
     return files
 
 
 def _table(doc: dict, tag: str) -> dict[str, str]:
-    from services.blueprint.languages import base
+    """The word table for `tag`, each word under the text the page shows: one
+    kept under a code (`&apos;`) from before the reader decoded them is listed,
+    saved and sent under its decoded text (`languages.respelled`)."""
+    from services.blueprint.languages import base, respelled
     words = (doc.get("product") or {}).get("words") or {}
     if tag in words:
-        return dict(words[tag] or {})
-    return dict(next((v for k, v in words.items() if base(k) == base(tag)), None) or {})
+        return respelled(dict(words[tag] or {}))
+    return respelled(dict(next((v for k, v in words.items() if base(k) == base(tag)), None) or {}))
 
 
 # --------------------------------------------------------------------------- #
@@ -293,7 +299,46 @@ def _fingerprint(doc: dict, root: Path | None) -> tuple:
                 except OSError:
                     pass
     seen = {k: doc.get(k) for k in ("data", "drawnViews", "pageCode")}
-    return (newest, count, hashlib.sha1(json.dumps(seen, sort_keys=True, default=str).encode()).hexdigest())
+    # The primary language decides which of a t()'s texts is the app's own, and a new reader reads differently.
+    seen["locale"] = (doc.get("product") or {}).get("locale")
+    return (newest, count, hashlib.sha1(json.dumps(seen, sort_keys=True, default=str).encode()).hexdigest(), _reader())
+
+
+def _reader() -> str:
+    try:
+        return hashlib.sha1(str(_SCRIPT).encode() + _SCRIPT.read_bytes() + Path(__file__).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _kept(output_dir: str | Path) -> Path:
+    """Where the last read of an app's words is kept between restarts: beside its Blueprint. Reading every word
+    of a large app takes seconds (some 18,000 words, about 12 s), and it was kept only in each worker's memory,
+    so every worker paid it again after every restart (review of #98). Under `.forge/cache/`, which a download of
+    the project leaves out (`self_host.exported`): it is the platform's to rebuild, not the app's."""
+    return Path(output_dir) / ".forge" / "cache" / "languages-words-read.json"
+
+
+def _from_disk(output_dir: str | Path, mark: tuple) -> dict | None:
+    try:
+        kept = json.loads(_kept(output_dir).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(kept, dict) or kept.get("mark") != list(mark):
+        return None
+    return {"words": kept.get("words") or {}, "said": kept.get("said") or {}, "plain": frozenset(kept.get("plain") or [])}
+
+
+def _to_disk(output_dir: str | Path, mark: tuple, out: dict) -> None:
+    path = _kept(output_dir)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps({"mark": list(mark), "words": out["words"], "said": out["said"],
+                                   "plain": sorted(out["plain"])}, ensure_ascii=False), "utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        logger.warning("[languages] the read of %s's words was not kept on disk", output_dir, exc_info=True)
 
 
 def scan(output_dir: str | Path, doc: dict) -> dict:
@@ -312,6 +357,11 @@ def scan(output_dir: str | Path, doc: dict) -> dict:
         hit = _SCANNED.get(key)
         if hit and hit[0] == mark:
             return hit[1]
+    kept = _from_disk(output_dir, mark)
+    if kept is not None:
+        with _SCAN_LOCK:
+            _SCANNED[key] = (mark, kept)
+        return kept
     primary = base(languages(doc)[0])
     words: dict[str, list[str]] = {}
     said: dict[str, dict[str, str]] = {}
@@ -354,6 +404,7 @@ def scan(output_dir: str | Path, doc: dict) -> dict:
            "plain": frozenset(plain)}
     with _SCAN_LOCK:
         _SCANNED[key] = (mark, out)
+    _to_disk(output_dir, mark, out)
     return out
 
 
@@ -436,7 +487,7 @@ def set_languages(output_dir: str | Path, primary: str, others: list[str], *, as
         raise LanguagesRefused(f"These languages do not fit the Blueprint: {exc}") from exc
     said = f"Written in {first}" + (f"; can also be shown in {', '.join(rest)}." if rest else "; one language.")
     svc.commit(user_request=asked, smith_interpretation=said, before=before, affected=[])
-    files = _project(svc.doc, output_dir, tokens=True)
+    files = _project(svc.doc, output_dir, fonts=True)
     root = _app_root(output_dir)
     for gone in set(was_rest) - set(rest):
         if root is not None and (root / "public" / "words" / f"{gone}.json").is_file():

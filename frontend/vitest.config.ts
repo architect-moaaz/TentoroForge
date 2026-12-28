@@ -15,8 +15,11 @@ export default defineConfig({
     jsx: "automatic",
   },
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    alias: [
+      // The app template's files (backend/templates/app-foundation) import the app's own
+      // language list; the platform has none, so its tests are given one (app-template/).
+      { find: /^@\/lib\/languages$/, replacement: path.resolve(__dirname, "./src/__tests__/app-template/languages.ts") },
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+    ],
   },
 });

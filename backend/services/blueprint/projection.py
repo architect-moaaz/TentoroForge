@@ -2416,18 +2416,11 @@ def project_design_tokens(doc: dict, app_root: str | Path) -> dict[str, Any]:
     families = [_first_family(str(v)) for k, v in (typography or {}).items()
                 if k in ("fontFamilyBase", "fontFamilyHeading", "fontFamilyNumeric") and v]
     families = [f for f in families if f and f.lower() not in _SYSTEM_FAMILIES]
-    # A FACE FOR EACH SCRIPT THE LANGUAGES NEED. Test2's हिं rendered broken:
-    # nothing loaded a font that draws Devanagari. Text in a language is set
-    # in its script's face wherever it appears — the whole page once <html
-    # lang> is switched, and the switch's own label before that.
-    from services.blueprint.languages import script_fonts
-    scripts = script_fonts(doc)
-    families += [f for f in scripts.values() if f not in families]
-    fonts_import = ""
-    if families:
-        query = "&".join("family=" + f.replace(" ", "+") + ":wght@400;500;600;700"
-                         for f in dict.fromkeys(families))
-        fonts_import = f'@import url("https://fonts.googleapis.com/css2?{query}&display=swap");\n'
+    # A FACE FOR EACH SCRIPT THE LANGUAGES NEED (Test2's हिं rendered broken: nothing loaded a font that draws
+    # Devanagari) is written after this file, in its own marked parts, by the same step a language save uses
+    # (`languages.project_script_fonts`), so adding a language never rewrites the design's part (review of #98).
+    from services.blueprint.languages import fonts_import as _fonts_import, project_script_fonts
+    fonts_import = _fonts_import(families)
     # THE SAME GAP, ONE TOKEN OVER. `--font-size-base` was emitted right next
     # to `--font-body` and had the identical bug: nothing set the body's own
     # font-size, so picking "18 px" in the Look tab changed the variable and
@@ -2468,14 +2461,11 @@ def project_design_tokens(doc: dict, app_root: str | Path) -> dict[str, Any]:
         ".text-brand-gradient {\n  background-image: linear-gradient(135deg, "
         "hsl(var(--gradient-start, var(--primary))), hsl(var(--gradient-end, var(--accent))));\n"
         "  -webkit-background-clip: text;\n  background-clip: text;\n  color: transparent;\n}\n")
-    script_rule = "".join(
-        f':lang({tag}), :lang({tag}) h1, :lang({tag}) h2, :lang({tag}) h3, :lang({tag}) .font-heading {{\n'
-        f'  font-family: "{family}", var(--font-body, ui-sans-serif), system-ui, sans-serif;\n}}\n'
-        for tag, family in scripts.items())
-    body = (fonts_import + "html:root {\n" + "\n".join(lines) + "\n}\n" + body_rule + script_rule) if lines else (
+    body = (fonts_import + "html:root {\n" + "\n".join(lines) + "\n}\n" + body_rule) if lines else (
         "/* designSystem states no colour roles yet — the scaffold's own\n"
-        "   defaults stand rather than inventing a palette here. */\n" + fonts_import + script_rule)
+        "   defaults stand rather than inventing a palette here. */\n" + fonts_import)
     (out / "tokens.css").write_text(header + body, "utf-8")
+    project_script_fonts(doc, app_root)
 
     return {"files": ["src/app/tokens.css"], "tokens": len(lines),
             "personality": design.get("visualPersonality")}

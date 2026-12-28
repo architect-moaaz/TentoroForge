@@ -53,7 +53,8 @@ def shown_words(doc: dict) -> list[str]:
 
 def untranslated(doc: dict, tag: str) -> list[str]:
     """The drawn words `product.words[tag]` does not hold yet."""
-    have = ((doc.get("product") or {}).get("words") or {}).get(tag) or {}
+    from services.blueprint.languages import respelled
+    have = respelled(((doc.get("product") or {}).get("words") or {}).get(tag) or {})   # one kept under a code counts
     return [w for w in shown_words(doc) if w not in have]
 
 
