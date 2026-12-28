@@ -218,11 +218,29 @@ def _read(codes: list[tuple[str, str]]) -> list[tuple[str, list[str], list[dict]
     if not codes:
         return []
     items = [{"id": str(i), "code": c} for i, (_w, c) in enumerate(codes)]
-    done = subprocess.run(["node", str(_SCRIPT), "--said"], input=json.dumps(items), capture_output=True,
-                          text=True, check=True, cwd=str(_SCRIPT.parent), timeout=180)
-    got = json.loads(done.stdout or "{}")
+    try:
+        done = subprocess.run(["node", str(_SCRIPT), "--said"], input=json.dumps(items), capture_output=True,
+                              text=True, check=True, cwd=str(_SCRIPT.parent), timeout=180)
+        got = json.loads(done.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        # The reader not running is said as it is, not a server error: words, the sheet and the AI all need it.
+        raise LanguagesRefused(_unread(exc), 503) from exc
     return [(codes[int(i)][0], list(v.get("words") or []), list(v.get("said") or []))
             for i, v in got.items() if isinstance(v, dict)]
+
+
+def _unread(exc: Exception) -> str:
+    """Why the words reader did not answer, in a sentence: Node's own error line when it has one."""
+    said = ""
+    if isinstance(exc, subprocess.CalledProcessError):
+        said = next((ln.strip() for ln in (exc.stderr or "").splitlines() if "Error" in ln), "")
+    elif isinstance(exc, subprocess.TimeoutExpired):
+        said = "it took longer than 3 minutes"
+    elif isinstance(exc, FileNotFoundError):
+        said = "Node.js is not installed where Forge runs"
+    else:
+        said = type(exc).__name__
+    return f"The app's words could not be read: the words reader did not run ({said[:300]})."
 
 
 def _schema_words(root: Path | None) -> list[tuple[str, str]]:
@@ -376,7 +394,8 @@ def view(output_dir: str | Path) -> dict:
         problem = ""
     except Exception as exc:  # noqa: BLE001 — the languages are still shown
         logger.warning("[languages] the app's words could not be read for %s", output_dir, exc_info=True)
-        total, missing, problem = 0, {}, f"The app's words could not be read ({type(exc).__name__})."
+        problem = str(exc) if isinstance(exc, LanguagesRefused) else f"The app's words could not be read ({type(exc).__name__})."
+        total, missing = 0, {}
     return {"primary": rows[0], "languages": rows[1:], "max": MAX_LANGUAGES,
             "words": {"total": total, "missing": missing}, "problem": problem,
             "job": job(output_dir)}

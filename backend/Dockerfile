@@ -101,6 +101,15 @@ COPY . .
 # answered "Cannot find package '@babel/parser'" (UAT, both stacks).
 RUN cd /app/static && npm install --omit=dev --no-audit --no-fund --no-package-lock
 
+# THE WORDS READER IS NODE TOO. `services/drawn/words.mjs` reads the words an app's screens show with the
+# TypeScript parser (App settings -> Languages, Smith's translate_words). Same reason as above: declared beside
+# it in services/drawn/package.json, installed here, and asked once so an image that cannot read words fails
+# its build instead of every Languages page (forge-v3, 2026-12-28).
+RUN cd /app/services/drawn && npm install --omit=dev --no-audit --no-fund --no-package-lock --ignore-scripts \
+      --cache /tmp/npm-words && rm -rf /tmp/npm-words && \
+    echo '[{"id":"a","code":"const x = <p>{t({ en: \"Hi\", ar: \"x\" })}</p>;"}]' | node words.mjs --said \
+      | grep -qF '"said":[{"en":"Hi","ar":"x"}]'
+
 # The lab's bundle, made once here and checked to answer: the first "Test it"
 # does not wait for it, and an image whose lab cannot run fails its build.
 RUN esbuild scripts/rules/lab.ts --bundle --platform=node --format=cjs \

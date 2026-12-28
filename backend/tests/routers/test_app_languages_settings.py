@@ -128,3 +128,25 @@ async def test_only_an_admin_of_the_apps_organisation(one):
         assert (await anonymous.get(f"/api/projects/{one['id']}/languages")).status_code == 401
     finally:
         await anonymous.aclose()
+
+
+async def test_a_words_reader_that_cannot_run_is_said_not_a_server_error(auth_client, one, tmp_path_factory, monkeypatch):
+    """forge-v3, 2026-12-28: the image had no `typescript` for words.mjs. The reader as it is there: a copy with
+    nothing installed above it. The settings still open and say why; the words, the sheet and the AI answer 503
+    with the same sentence, not a 500."""
+    import shutil
+    alone = tmp_path_factory.mktemp("no-packages") / "words.mjs"
+    shutil.copy(L._SCRIPT, alone)
+    base = f"/api/projects/{one['id']}/languages"
+    assert (await auth_client.put(base, json={"primary": "en", "others": ["ar"]})).status_code == 200
+    L._SCANNED.clear()
+    monkeypatch.setattr(L, "_SCRIPT", alone)
+
+    r = await auth_client.get(base)
+    assert r.status_code == 200, r.text
+    said = r.json()["problem"]
+    assert said.startswith("The app's words could not be read: the words reader did not run (") and "typescript" in said
+    for method, path in (("GET", "/ar/words"), ("GET", "/sheet"), ("POST", "/translate")):
+        got = await auth_client.request(method, base + path, json={"languages": ["ar"]} if method == "POST" else None)
+        assert got.status_code == 503, (path, got.status_code, got.text)
+        assert got.json()["detail"] == said, path
