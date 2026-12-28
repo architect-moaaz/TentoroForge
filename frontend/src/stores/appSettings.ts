@@ -5,7 +5,8 @@ import { create } from "zustand";
  * on one section, and the project page opens it.
  */
 export type AppSettingsSection =
-  | "domains" | "publishing" | "connections" | "assistants" | "api-keys" | "embeds" | "emails" | "sign-in";
+  | "domains" | "publishing" | "connections" | "assistants" | "api-keys" | "embeds" | "emails" | "sign-in"
+  | "languages";
 
 interface AppSettingsState {
   section: AppSettingsSection;

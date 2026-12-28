@@ -83,7 +83,7 @@ export function useLanguage(): { lang: string; setLang: (tag: string) => void; l
   return { lang, setLang, languages: LANGUAGES };
 }
 
-// THE DESIGN'S OWN WORDS. A drawn screen (`services/drawn`) shows its words as
+// THE APP'S WORDS. A drawn screen (`services/drawn`) shows its words as
 // they were drawn, in the language they were drawn in: the DITANS sidebar,
 // headings and labels stayed English when the person chose Arabic
 // (wzml1sa6, 2026-10-31). `product.words` holds them in each other language,
@@ -174,44 +174,103 @@ function sayAll(root: Element, words: Record<string, string> | null): boolean {
   return waiting;
 }
 
-/** Every text of the page in the chosen language, from the design's word table. */
+// ONE WATCHER FOR THE PAGE. The table is every app's now, not a drawn one's
+// alone (App settings → Languages, 2026-12-28): the frame's switch, the public
+// frame, the drawn frame and the sign-in forms each mount `DrawnWords`, and a
+// page may show several of them at once. They share one watcher for the
+// chosen language; the last to go stops it.
+let watcher: { lang: string; holders: number; stop: () => void } | null = null;
+// Nothing was ever shown in another language: in the primary one there is nothing to put back.
+let translated = false;
+
+function startWatching(lang: string): () => void {
+  let words: Record<string, string> | null = null;
+  let live = true;
+  let queued = 0;
+  let waits = 0;   // half-second looks at a page still hydrating: 30s at most
+  const again = (ms = 30) => {
+    if (queued) return;
+    queued = window.setTimeout(() => {
+      queued = 0;
+      // A part streamed in is hydrated without changing the page, so nothing
+      // says when it is ready: while some is not, look again.
+      if (live && sayAll(document.body, words) && ++waits < 60) again(500);
+    }, ms);
+  };
+  const watch = new MutationObserver(() => again());
+  (lang === PRIMARY ? Promise.resolve(null) : wordTable(lang)).then((table) => {
+    if (!live) return;
+    words = table && Object.keys(table).length ? table : null;
+    if (!words && !translated) return;   // nothing to show, nothing to put back
+    if (words) translated = true;
+    if (sayAll(document.body, words)) again(500);
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true,
+                                   attributes: true, attributeFilter: SPOKEN });
+  });
+  return () => {
+    live = false;
+    watch.disconnect();
+    if (queued) window.clearTimeout(queued);
+  };
+}
+
+function holdWatcher(lang: string): () => void {
+  if (watcher && watcher.lang === lang) {
+    watcher.holders += 1;
+  } else {
+    watcher?.stop();
+    watcher = { lang, holders: 1, stop: startWatching(lang) };
+  }
+  const mine = watcher;
+  return () => {
+    if (watcher !== mine) return;          // a newer language took over already
+    mine.holders -= 1;
+    if (mine.holders <= 0) {
+      mine.stop();
+      watcher = null;
+    }
+  };
+}
+
+/** Every text of the page in the chosen language, from the app's word table. */
 export function DrawnWords() {
   const { lang } = useLanguage();
-  React.useEffect(() => {
-    let words: Record<string, string> | null = null;
-    let live = true;
-    let queued = 0;
-    let waits = 0;   // half-second looks at a page still hydrating: 30s at most
-    const again = (ms = 30) => {
-      if (queued) return;
-      queued = window.setTimeout(() => {
-        queued = 0;
-        // A part streamed in is hydrated without changing the page, so nothing
-        // says when it is ready: while some is not, look again.
-        if (live && sayAll(document.body, words) && ++waits < 60) again(500);
-      }, ms);
-    };
-    const watch = new MutationObserver(() => again());
-    (lang === PRIMARY ? Promise.resolve(null) : wordTable(lang)).then((table) => {
-      if (!live) return;
-      words = table && Object.keys(table).length ? table : null;
-      if (sayAll(document.body, words)) again(500);
-      watch.observe(document.body, { subtree: true, childList: true, characterData: true,
-                                     attributes: true, attributeFilter: SPOKEN });
-    });
-    return () => {
-      live = false;
-      watch.disconnect();
-      if (queued) window.clearTimeout(queued);
-    };
-  }, [lang]);
+  React.useEffect(() => holdWatcher(lang), [lang]);
   return null;
+}
+
+/** The app's word table for the chosen language, once it is read; null in the primary language. */
+function useWordTable(lang: string): Record<string, string> | null {
+  const [table, setTable] = React.useState<Record<string, string> | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    if (lang === PRIMARY) {
+      setTable(null);
+      return;
+    }
+    wordTable(lang).then((t) => { if (live) setTable(t && Object.keys(t).length ? t : null); });
+    return () => { live = false; };
+  }, [lang]);
+  return table;
+}
+
+/** A string in the chosen language: the word table's translation of its primary
+ *  text first — what the app's owner set in App settings → Languages — then
+ *  the page's own, as `pick`. */
+export function say(text: Text, lang: string, table: Record<string, string> | null): string {
+  if (table && lang !== PRIMARY) {
+    const own = typeof text === "string" ? text : (text[PRIMARY] ?? text[base(PRIMARY)]);
+    const hit = own ? table[squeeze(own)] : undefined;
+    if (hit) return hit;
+  }
+  return pick(text, lang);
 }
 
 /** `const t = useT(); t({ en: "Save", hi: "सहेजें" })` */
 export function useT(): (text: Text) => string {
   const { lang } = useLanguage();
-  return React.useCallback((text: Text) => pick(text, lang), [lang]);
+  const table = useWordTable(lang);
+  return React.useCallback((text: Text) => say(text, lang, table), [lang, table]);
 }
 
 function nameOf(tag: string): string {
@@ -226,7 +285,11 @@ function nameOf(tag: string): string {
 export function LanguageSwitch({ className }: { className?: string }) {
   const { lang, setLang, languages } = useLanguage();
   if (languages.length < 2) return null;
+  // Wherever a person can switch, the page's words follow: the menu, the
+  // headings and buttons the app's word table holds (`DrawnWords`).
   return (
+    <>
+    <DrawnWords />
     <div role="group" aria-label="Language" className={["inline-flex items-center gap-0.5 rounded-md border border-border p-0.5", className].filter(Boolean).join(" ")}>
       {languages.map((l) => (
         <button
@@ -250,5 +313,6 @@ export function LanguageSwitch({ className }: { className?: string }) {
         </button>
       ))}
     </div>
+    </>
   );
 }

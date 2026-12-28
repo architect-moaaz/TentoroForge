@@ -15,6 +15,7 @@ share.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +74,7 @@ def project_languages(doc: dict, app_root: str | Path) -> dict[str, Any]:
             f"export const PRIMARY: string = {json.dumps(tags[0])};\n\n"
             "export const LANGUAGES: { tag: string; dir: \"ltr\" | \"rtl\" }[] = "
             f"{json.dumps(rows, indent=2, ensure_ascii=False)};\n")
-    files = _project_words(doc, Path(app_root), tags)
+    files = _project_words(doc, Path(app_root), tags) + _project_html(Path(app_root), rows[0])
     try:
         if path.read_text("utf-8") == text:
             return {"files": files}
@@ -81,6 +82,36 @@ def project_languages(doc: dict, app_root: str | Path) -> dict[str, Any]:
         pass
     path.write_text(text, "utf-8")
     return {"files": ["src/lib/languages.ts", *files]}
+
+
+_HTML = re.compile(r"<html\b[^>]*>")
+_LANG = re.compile(r"""\blang=(["'])[^"']*\1""")
+_DIR = re.compile(r"""\bdir=(["'])[^"']*\1""")
+
+
+def _project_html(root: Path, primary: dict) -> list[str]:
+    """The root layout's `<html lang dir>`: the primary language, as the
+    server sends every page before a choice is read. Filled once at the
+    build (`__APP_LOCALE__`), it stayed at the build's language when the
+    language was changed afterwards — an app made Arabic later kept
+    `lang="en" dir="ltr"` until the browser's own switch ran. Only the two
+    attributes are touched, and only where they are already written."""
+    rel = "src/app/layout.tsx"
+    path = root / rel
+    try:
+        text = path.read_text("utf-8")
+    except OSError:
+        return []
+    m = _HTML.search(text)
+    if not m or "__APP_LOCALE__" in m.group(0):
+        return []
+    tag = m.group(0)
+    new = _LANG.sub(f'lang="{primary["tag"]}"', tag)
+    new = _DIR.sub(f'dir="{primary["dir"]}"', new)
+    if new == tag:
+        return []
+    path.write_text(text[:m.start()] + new + text[m.end():], "utf-8")
+    return [rel]
 
 
 def _project_words(doc: dict, root: Path, tags: list[str]) -> list[str]:
