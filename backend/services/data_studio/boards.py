@@ -245,7 +245,7 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
             if drill:
                 said = []
                 for step in drill_steps(drill):
-                    d = Q.drill(cat, q2, step.get("at"), str(step.get("to") or ""))
+                    d = Q.drill(cat, q2, step.get("at"), str(step.get("to") or ""), step.get("by"))
                     q2 = d["query"]
                     said.append(d["said"])
                 out["drilled"] = "; then ".join(said)
@@ -257,6 +257,7 @@ def run(org_id: Any, cat: Catalogue, body: dict[str, Any], reports: dict[str, di
                         **({"map": res["map"]} if res.get("map") else {}),
                         **({"matrix": res["matrix"]} if res.get("matrix") else {}),
                         **({"visual": res["visual"]} if res.get("visual") else {}),
+                        **({"drill": res["drill"]} if res.get("drill") else {}),
                         "title": t.get("title") or res["columns"][-1]["label"] if res["columns"] else t.get("title")})
             if res["query"].get("rules"):
                 out["rules"] = res["query"]["rules"]

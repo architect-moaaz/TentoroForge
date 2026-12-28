@@ -160,7 +160,7 @@ export function Cards({ columns, rows, rules, compact }: P & { rules?: ColourRul
 
 // ── a histogram: how many records fall in each band of one value ───────────
 
-export function Histogram({ columns, rows, compact }: P) {
+export function Histogram({ columns, rows, compact, onPick }: P) {
   const [d, di] = cols(columns, "dimension")[0];
   const [m, mi] = cols(columns, "measure")[0];
   const edges = d.edges ?? [];
@@ -175,7 +175,9 @@ export function Histogram({ columns, rows, compact }: P) {
         {rows.map((r, k) => {
           const bh = (counts[k] / top) * (h - pad * 2);
           return (
-            <rect key={k} x={pad + band * k + 0.5} width={Math.max(1, band - 1)} y={h - pad - bh} height={bh} fill="var(--ds-s1)" fillOpacity={0.85}>
+            <rect key={k} x={pad + band * k + 0.5} width={Math.max(1, band - 1)} y={h - pad - bh} height={bh} fill="var(--ds-s1)" fillOpacity={0.85}
+              className={onPick && edges[k] ? "cursor-pointer hover:opacity-80" : undefined}
+              onClick={onPick && edges[k] ? () => onPick({ column: d, value: r[di], row: r, at: [{ field: d.key, range: [edges[k][0], edges[k][1]] }] }) : undefined}>
               <title>{`${edges[k] ? `${edge(edges[k][0], d.of)} to ${edge(edges[k][1], d.of)}` : String(r[di])}: ${counts[k].toLocaleString()} (${all ? Math.round((counts[k] / all) * 100) : 0}%)`}</title>
             </rect>
           );
@@ -673,7 +675,7 @@ function outlines(): Promise<Record<string, string>> {
   return world;
 }
 
-export function Regions({ map, m, compact }: { map: MapData; m: Column; compact: boolean }) {
+export function Regions({ map, m, d, compact, onPick }: { map: MapData; m: Column; d?: Column; compact: boolean; onPick?: OnPick }) {
   const [shapes, setShapes] = useState<Record<string, string> | null>(null);
   useEffect(() => { let on = true; outlines().then((s) => on && setShapes(s)); return () => { on = false; }; }, []);
   const by = new Map(map.points.map((p) => [p.code, p]));
@@ -684,10 +686,15 @@ export function Regions({ map, m, compact }: { map: MapData; m: Column; compact:
     <figure className="space-y-2" data-testid="regions">
       <svg role="img" aria-label={`${m.label} by country`} viewBox="0 6 360 142" className={`w-full rounded-xl bg-ds-paper ${compact ? "max-h-56" : ""}`}>
         {shapes === null && <text x={180} y={78} textAnchor="middle" className="fill-ds-ink-3" style={{ fontSize: 6 }}>Drawing the map…</text>}
-        {shapes && Object.entries(shapes).map(([code, d]) => {
+        {shapes && Object.entries(shapes).map(([code, shape]) => {
           const p = by.get(code);
           return (
-            <path key={code} d={d} fill={p ? fill(p.value) : "var(--ds-line)"} stroke="var(--ds-paper)" strokeWidth={0.25} fillRule="evenodd">
+            <path key={code} d={shape} fill={p ? fill(p.value) : "var(--ds-line)"} stroke="var(--ds-paper)" strokeWidth={0.25} fillRule="evenodd"
+              className={onPick && p && d ? "cursor-pointer hover:opacity-80" : undefined}
+              onClick={onPick && p && d ? () => {
+                const vs = p.values?.length ? p.values : [p.name];
+                onPick({ column: d, value: vs[0], row: [], at: [{ field: d.key, values: vs }] });
+              } : undefined}>
               {!code.startsWith("~") && <title>{p ? `${p.name}: ${show(p.value, m.kind)}` : code}</title>}
             </path>
           );

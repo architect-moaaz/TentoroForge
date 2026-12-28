@@ -22,7 +22,7 @@ function mergePage(all: Tile[], onPage: (t: Tile) => boolean, next: Tile[]): Til
   return [...out, ...next.filter((t) => !all.some((a) => a.id === t.id))];
 }
 import type { Picked } from "@/components/data-studio/charts";
-import { DrillView, PickBar } from "@/components/data-studio/Drill";
+import { atOf, DrillView, PickBar } from "@/components/data-studio/Drill";
 import { FilterBar } from "@/components/data-studio/FilterBar";
 import { WhatIfBar, WhatIfEditor } from "@/components/data-studio/WhatIf";
 import { useDebounced } from "@/components/data-studio/ReportBuilder";
@@ -190,7 +190,8 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
             setFilters([...current.filter((x) => x.label !== f.label), f]);
             setPicked(null);
           } : undefined}
-          onDrill={(to) => { setDrill({ tile: picked.tile, steps: [{ at: [{ field: picked.p.column.key, value: picked.p.value }], to }] }); setPicked(null); }} />
+          choices={picked.tile.drill}
+            onDrill={(to, by) => { setDrill({ tile: picked.tile, steps: [{ at: atOf(picked.p), to, ...(by ? { by } : {}) }] }); setPicked(null); }} />
       )}
       {(result?.notes ?? []).map((n) => <Notice key={n} tone="warn">{n}</Notice>)}
       {error && <Notice tone="bad">{error instanceof ApiError ? error.message : "This board could not be opened."}</Notice>}
@@ -210,8 +211,8 @@ function Board({ orgId, boardId }: { orgId: string; boardId: string }) {
       </div>
       {drill && (
         <DrillView title={drill.tile.title ?? "Drilled"} said={drillTile?.drilled} columns={drillTile?.columns} rows={drillTile?.rows}
-          chart={drillTile?.chart} loading={drilled.isFetching} error={drilled.error} depth={drill.steps.length} recordsOk={recordsOk}
-          onDrill={(at, to) => setDrill({ ...drill, steps: [...drill.steps, { at, to }] })}
+          chart={drillTile?.chart} map={drillTile?.map} matrix={drillTile?.matrix} choices={drillTile?.drill} loading={drilled.isFetching} error={drilled.error} depth={drill.steps.length} recordsOk={recordsOk}
+          onDrill={(at, to, by) => setDrill({ ...drill, steps: [...drill.steps, { at, to, ...(by ? { by } : {}) }] })}
           onBack={() => setDrill(drill.steps.length > 1 ? { ...drill, steps: drill.steps.slice(0, -1) } : null)}
           onClose={() => setDrill(null)} />
       )}

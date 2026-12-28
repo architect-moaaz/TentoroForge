@@ -411,6 +411,25 @@ def _dimension(record: RecordType, d: Any, cf: dict[str, CalcField]) -> dict[str
     return {"field": f.name, "bucket": bucket}
 
 
+#: The most levels a saved drill path goes through.
+MAX_PATH = 4
+
+
+def drill_path_of(record: RecordType, raw: Any, cf: dict[str, CalcField]) -> list[dict[str, Any]]:
+    """A report's saved drill path, checked: the groupings a click goes down through, in order, each one a grouping
+    this record can make. The same grouping twice is kept once; a date may come back finer (a year, then its months)."""
+    if raw in (None, [], ""):
+        return []
+    if not isinstance(raw, list):
+        raise QueryProblem("A drill path is a list of groupings, widest first.")
+    out: list[dict[str, Any]] = []
+    for d in raw[:MAX_PATH]:
+        g = _dimension(record, d, cf)
+        if g not in out:
+            out.append(g)
+    return out
+
+
 def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
     """The object, made safe and complete, or a QueryProblem saying why not."""
     if not isinstance(q, dict):
@@ -563,6 +582,9 @@ def check(cat: Catalogue, q: dict[str, Any]) -> Checked:
         except (TypeError, ValueError):
             raise QueryProblem("A forecast is for a number of periods ahead, like 3.") from None
         out["analyse"] = {"trend": bool(an.get("trend")), "forecast": steps}
+    path = drill_path_of(record, q.get("drill_path"), cf) if not columns else []
+    if path:
+        out["drill_path"] = path
     if calcs:
         out["calcs"] = calcs
     if params:
@@ -1389,6 +1411,8 @@ def run(org_id: Any, cat: Catalogue, q: dict[str, Any], *, allowed: Any = None, 
         chart = can[0]
     out = {"query": checked.q, "columns": cols, "rows": rows, "chart": chart, "fits": can,
            "how": how(checked)[:-1] + (f", {said}" if said else "") + "."}
+    if not checked.q.get("columns"):
+        out["drill"] = drill_choices(checked.record, checked.q)
     if cut:
         out["cut"] = True
     if chart == "custom":
@@ -1567,38 +1591,121 @@ def bucket_range(bucket: str, value: Any) -> tuple[dt.date, dt.date] | None:
     return None
 
 
-def _picked(record: RecordType, q: dict[str, Any], at: Any) -> list[tuple[dict[str, Any], Any]]:
-    """The groups a person clicked, each matched to the report's own grouping, or a QueryProblem."""
-    if not isinstance(at, list) or not at or len(at) > 2:
+#: The most groups one click names: a matrix cell's row groups and the column it sits in.
+MAX_PICKED = MATRIX_ROWS + 1
+_PLAIN = (str, int, float, bool)
+
+
+def _picked(record: RecordType, q: dict[str, Any], at: Any, spread: dict[str, Any] | None = None) -> list[tuple[dict[str, Any], Any]]:
+    """The groups a person clicked, each matched to the report's own grouping, or a QueryProblem. A group is one
+    value; `values`, several that stand for the same thing (`US` and `United States` on a map); `range`, a band of a
+    histogram ([from, to)) of the number it spreads (`spread`, its measure)."""
+    if not isinstance(at, list) or not at or len(at) > MAX_PICKED:
         raise QueryProblem("Click a bar, a slice or a cell to drill into it.")
+    groups = list(q["dimensions"]) + ([q["across"]] if q.get("across") else [])
     out = []
     for a in at:
         a = a if isinstance(a, dict) else {}
-        d = next((x for x in q["dimensions"] if x["field"] == a.get("field")), None)
+        if "range" in a:
+            rng = a.get("range")
+            if spread is None or a.get("field") != spread["field"] or not isinstance(rng, list) or len(rng) != 2 \
+                    or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in rng) or rng[0] > rng[1]:
+                raise QueryProblem("That band is not one of this histogram's.")
+            out.append(({"field": a["field"], "bucket": None, "range": True}, (rng[0], rng[1])))
+            continue
+        d = next((x for x in groups if x["field"] == a.get("field")), None)
         if d is None:
             raise QueryProblem("That point is not one of this report's groups.")
+        if "values" in a:
+            vs = a.get("values")
+            if not isinstance(vs, list) or not vs or len(vs) > 20 or not all(v is None or isinstance(v, _PLAIN) for v in vs):
+                raise QueryProblem("That point is not one of this report's groups.")
+            out.append((d, vs if len(vs) > 1 else vs[0]))
+            continue
         v = a.get("value")
-        if v is not None and not isinstance(v, (str, int, float, bool)):
+        if v is not None and not isinstance(v, _PLAIN):
             raise QueryProblem("That point is not one of this report's groups.")
         out.append((d, v))
+    if len({d["field"] for d, _ in out}) != len(out):
+        raise QueryProblem("That point is not one of this report's groups.")
     return out
 
 
-def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]:
-    """The report a click drills to: `down` into the clicked group (a date to its finer groups, a first grouping to
-    its second), or `records`, the records behind it. Conditions are only ever added, so a drill never shows more
-    than the report it came from (a link's cut and a board's filters hold). Returns the checked report and its words."""
+def _next_level(q: dict[str, Any], picked: list[tuple[dict[str, Any], Any]]) -> dict[str, Any] | None:
+    """Where a plain click goes down to: the report's saved drill path, past the deepest level clicked; else the
+    report's own next grouping when the clicked ones lead its groupings; else a date one step finer."""
+    clicked = [d for d, _ in picked]
+    path = q.get("drill_path") or []
+
+    def reached(p: dict[str, Any]) -> bool:
+        # a level is clicked when its grouping is, a date at that step or a finer one
+        return any(d["field"] == p["field"] and not (p.get("bucket") and d.get("bucket") and _finer(d["bucket"], p["bucket"]))
+                   for d in clicked)
+    if path:
+        at = max((i for i, p in enumerate(path) if reached(p)), default=-1)
+        for p in path[at + 1:]:
+            if not reached(p):
+                return p
+    dims = q["dimensions"]
+    if len(clicked) < len(dims) and [d["field"] for d in dims[:len(clicked)]] == [d["field"] for d in clicked]:
+        return dims[len(clicked)]                       # the clicked first groups, broken down by the next
+    across = q.get("across")
+    if across and across.get("bucket") in FINER and any(d is across for d in clicked):
+        return {"field": across["field"], "bucket": FINER[across["bucket"]]}      # a matrix cell under a date: its finer steps
+    dated = [d for d in clicked if d.get("bucket") in FINER]
+    if dated and len(clicked) == len(dims) and dims and dims[0].get("bucket") in FINER:
+        return {"field": dims[0]["field"], "bucket": FINER[dims[0]["bucket"]]}
+    return None
+
+
+_STEPS = ("year", "quarter", "month", "week", "day")
+#: The most groupings offered to drill down by.
+MAX_DRILL_BY = 40
+
+
+def drill_choices(record: RecordType, q: dict[str, Any]) -> dict[str, Any]:
+    """What a click on this report can be broken down by — every field of its record a report can group by, the
+    sensitive ones never — and its saved drill path, each level with its label, so a screen can name them."""
+    by = [{"field": f.name, "label": f.label, "kind": f.kind} for f in record.fields
+          if not f.sensitive and f.kind in ("date", "time", "flag", "choice", "link", "text") and f.name != "id"]
+    path = []
+    for p in q.get("drill_path") or []:
+        f = lookup(record, q, p["field"])
+        path.append({**p, "label": f.label if f else p["field"]})
+    return {"by": by[:MAX_DRILL_BY], "path": path}
+
+
+def _finer(a: str, b: str) -> bool:
+    """Whether date step `b` is finer than `a` (a month is finer than a year)."""
+    return a in _STEPS and b in _STEPS and _STEPS.index(b) > _STEPS.index(a)
+
+
+def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str, by: Any = None) -> dict[str, Any]:
+    """The report a click drills to: `down` into the clicked group, broken down by `by` when the person picked a
+    grouping, else by the report's saved drill path, its own next grouping or a date's finer step; or `records`, the
+    records behind it. Conditions are only ever added, so a drill never shows more than the report it came from (a
+    link's cut and a board's filters hold). Returns the checked report and its words."""
     if to not in DRILLS:
         raise QueryProblem("Drill down, or see the records behind it.")
     checked = check(cat, q)
     cq, r = checked.q, checked.record
     if cq.get("columns"):
         raise QueryProblem("This is already a list of records.")
-    picked = _picked(r, cq, at)
+    picked = _picked(r, cq, at, spread_of(checked) if cq.get("show") == "histogram" else None)
     adds: list[dict[str, Any]] = []
     words: list[str] = []
     for d, v in picked:
         f = lookup(r, cq, d["field"])
+        if d.get("range"):
+            lo, hi = v
+            adds += [{"field": d["field"], "op": "is", "value": lo}] if lo == hi else \
+                [{"field": d["field"], "op": "gte", "value": lo}, {"field": d["field"], "op": "lt", "value": hi}]
+            words.append(f"{f.label if f else d['field']} {_short(lo)} to {_short(hi)}")
+            continue
+        if isinstance(v, list):
+            adds.append({"field": d["field"], "op": "in", "value": v})
+            words.append(f"{f.label if f else d['field']} {v[0]}")
+            continue
         if d.get("bucket"):
             rng = bucket_range(d["bucket"], v)
             if rng is None:
@@ -1618,16 +1725,19 @@ def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]
     if cq.get("as_at"):
         base["as_at"] = cq["as_at"]                 # a past day's number opens that day's records
     if to == "down":
-        dims = cq["dimensions"]
-        clicked = {d["field"] for d, _ in picked}
-        if len(dims) == 2 and clicked == {dims[0]["field"]}:
-            new_dims = [dims[1]]                                    # the clicked first group, broken down by the second
-        elif len(dims) == 1 and dims[0].get("bucket") in FINER:
-            new_dims = [{"field": dims[0]["field"], "bucket": FINER[dims[0]["bucket"]]}]
-        elif len(dims) == 2 and len(clicked) == 2 and dims[0].get("bucket") in FINER:
-            new_dims = [{"field": dims[0]["field"], "bucket": FINER[dims[0]["bucket"]]}]
+        cf = {c["key"]: CalcField(c["key"], c["label"], c["kind"], c["expression"]) for c in cq.get("calcs") or []}
+        if by not in (None, {}, ""):
+            nd = _dimension(r, by, cf)
+            for d, _ in picked:
+                if d["field"] == nd["field"] and not (d.get("bucket") and nd.get("bucket") and _finer(d["bucket"], nd["bucket"])):
+                    raise QueryProblem("That is the group you clicked; pick another way to break it down"
+                                       + (", or a finer step of its dates." if d.get("bucket") else "."))
         else:
-            raise QueryProblem("There is nothing finer to break this into. See the records behind it instead.")
+            nd = _next_level(cq, picked)
+            if nd is None:
+                raise QueryProblem("There is nothing finer to break this into. Pick what to break it down by, "
+                                   "or see the records behind it.")
+        new_dims = [{"field": nd["field"], "bucket": nd.get("bucket")}]
         keys = {m["key"] for m in cq["measures"]} | {d["field"] for d in new_dims}
         out = {**base, "measures": cq["measures"], "dimensions": new_dims,
                "sort": cq["sort"] if cq.get("sort") and cq["sort"].get("by") in keys else None,
@@ -1636,6 +1746,8 @@ def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]
             out["compare"] = cq["compare"]
         if cq.get("rules"):
             out["rules"] = cq["rules"]
+        if cq.get("drill_path"):
+            out["drill_path"] = cq["drill_path"]            # the next click goes on down the same path
         new = check(cat, out).q
         d = new["dimensions"][0]
         nf = lookup(r, cq, d["field"])
@@ -1646,6 +1758,7 @@ def drill(cat: Catalogue, q: dict[str, Any], at: Any, to: str) -> dict[str, Any]
     names: list[str] = []
     lab = label_field(r)
     for n in ([lab.name] if lab else []) + [d["field"] for d in cq["dimensions"]] + \
+             [d["field"] for d, _ in picked if d.get("range") or d is cq.get("across")] + \
              [m["field"] for m in cq["measures"] if m.get("field")]:
         if n and n not in names:
             names.append(n)

@@ -9,7 +9,7 @@ import { BoardGrid } from "@/components/data-studio/BoardGrid";
 import { filterFor, show, type BoardFilter, type BoardLook, type DrillStep, type RunResult, type Tile } from "@/lib/data-studio";
 import { themeStyle } from "@/components/data-studio/BoardLook";
 import type { Picked } from "@/components/data-studio/charts";
-import { DrillView, PickBar } from "@/components/data-studio/Drill";
+import { atOf, DrillView, PickBar } from "@/components/data-studio/Drill";
 import { Notice } from "@/components/data-studio/kit";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
@@ -82,7 +82,8 @@ function Framed({ id }: { id: string }) {
                 const f = filterFor(picked.p.column, picked.p.value)!;
                 setFilters([...filters.filter((x) => x.label !== f.label), f]); setPicked(null);
               } : undefined}
-              onDrill={(to) => { setDrill({ tile: picked.tile, steps: [{ at: [{ field: picked.p.column.key, value: picked.p.value }], to }] }); setPicked(null); }} />
+              choices={picked.tile.drill}
+            onDrill={(to, by) => { setDrill({ tile: picked.tile, steps: [{ at: atOf(picked.p), to, ...(by ? { by } : {}) }] }); setPicked(null); }} />
           )}
           <div style={themeStyle(data.layout?.theme)}>
             <BoardGrid tiles={data.tiles} onPick={(tile, p) => setPicked({ tile, p })} layout={data.layout?.layout} density={data.layout?.density}
@@ -90,9 +91,9 @@ function Framed({ id }: { id: string }) {
           </div>
           {drill && (
             <DrillView title={drill.tile.title ?? "Drilled"} said={drilled.tile?.drilled} columns={drilled.tile?.columns} rows={drilled.tile?.rows}
-              chart={drilled.tile?.chart} loading={drilled.loading} error={drilled.error ? new Error(drilled.error) : null}
+              chart={drilled.tile?.chart} map={drilled.tile?.map} matrix={drilled.tile?.matrix} choices={drilled.tile?.drill} loading={drilled.loading} error={drilled.error ? new Error(drilled.error) : null}
               depth={drill.steps.length} recordsOk={data.rows_mode === "own"}
-              onDrill={(at, to) => setDrill({ ...drill, steps: [...drill.steps, { at, to }] })}
+              onDrill={(at, to, by) => setDrill({ ...drill, steps: [...drill.steps, { at, to, ...(by ? { by } : {}) }] })}
               onBack={() => setDrill(drill.steps.length > 1 ? { ...drill, steps: drill.steps.slice(0, -1) } : null)}
               onClose={() => setDrill(null)} />
           )}

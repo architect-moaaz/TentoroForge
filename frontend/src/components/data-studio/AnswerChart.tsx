@@ -46,9 +46,9 @@ export function AnswerChart({ chart, columns, rows, compact = false, rules, onPi
   }
   const one = dims.length === 1 && measures.length === 1;
   const p = { columns, rows, compact, onPick };
-  if (chart === "matrix" && matrix) return <Matrix m={matrix} compact={compact} rules={rules} />;
+  if (chart === "matrix" && matrix) return <Matrix m={matrix} compact={compact} rules={rules} onPick={onPick} />;
   if (chart === "custom" && visual) return <CustomVisual option={visual} columns={columns} rows={rows} compact={compact} />;
-  if (chart === "regions" && map?.points.length && measures.length) return <Regions map={map} m={measures[0][0]} compact={compact} />;
+  if (chart === "regions" && map?.points.length && measures.length) return <Regions map={map} m={measures[0][0]} d={dims[0]?.[0]} compact={compact} onPick={onPick} />;
   if (chart === "map" && map?.points.length && measures.length) return <BubbleMap map={map} m={measures[0][0]} compact={compact} />;
   if (chart === "map") return <MapDots {...p} />;
   if (chart === "kpi" && measures.length && !dims.length) return <Kpi columns={columns} rows={rows} rules={rules} compact={compact} />;
@@ -149,25 +149,36 @@ function BubbleMap({ map, m, compact }: { map: MapData; m: Column; compact: bool
 /** A matrix: row groupings nested (a group opens and closes), a column per value across with a total column, each
  *  group's subtotal on its own line and the grand total last. The totals are the data's own (GROUPING SETS), so an
  *  average's subtotal is the average of its records, never the sum of the averages shown. */
-function Matrix({ m, compact, rules }: { m: MatrixData; compact: boolean; rules?: ColourRule[] }) {
+function Matrix({ m, compact, rules, onPick }: { m: MatrixData; compact: boolean; rules?: ColourRule[]; onPick?: (p: Picked) => void }) {
   const [shut, setShut] = useState<Set<string>>(new Set());
   const key = (at: unknown[]) => JSON.stringify(at);
   const hidden = (ln: MatrixLine) => ln.at.some((_, i) => i < ln.at.length - 1 && shut.has(key(ln.at.slice(0, i + 1))));
   const toggle = (at: unknown[]) => setShut((s) => { const n = new Set(s); const k = key(at); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const many = m.values.length > 1;
   const across = m.across;
-  const cell = (v: unknown, c: Column, strong = false) => {
+  // a click picks the line's row groups, and the column the cell sits under (none for a total)
+  const picked = (at: unknown[], head?: number): Picked | null => {
+    const col = head !== undefined && across ? across : m.rows[at.length - 1];
+    if (!col) return null;
+    const groups = at.map((v, i) => ({ field: m.rows[i].key, value: v }));
+    if (head !== undefined && across) groups.push({ field: across.key, value: m.heads[head] });
+    return { column: col, value: head !== undefined && across ? m.heads[head] : at[at.length - 1], row: [], at: groups,
+             deeper: head === undefined && at.length < m.rows.length };
+  };
+  const cell = (v: unknown, c: Column, strong = false, at?: unknown[], head?: number) => {
     const tone = toneOf(rules, c.key, v);
+    const p = onPick && at ? picked(at, head) : null;
     return (
-      <td className={`whitespace-nowrap px-3 ${compact ? "py-1" : "py-1.5"} text-right ${strong ? "font-semibold" : ""} ${tone ? TONE[tone] : "text-ds-ink"}`}>
+      <td className={`whitespace-nowrap px-3 ${compact ? "py-1" : "py-1.5"} text-right ${strong ? "font-semibold" : ""} ${tone ? TONE[tone] : "text-ds-ink"} ${p ? "cursor-pointer hover:bg-ds-act-soft" : ""}`}
+        onClick={p ? () => onPick!(p) : undefined}>
         {v === null || v === undefined ? <span className="text-ds-ink-3">—</span> : show(v, c.kind)}
       </td>
     );
   };
-  const cells = (line: { cells: (unknown[] | null)[]; all: unknown[] | null }, strong: boolean) => (
+  const cells = (line: { cells: (unknown[] | null)[]; all: unknown[] | null; at?: unknown[] }, strong: boolean) => (
     <>
-      {across && line.cells.map((c, h) => m.values.map((v, j) => <Fragment key={`${h}.${j}`}>{cell(c?.[j], v, strong)}</Fragment>))}
-      {m.values.map((v, j) => <Fragment key={`all.${j}`}>{cell(line.all?.[j], v, true)}</Fragment>)}
+      {across && line.cells.map((c, h) => m.values.map((v, j) => <Fragment key={`${h}.${j}`}>{cell(c?.[j], v, strong, line.at, h)}</Fragment>))}
+      {m.values.map((v, j) => <Fragment key={`all.${j}`}>{cell(line.all?.[j], v, true, line.at)}</Fragment>)}
     </>
   );
   const th = "whitespace-nowrap px-3 py-2 text-xs font-semibold text-ds-ink-2";
@@ -204,6 +215,8 @@ function Matrix({ m, compact, rules }: { m: MatrixData; compact: boolean; rules?
                       <button type="button" onClick={() => toggle(ln.at)} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-ds-act">
                         <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />{name}
                       </button>
+                    ) : onPick ? (
+                      <button type="button" onClick={() => { const p = picked(ln.at); if (p) onPick(p); }} className="hover:text-ds-act hover:underline">{name}</button>
                     ) : name}
                   </th>
                   {cells(ln, ln.total)}

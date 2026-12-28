@@ -138,7 +138,17 @@ export interface Explanation {
   splits: { label: string; share: number; top: unknown[]; groups: { group: unknown; now: number; before: number; change: number }[] }[];
 }
 /** Countries placed for the bubble map (backend places.locate). */
-export interface MapData { points: { code: string; name: string; lat: number; lng: number; value: number }[]; unplaced: string[] }
+export interface MapData {
+  /** `values`: the data's own spellings of each country ("US", "United States"), so a click drills into them all. */
+  points: { code: string; name: string; lat: number; lng: number; value: number; values?: unknown[] }[]; unplaced: string[];
+}
+
+/** What a click on an answer can be broken down by (never a sensitive field or an amount), and the drill path saved
+ *  on its report, each level named (backend query.drill_choices). A board showing its owner's numbers offers no `by`. */
+export interface DrillChoices {
+  by: { field: string; label: string; kind: FieldKind }[];
+  path: { field: string; bucket: string | null; label: string }[];
+}
 
 export interface Answer extends Freshness {
   kind: "answer";
@@ -158,6 +168,7 @@ export interface Answer extends Freshness {
   matrix?: MatrixData;
   /** A custom chart: the ECharts option as the engine cleaned and bound it (backend visuals.py). */
   visual?: Record<string, unknown>;
+  drill?: DrillChoices;
   /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
   keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
@@ -344,6 +355,7 @@ export interface Tile {
   error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;
+  drill?: DrillChoices;
   analysis?: Analysis; analyse?: { trend?: boolean; forecast?: number } | null;
   /** Board layout (plan …-beyond.md part E): the page it is on, its place on a free layout, hidden on phones. */
   page?: string; pos?: TilePos; phone?: boolean;
@@ -422,7 +434,12 @@ export interface FilterOption {
   /** On the bar at once (choices, yes/no); the rest are added from "More filters". */
   shown: boolean; tiles: number;
 }
-export interface DrillStep { at: { field: string; value: unknown }[]; to: "down" | "records" }
+/** One group a click names: a value; `values`, several that stand for one (a map's country); `range`, a
+ *  histogram's band [from, to). */
+export interface DrillAt { field: string; value?: unknown; values?: unknown[]; range?: [number, number] }
+/** What a click goes down by, when the person picked it; none, the report's own next level. */
+export interface DrillBy { field: string; bucket?: string | null }
+export interface DrillStep { at: DrillAt[]; to: "down" | "records"; by?: DrillBy }
 export interface Drill { tile: string; steps: DrillStep[] }
 
 export interface RunResult {
@@ -461,8 +478,23 @@ export function canDrillDown(columns: Column[], at: Column): boolean {
   return !!at.bucket && at.bucket in FINER;
 }
 
-/** The board filter a click stands for: the value picked, or the dates of the clicked date group. */
+/** The level a click goes down to on the report's saved drill path: the one after the deepest level clicked (a
+ *  date at that step or a finer one counts as it); null when the path has nothing past it (backend
+ *  query._next_level). `clicked`: every group the click names — a matrix cell names its row groups and its column. */
+export function nextOnPath(path: DrillChoices["path"] | undefined, clicked: { field: string; bucket?: string | null }[]): DrillChoices["path"][number] | null {
+  if (!path?.length || !clicked.length) return null;
+  const steps = ["year", "quarter", "month", "week", "day"];
+  const reached = (p: DrillChoices["path"][number]) => clicked.some((d) =>
+    p.field === d.field && !(p.bucket && d.bucket && steps.indexOf(p.bucket) > steps.indexOf(d.bucket)));
+  let i = -1;
+  path.forEach((p, k) => { if (reached(p)) i = k; });
+  return path.slice(i + 1).find((p) => !reached(p)) ?? null;
+}
+
+/** The board filter a click stands for: the value picked, or the dates of the clicked date group. A histogram's band
+ *  is not a value a board can be filtered by. */
 export function filterFor(at: Column, value: unknown): BoardFilter | null {
+  if (at.kind === "range") return null;
   if (at.bucket) {
     const r = bucketRange(at.bucket, value);
     return r ? { label: at.label, op: "between", value: r } : null;
@@ -568,8 +600,8 @@ export const studio2 = {
   /** A board's draft and published stages: turn them on or off, publish a version (the latest by default). */
   stage: (orgId: string, id: string, body: { on?: boolean; publish?: number }) => api.post<Item>(`${b2(orgId)}/items/${id}/stage`, body),
   explain: (orgId: string, query: Record<string, unknown>) => api.post<Explanation>(`${b2(orgId)}/explain`, { query }),
-  drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>
-    api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to }),
+  drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"], by?: DrillBy) =>
+    api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to, ...(by ? { by } : {}) }),
   query: (orgId: string, query: Record<string, unknown>) => api.post<Answer>(`${b2(orgId)}/query`, { query }),
   functions: (orgId: string) => api.get<{ functions: { name: string; group: string; usage: string; about: string; example: string }[]; operators: { symbol: string; about: string }[] }>(`${b2(orgId)}/functions`),
   checkFormula: (orgId: string, body: { record: string; label?: string; expression: string; calcs?: unknown[] }) =>
