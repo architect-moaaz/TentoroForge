@@ -33,7 +33,8 @@ export type LanguagesView = {
   words: { total: number; missing: Record<string, number> };
   problem: string; job: TranslationJob | null;
 };
-export type WordRow = { source: string; where: string[]; text: string; page: string; gone?: boolean };
+/** `page`: the page's own translation; `shared`: other places show the word as it is, so it is still edited here. */
+export type WordRow = { source: string; where: string[]; text: string; page: string; shared?: boolean; gone?: boolean };
 export type WordsView = { tag: string; primary: string; rows: WordRow[]; total: number; missing: number };
 
 export const languagesKey = (projectId: string) => ["app-languages", projectId];
@@ -248,7 +249,7 @@ function WordsTable({ projectId, view, tag }: { projectId: string; view: Languag
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (data?.rows ?? []).filter((r) => {
-      if (onlyMissing && (r.text || r.page || r.gone)) return false;
+      if (onlyMissing && (r.text || (r.page && !r.shared) || r.gone)) return false;
       if (!q) return true;
       return r.source.toLowerCase().includes(q) || r.text.toLowerCase().includes(q) || r.page.toLowerCase().includes(q);
     });
@@ -294,7 +295,8 @@ function WordsTable({ projectId, view, tag }: { projectId: string; view: Languag
           <tbody>
             {rows.slice(0, shown).map((r) => {
               const value = edits[r.source] ?? r.text;
-              const missing = !value.trim() && !r.page;
+              const pageOwns = !!r.page && !r.shared;
+              const missing = !value.trim() && !pageOwns;
               return (
                 <tr key={r.source} className="border-t align-top">
                   <td className="px-3 py-2">
@@ -304,7 +306,7 @@ function WordsTable({ projectId, view, tag }: { projectId: string; view: Languag
                     </div>
                   </td>
                   <td className="px-3 py-2">
-                    {r.page ? (
+                    {pageOwns ? (
                       <>
                         <div dir={rtl ? "rtl" : "ltr"} lang={tag} aria-label={`${tag} for ${r.source}`}
                           className="break-words rounded-md bg-slate-50 px-2 py-1.5 dark:bg-slate-900">{r.page}</div>
@@ -317,6 +319,12 @@ function WordsTable({ projectId, view, tag }: { projectId: string; view: Languag
                         className={input + " min-h-[2rem] resize-y " + (missing ? "border-amber-400 dark:border-amber-700" : "")}
                         placeholder="Not translated" value={value}
                         onChange={(e) => setEdits((m) => ({ ...m, [r.source]: e.target.value }))} />
+                    )}
+                    {r.shared && (
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        Some pages translate this themselves (&ldquo;{r.page}&rdquo;). This translation is shown where it appears
+                        as it is.
+                      </div>
                     )}
                   </td>
                 </tr>

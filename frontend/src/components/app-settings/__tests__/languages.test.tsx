@@ -73,6 +73,7 @@ beforeEach(() => {
       { source: "Orders", where: ["/orders"], text: "", page: "الطلبات" },
       { source: "No orders yet", where: ["/orders"], text: "", page: "" },
       { source: "Customers", where: ["Menu and frame"], text: "العملاء", page: "" },
+      { source: "Save", where: ["/orders", "Built-in parts"], text: "", page: "حفظ", shared: true },
     ],
   };
   host = document.createElement("div");
@@ -105,9 +106,14 @@ describe("LanguagesSection", () => {
     expect(orders.textContent).toBe("الطلبات");
     expect(orders.getAttribute("dir")).toBe("rtl");
     expect(host.textContent).toContain("The page translates this itself. To change it, ask Smith to edit the page.");
+    // A word one page translates and another shows as it is: still edited here, and said so.
+    const save = host.querySelector('textarea[aria-label="ar for Save"]') as HTMLTextAreaElement;
+    expect(save).not.toBeNull();
+    expect(save.value).toBe("");
+    expect(host.textContent).toContain("Some pages translate this themselves (“حفظ”)");
 
-    await click(host.querySelector('input[type="checkbox"]')!);      // missing only
-    expect(host.querySelectorAll("tbody tr").length).toBe(1);
+    await click(host.querySelector('input[type="checkbox"]')!);      // missing only: the plain word and the shared one
+    expect(host.querySelectorAll("tbody tr").length).toBe(2);
     await click(host.querySelector('input[type="checkbox"]')!);
     await setValue(host.querySelector('input[aria-label="Search words"]') as HTMLInputElement, "cust");
     expect(host.querySelectorAll("tbody tr").length).toBe(1);

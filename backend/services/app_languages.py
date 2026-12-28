@@ -279,9 +279,11 @@ def _fingerprint(doc: dict, root: Path | None) -> tuple:
 
 
 def scan(output_dir: str | Path, doc: dict) -> dict:
-    """`{"words": {text: [where…]}, "said": {base language: {text: translation}}}`
-    — every text the app shows in its own language, and what its pages say in
-    the others. Read again only when the app's files or Blueprint changed."""
+    """`{"words": {text: [where…]}, "said": {base language: {text: translation}},
+    "plain": {text…}}` — every text the app shows in its own language, what its
+    pages say in the others, and which texts are also shown somewhere as they
+    are (not through a page's own `t({...})`). Read again only when the app's
+    files or Blueprint changed."""
     from services.blueprint.languages import base, languages
     from services.drawn.words import squeeze
 
@@ -295,11 +297,14 @@ def scan(output_dir: str | Path, doc: dict) -> dict:
     primary = base(languages(doc)[0])
     words: dict[str, list[str]] = {}
     said: dict[str, dict[str, str]] = {}
+    plain: set[str] = set()
 
-    def add(text: Any, where: str) -> None:
+    def add(text: Any, where: str, *, as_is: bool = True) -> None:
         t = squeeze(text)
         if not t or not re.search(r"[^\W\d_]", t):
             return
+        if as_is:
+            plain.add(t)
         places = words.setdefault(t, [])
         if where not in places and len(places) < 4:
             places.append(where)
@@ -319,7 +324,7 @@ def scan(output_dir: str | Path, doc: dict) -> dict:
             own = next((v for k, v in obj.items() if base(k) == primary), None)
             if not own:
                 continue
-            add(own, where)
+            add(own, where, as_is=False)
             for k, v in obj.items():
                 if base(k) != primary and v:
                     said.setdefault(base(k), {}).setdefault(squeeze(own), v)
@@ -327,19 +332,30 @@ def scan(output_dir: str | Path, doc: dict) -> dict:
         add(text, where)
     for text in _choice_words(doc):
         add(text, "Choices")
-    out = {"words": dict(sorted(words.items(), key=lambda kv: kv[0].lower())), "said": said}
+    out = {"words": dict(sorted(words.items(), key=lambda kv: kv[0].lower())), "said": said,
+           "plain": frozenset(plain)}
     with _SCAN_LOCK:
         _SCANNED[key] = (mark, out)
     return out
 
 
+def page_owned(seen: dict, tag: str) -> dict[str, str]:
+    """`{text: the page's own translation}` for the words that are ONLY ever
+    shown through a page's own `t({...})` — the page's own wins there, and the
+    table changes nothing. A word one page translates itself and another shows
+    as it is ("Save" in a `t()` and on a plain button) is not: the table is
+    what translates it where it is plain (review of #98)."""
+    from services.blueprint.languages import base
+    plain = seen.get("plain") or frozenset()
+    return {w: v for w, v in (seen["said"].get(base(tag)) or {}).items() if w not in plain}
+
+
 def untranslated(output_dir: str | Path, doc: dict, tag: str) -> list[str]:
     """The words the app shows that have no translation into `tag` — none in
-    the table, none said by the page itself."""
-    from services.blueprint.languages import base
+    the table, and not said by the page itself wherever they show."""
     seen = scan(output_dir, doc)
     have = _table(doc, tag)
-    own = seen["said"].get(base(tag)) or {}
+    own = page_owned(seen, tag)
     return [w for w in seen["words"] if w not in have and w not in own]
 
 
@@ -422,19 +438,22 @@ def _other(svc: Any, tag: str) -> str:
 
 def words(output_dir: str | Path, tag: str) -> dict:
     """Every word the app shows, with its translation into `tag`: the table's
-    (`text`) and the page's own (`page`)."""
+    (`text`) and the page's own (`page`). `shared`: some pages say it in their
+    own words and others show it as it is, so the table's is what those show."""
     from services.blueprint.languages import base, languages
     svc = _load(output_dir)
     tag = _other(svc, tag)
     seen = scan(output_dir, svc.doc)
     table = _table(svc.doc, tag)
-    own = seen["said"].get(base(tag)) or {}
-    rows = [{"source": w, "where": where, "text": table.get(w, ""), "page": own.get(w, "")}
+    said = seen["said"].get(base(tag)) or {}
+    owned = page_owned(seen, tag)
+    rows = [{"source": w, "where": where, "text": table.get(w, ""), "page": said.get(w, ""),
+             **({"shared": True} if w in said and w not in owned else {})}
             for w, where in seen["words"].items()]
     # A translation kept for a word the app no longer shows stays in the table, said apart.
     kept = [{"source": w, "where": [], "text": t, "page": "", "gone": True}
             for w, t in sorted(table.items()) if w not in seen["words"]]
-    missing = sum(1 for r in rows if not r["text"] and not r["page"])
+    missing = sum(1 for r in rows if not r["text"] and (not r["page"] or r.get("shared")))
     return {"tag": tag, "primary": languages(svc.doc)[0], "rows": rows + kept, "total": len(rows), "missing": missing}
 
 
@@ -447,11 +466,10 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
         raise LanguagesRefused("Nothing to save.")
     if len(changes) > MAX_CHANGES:
         raise LanguagesRefused(f"At most {MAX_CHANGES} words can be saved at once.")
-    from services.blueprint.languages import base
     svc = _load(output_dir)
     tag = _other(svc, tag)
     table = _table(svc.doc, tag)
-    own = scan(output_dir, svc.doc)["said"].get(base(tag)) or {}
+    own = page_owned(scan(output_dir, svc.doc), tag)
     set_n = removed = skipped = 0
     for raw, text in changes.items():
         source = squeeze(raw)
@@ -501,7 +519,7 @@ def sheet(output_dir: str | Path) -> tuple[str, str]:
     tags = languages(svc.doc)
     seen = scan(output_dir, svc.doc)
     tables = {t: _table(svc.doc, t) for t in tags[1:]}
-    own = {t: seen["said"].get(base(t)) or {} for t in tags[1:]}
+    own = {t: page_owned(seen, t) for t in tags[1:]}
     buf = io.StringIO()
     out = csv.writer(buf)
     out.writerow([*tags, "Where it shows"])
@@ -626,5 +644,5 @@ def start_translation(output_dir: str | Path, tag: str = "", *, by: str = "", cl
     return job(output_dir) or {}
 
 
-__all__ = ["LanguagesRefused", "MAX_LANGUAGES", "app_lock", "tidy_tag", "scan", "untranslated", "view", "set_languages",
+__all__ = ["LanguagesRefused", "MAX_LANGUAGES", "app_lock", "page_owned", "tidy_tag", "scan", "untranslated", "view", "set_languages",
            "words", "set_words", "sheet", "read_sheet", "job", "start_translation"]

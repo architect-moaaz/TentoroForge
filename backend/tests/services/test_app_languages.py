@@ -24,6 +24,7 @@ export default function Orders() {
   return (
     <div>
       <h1>{t({ en: "Orders", ar: "الطلبات" })}</h1>
+      <button>{t({ en: "Save", ar: "حفظ" })}</button>
       <p>No orders yet</p>
       <input placeholder="Search orders" />
       <span className="text-sm">{3}</span>
@@ -59,6 +60,9 @@ def app(tmp_path: Path) -> Path:
     (root / "src/app/layout.tsx").write_text(LAYOUT, "utf-8")
     (root / "src/app/api/orders").mkdir(parents=True)
     (root / "src/app/api/orders/route.tsx").write_text('export const GET = () => <p>Server only</p>;', "utf-8")
+    # "Save" is translated by the orders page itself, and shown as it is on this built-in toolbar.
+    (root / "src/components").mkdir(parents=True)
+    (root / "src/components/Toolbar.tsx").write_text("export const Toolbar = () => <button>Save</button>;", "utf-8")
     (root / "src/schemas").mkdir(parents=True)
     (root / "src/schemas/shell.json").write_text(json.dumps({"nav": [{"label": "Customers", "href": "/customers"}]}), "utf-8")
     return tmp_path
@@ -239,3 +243,39 @@ def test_what_is_saved_while_the_model_answers_is_kept(app):
 
 def test_the_languages_writes_share_one_lock_per_app(app, tmp_path):
     assert L.app_lock(app) is L.app_lock(str(app) + "/") and L.app_lock(app) is not L.app_lock(tmp_path / "other")
+
+
+def test_a_word_one_page_translates_and_another_shows_as_it_is_stays_editable(app):
+    """Review of #98: "Save" in one page's `t({ en, ar })` and on a plain button
+    elsewhere. The page keeps its own Arabic; the plain button has only the
+    table, so the word is missing until filled, editable, saved and sent to the AI."""
+    L.set_languages(app, "en", ["ar"])
+    seen = L.scan(app, _doc(app))
+    assert "Save" in seen["plain"] and "Orders" not in seen["plain"]
+    assert L.page_owned(seen, "ar") == {"Orders": "الطلبات"}
+    rows = {r["source"]: r for r in L.words(app, "ar")["rows"]}
+    assert rows["Save"] == {"source": "Save", "where": ["/orders", "Built-in parts"], "text": "", "page": "حفظ", "shared": True}
+    assert "shared" not in rows["Orders"]
+    left = L.untranslated(app, _doc(app), "ar")
+    assert "Save" in left and "Orders" not in left
+    out = L.set_words(app, "ar", {"Save": "احفظ", "Orders": "الطلبيات"})
+    assert out["saved"] == 1 and out["skipped"] == 1                    # "Save" saved; "Orders" only in t(): skipped
+    assert _doc(app)["product"]["words"]["ar"] == {"Save": "احفظ"}
+    assert "Save" not in L.untranslated(app, _doc(app), "ar")
+    # The spreadsheet: the shared word is the table's, the page-only one the page's.
+    by = {r[0]: r for r in csv.reader(io.StringIO(L.sheet(app)[1].lstrip("\ufeff")))}
+    assert by["Save"][1] == "احفظ" and by["Orders"][1] == "الطلبات"
+
+
+def test_the_ai_is_asked_for_a_shared_word_but_not_a_page_only_one(app):
+    L.set_languages(app, "en", ["ar"])
+    asked = []
+
+    def client(*, system, user, schema):
+        sent = json.loads(user.split("\n", 1)[1])
+        asked.extend(sent)
+        return SimpleNamespace(text=json.dumps({"words": [{"source": w, "text": f"«{w}»"} for w in sent]}))
+
+    L.start_translation(app, "ar", client=client, wait=True)
+    assert "Save" in asked and "Orders" not in asked
+    assert _doc(app)["product"]["words"]["ar"]["Save"] == "«Save»"
