@@ -5,14 +5,17 @@
 // (`query.fits`). All plain SVG and elements, as AnswerChart is: the same picture everywhere it is shown.
 
 import { useState } from "react";
-import { latLng, show, toneOf, type Column, type ColourRule } from "@/lib/data-studio";
+import { latLng, show, toneOf, type Column, type ColourRule, type DrillAt } from "@/lib/data-studio";
 
 export const SERIES = Array.from({ length: 8 }, (_, i) => `var(--ds-s${i + 1})`);
 export const TONE = { good: "var(--ds-good)", warn: "var(--ds-warn)", bad: "var(--ds-bad)" } as const;
 export const TONE_SOFT = { good: "var(--ds-good-soft)", warn: "var(--ds-warn-soft)", bad: "var(--ds-bad-soft)" } as const;
 
 /** A point a person clicked: which column and which value (part B filters and drills by it). */
-export interface Picked { column: Column; value: unknown; row: unknown[] }
+/** What a click picked: the group (`column`, `value`), and, when one click names more than that group, `at` — a
+ *  matrix cell's row groups and its column, a map country's spellings, a histogram's band. `deeper`: the chart has a
+ *  finer level of its own under it (a matrix row's next row grouping). */
+export interface Picked { column: Column; value: unknown; row: unknown[]; at?: DrillAt[]; deeper?: boolean }
 export type OnPick = ((p: Picked) => void) | undefined;
 
 export const key = (v: unknown) => (v === null || v === undefined ? "" : String(v));

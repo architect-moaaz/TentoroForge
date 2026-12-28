@@ -418,6 +418,8 @@ class DrillIn(BaseModel):
     query: dict[str, Any]
     at: list[dict[str, Any]]
     to: str
+    #: {"field", "bucket"?}: what to break the clicked group down by; none, the report's own next level
+    by: dict[str, Any] | None = None
 
 
 @router.post("/drill")
@@ -427,7 +429,7 @@ async def drill(org_id: uuid.UUID, body: DrillIn, user: PlatformUser = Depends(g
     c = await _ctx(org_id, user, db)
     ctx = await R.context(db, org_id)
     try:
-        d = Q.drill(ctx.cat, body.query, body.at, body.to)
+        d = Q.drill(ctx.cat, body.query, body.at, body.to, body.by)
         allowed = await R.slice_for(db, ctx, c.reader, [d["query"]])
         out = await asyncio.to_thread(Q.run, org_id, ctx.cat, d["query"], allowed=allowed)
     except Q.QueryProblem as exc:

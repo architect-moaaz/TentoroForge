@@ -206,11 +206,19 @@ async def run_item(db: AsyncSession, org_id: uuid.UUID, item: Any, *, viewer: Re
     if drill and same and any(s.get("to") == "records" for s in B.drill_steps(drill)):
         raise Q.QueryProblem("This shows its owner's numbers, so the records behind them aren't shown here. "
                              "Drill down instead, or ask the owner.")
+    if drill and same and any(s.get("by") for s in B.drill_steps(drill)):
+        # the owner's numbers go down only the ways the report itself goes (its groupings, its saved drill path)
+        raise Q.QueryProblem("This shows its owner's numbers, so it goes down only the way its report does. "
+                             "Drill down, or ask the owner.")
     allowed = await slice_for(db, ctx, reader, queries)
     result = await asyncio.to_thread(B.run, org_id, ctx.cat, board, reports, allowed=allowed,
                                      filters=filters, period=period, cut=cut, drill=drill, page=page,
                                      params=params, switches=switches, most=most)
     apps = {r.app for r in (ctx.cat.record(((q.get("from") or {}).get("record")) or "") for q in queries) if r}
+    if same:
+        for t in result.get("tiles") or []:
+            if isinstance(t.get("drill"), dict):
+                t["drill"] = {**t["drill"], "by": []}       # nothing to pick from: see above
     result["fresh"] = fresh_text(ctx, apps)
     result["notes"] = list(dict.fromkeys(allowed.notes))
     result["rows_mode"] = "link" if cut is not None else ("same" if same else "own")

@@ -14,12 +14,12 @@ import {
   Network, SunMedium, Target, Workflow, AlignLeft,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, bucketRange, CHART_WORDS, daysAgo, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
+import { ago, bucketRange, CHART_WORDS, daysAgo, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type DrillBy, type DrillChoices, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
 import { AnswerChart, Insights, Sentence } from "@/components/data-studio/AnswerChart";
 import { canExplain, Why } from "@/components/data-studio/Why";
 import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
 import type { Picked } from "@/components/data-studio/charts";
-import { PickBar } from "@/components/data-studio/Drill";
+import { atOf, PickBar } from "@/components/data-studio/Drill";
 import { btn, Busy, Dialog, Notice } from "@/components/data-studio/kit";
 import { starter } from "@/components/data-studio/CustomVisual";
 
@@ -48,6 +48,8 @@ export type Query = {
   show?: string; limit?: number;
   /** A custom chart: an ECharts option written as JSON, bound to the answer's columns by name (`encode`). */
   visual?: Record<string, unknown> | null;
+  /** Where a click goes down to, level by level, widest first (at most four); none, the report's own groupings. */
+  drill_path?: { field: string; bucket?: string | null }[] | null;
 };
 
 /** A field or a calculation, as the builder handles it. */
@@ -157,8 +159,8 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const [pick, setPick] = useState<Picked | null>(null);
   const [back, setBack] = useState<{ query: Query; said: string }[]>([]);
   const drill = useMutation({
-    mutationFn: ({ p, to }: { p: Picked; to: "down" | "records" }) =>
-      studio2.drill(orgId, (generated ?? query) as unknown as Record<string, unknown>, [{ field: p.column.key, value: p.value }], to),
+    mutationFn: ({ p, to, by }: { p: Picked; to: "down" | "records"; by?: DrillBy }) =>
+      studio2.drill(orgId, (generated ?? query) as unknown as Record<string, unknown>, atOf(p), to, by),
     onSuccess: (a) => {
       const q = a.query as unknown as Query;
       setBack((b) => [...b, { query: generated ?? query, said: a.drilled }]);
@@ -467,6 +469,10 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
             {!listMode && <CompareWith query={query} onChange={(compare) => set({ compare })} />}
             <AsAt query={query} onChange={(as_at) => set({ as_at })} />
             <SortPicker query={query} byName={byName} onSort={(sort) => set({ sort })} listMode={listMode} />
+            {!listMode && answer?.drill && (
+              <DrillPathPicker path={query.drill_path ?? []} choices={answer.drill}
+                onChange={(drill_path) => set({ drill_path: drill_path.length ? drill_path : undefined })} />
+            )}
             {!listMode && measures.length > 0 && (
               <ColourRules rules={query.rules ?? []} values={measures.map((m) => ({ key: m.key, label: valueLabel(m, byName) }))}
                 onChange={(rules) => set({ rules: rules.length ? rules : undefined })} />
@@ -532,9 +538,9 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
           </div>
         )}
         {pick && answer && (
-          <PickBar picked={pick} columns={answer.columns} recordsOk filterLabel="Keep only this" onClose={() => setPick(null)}
-            onFilter={pick.column.role === "dimension" ? () => keepOnly(pick) : undefined}
-            onDrill={(to) => drill.mutate({ p: pick, to })} />
+          <PickBar picked={pick} columns={answer.columns} choices={answer.drill} recordsOk filterLabel="Keep only this" onClose={() => setPick(null)}
+            onFilter={pick.column.role === "dimension" && pick.column.kind !== "range" ? () => keepOnly(pick) : undefined}
+            onDrill={(to, by) => drill.mutate({ p: pick, to, by })} />
         )}
         {drill.isError && <Notice tone="warn">{drill.error instanceof ApiError ? drill.error.message : "That can’t be drilled into."}</Notice>}
         <Result orgId={orgId} answer={answer} error={error} loading={isFetching || drill.isPending} stale={stale} onGenerate={generate} listMode={listMode}
@@ -688,6 +694,35 @@ function CompareWith({ query, onChange }: { query: Query; onChange: (c: Query["c
       {c && typeof c === "object" && "as_at" in c && (
         <input type="date" aria-label="Compared with the end of" value={c.as_at} max={before}
           onChange={(e) => e.target.value && onChange({ as_at: e.target.value })} className={dayBox} />
+      )}
+    </span>
+  );
+}
+
+const PATH_MOST = 4;
+
+/** Where a click on the report goes down to, level by level: the levels so far, each one taken out with its ×, and
+ *  one more picked from the groupings the answer offers (a date by month). */
+function DrillPathPicker({ path, choices, onChange }: {
+  path: NonNullable<Query["drill_path"]>; choices: DrillChoices; onChange: (p: NonNullable<Query["drill_path"]>) => void;
+}) {
+  const named = (f: string) => choices.by.find((b) => b.field === f)?.label ?? choices.path.find((p) => p.field === f)?.label ?? f;
+  const dated = (f: string) => ["date", "time"].includes(choices.by.find((b) => b.field === f)?.kind ?? "");
+  const left = choices.by.filter((b) => !path.some((p) => p.field === b.field));
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-ds-ink-2">A click goes down to
+      {path.length === 0 && <span className="text-[13px] text-ds-ink-3">the next grouping</span>}
+      {path.map((p, i) => (
+        <span key={`${p.field}.${i}`} className="inline-flex items-center gap-1 rounded-md bg-ds-wash px-1.5 py-0.5 text-[13px] text-ds-ink">
+          {i > 0 && <span aria-hidden="true" className="text-ds-ink-3">›</span>}{named(p.field)}{p.bucket ? ` by ${p.bucket}` : ""}
+          <button type="button" aria-label={`Take ${named(p.field)} out of the drill path`} onClick={() => onChange(path.filter((_, k) => k !== i))}
+            className="rounded px-0.5 text-ds-ink-3 hover:text-ds-ink">×</button>
+        </span>
+      ))}
+      {path.length < PATH_MOST && left.length > 0 && (
+        <InlineSelect label="Add a level to the drill path" value="" boxed
+          options={[{ value: "", label: path.length ? "then…" : "set levels…" }, ...left.map((b) => ({ value: b.field, label: dated(b.field) ? `${b.label} by month` : b.label }))]}
+          onChange={(v) => { if (v) onChange([...path, dated(v) ? { field: v, bucket: "month" } : { field: v }]); }} />
       )}
     </span>
   );

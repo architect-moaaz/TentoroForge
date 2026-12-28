@@ -117,7 +117,9 @@ def locate(columns: list[dict[str, Any]], rows: list[list[Any]]) -> dict[str, An
                 unplaced.append(str(row[d]))
             continue
         name, iso3, lat, lng = BY_CODE[code]
-        p = points.setdefault(code, {"code": code, "name": name, "lat": lat, "lng": lng, "value": 0})
+        p = points.setdefault(code, {"code": code, "name": name, "lat": lat, "lng": lng, "value": 0, "values": []})
+        if row[d] not in p["values"]:
+            p["values"].append(row[d])          # the data's own spellings of this country, so a click picks them all
         if isinstance(v, (int, float)):
             p["value"] += v
     return {"points": sorted(points.values(), key=lambda p: -p["value"]), "unplaced": unplaced[:20]}
