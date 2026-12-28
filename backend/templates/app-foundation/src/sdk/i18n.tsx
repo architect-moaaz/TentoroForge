@@ -239,38 +239,13 @@ export function DrawnWords() {
   return null;
 }
 
-/** The app's word table for the chosen language, once it is read; null in the primary language. */
-function useWordTable(lang: string): Record<string, string> | null {
-  const [table, setTable] = React.useState<Record<string, string> | null>(null);
-  React.useEffect(() => {
-    let live = true;
-    if (lang === PRIMARY) {
-      setTable(null);
-      return;
-    }
-    wordTable(lang).then((t) => { if (live) setTable(t && Object.keys(t).length ? t : null); });
-    return () => { live = false; };
-  }, [lang]);
-  return table;
-}
-
-/** A string in the chosen language: the word table's translation of its primary
- *  text first — what the app's owner set in App settings → Languages — then
- *  the page's own, as `pick`. */
-export function say(text: Text, lang: string, table: Record<string, string> | null): string {
-  if (table && lang !== PRIMARY) {
-    const own = typeof text === "string" ? text : (text[PRIMARY] ?? text[base(PRIMARY)]);
-    const hit = own ? table[squeeze(own)] : undefined;
-    if (hit) return hit;
-  }
-  return pick(text, lang);
-}
-
-/** `const t = useT(); t({ en: "Save", hi: "सहेजें" })` */
+/** `const t = useT(); t({ en: "Save", hi: "सहेजें" })` — what the page says in
+ *  the chosen language. The page's own wins: the app's word table
+ *  (`DrawnWords`) fills only the text a page shows untranslated, so a page's
+ *  words never change under it (review of #98). */
 export function useT(): (text: Text) => string {
   const { lang } = useLanguage();
-  const table = useWordTable(lang);
-  return React.useCallback((text: Text) => say(text, lang, table), [lang, table]);
+  return React.useCallback((text: Text) => pick(text, lang), [lang]);
 }
 
 function nameOf(tag: string): string {

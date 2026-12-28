@@ -99,16 +99,18 @@ describe("LanguagesSection", () => {
     view = { ...view, languages: [{ tag: "ar", dir: "rtl" }], words: { total: 3, missing: { ar: 1 } } };
     await render();
     expect(host.textContent).toContain("1 of 3 missing");
-    const orders = host.querySelector('textarea[aria-label="ar for Orders"]') as HTMLTextAreaElement;
-    expect(orders.placeholder).toBe("الطلبات");                       // the page's own translation
+    // A word the page translates itself: shown, read-only — the page's own wins.
+    expect(host.querySelector('textarea[aria-label="ar for Orders"]')).toBeNull();
+    const orders = host.querySelector('[aria-label="ar for Orders"]') as HTMLElement;
+    expect(orders.textContent).toBe("الطلبات");
     expect(orders.getAttribute("dir")).toBe("rtl");
-    expect(host.textContent).toContain("The page’s own translation is shown");
+    expect(host.textContent).toContain("The page translates this itself. To change it, ask Smith to edit the page.");
 
     await click(host.querySelector('input[type="checkbox"]')!);      // missing only
-    expect(host.querySelectorAll("tbody textarea").length).toBe(1);
+    expect(host.querySelectorAll("tbody tr").length).toBe(1);
     await click(host.querySelector('input[type="checkbox"]')!);
     await setValue(host.querySelector('input[aria-label="Search words"]') as HTMLInputElement, "cust");
-    expect(host.querySelectorAll("tbody textarea").length).toBe(1);
+    expect(host.querySelectorAll("tbody tr").length).toBe(1);
     await setValue(host.querySelector('input[aria-label="Search words"]') as HTMLInputElement, "");
 
     await setValue(host.querySelector('textarea[aria-label="ar for No orders yet"]') as HTMLTextAreaElement, "لا طلبات بعد");

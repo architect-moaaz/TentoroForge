@@ -127,16 +127,34 @@ def test_every_word_the_app_shows_is_listed_with_the_pages_own(app):
 def test_typed_words_are_one_version_and_reach_the_app(app):
     L.set_languages(app, "en", ["ar"])
     before = _doc(app)["version"]
-    out = L.set_words(app, "ar", {"No orders yet": "  لا طلبات بعد ", "Orders": "الطلبيات", "Unknown": ""})
-    assert out["saved"] == 2 and out["removed"] == 0 and out["version"] == before + 1
+    out = L.set_words(app, "ar", {"No orders yet": "  لا طلبات بعد ", "Customers": "العملاء", "Unknown": ""})
+    assert out["saved"] == 2 and out["removed"] == 0 and out["skipped"] == 0 and out["version"] == before + 1
     doc = _doc(app)
-    assert doc["product"]["words"]["ar"] == {"No orders yet": "لا طلبات بعد", "Orders": "الطلبيات"}
-    assert json.loads((app / "app/public/words/ar.json").read_text())["Orders"] == "الطلبيات"
-    # The table wins over the page's own; a blank removes the word.
-    assert {r["source"]: r for r in L.words(app, "ar")["rows"]}["Orders"]["text"] == "الطلبيات"
-    L.set_words(app, "ar", {"Orders": ""})
-    assert "Orders" not in _doc(app)["product"]["words"]["ar"]
+    assert doc["product"]["words"]["ar"] == {"No orders yet": "لا طلبات بعد", "Customers": "العملاء"}
+    assert json.loads((app / "app/public/words/ar.json").read_text())["Customers"] == "العملاء"
+    # A blank removes the word.
+    L.set_words(app, "ar", {"Customers": ""})
+    assert "Customers" not in _doc(app)["product"]["words"]["ar"]
     assert L.set_words(app, "ar", {"No orders yet": "لا طلبات بعد"})["said"] == "Nothing changed."
+
+
+def test_a_word_the_page_translates_itself_is_skipped_and_said(app):
+    """The page's own wins (review of #98): a word typed for one would change
+    nothing shown, so it is not saved, and the save says so."""
+    L.set_languages(app, "en", ["ar"])
+    before = _doc(app)["version"]
+    out = L.set_words(app, "ar", {"Orders": "الطلبيات"})
+    assert out["saved"] == 0 and out["skipped"] == 1 and out["version"] is None
+    assert "1 word the page translates itself was skipped" in out["said"] and "asking Smith" in out["said"]
+    assert _doc(app)["version"] == before and "Orders" not in ((_doc(app)["product"].get("words") or {}).get("ar") or {})
+    # The page's own text, sent back unchanged (as a downloaded spreadsheet does), is neither saved nor counted.
+    out = L.set_words(app, "ar", {"Orders": "الطلبات", "Open": "مفتوح"})
+    assert out["saved"] == 1 and out["skipped"] == 0
+    assert {r["source"]: r for r in L.words(app, "ar")["rows"]}["Orders"] == {
+        "source": "Orders", "where": ["/orders"], "text": "", "page": "الطلبات"}
+    # And from a spreadsheet.
+    got = L.read_sheet(app, "en,ar\nOrders,الطلبيات\nShipped,تم الشحن\n")
+    assert got["saved"] == 1 and got["pageOwn"] == 1 and "1 word the page translates itself was skipped" in got["said"]
 
 
 def test_the_spreadsheet_goes_out_and_comes_back(app):
@@ -190,3 +208,34 @@ def test_one_translation_at_a_time(app):
     with pytest.raises(L.LanguagesRefused) as busy:
         L.start_translation(app, "ar", client=lambda **k: None)
     assert busy.value.status == 409
+
+
+def test_what_is_saved_while_the_model_answers_is_kept(app):
+    """The model takes minutes. A word typed in the settings and another change
+    to the Blueprint in that time both survive the translation's commit."""
+    L.set_languages(app, "en", ["ar"])
+    saved = []
+
+    def client(*, system, user, schema):
+        sent = json.loads(user.split("\n", 1)[1])
+        if not saved:      # while the model is answering
+            L.set_words(app, "ar", {"No orders yet": "كتبه شخص"})
+            svc = BlueprintService.load(output_dir=str(app))
+            before = svc.snapshot()
+            svc.doc["application"]["description"] = "changed while the model ran"
+            svc.commit(user_request="another change", smith_interpretation="x", before=before, affected=[])
+            saved.append(True)
+        return SimpleNamespace(text=json.dumps({"words": [{"source": w, "text": f"«{w}»"} for w in sent]}))
+
+    done = L.start_translation(app, "ar", client=client, wait=True)
+    assert done["state"] == "done", done
+    doc = _doc(app)
+    assert doc["application"]["description"] == "changed while the model ran"
+    table = doc["product"]["words"]["ar"]
+    assert table["No orders yet"] == "كتبه شخص"          # typed mid-run, not the model's
+    assert table["Open"] == "«Open»"                     # the model's for the rest
+    assert json.loads((app / "app/public/words/ar.json").read_text())["No orders yet"] == "كتبه شخص"
+
+
+def test_the_languages_writes_share_one_lock_per_app(app, tmp_path):
+    assert L.app_lock(app) is L.app_lock(str(app) + "/") and L.app_lock(app) is not L.app_lock(tmp_path / "other")

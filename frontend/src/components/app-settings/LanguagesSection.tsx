@@ -7,7 +7,9 @@
  *   (each marked when it reads right to left).
  * - Every word the app shows — its pages, menu, sign-in screen and choices —
  *   with its translation into one language: typed here, filled by the AI for
- *   the words that have none, or read back from a spreadsheet.
+ *   the words that have none, or read back from a spreadsheet. A word a page
+ *   translates itself is shown read-only: the page's own wins, and it is
+ *   changed where the page is written (ask Smith).
  *
  * Every change is a version of the app's Blueprint. The preview shows it at
  * once; the live app with its next publish. The AI never replaces a word that
@@ -254,7 +256,7 @@ function WordsTable({ projectId, view, tag }: { projectId: string; view: Languag
   const changed = Object.keys(edits).filter((k) => (data?.rows.find((r) => r.source === k)?.text ?? "") !== edits[k].trim());
 
   const save = useMutation({
-    mutationFn: () => api.patch<{ said: string }>(`/api/projects/${projectId}/languages/${encodeURIComponent(tag)}/words`,
+    mutationFn: () => api.patch<{ said: string; skipped?: number }>(`/api/projects/${projectId}/languages/${encodeURIComponent(tag)}/words`,
       { changes: Object.fromEntries(changed.map((k) => [k, edits[k].trim()])) }),
     onSuccess: () => {
       setEdits({});
@@ -302,12 +304,19 @@ function WordsTable({ projectId, view, tag }: { projectId: string; view: Languag
                     </div>
                   </td>
                   <td className="px-3 py-2">
-                    <textarea aria-label={`${tag} for ${r.source}`} rows={1} dir={rtl ? "rtl" : "ltr"} lang={tag}
-                      className={input + " min-h-[2rem] resize-y " + (missing ? "border-amber-400 dark:border-amber-700" : "")}
-                      placeholder={r.page || "Not translated"} value={value}
-                      onChange={(e) => setEdits((m) => ({ ...m, [r.source]: e.target.value }))} />
-                    {r.page && !value.trim() && (
-                      <div className="mt-0.5 text-xs text-slate-500">The page&rsquo;s own translation is shown. Type here to change it.</div>
+                    {r.page ? (
+                      <>
+                        <div dir={rtl ? "rtl" : "ltr"} lang={tag} aria-label={`${tag} for ${r.source}`}
+                          className="break-words rounded-md bg-slate-50 px-2 py-1.5 dark:bg-slate-900">{r.page}</div>
+                        <div className="mt-0.5 text-xs text-slate-500">
+                          The page translates this itself. To change it, ask Smith to edit the page.
+                        </div>
+                      </>
+                    ) : (
+                      <textarea aria-label={`${tag} for ${r.source}`} rows={1} dir={rtl ? "rtl" : "ltr"} lang={tag}
+                        className={input + " min-h-[2rem] resize-y " + (missing ? "border-amber-400 dark:border-amber-700" : "")}
+                        placeholder="Not translated" value={value}
+                        onChange={(e) => setEdits((m) => ({ ...m, [r.source]: e.target.value }))} />
                     )}
                   </td>
                 </tr>
@@ -331,6 +340,7 @@ function WordsTable({ projectId, view, tag }: { projectId: string; view: Languag
           {save.isPending ? "Saving…" : changed.length ? `Save ${changed.length} change${changed.length === 1 ? "" : "s"}` : "Saved"}
         </button>
         {changed.length > 0 && <button className={button} onClick={() => setEdits({})}>Undo</button>}
+        {changed.length === 0 && save.data?.said && <span role="status" className="text-sm text-slate-500">{save.data.said}</span>}
         {save.error && <span role="alert" className="text-sm text-red-700 dark:text-red-300">{errorText(save.error)}</span>}
       </div>
     </div>

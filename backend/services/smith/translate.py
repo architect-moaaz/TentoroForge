@@ -106,20 +106,28 @@ def translate_words(output_dir: str, tag: str = "", *, client: Any = None, reaso
                 problems.append(why)
     if not any(found.values()):
         return finding("No word was translated: " + "; ".join(problems[:3]))
-    before = svc.snapshot()
-    product = svc.doc.setdefault("product", {})
-    table = product.setdefault("words", {})
-    for t, got in found.items():
-        # What the table already holds stays: the model is asked only for the
-        # missing words, and a person may have typed one while it ran.
-        table[t] = {**got, **(table.get(t) or {})}
-    svc.validate()
-    record = svc.commit(user_request=f"translate the app's words into {', '.join(tags)}",
-                        smith_interpretation="fill product.words", before=before, affected=[])
-    try:
-        project_languages(svc.doc, Path(output_dir) / "app")
-    except Exception as exc:  # noqa: BLE001 — the table is kept; the next projection writes it
-        logger.warning("[translate] words kept but not projected: %s", exc)
+    # THE BLUEPRINT AS IT IS NOW, not as it was before the model answered. The
+    # calls take minutes, and in that time a person may save a word in App
+    # settings → Languages, or Smith may change anything else; committing the
+    # copy loaded at the start wrote over all of it (review of #98). So the
+    # found words are merged into a fresh copy, under the app's languages lock
+    # (`app_languages.app_lock`, which the settings' writes share), with only
+    # the merge between its load and its commit; a word the table holds by
+    # then — typed while the model ran — stays.
+    from services.app_languages import app_lock
+    with app_lock(output_dir):
+        svc = BlueprintService.load(output_dir=str(output_dir))
+        before = svc.snapshot()
+        table = svc.doc.setdefault("product", {}).setdefault("words", {})
+        for t, got in found.items():
+            table[t] = {**got, **(table.get(t) or {})}
+        svc.validate()
+        record = svc.commit(user_request=f"translate the app's words into {', '.join(tags)}",
+                            smith_interpretation="fill product.words", before=before, affected=[])
+        try:
+            project_languages(svc.doc, Path(output_dir) / "app")
+        except Exception as exc:  # noqa: BLE001 — the table is kept; the next projection writes it
+            logger.warning("[translate] words kept but not projected: %s", exc)
     left = {t: len(untranslated(output_dir, svc.doc, t)) for t in tags}
     said = (f"Translated {sum(len(g) for g in found.values())} words (version {record['version']}): "
             + "; ".join(f"{t} {len(found[t])}" + (f", {left[t]} still untranslated" if left[t] else ", all done")

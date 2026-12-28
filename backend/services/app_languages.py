@@ -10,8 +10,12 @@ its frame, its sign-in screen and the platform parts it carries (each `.tsx`
 under `app/src`, through the same TypeScript reading the drawn screens use,
 `drawn/words.mjs`), the labels of its schema-rendered screens and menus
 (`src/schemas/*.json`) and the values of its choice fields. A page written
-in several languages already says its own (`t({ en, ar })`): those are shown
-beside the table as the page's, and an entry in the table wins over them.
+in several languages already says its own (`t({ en, ar })`): THE PAGE'S OWN
+WINS. The table fills only what a page does not say itself, so a page's words
+never change under it (review of #98: an app's older table disagreed with its
+pages' Arabic in 847 places). Those words are shown read-only, and a save or a
+spreadsheet that sets one is told it was skipped; a page's own words change
+where the page is written (ask Smith).
 
 ONE TABLE FOR EVERY APP. `product.words[tag]` — `{text as shown: the same
 text in tag}` — is projected to `public/words/<tag>.json`, and the frame's
@@ -88,6 +92,30 @@ def _rows(tags: list[str]) -> list[dict[str, str]]:
 # --------------------------------------------------------------------------- #
 # The Blueprint
 # --------------------------------------------------------------------------- #
+
+_LOCKS: dict[str, threading.RLock] = {}
+_LOCKS_LOCK = threading.Lock()
+
+
+def app_lock(output_dir: str | Path) -> threading.RLock:
+    """One lock per app for every write of its languages and words: the
+    settings' saves, the spreadsheet and the AI translation's merge
+    (`smith/translate.py`). Each holds it from its Blueprint load to its
+    commit, so none writes back a copy another changed in between. Smith's
+    other changes and a kit's edits do not take it."""
+    key = str(Path(output_dir).resolve())
+    with _LOCKS_LOCK:
+        return _LOCKS.setdefault(key, threading.RLock())
+
+
+def _locked(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def run(output_dir, *args, **kwargs):
+        with app_lock(output_dir):
+            return fn(output_dir, *args, **kwargs)
+    return run
 
 def _load(output_dir: str | Path | None):
     from services.blueprint.service import BlueprintService
@@ -338,6 +366,7 @@ def view(output_dir: str | Path) -> dict:
             "job": job(output_dir)}
 
 
+@_locked
 def set_languages(output_dir: str | Path, primary: str, others: list[str], *, asked: str = "App settings → Languages") -> dict:
     """The language the app is written in and the ones it can be switched to:
     one version, projected."""
@@ -409,6 +438,7 @@ def words(output_dir: str | Path, tag: str) -> dict:
     return {"tag": tag, "primary": languages(svc.doc)[0], "rows": rows + kept, "total": len(rows), "missing": missing}
 
 
+@_locked
 def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, asked: str = "App settings → Languages") -> dict:
     """Translations into `tag`, as typed: a text sets one, "" removes it.
     One version for the lot, projected."""
@@ -417,10 +447,12 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
         raise LanguagesRefused("Nothing to save.")
     if len(changes) > MAX_CHANGES:
         raise LanguagesRefused(f"At most {MAX_CHANGES} words can be saved at once.")
+    from services.blueprint.languages import base
     svc = _load(output_dir)
     tag = _other(svc, tag)
     table = _table(svc.doc, tag)
-    set_n = removed = 0
+    own = scan(output_dir, svc.doc)["said"].get(base(tag)) or {}
+    set_n = removed = skipped = 0
     for raw, text in changes.items():
         source = squeeze(raw)
         if not source:
@@ -428,6 +460,11 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
         text = squeeze(text)
         if len(text) > MAX_TEXT:
             raise LanguagesRefused(f"A translation is longer than {MAX_TEXT} characters: {source[:40]!r}.")
+        if text and source in own:
+            # The page says this itself, and the page's own wins: saved, it would change nothing shown.
+            if text != own[source]:
+                skipped += 1
+            continue
         if text:
             if table.get(source) != text:
                 table[source] = text
@@ -435,8 +472,10 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
         elif source in table:
             del table[source]
             removed += 1
+    left = (f" {skipped} word{'s' if skipped != 1 else ''} the page translates itself {'were' if skipped != 1 else 'was'} "
+            "skipped: change those by asking Smith to edit the page.") if skipped else ""
     if not set_n and not removed:
-        return {"said": "Nothing changed.", "saved": 0, "removed": 0, "version": None}
+        return {"said": ("Nothing changed." + left).strip(), "saved": 0, "removed": 0, "skipped": skipped, "version": None}
     before = svc.snapshot()
     all_words = svc.doc.setdefault("product", {}).setdefault("words", {})
     for k in [k for k in all_words if k != tag and k.split("-")[0].lower() == tag.split("-")[0].lower()]:
@@ -446,7 +485,8 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
     said = f"{set_n} {tag} translation{'s' if set_n != 1 else ''} saved" + (f", {removed} removed" if removed else "") + "."
     record = svc.commit(user_request=asked, smith_interpretation=said, before=before, affected=[])
     _project(svc.doc, output_dir)
-    return {"said": said, "saved": set_n, "removed": removed, "version": int(record["version"])}
+    return {"said": said + left, "saved": set_n, "removed": removed, "skipped": skipped,
+            "version": int(record["version"])}
 
 
 # --------------------------------------------------------------------------- #
@@ -466,11 +506,12 @@ def sheet(output_dir: str | Path) -> tuple[str, str]:
     out = csv.writer(buf)
     out.writerow([*tags, "Where it shows"])
     for w, where in seen["words"].items():
-        out.writerow([w, *[tables[t].get(w) or own[t].get(w) or "" for t in tags[1:]], "; ".join(where)])
+        out.writerow([w, *[own[t].get(w) or tables[t].get(w) or "" for t in tags[1:]], "; ".join(where)])
     name = re.sub(r"[^A-Za-z0-9_-]+", "-", str((svc.doc.get("application") or {}).get("name") or "app")).strip("-") or "app"
     return f"{name}-words.csv", "\ufeff" + buf.getvalue()
 
 
+@_locked
 def read_sheet(output_dir: str | Path, text: str, *, asked: str = "App settings → Languages (spreadsheet)") -> dict:
     """A spreadsheet as `sheet` writes it, read back: each filled cell that
     differs becomes the word's translation. Empty cells change nothing, rows
@@ -509,15 +550,19 @@ def read_sheet(output_dir: str | Path, text: str, *, asked: str = "App settings 
             cell = squeeze(row[i]) if i < len(row) else ""
             if cell:
                 changes[t][source] = cell
-    saved = 0
+    saved = pages = 0
     for t, ch in changes.items():
         table = _table(svc.doc, t)
         ch = {k: v for k, v in ch.items() if table.get(k) != v}
         if ch:
-            saved += set_words(output_dir, t, ch, asked=asked)["saved"]
+            out = set_words(output_dir, t, ch, asked=asked)
+            saved += out["saved"]
+            pages += out.get("skipped") or 0
     return {"said": f"{saved} translation{'s' if saved != 1 else ''} read from the spreadsheet"
                     + (f"; {skipped} row{'s' if skipped != 1 else ''} for words the app does not show were skipped" if skipped else "")
-                    + ".", "saved": saved, "skipped": skipped, "languages": sorted(set(cols.values()))}
+                    + (f"; {pages} word{'s' if pages != 1 else ''} the page translates itself {'were' if pages != 1 else 'was'} "
+                       "skipped (ask Smith to edit the page)" if pages else "")
+                    + ".", "saved": saved, "skipped": skipped, "pageOwn": pages, "languages": sorted(set(cols.values()))}
 
 
 # --------------------------------------------------------------------------- #
@@ -581,5 +626,5 @@ def start_translation(output_dir: str | Path, tag: str = "", *, by: str = "", cl
     return job(output_dir) or {}
 
 
-__all__ = ["LanguagesRefused", "MAX_LANGUAGES", "tidy_tag", "scan", "untranslated", "view", "set_languages",
+__all__ = ["LanguagesRefused", "MAX_LANGUAGES", "app_lock", "tidy_tag", "scan", "untranslated", "view", "set_languages",
            "words", "set_words", "sheet", "read_sheet", "job", "start_translation"]
