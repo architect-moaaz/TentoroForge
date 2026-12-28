@@ -93,7 +93,7 @@ export function useLanguage(): { lang: string; setLang: (tag: string) => void; l
 // it, and put back as drawn when the person switches back. A text the table
 // does not hold (a name, a number, what a record says) is left as it is, and
 // so is anything marked `translate="no"`.
-const SPOKEN = ["placeholder", "title", "alt", "aria-label"];
+const SPOKEN = ["placeholder", "title", "alt", "aria-label", "label"];
 const SKIP = "script,style,textarea,code,pre,[translate='no'],[contenteditable='true']";
 const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/+$/, "");
 const tables: Record<string, Promise<Record<string, string>>> = {};
@@ -123,7 +123,33 @@ function hydrated(el: Element | null): boolean {
   return !!el && Object.keys(el).some((k) => k.startsWith("__reactFiber$"));
 }
 
+// A CHOICE IS SENT AS DRAWN, WHATEVER IT SHOWS. An `<option>` with no `value`
+// of its own is worth its text, so changing its text changed what the form
+// sent: chosen in Arabic, a country was saved as "السعودية" and no longer
+// equalled "Saudi Arabia" anywhere it was compared (review of #98). So a
+// choice's text is never changed: its translation is shown as its `label`,
+// which the browser shows in its place, and `option.value` — what a `<select>`,
+// a `<datalist>` and React's controlled `<select value>` read — stays the text
+// it was drawn with. A `label` the page set itself is translated as an attribute.
+const givenLabel = new WeakMap<Element, string>();
+
+function sayChoice(option: Element, words: Record<string, string> | null): void {
+  const has = option.getAttribute("label");
+  const mine = givenLabel.get(option);
+  if (has !== null && has !== mine) return;                       // the page's own label (`sayAttrs`)
+  const next = words?.[squeeze(option.textContent ?? "")];
+  if (next) {
+    givenLabel.set(option, next);
+    if (has !== next) option.setAttribute("label", next);
+  } else if (mine !== undefined) {
+    givenLabel.delete(option);
+    option.removeAttribute("label");
+  }
+}
+
 function sayText(node: Node, words: Record<string, string> | null): void {
+  const choice = node.parentElement?.closest("option");
+  if (choice) return sayChoice(choice, words);
   const now = node.nodeValue ?? "";
   const kept = drawnText.get(node);
   const drawn = kept && now === kept[1] ? kept[0] : now;
@@ -140,7 +166,7 @@ function sayText(node: Node, words: Record<string, string> | null): void {
 function sayAttrs(el: Element, words: Record<string, string> | null): void {
   for (const name of SPOKEN) {
     const now = el.getAttribute(name);
-    if (now === null) continue;
+    if (now === null || (name === "label" && givenLabel.get(el) === now)) continue;   // a choice's, given here
     const kept = drawnAttr.get(el)?.[name];
     const drawn = kept && now === kept[1] ? kept[0] : now;
     const next = said(drawn, words);

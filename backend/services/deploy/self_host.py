@@ -492,8 +492,15 @@ def write(project_dir: str | Path, *, slug: str, app_name: str = "Application") 
 SKIP_DIRS = frozenset({"node_modules", ".next", ".git", ".forge-jit", ".forge-check"})
 
 
+#: What the platform keeps beside a Blueprint only to be quicker (the read of an app's words): rebuilt when
+#: missing, and nothing of the app's, so a download leaves it out.
+CACHE = (".forge", "cache")
+
+
 def exported(path: Path) -> bool:
     if any(part in SKIP_DIRS or part.startswith(".next-") for part in path.parts):
+        return False
+    if tuple(path.parts[:2]) == CACHE:
         return False
     name = path.name
     return not (name.startswith(".env") and name != ".env.example")
