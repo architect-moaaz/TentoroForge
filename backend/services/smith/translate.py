@@ -1,4 +1,4 @@
-"""The drawn words in another language, filled in one step (`translate_words`, 2026-10-31).
+"""The app's words in another language, filled in one step (`translate_words`, 2026-10-31).
 
 An application drawn from a design shows the drawing's own words, and a
 second language is a table beside them (`product.words[tag]`, read at
@@ -6,6 +6,12 @@ runtime by `DrawnWords`). Nothing wrote that table: DITANS's 6,533 Arabic
 words were translated by hand, in batches, in parallel. This is that sweep:
 the words not yet in the table, in batches, each batch one model call with
 the application's name and purpose as context, all landing as one version.
+
+EVERY APP, NOT ONLY A DRAWN ONE (2026-12-28). The words are every text the
+app shows (`services.app_languages.untranslated`: its pages, frame, menus,
+sign-in screen and choices), and a word already translated — typed into the
+table in App settings → Languages, or said by the page itself in
+`t({ en, ar })` — is never asked again, so nothing a person wrote is replaced.
 """
 from __future__ import annotations
 
@@ -42,12 +48,12 @@ def _system(doc: dict, tag: str) -> str:
 
 
 def translate_words(output_dir: str, tag: str = "", *, client: Any = None, reasoning: Any = None) -> dict:
-    """Fill `product.words[tag]` with every drawn word it lacks; one version,
+    """Fill `product.words[tag]` with every word of the app it lacks; one version,
     projected. Without `tag`, every language the app is shown in besides
     its own."""
     from services.blueprint.languages import languages, project_languages
+    from services.app_languages import untranslated
     from services.blueprint.service import BlueprintService
-    from services.drawn.words import untranslated
 
     def finding(text: str) -> dict:
         return {"applied": False, "said": text, "finding": text, "touched": [], "version": 0}
@@ -64,9 +70,6 @@ def translate_words(output_dir: str, tag: str = "", *, client: Any = None, reaso
     if any(t not in shown[1:] for t in tags):
         return finding(f"`{tag}` is not a language the application is shown in besides its own; it shows "
                        + ", ".join(shown) + ".")
-    if not any(isinstance(v, dict) for v in svc.doc.get("drawnViews") or []):
-        return finding("This application has no drawn screens; its words are translated where its screens are "
-                       "written (`edit_pages`), not in the drawn words table.")
     if client is None:
         from services.blueprint.executors import DEFAULT_MODEL, AnthropicModel
         client = AnthropicModel(model=DEFAULT_MODEL, effort="low")
@@ -89,10 +92,10 @@ def translate_words(output_dir: str, tag: str = "", *, client: Any = None, reaso
                if isinstance(w, dict)}
         return t, {k: v for k, v in got.items() if k in asked and v}, ""
 
-    jobs = [(t, left[i:i + BATCH]) for t in tags for left in [untranslated(svc.doc, t)]
+    jobs = [(t, left[i:i + BATCH]) for t in tags for left in [untranslated(output_dir, svc.doc, t)]
             for i in range(0, len(left), BATCH)]
     if not jobs:
-        return finding("Every drawn word is already translated into " + ", ".join(tags) + ".")
+        return finding("Every word is already translated into " + ", ".join(tags) + ".")
     tell(reasoning, f"Translating {sum(len(w) for _t, w in jobs)} words into {', '.join(tags)}", "step")
     found: dict[str, dict[str, str]] = {t: {} for t in tags}
     problems: list[str] = []
@@ -103,19 +106,29 @@ def translate_words(output_dir: str, tag: str = "", *, client: Any = None, reaso
                 problems.append(why)
     if not any(found.values()):
         return finding("No word was translated: " + "; ".join(problems[:3]))
-    before = svc.snapshot()
-    product = svc.doc.setdefault("product", {})
-    table = product.setdefault("words", {})
-    for t, got in found.items():
-        table[t] = {**(table.get(t) or {}), **got}
-    svc.validate()
-    record = svc.commit(user_request=f"translate the drawn words into {', '.join(tags)}",
-                        smith_interpretation="fill product.words", before=before, affected=[])
-    try:
-        project_languages(svc.doc, Path(output_dir) / "app")
-    except Exception as exc:  # noqa: BLE001 — the table is kept; the next projection writes it
-        logger.warning("[translate] words kept but not projected: %s", exc)
-    left = {t: len(untranslated(svc.doc, t)) for t in tags}
+    # THE BLUEPRINT AS IT IS NOW, not as it was before the model answered. The
+    # calls take minutes, and in that time a person may save a word in App
+    # settings → Languages, or Smith may change anything else; committing the
+    # copy loaded at the start wrote over all of it (review of #98). So the
+    # found words are merged into a fresh copy, under the app's languages lock
+    # (`app_languages.app_lock`, which the settings' writes share), with only
+    # the merge between its load and its commit; a word the table holds by
+    # then — typed while the model ran — stays.
+    from services.app_languages import app_lock
+    with app_lock(output_dir):
+        svc = BlueprintService.load(output_dir=str(output_dir))
+        before = svc.snapshot()
+        table = svc.doc.setdefault("product", {}).setdefault("words", {})
+        for t, got in found.items():
+            table[t] = {**got, **(table.get(t) or {})}
+        svc.validate()
+        record = svc.commit(user_request=f"translate the app's words into {', '.join(tags)}",
+                            smith_interpretation="fill product.words", before=before, affected=[])
+        try:
+            project_languages(svc.doc, Path(output_dir) / "app")
+        except Exception as exc:  # noqa: BLE001 — the table is kept; the next projection writes it
+            logger.warning("[translate] words kept but not projected: %s", exc)
+    left = {t: len(untranslated(output_dir, svc.doc, t)) for t in tags}
     said = (f"Translated {sum(len(g) for g in found.values())} words (version {record['version']}): "
             + "; ".join(f"{t} {len(found[t])}" + (f", {left[t]} still untranslated" if left[t] else ", all done")
                         for t in tags) + ".")

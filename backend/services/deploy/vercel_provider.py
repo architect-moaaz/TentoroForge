@@ -206,6 +206,9 @@ _PLATFORM_REFRESH_FOUNDATION_FILES = (
     "src/components/ViewerTime.tsx",
     # The loading bar: a click on a menu showed nothing until the next page arrived (`_ensure_nav_progress`).
     "src/components/NavProgress.tsx",
+    # ViewerTime mounts `DrawnWords` from it (App settings → Languages, #98): the two travel together, or
+    # a publish whose SDK refresh failed would ship the new ViewerTime against an i18n without that export.
+    "src/sdk/i18n.tsx",
 )
 
 
@@ -323,6 +326,25 @@ def _refresh_instrumentation(output_dir: Path) -> bool:
     return True
 
 
+def _ensure_languages(output_dir: Path) -> bool:
+    """`src/lib/languages.ts`, which `src/sdk/i18n.tsx` imports, where the app
+    has none (`languages.ensure_languages_module`): from its Blueprint when
+    one can be read. True when it was written."""
+    import json as _json
+    from services.blueprint.languages import ensure_languages_module
+    if (output_dir / "src" / "lib" / "languages.ts").exists():
+        return False
+    doc = None
+    for blueprint in (output_dir.parent / ".forge" / "blueprint" / "current.json",
+                      output_dir / ".forge" / "blueprint" / "current.json"):
+        try:
+            doc = _json.loads(blueprint.read_text("utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    return bool(ensure_languages_module(output_dir, doc))
+
+
 def _refresh_platform_files(output_dir: Path) -> None:
     """Copy platform-owned config files from templates → output_dir.
 
@@ -350,6 +372,7 @@ def _refresh_platform_files(output_dir: Path) -> None:
         dst = output_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(src.read_bytes())
+    _ensure_languages(output_dir)
     _ensure_test_ribbon(output_dir)
     _ensure_viewer_time(output_dir)
     _ensure_nav_progress(output_dir)

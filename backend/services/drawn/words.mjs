@@ -4,6 +4,7 @@
 // aria-label). Nothing a comparison, a class or a call takes.
 //
 // stdin: [{"id": string, "code": string}]   stdout: {"<id>": [string]}
+// (with --said: {"<id>": {"words": [string], "said": [{language: text}]}})
 import ts from "typescript";
 
 const SPOKEN = new Set(["placeholder", "title", "alt", "aria-label", "label"]);
@@ -46,13 +47,44 @@ export function wordsOf(code) {
   return [...out];
 }
 
+// What a page says in every language itself: `t({ en: "Save", ar: "حفظ" })`
+// — each call whose one argument is an object of plain strings, as
+// `{language: text}`. The page's own translations, beside the words table.
+export function saidOf(code) {
+  const file = ts.createSourceFile("x.tsx", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out = [];
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "t"
+        && node.arguments.length === 1 && ts.isObjectLiteralExpression(node.arguments[0])) {
+      const said = {};
+      let plain = true;
+      for (const p of node.arguments[0].properties) {
+        if (!ts.isPropertyAssignment(p)) { plain = false; break; }
+        const key = ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) ? p.name.text : null;
+        const v = p.initializer;
+        if (key === null || !(ts.isStringLiteral(v) || ts.isNoSubstitutionTemplateLiteral(v))) { plain = false; break; }
+        said[key] = norm(v.text);
+      }
+      if (plain && Object.keys(said).length) out.push(said);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   let input = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => { input += c; });
   process.stdin.on("end", () => {
     const out = {};
-    for (const { id, code } of JSON.parse(input || "[]")) out[id] = wordsOf(String(code || ""));
+    // `--said`: each code's words and its own translations, `{words, said}`.
+    const both = process.argv.includes("--said");
+    for (const { id, code } of JSON.parse(input || "[]")) {
+      const text = String(code || "");
+      out[id] = both ? { words: wordsOf(text), said: saidOf(text) } : wordsOf(text);
+    }
     process.stdout.write(JSON.stringify(out));
   });
 }

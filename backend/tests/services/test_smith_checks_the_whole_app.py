@@ -70,7 +70,7 @@ def test_the_sweep_fills_the_table_as_one_version(tmp_path, monkeypatch):
                                                           {"source": "Invented", "text": "x"}]}))
     before = svc.doc["version"]
     out = translate_words(str(tmp_path), "ar", client=client)
-    assert asked == [["Saved searches", "Remote only"]]
+    assert len(asked) == 1 and sorted(asked[0]) == ["Remote only", "Saved searches"]   # only the missing ones
     assert out["applied"] and "Translated 2 words" in out["said"] and "all done" in out["said"]
     doc = BlueprintService.load(output_dir=str(tmp_path)).doc
     assert doc["version"] == before + 1

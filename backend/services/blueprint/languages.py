@@ -15,6 +15,7 @@ share.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -68,12 +69,8 @@ def project_languages(doc: dict, app_root: str | Path) -> dict[str, Any]:
     rows = [{"tag": t, "dir": "rtl" if base(t) in _rtl() else "ltr"} for t in tags]
     path = Path(app_root) / "src" / "lib" / "languages.ts"
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = ("// Generated from the Living Blueprint (services/blueprint/languages.py):\n"
-            "// product.locale and product.languages. Edit the Blueprint, not this file.\n\n"
-            f"export const PRIMARY: string = {json.dumps(tags[0])};\n\n"
-            "export const LANGUAGES: { tag: string; dir: \"ltr\" | \"rtl\" }[] = "
-            f"{json.dumps(rows, indent=2, ensure_ascii=False)};\n")
-    files = _project_words(doc, Path(app_root), tags)
+    text = _languages_text(tags, rows)
+    files = _project_words(doc, Path(app_root), tags) + _project_html(Path(app_root), rows[0])
     try:
         if path.read_text("utf-8") == text:
             return {"files": files}
@@ -81,6 +78,75 @@ def project_languages(doc: dict, app_root: str | Path) -> dict[str, Any]:
         pass
     path.write_text(text, "utf-8")
     return {"files": ["src/lib/languages.ts", *files]}
+
+
+def ensure_languages_module(app_root: str | Path, doc: dict | None = None) -> list[str]:
+    """`src/lib/languages.ts` where the app has none — and nothing else. A
+    publish copies the platform's `ViewerTime`, which imports `@/sdk/i18n`,
+    which imports this file; an app built before languages were projected
+    has no such file, and if the step that projects it (`ensure_sdk`) does
+    not run, the root layout would fail to build (review of #98). From the
+    Blueprint when there is one; else the language the root layout's
+    `<html lang>` says, else English, alone. A file already there is never
+    touched: the projection owns it."""
+    root = Path(app_root)
+    path = root / "src" / "lib" / "languages.ts"
+    if path.exists():
+        return []
+    if doc is None:
+        tag = "en"
+        try:
+            m = _HTML.search((root / "src" / "app" / "layout.tsx").read_text("utf-8"))
+            got = _LANG.search(m.group(0)) if m else None
+            said = got.group(0).split("=", 1)[1].strip("\"'") if got else ""
+            if said and not said.startswith("__"):
+                tag = said
+        except OSError:
+            pass
+        doc = {"product": {"locale": tag}}
+    tags = languages(doc)
+    rows = [{"tag": t, "dir": "rtl" if base(t) in _rtl() else "ltr"} for t in tags]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_languages_text(tags, rows), "utf-8")
+    return ["src/lib/languages.ts"]
+
+
+def _languages_text(tags: list[str], rows: list[dict]) -> str:
+    return ("// Generated from the Living Blueprint (services/blueprint/languages.py):\n"
+            "// product.locale and product.languages. Edit the Blueprint, not this file.\n\n"
+            f"export const PRIMARY: string = {json.dumps(tags[0])};\n\n"
+            "export const LANGUAGES: { tag: string; dir: \"ltr\" | \"rtl\" }[] = "
+            f"{json.dumps(rows, indent=2, ensure_ascii=False)};\n")
+
+
+_HTML = re.compile(r"<html\b[^>]*>")
+_LANG = re.compile(r"""\blang=(["'])[^"']*\1""")
+_DIR = re.compile(r"""\bdir=(["'])[^"']*\1""")
+
+
+def _project_html(root: Path, primary: dict) -> list[str]:
+    """The root layout's `<html lang dir>`: the primary language, as the
+    server sends every page before a choice is read. Filled once at the
+    build (`__APP_LOCALE__`), it stayed at the build's language when the
+    language was changed afterwards — an app made Arabic later kept
+    `lang="en" dir="ltr"` until the browser's own switch ran. Only the two
+    attributes are touched, and only where they are already written."""
+    rel = "src/app/layout.tsx"
+    path = root / rel
+    try:
+        text = path.read_text("utf-8")
+    except OSError:
+        return []
+    m = _HTML.search(text)
+    if not m or "__APP_LOCALE__" in m.group(0):
+        return []
+    tag = m.group(0)
+    new = _LANG.sub(f'lang="{primary["tag"]}"', tag)
+    new = _DIR.sub(f'dir="{primary["dir"]}"', new)
+    if new == tag:
+        return []
+    path.write_text(text[:m.start()] + new + text[m.end():], "utf-8")
+    return [rel]
 
 
 def _project_words(doc: dict, root: Path, tags: list[str]) -> list[str]:
@@ -129,4 +195,5 @@ def page_rule(doc: dict) -> str:
     return ""
 
 
-__all__ = ["SCRIPT_FONTS", "base", "languages", "script_fonts", "project_languages", "page_rule"]
+__all__ = ["SCRIPT_FONTS", "base", "languages", "script_fonts", "project_languages", "ensure_languages_module",
+           "page_rule"]

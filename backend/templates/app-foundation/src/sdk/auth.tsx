@@ -14,6 +14,7 @@ import { afterSignIn, roleAfterSignIn } from "@/lib/landing";
 import { passwordHint, passwordRules } from "@/lib/password-rules";
 // The authenticator's QR code is drawn here, in the browser: no service sees the secret.
 import { qrPath } from "@/lib/qr";
+import { DrawnWords } from "./i18n";
 
 export type { AccountField };
 
@@ -719,7 +720,20 @@ export interface AuthFormProps {
   beforeSubmit?: React.ReactNode;
 }
 
-export function SignInForm({ submitLabel = "Sign in", className, look = {}, submitIcon, words = {},
+// THE SIGN-IN SCREEN IN THE PERSON'S LANGUAGE (2026-12-28). Its words — the
+// labels, the buttons, what it says when a code is sent — are in the app's word
+// table like every other (App settings → Languages); a sign-in page has no
+// frame to show them, so the form does.
+export function SignInForm(props: AuthFormProps) {
+  return (
+    <>
+      <DrawnWords />
+      <SignInFormBody {...props} />
+    </>
+  );
+}
+
+function SignInFormBody({ submitLabel = "Sign in", className, look = {}, submitIcon, words = {},
                              beforeSubmit }: AuthFormProps) {
   const { signIn: go, pending, error, step, stop, resend, restart, submitCode, magic, enrolment, finish } = useSignIn();
   const methods = useSignInMethods();
@@ -841,7 +855,20 @@ function AccountInput({ f, value, onChange }: { f: AccountField; value: unknown;
 
 /** The sign-up form: the person's own details (the account entity's fields),
  *  then email and password. Place it; style the page around it. */
-export function SignUpForm({ submitLabel = "Create account", className, columns = 1, look = {}, submitIcon, words = {},
+// THE SIGN-IN SCREEN IN THE PERSON'S LANGUAGE (2026-12-28). Its words — the
+// labels, the buttons, what it says when a code is sent — are in the app's word
+// table like every other (App settings → Languages); a sign-in page has no
+// frame to show them, so the form does.
+export function SignUpForm(props: AuthFormProps) {
+  return (
+    <>
+      <DrawnWords />
+      <SignUpFormBody {...props} />
+    </>
+  );
+}
+
+function SignUpFormBody({ submitLabel = "Create account", className, columns = 1, look = {}, submitIcon, words = {},
                              beforeSubmit }: AuthFormProps & { columns?: 1 | 2 }) {
   const { signUp, pending, error } = useSignUp();
   const [email, setEmail] = React.useState("");

@@ -4,13 +4,14 @@
  * App settings — the app's own settings, one section per concern. Domains is
  * the first: the same panel the Publish dialog's Custom domain card shows.
  */
-import { Bot, Code2, Globe, KeyRound, LogIn, Mail, Plug, Rocket } from "lucide-react";
+import { Bot, Code2, Globe, KeyRound, Languages, LogIn, Mail, Plug, Rocket } from "lucide-react";
 
 import { ApiKeysSection } from "@/components/app-settings/ApiKeysSection";
 import { AssistantsSection } from "@/components/app-settings/AssistantsSection";
 import { ConnectionsSection } from "@/components/app-settings/ConnectionsSection";
 import { EmailsSection } from "@/components/app-settings/EmailsSection";
 import { EmbedsSection } from "@/components/app-settings/EmbedsSection";
+import { LanguagesSection } from "@/components/app-settings/LanguagesSection";
 import { SignInSection } from "@/components/app-settings/SignInSection";
 import { DomainsPanel } from "@/components/deploy/DomainsPanel";
 import { DeployRegionPicker, PublishTargetSwitch, SidesSummary, usePublishStatus } from "@/components/deploy/PublishSides";
@@ -25,6 +26,7 @@ const SECTIONS: { id: AppSettingsSection; label: string; icon: typeof Globe }[] 
   { id: "embeds", label: "Embeds", icon: Code2 },
   { id: "emails", label: "Emails", icon: Mail },
   { id: "sign-in", label: "Sign-in", icon: LogIn },
+  { id: "languages", label: "Languages", icon: Languages },
 ];
 
 /** Test and Production: where Publish sends the app, and what each side runs. */
@@ -144,6 +146,17 @@ export function AppSettingsPanel({ projectId }: { projectId: string }) {
               <p className="text-sm text-slate-500">How people sign in to the app: email, or their Google, Microsoft, LinkedIn or company account.</p>
             </header>
             <SignInSection projectId={projectId} />
+          </section>
+        )}
+        {section === "languages" && (
+          <section className="mx-auto max-w-4xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Languages</h3>
+              <p className="text-sm text-slate-500">
+                The languages the app is shown in, and every word it shows in each. You can also ask Smith to change them.
+              </p>
+            </header>
+            <LanguagesSection projectId={projectId} />
           </section>
         )}
         {section === "domains" && (
