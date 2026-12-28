@@ -45,12 +45,20 @@ describe("a comparison the report no longer supports is dropped, never sent to b
   it("keeps a target for one ungrouped number, with or without a period", () => {
     expect(consistent({ ...base, period: null, compare: { target: 5 } }).compare).toEqual({ target: 5 });
   });
-  it("drops a target once something is grouped or a second value is added", () => {
-    expect(consistent({ ...base, compare: { target: 5 }, dimensions: [{ field: "s" }] }).compare).toBeNull();
+  it("keeps a target beside one grouping (bars draw the target line), drops it at two or a second value", () => {
+    expect(consistent({ ...base, compare: { target: 5 }, dimensions: [{ field: "s" }] }).compare).toEqual({ target: 5 });
+    expect(consistent({ ...base, compare: { target: 5 }, dimensions: [{ field: "s" }, { field: "t" }] }).compare).toBeNull();
     expect(consistent({ ...base, compare: { target: 5 }, measures: [base.measures[0], { key: "m2", aggregation: "count" }] }).compare).toBeNull();
   });
   it("leaves a report with no comparison alone", () => {
     const plain = { ...base, compare: undefined };
     expect(consistent(plain)).toBe(plain);
   });
+});
+
+describe("comparing with how it was on a day (plan 2026-12-27 part 3)", () => {
+  const q = { from: { record: "r" }, measures: [{ key: "n", aggregation: "count" }] } as Parameters<typeof consistent>[0];
+  it("keeps it with no period and with groupings", () =>
+    expect(consistent({ ...q, compare: { as_at: "2026-11-30" }, dimensions: [{ field: "s" }, { field: "t" }] }).compare).toEqual({ as_at: "2026-11-30" }));
+  it("drops it for a list of records", () => expect(consistent({ ...q, compare: { as_at: "2026-11-30" }, columns: ["x"] }).compare).toBeNull());
 });

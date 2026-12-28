@@ -158,3 +158,39 @@ async def test_only_an_admin_of_the_apps_organisation(auth_client, apps):
         assert (await stranger.get(f"/api/projects/{apps['one']}/sign-in")).status_code in (403, 404)
     finally:
         await stranger.aclose()
+
+
+async def test_two_step_sign_in_is_chosen_per_role(auth_client, apps):
+    """App settings → Sign-in → Two-step sign-in: a role's people asked for an authenticator app's code, through
+    Smith's own seam into `signIn.roleRules`, projected into the app's sign-in policy."""
+    base = f"/api/projects/{apps['one']}/sign-in"
+    view = (await auth_client.get(base)).json()
+    assert {r["name"]: r["authenticator"] for r in view["roles"]} == {"Patient": "off", "Nurse": "off"}
+    r = await auth_client.put(base + "/authenticator", json={"role": "ROLE-002", "level": "required"})
+    assert r.status_code == 200, r.text
+    assert r.json()["said"] == "For Nurse, an authenticator app's code is asked for at every sign-in."
+    assert {x["name"]: x["authenticator"] for x in r.json()["view"]["roles"]} == {"Patient": "off", "Nurse": "required"}
+    doc = BlueprintService.load(output_dir=str(apps["root"] / "appone11")).doc
+    assert doc["security"]["signIn"]["roleRules"] == [{"roles": ["ROLE-002"], "authenticator": "required"}]
+    # by name works too, and changes the same rule rather than adding another
+    r = await auth_client.put(base + "/authenticator", json={"role": "nurse", "level": "optional"})
+    assert r.status_code == 200
+    doc = BlueprintService.load(output_dir=str(apps["root"] / "appone11")).doc
+    assert doc["security"]["signIn"]["roleRules"] == [{"roles": ["ROLE-002"], "authenticator": "optional"}]
+    assert (await auth_client.put(base + "/authenticator", json={"role": "Doctor", "level": "required"})).status_code == 400
+
+
+async def test_a_shared_rule_that_asks_more_is_said_not_overruled(auth_client, apps):
+    svc = BlueprintService.load(output_dir=str(apps["root"] / "appone11"))
+    svc.doc.setdefault("security", {}).setdefault("signIn", {})["roleRules"] = [
+        {"roles": ["ROLE-001", "ROLE-002"], "authenticator": "required", "sessionMaxHours": 8}]
+    svc.save()
+    base = f"/api/projects/{apps['one']}/sign-in"
+    roles = {r["name"]: r for r in (await auth_client.get(base)).json()["roles"]}
+    assert roles["Nurse"]["authenticator"] == "required" and roles["Nurse"]["authenticatorSharedWith"] == ["Patient"]
+    r = await auth_client.put(base + "/authenticator", json={"role": "Nurse", "level": "off"})
+    assert r.status_code == 400 and "shares with Patient" in r.json()["detail"]
+    ok = await auth_client.put(base + "/authenticator", json={"role": "Nurse", "level": "required"})
+    assert ok.status_code == 200
+    roles = {x["name"]: x for x in ok.json()["view"]["roles"]}
+    assert roles["Nurse"]["authenticatorSharedWith"] == [], "its own rule now says it too"

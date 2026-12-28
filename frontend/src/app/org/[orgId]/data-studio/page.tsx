@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronDown, Download, LayoutGrid, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify, type ColourRule } from "@/lib/data-studio";
+import { ago, download, FORMATS, sayText, studio, studio2, suggestions, type Answer, type Cannot, type Clarify, type ColourRule, namesApart } from "@/lib/data-studio";
 import { RequestsWaiting } from "@/components/data-studio/AccessAsk";
 import { ItemList } from "@/components/data-studio/ItemList";
 import { useOverview, useRefresh } from "@/components/data-studio/StudioHeader";
@@ -172,8 +172,8 @@ function AnswerCard({ orgId, answer, canCreate }: { orgId: string; answer: Answe
           <p className="text-[15px] text-ds-ink-2">{answer.question}</p>
           <Sentence answer={answer} />
         </div>
-        <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} map={answer.map} rules={(answer.query as { rules?: ColourRule[] }).rules}
-          analysis={answer.analysis} trend={!!(answer.query as { analyse?: { trend?: boolean } }).analyse?.trend} />
+        <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
+          analysis={answer.analysis} trend={!!(answer.query as { analyse?: { trend?: boolean } }).analyse?.trend} map={answer.map} matrix={answer.matrix} visual={answer.visual} />
         <Insights analysis={answer.analysis} />
         {canExplain(answer.query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
       </div>
@@ -204,7 +204,11 @@ function KeepAsTerm({ orgId, term }: { orgId: string; term: NonNullable<Answer["
     mutationFn: () => studio2.create(orgId, { kind: "term", name: name.trim(), body: { definition: term.definition, record: term.record, where: term.where, measure: term.measure } }),
   });
   if (keep.isSuccess) {
-    return <p className="text-[13px] text-ds-ink-2">Kept. “{keep.data.name}” now means this everywhere. <Link href={`/org/${orgId}/data-studio/terms`} className="font-medium text-ds-act hover:underline">See your terms</Link></p>;
+    // a term a data owner writes is agreed at once; anyone else's waits for a data owner to agree it (terms.new_body)
+    const waiting = (keep.data.body as { status?: string } | undefined)?.status === "proposed";
+    return <p className="text-[13px] text-ds-ink-2">{waiting
+      ? <>Kept as a proposal. “{keep.data.name}” will mean this everywhere once a data owner agrees it. </>
+      : <>Kept. “{keep.data.name}” now means this everywhere. </>}<Link href={`/org/${orgId}/data-studio/terms`} className="font-medium text-ds-act hover:underline">See your terms</Link></p>;
   }
   return (
     <div className="space-y-2 rounded-xl border border-ds-line bg-ds-paper p-3.5 text-[13px] text-ds-ink-2">
@@ -236,6 +240,7 @@ function AnswerActions({ orgId, answer, canCreate }: { orgId: string; answer: An
   });
   const q = typeof window !== "undefined" ? btoa(unescape(encodeURIComponent(JSON.stringify(answer.query)))) : "";
   const mine = (boards ?? []).filter((b) => b.level !== "viewer");
+  const boardName = namesApart(mine);
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       <button type="button" aria-expanded={panel === "export"} className={btn("quiet", "sm")} onClick={() => setPanel(panel === "export" ? null : "export")}>
@@ -256,7 +261,7 @@ function AnswerActions({ orgId, answer, canCreate }: { orgId: string; answer: An
           <span className="text-[13px] text-ds-ink-2">Add it to</span>
           {mine.map((b) => (
             <button key={b.id} type="button" disabled={add.isPending} onClick={() => add.mutate(b.id)}
-              className="rounded-full border border-ds-line bg-ds-paper px-3 py-1 text-[13px] text-ds-ink hover:border-ds-act">{b.name}</button>
+              className="rounded-full border border-ds-line bg-ds-paper px-3 py-1 text-[13px] text-ds-ink hover:border-ds-act">{boardName(b)}</button>
           ))}
           <button type="button" disabled={add.isPending} onClick={() => add.mutate(null)} className="inline-flex items-center gap-1 rounded-full bg-ds-act-soft px-3 py-1 text-[13px] font-medium text-ds-act">
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />A new board

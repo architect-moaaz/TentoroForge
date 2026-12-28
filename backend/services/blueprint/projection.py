@@ -368,7 +368,11 @@ def _sealed_fields(entity: dict, doc: dict) -> set[str]:
     fields: set[str] = set()
     for key in (entity.get("name"), entity.get("table")):
         if key and key in manifest:
-            fields = set(manifest[key])
+            # A column masked on some rows only is read in the clear on the
+            # rest — searched and sorted by (an employer's name) — so it is not
+            # sealed: a seal would make it unfindable on every row.
+            fields = {c for c, spec in manifest[key].items()
+                      if not (isinstance(spec, dict) and spec.get("maskWhere"))}
             break
     if not fields:
         return set()
@@ -4196,6 +4200,12 @@ def sensitive_columns(doc: dict) -> dict[str, dict[str, dict]]:
                     else [r for r in (_field_readers(doc, field) or readers) if r not in own]}
             if own:
                 spec["ownReaders"] = own
+            # MASKED ON SOME ROWS ONLY. A confidential employer's name is masked
+            # on its own row and read by anyone on every other employer's: the
+            # rows whose columns hold one of these values (DITANS, 2026-12-24).
+            masked_where = field.get("maskWhere")
+            if not never and isinstance(masked_where, dict) and masked_where:
+                spec["maskWhere"] = {str(k): (list(v) if isinstance(v, list) else v) for k, v in masked_where.items()}
             cols[name] = spec
         if not cols:
             continue
@@ -4312,7 +4322,7 @@ def project_sensitive_columns(doc: dict, app_root: str | Path) -> dict[str, Any]
                     now = manifest[key] = dict(now)
                     now[col] = {**now[col], "readers": sorted(was & will)}
                     held.add(label)
-                elif was != will:
+                elif was != will or spec.get("maskWhere") != now[col].get("maskWhere"):
                     changed.add(label)
                 continue
             if col in declared.get(key, set()):
@@ -4343,6 +4353,8 @@ def project_sensitive_columns(doc: dict, app_root: str | Path) -> dict[str, Any]
         "  readers: string[];\n"
         "  /** Roles that read the value on their own rows only. */\n"
         "  ownReaders?: string[];\n"
+        "  /** Masked only on the rows whose columns hold one of these values. */\n"
+        "  maskWhere?: Record<string, unknown>;\n"
         "}\n\n"
         "export const SENSITIVE_COLUMNS: Record<\n"
         "  string,\n"
@@ -4592,6 +4604,11 @@ def ownership_rules(doc: dict) -> dict[str, list[dict]]:
             where = item.get("unclaimedWhere")
             if isinstance(where, dict) and where:
                 rule["unclaimedWhere"] = {str(k): (list(v) if isinstance(v, list) else v) for k, v in where.items()}
+        # A VISITOR READS WHAT IS PUBLISHED: with `reads` lifting the rule for
+        # signed-out visitors, they still read only the rows in these states.
+        visitors_where = item.get("visitorsWhere")
+        if rule.get("reads") and isinstance(visitors_where, dict) and visitors_where:
+            rule["visitorsWhere"] = {str(k): (list(v) if isinstance(v, list) else v) for k, v in visitors_where.items()}
         # A RULE FOR CERTAIN ROLES: an order is a customer's by one column, a restaurant's by another and a driver's by a
         # third; each rule applies only to the roles it names (and a person in none of them reaches no row).
         if isinstance(item.get("roles"), list) and item["roles"]:
@@ -4723,6 +4740,9 @@ def render_ownership_rules_module(manifest: dict[str, list[dict]]) -> str:
         "  readsUnclaimed?: boolean;\n"
         "  /** With `readsUnclaimed`: only the unclaimed rows whose column is one of these values are read. */\n"
         "  unclaimedWhere?: Record<string, string | string[]>;\n"
+        "  /** With `reads` \"everyone\" or \"visitors\": a signed-out visitor reads only the rows whose\n"
+        "   *  column is one of these values. */\n"
+        "  visitorsWhere?: Record<string, string | string[]>;\n"
         "  /** Roles in `unscopedRoles` that still READ only some rows: the rows in these\n"
         "   *  states, and the rows one of their own records (a table + its column) points at.\n"
         "   *  Writes keep the exemption. */\n"

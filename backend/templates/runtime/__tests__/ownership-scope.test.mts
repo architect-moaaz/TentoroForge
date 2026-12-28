@@ -125,6 +125,7 @@ const openings = makeTable(tableOf("Opening"), fieldsOf("Opening"));
 const applications = makeTable(tableOf("Application"), fieldsOf("Application"));
 // Organisation: everyone reads its profile; its signatory's address is its own members' to read.
 const organisations = makeTable(tableOf("Organisation"), fieldsOf("Organisation"));
+const postings = makeTable(tableOf("Posting"), fieldsOf("Posting"));
 const BURJEEL = "org-burjeel";
 const MEDSTAFF = "org-medstaff";
 const GUEST_ONE = "6f1c2b8e-0000-4000-8000-000000000001";
@@ -182,8 +183,8 @@ const ROWS: Record<string, any[]> = {
     { id: "o3", organisationId: MEDSTAFF, title: "Locum Pharmacist", status: "closed", createdAt: d(3) },
   ],
   [organisations.__name]: [
-    { id: BURJEEL, name: "Burjeel", signatoryEmail: "signatory@burjeel.example", createdAt: d(1) },
-    { id: MEDSTAFF, name: "MedStaff", signatoryEmail: "signatory@medstaff.example", createdAt: d(2) },
+    { id: BURJEEL, name: "Burjeel", signatoryEmail: "signatory@burjeel.example", alwaysConfidential: false, createdAt: d(1) },
+    { id: MEDSTAFF, name: "MedStaff", signatoryEmail: "signatory@medstaff.example", alwaysConfidential: true, createdAt: d(2) },
   ],
   [applications.__name]: [
     { id: "app1", candidateId: ALICE, openingId: "o3", createdAt: d(4) },
@@ -308,17 +309,18 @@ export const desc = (c) => c;
 export const asc = (c) => c;
 export const count = () => ({ __agg: "count" });
 export const countDistinct = (c) => ({ __agg: "countDistinct", c });
-export const sum = (c) => ({ __agg: "sum", c });
-export const avg = (c) => ({ __agg: "avg", c });
-export const min = (c) => ({ __agg: "min", c });
-export const max = (c) => ({ __agg: "max", c });
+export const sum = (c) => ({ __agg: "sum", c, mapWith() { return this; } });
+export const avg = (c) => ({ __agg: "avg", c, mapWith() { return this; } });
+export const min = (c) => ({ __agg: "min", c, mapWith() { return this; } });
+export const max = (c) => ({ __agg: "max", c, mapWith() { return this; } });
 export const inArray = (col, vals) => ({ op: "in", col: col.__col, vals });
 export const getTableName = (t) => t.__name;
 export const getTableColumns = (t) => ({ ...t });
 export function sql(strings, ...values) {
-  return { op: "raw", text: strings.raw.join("?"), values };
+  return { op: "raw", text: strings.raw.join("?"), values, mapWith() { return this; } };
 }
 sql.join = (parts) => ({ op: "raw", text: "join", parts });
+sql.raw = (text) => ({ op: "raw", text, values: [] });
 `;
 
 const STUBS: Record<string, string> = {
@@ -334,7 +336,8 @@ const STUBS: Record<string, string> = {
   // An organisation's signatory address: staff read every one, a recruiter only their own organisation's.
   "./sensitive-columns":
     "export const sensitiveColumnsFor = (e) => /^carts?$/i.test(e) ? { guestToken: { mask: 'full', readers: [] } }\n" +
-    "  : /^organisations?$/i.test(e) ? { signatoryEmail: { mask: 'email', readers: ['admin'], ownReaders: ['Recruiter'] } } : {};\n",
+    "  : /^organisations?$/i.test(e) ? { signatoryEmail: { mask: 'email', readers: ['admin'], ownReaders: ['Recruiter'] },\n" +
+    "      name: { mask: 'full', readers: ['admin'], ownReaders: ['Recruiter'], maskWhere: { alwaysConfidential: true } } } : {};\n",
   "./searchable-columns": "export const searchableColumnsFor = () => [];\n",
   "./sensitive-crypto":
     "export const encryptSensitive = async (v) => v;\n" +
@@ -396,6 +399,7 @@ engine.registerEntity(cartItems.__name, cartItems, { slug: cartItems.__name });
 engine.registerEntity(listings.__name, listings, { slug: listings.__name });
 engine.registerEntity(orgMembers.__name, orgMembers, { slug: orgMembers.__name });
 engine.registerEntity(openings.__name, openings, { slug: openings.__name });
+engine.registerEntity(postings.__name, postings, { slug: postings.__name });
 engine.registerEntity(applications.__name, applications, { slug: applications.__name });
 engine.registerEntity(organisations.__name, organisations, { slug: organisations.__name, aliases: ["Organisation"] });
 
@@ -976,6 +980,101 @@ console.log("own readers: a field read on the reader's own rows, masked on every
     "a role in neither list reads masks, even with a member's address");
   eqJson(byId((await engine.query(organisations.__name, {}, {})).data),
     { [BURJEEL]: "s•••@burjeel.example", [MEDSTAFF]: "s•••@medstaff.example" }, "and so does a visitor");
+}
+
+console.log("maskWhere: a column masked on some rows only");
+{
+  // DITANS, 2026-12-24: an employer's name is public on the board, and is the one thing a confidential
+  // employer keeps from it. MedStaff is always confidential; Burjeel is not.
+  const names = (rows: any[]) => Object.fromEntries(rows.map((r) => [r.id, r.name]));
+  const outsider = { user: { id: "u-new", email: "new@nowhere.example", role: "Recruiter" } };
+  const ops = { user: { id: "u-ops", email: "ops@medstaff.example", role: "Agency User" } };
+  const medstaffRecruiter = { user: { id: "u-ms", email: "both@example.test", role: "Recruiter" } };
+  eqJson(names((await engine.query(organisations.__name, {}, {})).data), { [BURJEEL]: "Burjeel", [MEDSTAFF]: null },
+    "a visitor reads Burjeel's name and not the confidential employer's");
+  eqJson(names((await engine.query(organisations.__name, {}, outsider)).data), { [BURJEEL]: "Burjeel", [MEDSTAFF]: null },
+    "so does a recruiter of another organisation");
+  eqJson(names((await engine.query(organisations.__name, {}, ops)).data), { [BURJEEL]: "Burjeel", [MEDSTAFF]: null },
+    "and a member of it whose role is in neither list");
+  eqJson((await engine.findById(organisations.__name, MEDSTAFF, medstaffRecruiter)).name, "MedStaff",
+    "its own people in `ownReaders` read it on their own row");
+  eqJson(names((await engine.query(organisations.__name, {}, asAdmin)).data), { [BURJEEL]: "Burjeel", [MEDSTAFF]: "MedStaff" },
+    "a reader reads it on every row");
+  const before = ROWS[organisations.__name].map((r: any) => ({ ...r }));
+  for (const r of ROWS[organisations.__name]) if (r.id === MEDSTAFF) r.alwaysConfidential = false;
+  eqJson((await engine.findById(organisations.__name, MEDSTAFF, {})).name, "MedStaff", "a row the condition does not hold on is read by anyone");
+  ROWS[organisations.__name] = before;
+}
+
+console.log("maskWhere: every chart shape reads the masked column as the reader may");
+{
+  // A chart's expression is in SELECT and in GROUP BY. A value bound there is $1 in one and $2 in the other, which
+  // Postgres reads as two expressions and refuses, so no value in it may be bound. And only plain grouping asked
+  // whether the row was masked: by month, in bands, as a total or a tile, the hidden rows were still read.
+  const written = (n: any): string =>
+    n?.__col ? n.__col
+      : n?.__agg ? `${n.__agg}(${n.c ? written(n.c) : ""})`
+      : n?.parts ? n.parts.map(written).join(" ")
+      : n?.op === "raw" ? n.text.split("?").map((t: string, i: number) => t + (i < (n.values ?? []).length ? written(n.values[i]) : "")).join("")
+      : n?.op === "and" ? n.conds.map(written).join(" and ")
+      : "<bound>";
+  const select = fakeDb.select;
+  const sent = async (user: any, run: (ctx: any) => Promise<any>) => {
+    let shown: any, by: any[] = [];
+    const chain: any = new Proxy({}, { get: (_t, k) =>
+      k === "then" ? (done: any) => done([]) : (...a: any[]) => { if (k === "groupBy") by = a; return chain; } });
+    (fakeDb as any).select = (shape: any) => { shown ??= shape; return chain; };
+    try { await run({ user }); } finally { (fakeDb as any).select = select; }
+    return { shown: Object.values(shown).map(written), by: by.map(written) };
+  };
+  const n = { key: "n", aggregation: "count" };
+  const query = (x: any) => (ctx: any) => engine.resolveQuery({ op: "query", entity: organisations.__name, measures: [n], ...x } as any, ctx);
+  const series = (x: any) => (ctx: any) => engine.resolveSeries({ op: "series", entity: organisations.__name, ...x } as any, ctx);
+  const m = "CASE WHEN alwaysConfidential IN (true) THEN NULL ELSE name END";
+  const recruiter = { id: "u-new", email: "new@nowhere.example", role: "Recruiter" };
+  const shapes: Array<[string, (ctx: any) => Promise<any>, (c: string) => { shown: string[]; by: string[] }]> = [
+    ["a query's group", query({ dimensions: [{ field: "name" }] }), (c) => ({ shown: [c, "count()"], by: [c] })],
+    ["a query's month", query({ dimensions: [{ field: "name", bucket: "month" }] }),
+      (c) => ({ shown: [`date_trunc('month', ${c})`, "count()"], by: [`date_trunc('month', ${c})`] })],
+    ["a query's band", query({ dimensions: [{ field: "name", ranges: [{ to: 5 }] }] }),
+      (c) => ({ shown: [`CASE WHEN ${c} < 5 THEN 0 END`, "count()"], by: [`CASE WHEN ${c} < 5 THEN 0 END`] })],
+    ["a query's totals", query({ measures: ["count", "sum", "avg", "min", "max", "median"].map((a) => ({ key: a, field: "name", aggregation: a })) }),
+      (c) => ({ shown: ["count()", `sum(${c})`, `avg(${c})`, `min(${c})`, `max(${c})`, `percentile_cont(0.5) within group (order by ${c})`], by: [] })],
+    ["a series' label", series({ groupBy: "name" }), (c) => ({ shown: [c, "count()"], by: [c] })],
+    ["a series' month", series({ groupBy: "name", bucket: "month" }),
+      (c) => ({ shown: [`date_trunc('month', ${c})`, "count()"], by: [`date_trunc('month', ${c})`] })],
+    ["a series' total", series({ groupBy: "id", agg: { fn: "max", field: "name" } }), (c) => ({ shown: ["id", `max(${c})`], by: ["id"] })],
+    ["a running total", series({ agg: { fn: "running_sum", field: "name" }, orderByCol: "name" }),
+      (c) => ({ shown: [c, `SUM(${c}) OVER (ORDER BY ${c})`], by: [] })],
+    ["a tile", (ctx) => engine.resolveAggregate({ op: "aggregate", entity: organisations.__name, metrics: { top: { fn: "max", field: "name" } } } as any, ctx),
+      (c) => ({ shown: [`max(${c})`], by: [] })],
+  ];
+  for (const [what, run, want] of shapes) {
+    eqJson(await sent(recruiter, run), want(m), `${what} is empty on the rows it is masked on, and binds no value`);
+    eqJson(await sent(asAdmin.user, run), want("name"), `${what} is the column itself to a reader of every row`);
+  }
+}
+
+console.log("visitorsWhere: a visitor reads what is published");
+{
+  // Postings are openings whose rule also names `visitorsWhere` (projected from the fixture).
+  ROWS[postings.__name] = ROWS[openings.__name].map((r: any) => ({ ...r, id: r.id.replace("o", "p") }));
+  eqJson(ids((await engine.query(postings.__name, {}, {})).data), ["p1"], "a visitor reads the live posting only");
+  await throwsNamed(() => engine.findById(postings.__name, "p2", {}), "NotFoundError", "a draft is Not Found to a visitor, by id too");
+  eqJson(ids((await engine.query(postings.__name, {}, { user: { id: "u-rania", email: "rania@burjeel.example", role: "Recruiter" } })).data),
+    ["p1", "p2"], "a member still reads their organisation's, drafts included");
+  eqJson(ids((await engine.query(postings.__name, {}, asAdmin)).data), ["p1", "p2", "p3"], "an exempt role reads every one");
+  eqJson(ids((await engine.query(openings.__name, {}, {})).data), ["o1", "o2", "o3"], "a rule without it lets a visitor read every row, as before");
+}
+
+console.log("readsFor: a process acting for the role reads as its exemption allows");
+{
+  // DITANS, 2026-12-24: a candidate's Submit Application looks up the employer's people to tell them.
+  const alice = { user: { id: ALICE, role: "candidate" } };
+  eqJson(ids((await engine.query(openings.__name, {}, { ...alice, via: "workflow:FLOW-014" })).data), ["o1", "o2", "o3"],
+    "a process acting for Alice reads every opening her role is exempt for");
+  eqJson(ids((await engine.query(openings.__name, {}, alice)).data), ["o1", "o3"], "Alice herself still reads only hers and the live one");
+  eqJson(ids((await engine.query(openings.__name, {}, { ...alice, via: "api" })).data), ["o1", "o3"], "and so does a call made as her");
 }
 
 console.log("foreign-key names: a name never reads around the scope of the entity it names");

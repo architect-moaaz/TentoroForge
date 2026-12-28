@@ -948,7 +948,46 @@ def _announce_build_complete(doc: dict | None, emit, *, offer_verify: bool,
         logger.warning("[blueprint] %s: could not announce completion", where)
 
 
-async def _spend_gate(db: AsyncSession, project: Any, user: Any, *, build: bool, turns: int = 1) -> float | None:
+async def _build_estimate(db: AsyncSession, project: Any, modules: list[str] | None = None) -> dict:
+    """What this build will cost (`services.build_estimate`): past builds' cost per screen × the screens it makes."""
+    from sqlalchemy import select as _select
+    from models.project import Project as _Project
+    from services import build_estimate, credits, spending
+    from services.blueprint.service import BlueprintService
+    from services.build_usage import read_ledger
+    projects, _names = await credits.projects_known(db)
+    rows = list(spending.attributed(read_ledger(), projects))
+    dirs = {str(s): str(d) for s, d in (await db.execute(_select(_Project.short_id, _Project.output_dir))).all() if d}
+    doc = BlueprintService.load(output_dir=str(_output_dir(project))).doc
+    return build_estimate.estimate(rows, dirs, screens=build_estimate.screens_to_build(doc, modules),
+                                   org=str(getattr(project, "org_id", "") or ""))
+
+
+@router.get("/api/projects/{project_id}/build-estimate")
+async def read_build_estimate(
+    project_id: uuid.UUID,
+    modules: str = "",
+    user: PlatformUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What building this app (or the modules named, comma-separated) is expected to cost, and whether what is
+    left of the organisation's balance and limits covers it: shown at the product-model review, before the build."""
+    project = await get_project_with_auth(project_id, user, db)
+    from services import credits
+    picked = [m for m in modules.split(",") if m.strip()] or None
+    try:
+        out = await _build_estimate(db, project, picked)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="no Blueprint for this project") from None
+    left = await credits.headroom(db, org_id=getattr(project, "org_id", ""), user_email=str(user.email or ""),
+                                  project_short_id=str(project.short_id or ""))
+    out["left"] = None if left is None else round(left, 2)
+    out["enough"] = left is None or left >= out["usd"]
+    return out
+
+
+async def _spend_gate(db: AsyncSession, project: Any, user: Any, *, build: bool, turns: int = 1,
+                      modules: list[str] | None = None) -> float | None:
     """NOTHING STARTS THAT THE ORGANISATION CANNOT PAY FOR (`services.credits.gate`):
     before a build or a turn, the organisation's balance (when one is
     recorded) must cover what it is expected to cost, and no limit over the
@@ -961,7 +1000,14 @@ async def _spend_gate(db: AsyncSession, project: Any, user: Any, *, build: bool,
     from services import credits, spending
     who = dict(org_id=getattr(project, "org_id", ""), user_email=str(getattr(user, "email", "") or ""),
                project_short_id=str(getattr(project, "short_id", "") or ""))
-    await credits.gate(db, **who, estimate=None if build else spending.TURN_USD * max(1, turns), turn=not build)
+    estimate = spending.TURN_USD * max(1, turns)
+    if build:
+        # the figure the review showed (`_build_estimate`); the gate's own typical build when it cannot be sized
+        try:
+            estimate = (await _build_estimate(db, project, modules))["usd"]
+        except Exception:  # noqa: BLE001 — sizing never stops a build; the gate falls back to its own figure
+            estimate = None
+    await credits.gate(db, **who, estimate=estimate, turn=not build)
     return await credits.headroom(db, **who)
 
 
@@ -1058,7 +1104,8 @@ async def generate_via_blueprint(
 ):
     """Generate an application through the Blueprint engine, streaming progress."""
     project = await get_project_with_auth(project_id, user, db)
-    ceiling = await _spend_gate(db, project, user, build=bool(req.approved and not req.define_only), turns=3)
+    ceiling = await _spend_gate(db, project, user, build=bool(req.approved and not req.define_only), turns=3,
+                                modules=getattr(req, "modules", None))
 
     from services.blueprint.executors import (
         RunUsage, make_executor, tiered_router)
@@ -1966,7 +2013,8 @@ async def smith_chat(
     chooses the node order. §28's graph stays authoritative.
     """
     project = await get_project_with_auth(project_id, user, db)
-    ceiling = await _spend_gate(db, project, user, build=bool(getattr(req, "approved", False)))
+    ceiling = await _spend_gate(db, project, user, build=bool(getattr(req, "approved", False)),
+                                modules=getattr(req, "modules", None))
 
     from services.blueprint.executors import (
         RunUsage, make_executor, tiered_router)
@@ -2372,7 +2420,7 @@ async def smith_chat(
                                  approved=True, emit=emit,
                                  app_name=getattr(project, "name", "") or "",
                                  documents=req.evidence,
-                                 modules=req.modules)
+                                 modules=getattr(req, "modules", None))
                 return built
 
             # "BUILD IT" IS A DOOR, NOT A SIGNPOST. Typed by a layman it was

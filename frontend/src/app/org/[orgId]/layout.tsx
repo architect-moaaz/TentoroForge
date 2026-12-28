@@ -2,7 +2,7 @@
 
 import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   LayoutDashboard,
@@ -21,6 +21,7 @@ import {
   LogOut,
   PencilRuler,
   ShieldCheck,
+  KeyRound,
   Database,
   Menu,
   X,
@@ -143,7 +144,9 @@ function OrgLayout({
     // left white below it (forge-v3, 2026-10-09). Pinned to the viewport and
     // clipped (`clip`, not `hidden`: a hidden box can still be scrolled by
     // focus or scrollIntoView), every page scrolls inside `main` instead.
-    <div className="fixed inset-0 flex flex-col overflow-clip bg-slate-50 md:flex-row dark:bg-slate-950">
+    // Its top sits below the "Viewing as" bar while one shows: pinned at 0 the
+    // bar covered the page's own header and tabs (forge-v3, 2026-12-27).
+    <div className="fixed inset-x-0 bottom-0 top-[var(--impersonation-bar,0px)] flex flex-col overflow-clip bg-slate-50 md:flex-row dark:bg-slate-950">
       {/* On a phone: a slim bar with the menu */}
       <div className="flex shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white px-3 py-2 md:hidden dark:border-slate-800 dark:bg-slate-900">
         <button
@@ -277,6 +280,13 @@ function OrgLayout({
                 <ShieldCheck className="h-3.5 w-3.5" />
               </Link>
             )}
+            <Link
+              href="/account/security"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors dark:hover:bg-slate-800"
+              title="Two-step sign-in"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+            </Link>
             <button
               onClick={logout}
               className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors dark:hover:bg-slate-800"
@@ -304,7 +314,35 @@ export default function OrgLayoutWrapper({
   const { orgId } = use(params);
   return (
     <AuthGuard>
-      <OrgLayout orgId={orgId}>{children}</OrgLayout>
+      {ORG_ID.test(orgId) ? <OrgLayout orgId={orgId}>{children}</OrgLayout> : <OrgBySlug slug={orgId} />}
     </AuthGuard>
+  );
+}
+
+const ORG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// AN ORGANISATION CAN BE OPENED BY ITS SHORT NAME. The sidebar shows "/acme-1a2b"
+// under the name, so people type /org/acme-1a2b/…, but every org API takes the id:
+// the page asked /api/orgs/acme-1a2b, got a 422, and Data Studio said "Not copied
+// yet" over data that was there (2026-12-23). The short name is looked up among the
+// person's own organisations and the same page opens under the id.
+function OrgBySlug({ slug }: { slug: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { data: orgs, isError } = useQuery({
+    queryKey: ["orgs"],
+    queryFn: () => api.get<Org[]>("/api/orgs"),
+  });
+  const found = orgs?.find((o) => o.slug.toLowerCase() === slug.toLowerCase());
+  useEffect(() => {
+    if (!found) return;
+    const rest = pathname.slice(`/org/${slug}`.length);
+    router.replace(`/org/${found.id}${rest}${window.location.search}${window.location.hash}`);
+  }, [found, pathname, slug, router]);
+  if (found || (!orgs && !isError)) return <div className="p-8 text-sm text-gray-500">Opening the organisation…</div>;
+  return (
+    <div className="p-8 text-sm text-gray-700">
+      You are not in an organisation called “{slug}”. <Link href="/" className="font-medium text-indigo-600 hover:underline">See your organisations</Link>
+    </div>
   );
 }

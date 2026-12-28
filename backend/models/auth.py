@@ -3,8 +3,8 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import String, Text, DateTime, ForeignKey, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import BigInteger, String, Text, DateTime, ForeignKey, func
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base
@@ -43,6 +43,13 @@ class PlatformUser(Base):
         UUID(as_uuid=True), ForeignKey("platform_users.id", ondelete="SET NULL")
     )
     last_sign_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # TWO-STEP SIGN-IN (services/two_step.py): the authenticator secret sealed, when it was turned on (None = off,
+    # even while a setup is pending), the last 30-second step a code was used for (a code works once), and the
+    # hashes of the recovery codes left.
+    two_step_secret: Mapped[dict | None] = mapped_column(JSONB)
+    two_step_on_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    two_step_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    two_step_recovery: Mapped[list | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -327,8 +327,40 @@
             "type": "text"
           },
           {
+            "name": "alwaysConfidential",
+            "type": "boolean",
+            "required": false
+          },
+          {
             "name": "createdAt",
             "type": "timestamp"
+          }
+        ]
+      },
+      {
+        "name": "Posting",
+        "table": "postings",
+        "fields": [
+          {
+            "name": "id",
+            "type": "uuid",
+            "primaryKey": true
+          },
+          {
+            "name": "organisationId",
+            "type": "uuid"
+          },
+          {
+            "name": "title",
+            "type": "text"
+          },
+          {
+            "name": "createdAt",
+            "type": "timestamp"
+          },
+          {
+            "name": "status",
+            "type": "text"
           }
         ]
       }
@@ -482,6 +514,25 @@
         "memberColumn": "organisationId",
         "memberEmailColumn": "email",
         "reads": "everyone"
+      },
+      {
+        "entity": "Posting",
+        "column": "organisationId",
+        "unscopedRoles": [
+          "admin"
+        ],
+        "note": "A posting is its organisation's; a visitor reads the live ones only.",
+        "kind": "scope",
+        "scope": "member",
+        "members": "OrgMember",
+        "memberColumn": "organisationId",
+        "memberEmailColumn": "email",
+        "reads": "visitors",
+        "visitorsWhere": {
+          "status": [
+            "live"
+          ]
+        }
       }
     ]
   }

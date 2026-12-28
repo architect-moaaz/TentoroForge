@@ -101,6 +101,51 @@ def set_ways(svc: Any, *, password: bool | None = None, magic_link: bool | None 
     return {"said": _said(si), "edited_paths": files}
 
 
+_STRENGTH = {"off": 0, "optional": 1, "required": 2}
+_LEVEL_SAID = {"off": "is not asked for", "optional": "can be turned on by each person", "required": "is asked for at every sign-in"}
+
+
+def authenticator_of(si: dict, role_id: str) -> tuple[str, list[str]]:
+    """What a role's people are asked for, as the runtime combines rules (`sign-in-rules.ts strictest`: the
+    strongest wins), and, when only a rule shared with other roles asks for that much, those roles' ids."""
+    holding = [e for e in si.get("roleRules") or [] if isinstance(e, dict) and role_id in [str(r) for r in e.get("roles") or []]]
+    lvl = lambda e: str(e.get("authenticator") or "off") if str(e.get("authenticator") or "off") in _STRENGTH else "off"
+    level = max((lvl(e) for e in holding), key=_STRENGTH.get, default="off")
+    if level == "off":
+        return "off", []
+    top = [e for e in holding if lvl(e) == level]
+    if any([str(r) for r in e.get("roles") or []] == [role_id] for e in top):
+        return level, []
+    return level, sorted({str(r) for e in top for r in e.get("roles") or [] if str(r) != role_id})
+
+
+def set_role_authenticator(svc: Any, role: str, level: str, *, asked: str = "", app_root: Any = None) -> dict:
+    """A role's two-step sign-in: an authenticator app's code off, offered, or asked at every sign-in. Written
+    into the role's OWN rule (`signIn.roleRules[]` naming that role alone), made if it has none; a rule it shares
+    with other roles is left as it is, so lowering below what a shared rule asks is refused in words."""
+    if level not in _STRENGTH:
+        raise SignInRefused("Two-step sign-in is off, optional or required.")
+    rid = _role_id(svc, role)
+    si = _sign_in(svc)
+    rules = si.setdefault("roleRules", [])
+    own = next((e for e in rules if isinstance(e, dict) and [str(r) for r in e.get("roles") or []] == [rid]), None)
+    stronger = [e for e in rules if isinstance(e, dict) and e is not own and rid in [str(r) for r in e.get("roles") or []]
+                and _STRENGTH.get(str(e.get("authenticator") or "off"), 0) > _STRENGTH[level]]
+    name = _role_name(svc, rid)
+    if stronger:
+        with_ = sorted({_role_name(svc, str(r)) for e in stronger for r in e.get("roles") or [] if str(r) != rid})
+        raise SignInRefused(f"A sign-in rule {name} shares with {', '.join(with_)} asks for more than that. "
+                            f"Ask Smith to change that rule, or split {name} out of it.")
+    before = svc.snapshot()
+    if own is None:
+        rules.append({"roles": [rid], "authenticator": level})
+    else:
+        own["authenticator"] = level
+    said = f"For {name}, an authenticator app's code {_LEVEL_SAID[level]}."
+    files = _commit(svc, before, said=said, asked=asked or said, app_root=app_root)
+    return {"said": said, "edited_paths": files}
+
+
 def edit_entry(svc: Any, entry_id: str, *, name: str | None = None, domains: list[str] | None = None,
                provisioning: str | None = None, sign_up_role: str | None = None,
                role_map: dict[str, str] | None = None, role_claim: str | None = None,

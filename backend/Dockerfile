@@ -44,6 +44,14 @@ RUN npm install -g --no-audit --no-fund "esbuild@${ESBUILD_VERSION}" && esbuild 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# DATA STUDIO'S WAREHOUSE DRIVERS (services/data_studio/warehouses.py): Oracle, Snowflake, BigQuery and Databricks
+# read with these alone. SQL Server's pyodbc needs unixODBC (here) and Microsoft's "ODBC Driver 18 for SQL Server",
+# which is installed only by accepting Microsoft's licence, so it is not here: until it is, SQL Server says it needs
+# its driver. Kept apart from requirements.txt so a machine without them runs the rest unchanged.
+RUN apt-get update && apt-get install -y --no-install-recommends unixodbc && rm -rf /var/lib/apt/lists/*
+COPY requirements-warehouses.txt .
+RUN pip install --no-cache-dir -r requirements-warehouses.txt
+
 # THE BROWSER THE BUILD LOOKS AT PAGES WITH. `page_look` renders every page
 # as it is written and `page_review` every page of the built app, both in
 # headless Chromium through Playwright; without the browser in the image
@@ -92,6 +100,15 @@ COPY . .
 # there is no repo root — so every attempt to open a page in the editor
 # answered "Cannot find package '@babel/parser'" (UAT, both stacks).
 RUN cd /app/static && npm install --omit=dev --no-audit --no-fund --no-package-lock
+
+# THE WORDS READER IS NODE TOO. `services/drawn/words.mjs` reads the words an app's screens show with the
+# TypeScript parser (App settings -> Languages, Smith's translate_words). Same reason as above: declared beside
+# it in services/drawn/package.json, installed here, and asked once so an image that cannot read words fails
+# its build instead of every Languages page (forge-v3, 2026-12-28).
+RUN cd /app/services/drawn && npm install --omit=dev --no-audit --no-fund --no-package-lock --ignore-scripts \
+      --cache /tmp/npm-words && rm -rf /tmp/npm-words && \
+    echo '[{"id":"a","code":"const x = <p>{t({ en: \"Hi\", ar: \"x\" })}</p>;"}]' | node words.mjs --said \
+      | grep -qF '"said":[{"en":"Hi","ar":"x"}]'
 
 # The lab's bundle, made once here and checked to answer: the first "Test it"
 # does not wait for it, and an image whose lab cannot run fails its build.

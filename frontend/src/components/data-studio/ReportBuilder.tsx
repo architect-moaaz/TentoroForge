@@ -7,28 +7,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AreaChart, BarChart3, Calendar, Globe, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
+  AreaChart, BarChart3, Braces, Calendar, ChartBarStacked, ChartNoAxesCombined, CheckSquare, ChevronDown, Coins, Filter, FunctionSquare,
   Gauge, Grid3x3, GripVertical, Hash, LayoutGrid, Link2, List, ListChecks, Map as MapIcon, Palette, Pencil, PieChart, Play, Plus,
-  Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, Trash2, TrendingUp, Type, Waves, X,
+  Rows3, ScatterChart, Search, Sigma, Sparkles, Table2, TableProperties, Trash2, TrendingUp, Type, Waves, X,
+  CalendarDays, CandlestickChart, ChartColumn, ChartGantt, CircleDashed, Cloud, Earth, GalleryVerticalEnd, GitFork, ListTree,
+  Network, SunMedium, Target, Workflow, AlignLeft,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { ago, bucketRange, CHART_WORDS, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
+import { ago, bucketRange, CHART_WORDS, daysAgo, studio2, WINDOWS, type Answer, type ChartKind, type ColourRule, type DrillBy, type DrillChoices, type Overview, type StudioField, type StudioRecord } from "@/lib/data-studio";
 import { AnswerChart, Insights, Sentence } from "@/components/data-studio/AnswerChart";
 import { canExplain, Why } from "@/components/data-studio/Why";
 import { CalcDialog, type Calc } from "@/components/data-studio/CalcDialog";
 import type { Picked } from "@/components/data-studio/charts";
-import { PickBar } from "@/components/data-studio/Drill";
-import { btn, Busy, Notice } from "@/components/data-studio/kit";
+import { atOf, PickBar } from "@/components/data-studio/Drill";
+import { btn, Busy, Dialog, Notice } from "@/components/data-studio/kit";
+import { starter } from "@/components/data-studio/CustomVisual";
 
-export type Measure = { key: string; aggregation: string; field?: string | null; as?: "share" | null };
+export type ShownAs = "share" | "running_total" | "moving_average" | "rank" | "change" | "pct_change";
+export type Measure = { key: string; aggregation: string; field?: string | null; as?: ShownAs | null; over?: number };
 export type Query = {
   from: { record: string };
   measures: Measure[];
   dimensions?: { field: string; bucket?: string | null }[];
+  /** A matrix only: the grouping that makes its columns. */
+  across?: { field: string; bucket?: string | null } | null;
   where?: { field: string; op: string; value?: unknown }[];
   period?: { field: string; window?: string | null } | null;
-  /** Beside an earlier period, or a target (one value, one grouping at most): the engine adds the columns. */
-  compare?: "previous_period" | "last_year" | { target: number } | null;
+  /** Beside an earlier period, a target (one value, one grouping at most), or how it was at the end of a past day:
+   *  the engine adds the columns. */
+  compare?: "previous_period" | "last_year" | { target: number } | { as_at: string } | null;
+  /** The records as they were at the end of a past day (YYYY-MM-DD); none for now. */
+  as_at?: string | null;
   /** A value above or below a figure shown good, as a warning, or bad. */
   rules?: ColourRule[];
   /** Over time: draw the trend line, and forecast this many periods ahead. */
@@ -37,10 +46,14 @@ export type Query = {
   columns?: string[];
   sort?: { by: string; order: "asc" | "desc" } | null;
   show?: string; limit?: number;
+  /** A custom chart: an ECharts option written as JSON, bound to the answer's columns by name (`encode`). */
+  visual?: Record<string, unknown> | null;
+  /** Where a click goes down to, level by level, widest first (at most four); none, the report's own groupings. */
+  drill_path?: { field: string; bucket?: string | null }[] | null;
 };
 
 /** A field or a calculation, as the builder handles it. */
-type Item = { name: string; label: string; kind: string; choices: string[]; calc?: Calc };
+type Item = { name: string; label: string; kind: string; choices: string[]; calc?: Calc; via?: string };
 
 const FUNCS: { id: string; w: string; needs?: "number" | "order" }[] = [
   { id: "count", w: "Count" }, { id: "sum", w: "Sum", needs: "number" }, { id: "avg", w: "Average", needs: "number" },
@@ -50,27 +63,47 @@ const FUNCS: { id: string; w: string; needs?: "number" | "order" }[] = [
 const OPS = [{ id: "is", w: "is" }, { id: "is_not", w: "is not" }, { id: "gt", w: "is over" }, { id: "lt", w: "is under" },
   { id: "contains", w: "contains" }, { id: "empty", w: "is empty" }, { id: "not_empty", w: "is filled in" }];
 const KIND_ICON: Record<string, typeof Hash> = {
-  money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type, place: Globe,
+  money: Coins, number: Hash, date: Calendar, time: Calendar, choice: List, link: Link2, flag: CheckSquare, text: Type, id: Hash, file: Type, place: MapIcon,
 };
 const SHOW_ICON: Record<ChartKind, typeof Hash> = {
-  number: Hash, kpi: Gauge, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
+  number: Hash, kpi: Target, bar: BarChart3, line: TrendingUp, area: AreaChart, donut: PieChart, table: Table2,
   stacked: ChartBarStacked, combo: ChartNoAxesCombined, scatter: ScatterChart, funnel: Filter, treemap: LayoutGrid,
-  waterfall: Waves, heatmap: Grid3x3, map: MapIcon,
+  waterfall: Waves, heatmap: Grid3x3, map: MapIcon, matrix: TableProperties, custom: Braces,
+  gauge: Gauge, ring: CircleDashed, bullet: AlignLeft, cards: GalleryVerticalEnd, histogram: ChartColumn, boxplot: CandlestickChart,
+  sankey: Workflow, sunburst: SunMedium, tree: GitFork, breakdown: ListTree, graph: Network, calendar: CalendarDays,
+  gantt: ChartGantt, regions: Earth, wordcloud: Cloud,
 };
+/** How a value can be shown (backend query.SHOWN_AS); a share is of a count or a total only. */
+const SHOWN_AS: { id: ShownAs | ""; w: string; needsRows?: boolean; addsUp?: boolean }[] = [
+  { id: "", w: "as it is" }, { id: "share", w: "as % of all", addsUp: true },
+  { id: "running_total", w: "as a running total", needsRows: true }, { id: "moving_average", w: "as a 3-step average", needsRows: true },
+  { id: "rank", w: "as a rank", needsRows: true }, { id: "change", w: "as change from the one before", needsRows: true },
+  { id: "pct_change", w: "as % change from the one before", needsRows: true },
+];
 /** Offered before the first answer, and whenever the engine hasn't said what fits yet. */
 const FIRST_SHOWS: ChartKind[] = ["bar", "line", "donut", "number", "table"];
 const isNum = (k: string) => k === "money" || k === "number";
 const isDate = (k: string) => k === "date" || k === "time";
-const LIMITS = { rows: 2, values: 6, columns: 25 } as const;
+const LIMITS = { rows: 2, matrixRows: 3, values: 6, columns: 25 } as const;
 
 /** A comparison that no longer fits what the report became is dropped, so the report never asks for what the engine
- *  would refuse: an earlier period needs a period, a target needs one number with nothing grouped. */
-export function consistent(q: Query): Query {
+ *  would refuse: an earlier period needs a period, a target needs one number with nothing grouped. A matrix keeps
+ *  three rows and one across, each value as it is; anything else keeps two rows and no across. */
+export function consistent(q0: Query): Query {
+  let q = q0;
+  if (q.show === "matrix") {
+    if (q.measures.some((m) => m.as) || q.compare) q = { ...q, measures: q.measures.map((m) => ({ ...m, as: null })), compare: null };
+  } else if (q.across || (q.dimensions ?? []).length > LIMITS.rows) {
+    q = { ...q, across: null, dimensions: (q.dimensions ?? []).slice(0, LIMITS.rows) };
+  }
+  if (!(q.dimensions ?? []).length && q.measures.some((m) => m.as && m.as !== "share")) {
+    q = { ...q, measures: q.measures.map((m) => (m.as && m.as !== "share" ? { ...m, as: null } : m)) };
+  }
   const c = q.compare;
   if (!c) return q;
   const listLike = !!q.columns?.length || q.measures.length === 0;
   const hasPeriod = !!q.period && !!q.period.window && q.period.window !== "all";
-  const keep = !listLike && (typeof c === "string" ? hasPeriod : (q.dimensions ?? []).length <= 1 && q.measures.length === 1);
+  const keep = !listLike && (typeof c === "string" ? hasPeriod : "as_at" in c ? true : (q.dimensions ?? []).length <= 1 && q.measures.length === 1);
   return keep ? q : { ...q, compare: null };
 }
 
@@ -82,7 +115,7 @@ function newKey(prefix: string, taken: string[]): string {
   for (let i = 1; ; i++) if (!taken.includes(`${prefix}${i}`)) return `${prefix}${i}`;
 }
 
-type Zone = "rows" | "values" | "filters" | "columns";
+type Zone = "rows" | "values" | "filters" | "columns" | "across";
 
 export function ReportBuilder({ orgId, overview, query, onQuery }: {
   orgId: string; overview: Overview; query: Query; onQuery: (q: Query) => void;
@@ -94,6 +127,8 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
     ...(record?.fields ?? []).filter((f: StudioField) => !f.sensitive && f.kind !== "id" && f.kind !== "file")
       .map((f) => ({ name: f.name, label: f.label, kind: f.kind, choices: f.choices })),
     ...calcs.map((c) => ({ name: c.key, label: c.label, kind: c.kind ?? "text", choices: [], calc: c })),
+    // fields one link away: the claim's carrier's region, the same customer's country in another app
+    ...(record?.through ?? []).map((f) => ({ name: f.name, label: f.label, kind: f.kind, choices: f.choices, via: f.via })),
   ], [record, calcs]);
   const byName = (n?: string | null) => fields.find((f) => f.name === n);
   const listMode = !!query.columns?.length || (query.measures.length === 0 && !query.dimensions?.length);
@@ -104,6 +139,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   const [calcOpen, setCalcOpen] = useState<Calc | "new" | null>(null);
+  const [visualOpen, setVisualOpen] = useState(false);
   const [words, setWords] = useState("");
 
   // ── generating ──
@@ -123,8 +159,8 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const [pick, setPick] = useState<Picked | null>(null);
   const [back, setBack] = useState<{ query: Query; said: string }[]>([]);
   const drill = useMutation({
-    mutationFn: ({ p, to }: { p: Picked; to: "down" | "records" }) =>
-      studio2.drill(orgId, (generated ?? query) as unknown as Record<string, unknown>, [{ field: p.column.key, value: p.value }], to),
+    mutationFn: ({ p, to, by }: { p: Picked; to: "down" | "records"; by?: DrillBy }) =>
+      studio2.drill(orgId, (generated ?? query) as unknown as Record<string, unknown>, atOf(p), to, by),
     onSuccess: (a) => {
       const q = a.query as unknown as Query;
       setBack((b) => [...b, { query: generated ?? query, said: a.drilled }]);
@@ -156,10 +192,15 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const dims = query.dimensions ?? [];
   const where = query.where ?? [];
   const columns = query.columns ?? [];
+  const matrix = query.show === "matrix";
+  const rowLimit = matrix ? LIMITS.matrixRows : LIMITS.rows;
   const put = (zone: Zone, it: Item) => {
     setMenu(null);
-    if (zone === "rows") {
-      if (dims.some((d) => d.field === it.name) || dims.length >= LIMITS.rows) return;
+    if (zone === "across") {
+      if (dims.some((d) => d.field === it.name)) return;
+      set({ across: { field: it.name, bucket: isDate(it.kind) ? "month" : null } });
+    } else if (zone === "rows") {
+      if (dims.some((d) => d.field === it.name) || dims.length >= rowLimit) return;
       set({ dimensions: [...dims, { field: it.name, bucket: isDate(it.kind) ? "month" : null }], columns: undefined,
             measures: measures.length ? measures : [{ key: "m1", aggregation: "count" }] });
     } else if (zone === "values") {
@@ -220,13 +261,18 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
   const shown = fields.filter((f) => !find.trim() || f.label.toLowerCase().includes(find.trim().toLowerCase()));
   /** Why a field can't go into a zone now, or null when it can. */
   const blocked = (z: Zone, it: Item): string | null => {
-    if (z === "rows") return dims.some((d) => d.field === it.name) ? "already there" : dims.length >= LIMITS.rows ? "Rows is full" : null;
+    if (z === "rows") return dims.some((d) => d.field === it.name) ? "already there" : dims.length >= rowLimit ? "Rows is full" : null;
+    if (z === "across") return dims.some((d) => d.field === it.name) ? "already a row" : null;
     if (z === "values") return measures.length >= LIMITS.values ? "Values is full" : null;
     if (z === "columns") return columns.includes(it.name) ? "already there" : columns.length >= LIMITS.columns ? "Columns is full" : null;
     return null;
   };
-  const plain = shown.filter((f) => !f.calc);
+  const plain = shown.filter((f) => !f.calc && !f.via);
   const made = shown.filter((f) => f.calc);
+  const reached = shown.filter((f) => f.via).reduce<Record<string, Item[]>>((acc, f) => {
+    (acc[f.via!] ??= []).push(f);
+    return acc;
+  }, {});
   const dateFields = fields.filter((f) => isDate(f.kind));
 
   return (
@@ -262,6 +308,26 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
               {!plain.length && <li className="px-2 py-1 text-[13px] text-ds-ink-3">{find ? "No field by that name." : "No fields to use."}</li>}
             </ul>
           </div>
+          {Object.keys(reached).length > 0 && (
+            <div className="space-y-1 border-t border-ds-line pt-3">
+              <p className="text-[13px] font-medium text-ds-ink">Through a link</p>
+              {Object.entries(reached).map(([via, list]) => (
+                <details key={via} open={!!find.trim()} className="group rounded-lg">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-ds-ink-2 hover:bg-ds-wash">
+                    <ChevronDown className="h-3.5 w-3.5 -rotate-90 transition-transform group-open:rotate-0" aria-hidden="true" />
+                    {via}<span className="text-ds-ink-3">· {list.length}</span>
+                  </summary>
+                  <ul className="ml-3 space-y-0.5 border-l border-ds-line pl-2">
+                    {list.map((f) => (
+                      <FieldChip key={f.name} it={{ ...f, label: f.label.replace(/ \([^)]*\)$/, "") }} open={menu === f.name}
+                        onOpen={() => setMenu(menu === f.name ? null : f.name)} onDrag={setDragging} onPut={(z) => put(z, f)}
+                        listMode={listMode} blocked={(z) => blocked(z, f)} />
+                    ))}
+                  </ul>
+                </details>
+              ))}
+            </div>
+          )}
           <div className="border-t border-ds-line pt-3">
             <div className="mb-1.5 flex items-center justify-between">
               <p className="text-[13px] font-medium text-ds-ink">Calculations</p>
@@ -300,7 +366,7 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
           {!listMode ? (
             <>
               <DropZone zone="rows" title="Rows" hint="Drop a field to split the report by it, like Carrier or Month." over={over} dragging={dragging} drop={dropProps("rows")}
-                full={dims.length >= LIMITS.rows}>
+                full={dims.length >= rowLimit}>
                 {dims.map((d, i) => {
                   const it = byName(d.field);
                   return (
@@ -314,6 +380,23 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
                   );
                 })}
               </DropZone>
+              {matrix && (
+                <DropZone zone="across" title="Across" hint="Drop a field to give the matrix a column for each of its values, like Channel or Month."
+                  over={over} dragging={dragging} drop={dropProps("across")} full={!!query.across}>
+                  {query.across && (() => {
+                    const a = query.across; const it = byName(a.field);
+                    return (
+                      <Chip label={it?.label ?? a.field} kind={it?.kind ?? "text"} index={0} zone="across" onMove={() => undefined}
+                        onRemove={() => set({ across: null })}>
+                        {it && isDate(it.kind) && (
+                          <InlineSelect label="Group dates by" value={a.bucket ?? "month"} onChange={(v) => set({ across: { ...a, bucket: v } })}
+                            options={["day", "week", "month", "quarter", "year"].map((b) => ({ value: b, label: `by ${b}` }))} />
+                        )}
+                      </Chip>
+                    );
+                  })()}
+                </DropZone>
+              )}
               <DropZone zone="values" title="Values" hint="Drop a field to add it up, average it or count it." over={over} dragging={dragging} drop={dropProps("values")}
                 full={measures.length >= LIMITS.values}
                 extra={measures.every((m) => m.aggregation !== "count") && measures.length < LIMITS.values && (
@@ -336,10 +419,11 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
                           onChange={(v) => set({ measures: measures.map((x, k) => (k === i ? { ...x, aggregation: v, as: ["count", "sum", "distinct"].includes(v) ? x.as : null } : x)) })}
                           options={allowed.map((f) => ({ value: f.id, label: f.w }))} />
                       ) : <span className="font-semibold text-ds-act">Count</span>}>
-                      {["count", "sum", "distinct"].includes(m.aggregation) && (
-                        <button type="button" aria-pressed={m.as === "share"} title="Show as a share of the total"
-                          onClick={() => set({ measures: measures.map((x, k) => (k === i ? { ...x, as: x.as === "share" ? null : "share" } : x)) })}
-                          className={`rounded-md px-1.5 py-0.5 text-[12px] font-semibold ${m.as === "share" ? "bg-ds-act text-white" : "text-ds-ink-3 hover:text-ds-ink"}`}>%</button>
+                      {!matrix && (
+                        <InlineSelect label="Show the value" value={m.as ?? ""}
+                          onChange={(v) => set({ measures: measures.map((x, k) => (k === i ? { ...x, as: (v || null) as ShownAs | null } : x)) })}
+                          options={SHOWN_AS.filter((o) => (!o.addsUp || ["count", "sum", "distinct"].includes(m.aggregation)) && (!o.needsRows || dims.length > 0))
+                            .map((o) => ({ value: o.id, label: o.w }))} />
                       )}
                     </Chip>
                   );
@@ -383,7 +467,12 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
               </span>
             )}
             {!listMode && <CompareWith query={query} onChange={(compare) => set({ compare })} />}
+            <AsAt query={query} onChange={(as_at) => set({ as_at })} />
             <SortPicker query={query} byName={byName} onSort={(sort) => set({ sort })} listMode={listMode} />
+            {!listMode && answer?.drill && (
+              <DrillPathPicker path={query.drill_path ?? []} choices={answer.drill}
+                onChange={(drill_path) => set({ drill_path: drill_path.length ? drill_path : undefined })} />
+            )}
             {!listMode && measures.length > 0 && (
               <ColourRules rules={query.rules ?? []} values={measures.map((m) => ({ key: m.key, label: valueLabel(m, byName) }))}
                 onChange={(rules) => set({ rules: rules.length ? rules : undefined })} />
@@ -416,6 +505,10 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
                       </button>
                     );
                   })}
+                <button type="button" onClick={() => setVisualOpen(true)} aria-pressed={query.show === "custom"} title="Write a custom chart"
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${query.show === "custom" ? "bg-ds-paper text-ds-ink shadow-sm" : "text-ds-ink-2 hover:text-ds-ink"}`}>
+                  <Braces className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden xl:inline">Custom</span>
+                </button>
               </div>
             )}
           </div>
@@ -445,15 +538,21 @@ export function ReportBuilder({ orgId, overview, query, onQuery }: {
           </div>
         )}
         {pick && answer && (
-          <PickBar picked={pick} columns={answer.columns} recordsOk filterLabel="Keep only this" onClose={() => setPick(null)}
-            onFilter={pick.column.role === "dimension" ? () => keepOnly(pick) : undefined}
-            onDrill={(to) => drill.mutate({ p: pick, to })} />
+          <PickBar picked={pick} columns={answer.columns} choices={answer.drill} recordsOk filterLabel="Keep only this" onClose={() => setPick(null)}
+            onFilter={pick.column.role === "dimension" && pick.column.kind !== "range" ? () => keepOnly(pick) : undefined}
+            onDrill={(to, by) => drill.mutate({ p: pick, to, by })} />
         )}
         {drill.isError && <Notice tone="warn">{drill.error instanceof ApiError ? drill.error.message : "That can’t be drilled into."}</Notice>}
         <Result orgId={orgId} answer={answer} error={error} loading={isFetching || drill.isPending} stale={stale} onGenerate={generate} listMode={listMode}
           onPick={stale ? undefined : (p) => { if (p.column.role === "dimension") setPick(p); }} />
       </div>
 
+      {visualOpen && (
+        <VisualDialog value={query.visual ?? null} columns={answer?.columns ?? []}
+          onSave={(v) => { set({ show: "custom", visual: v }); setVisualOpen(false); }}
+          onRemove={query.show === "custom" ? () => { set({ show: "auto", visual: null }); setVisualOpen(false); } : undefined}
+          onClose={() => setVisualOpen(false)} />
+      )}
       {calcOpen && record && (
         <CalcDialog orgId={orgId} record={record.key} fields={fields.filter((f) => !f.calc)} calcs={calcs}
           editing={calcOpen === "new" ? null : calcOpen} keyFor={() => newKey("c", calcs.map((c) => c.key))}
@@ -554,25 +653,76 @@ function Chip({ label, kind, index, zone, onMove, onRemove, lead, children }: {
 
 /** "Compared with": nothing, the period before, the same period last year, or a target. The earlier
  *  periods need a period to be earlier than; a target is for one number with nothing grouped. */
+const dayBox = "h-8 rounded-md border border-ds-line bg-ds-paper px-2 text-sm tabular-nums text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act";
+
+/** "As at": the records as they were at the end of a past day, or now. */
+function AsAt({ query, onChange }: { query: Query; onChange: (d: string | null) => void }) {
+  return (
+    <span className="flex items-center gap-2 text-ds-ink-2">As at
+      <InlineSelect label="As at" value={query.as_at ? "day" : "now"} boxed
+        options={[{ value: "now", label: "now" }, { value: "day", label: "a past day" }]}
+        onChange={(v) => onChange(v === "now" ? null : query.as_at ?? daysAgo(1))} />
+      {query.as_at && <input type="date" aria-label="As at the end of" value={query.as_at} max={daysAgo(1)}
+        onChange={(e) => onChange(e.target.value || null)} className={dayBox} />}
+    </span>
+  );
+}
+
 function CompareWith({ query, onChange }: { query: Query; onChange: (c: Query["compare"]) => void }) {
   const hasPeriod = !!query.period && !!query.period.window && query.period.window !== "all";
   const oneNumber = (query.dimensions ?? []).length <= 1 && query.measures.length === 1;
-  const now = typeof query.compare === "string" ? query.compare : query.compare ? "target" : "none";
+  const c = query.compare;
+  const now = typeof c === "string" ? c : c && "as_at" in c ? "as_at" : c ? "target" : "none";
   const options = [
     { value: "none", label: "nothing" },
     ...(hasPeriod ? [{ value: "previous_period", label: "the period before" }, { value: "last_year", label: "the same period last year" }] : []),
     ...(oneNumber ? [{ value: "target", label: "a target" }] : []),
+    { value: "as_at", label: "how it was on a day" },
   ];
-  if (options.length === 1) return null;        // nothing to compare with yet: the choice appears when it can be made
+  const before = query.as_at ? (() => { const d = new Date(query.as_at); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); })() : daysAgo(1);
   return (
     <span className="flex items-center gap-2 text-ds-ink-2">Compare with
       <InlineSelect label="Compare with" value={options.some((o) => o.value === now) ? now : "none"} boxed options={options}
-        onChange={(v) => onChange(v === "none" ? null : v === "target" ? { target: typeof query.compare === "object" && query.compare ? query.compare.target : 0 }
+        onChange={(v) => onChange(v === "none" ? null
+          : v === "target" ? { target: c && typeof c === "object" && "target" in c ? c.target : 0 }
+          : v === "as_at" ? { as_at: c && typeof c === "object" && "as_at" in c ? c.as_at : daysAgo(7) }
           : (v as "previous_period" | "last_year"))} />
-      {typeof query.compare === "object" && query.compare && (
-        <input type="number" aria-label="Target" value={Number.isFinite(query.compare.target) ? query.compare.target : 0}
-          onChange={(e) => onChange({ target: Number(e.target.value) })}
-          className="h-8 w-28 rounded-md border border-ds-line bg-ds-paper px-2 text-sm tabular-nums text-ds-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-act" />
+      {c && typeof c === "object" && "target" in c && (
+        <input type="number" aria-label="Target" value={Number.isFinite(c.target) ? c.target : 0}
+          onChange={(e) => onChange({ target: Number(e.target.value) })} className={`${dayBox} w-28`} />
+      )}
+      {c && typeof c === "object" && "as_at" in c && (
+        <input type="date" aria-label="Compared with the end of" value={c.as_at} max={before}
+          onChange={(e) => e.target.value && onChange({ as_at: e.target.value })} className={dayBox} />
+      )}
+    </span>
+  );
+}
+
+const PATH_MOST = 4;
+
+/** Where a click on the report goes down to, level by level: the levels so far, each one taken out with its ×, and
+ *  one more picked from the groupings the answer offers (a date by month). */
+function DrillPathPicker({ path, choices, onChange }: {
+  path: NonNullable<Query["drill_path"]>; choices: DrillChoices; onChange: (p: NonNullable<Query["drill_path"]>) => void;
+}) {
+  const named = (f: string) => choices.by.find((b) => b.field === f)?.label ?? choices.path.find((p) => p.field === f)?.label ?? f;
+  const dated = (f: string) => ["date", "time"].includes(choices.by.find((b) => b.field === f)?.kind ?? "");
+  const left = choices.by.filter((b) => !path.some((p) => p.field === b.field));
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-ds-ink-2">A click goes down to
+      {path.length === 0 && <span className="text-[13px] text-ds-ink-3">the next grouping</span>}
+      {path.map((p, i) => (
+        <span key={`${p.field}.${i}`} className="inline-flex items-center gap-1 rounded-md bg-ds-wash px-1.5 py-0.5 text-[13px] text-ds-ink">
+          {i > 0 && <span aria-hidden="true" className="text-ds-ink-3">›</span>}{named(p.field)}{p.bucket ? ` by ${p.bucket}` : ""}
+          <button type="button" aria-label={`Take ${named(p.field)} out of the drill path`} onClick={() => onChange(path.filter((_, k) => k !== i))}
+            className="rounded px-0.5 text-ds-ink-3 hover:text-ds-ink">×</button>
+        </span>
+      ))}
+      {path.length < PATH_MOST && left.length > 0 && (
+        <InlineSelect label="Add a level to the drill path" value="" boxed
+          options={[{ value: "", label: path.length ? "then…" : "set levels…" }, ...left.map((b) => ({ value: b.field, label: dated(b.field) ? `${b.label} by month` : b.label }))]}
+          onChange={(v) => { if (v) onChange([...path, dated(v) ? { field: v, bucket: "month" } : { field: v }]); }} />
       )}
     </span>
   );
@@ -717,7 +867,7 @@ function Result({ orgId, answer, error, loading, stale, onGenerate, listMode, on
           : answer ? (<>
             {!listMode && dims <= 1 && values >= 1 && <Sentence answer={answer} />}
             <AnswerChart chart={answer.chart} columns={answer.columns} rows={answer.rows} rules={(answer.query as { rules?: ColourRule[] }).rules}
-              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} />
+              onPick={listMode ? undefined : onPick} analysis={answer.analysis} trend={!!(answer.query as Query).analyse?.trend} map={answer.map} matrix={answer.matrix} visual={answer.visual} />
             <Insights analysis={answer.analysis} />
             {!stale && canExplain(answer.query as Query) && <Why key={JSON.stringify(answer.query)} orgId={orgId} query={answer.query} />}
             {answer.note && <Notice tone="warn">{answer.note}</Notice>}
@@ -734,4 +884,38 @@ export function useDebounced<T>(v: T, ms = 300): T {
   const [x, setX] = useState(v);
   useEffect(() => { const t = setTimeout(() => setX(v), ms); return () => clearTimeout(t); }, [v, ms]);
   return x;
+}
+
+
+/** Write a custom chart: an ECharts option as JSON. The engine checks it when the report runs and says what it refused. */
+function VisualDialog({ value, columns, onSave, onRemove, onClose }: {
+  value: Record<string, unknown> | null; columns: Answer["columns"];
+  onSave: (v: Record<string, unknown>) => void; onRemove?: () => void; onClose: () => void;
+}) {
+  const [text, setText] = useState(() => (value ? JSON.stringify(value, null, 2) : starter(columns)));
+  const [bad, setBad] = useState<string | null>(null);
+  const save = () => {
+    try {
+      const v = JSON.parse(text);
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("It needs to be one JSON object.");
+      onSave(v);
+    } catch (e) { setBad((e as Error).message); }
+  };
+  return (
+    <Dialog title="Custom chart" onClose={onClose} width="max-w-2xl"
+      footer={<>
+        {onRemove && <button type="button" className={btn("secondary")} onClick={onRemove}>Go back to a built-in chart</button>}
+        <button type="button" className={btn("secondary")} onClick={onClose}>Cancel</button>
+        <button type="button" className={btn("primary")} onClick={save}>Draw it</button>
+      </>}>
+      <p className="text-sm text-ds-ink-2">
+        An ECharts option, as JSON. Name this answer’s columns in each series’ <code>encode</code>
+        {columns.length ? <>: {columns.map((c) => c.label).join(", ")}</> : null}. The answer’s rows are the data; links and pictures from other sites are refused.
+      </p>
+      <label htmlFor="visual-json" className="sr-only">Chart settings as JSON</label>
+      <textarea id="visual-json" value={text} onChange={(e) => { setText(e.target.value); setBad(null); }} spellCheck={false} rows={16}
+        className="w-full rounded-xl border border-ds-line bg-ds-wash p-3 font-mono text-[12.5px] leading-relaxed text-ds-ink outline-none focus:border-ds-act" />
+      {bad && <Notice tone="bad">{bad}</Notice>}
+    </Dialog>
+  );
 }

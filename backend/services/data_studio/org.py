@@ -78,6 +78,14 @@ async def catalogue_for(db: AsyncSession, org_id: uuid.UUID, *, as_copied: bool 
         said_yes = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "match",
                                                               StudioItem.deleted_at.is_(None)))).scalars().all()
         cat.add_matches([{"id": str(m.id), **(m.body or {})} for m in said_yes if (m.body or {}).get("status") == "yes"])
+        # combined records (plan 2026-12-23 part A): several kinds of record from different apps read as one
+        from services.data_studio import combined
+        made = (await db.execute(select(StudioItem).where(StudioItem.org_id == org_id, StudioItem.kind == "combined",
+                                                          StudioItem.deleted_at.is_(None)))).scalars().all()
+        for item in made:
+            app = combined.record_of(item, cat)
+            if app is not None:
+                cat.apps.append(app)
     return cat, found
 
 

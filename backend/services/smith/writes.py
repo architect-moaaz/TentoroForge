@@ -208,10 +208,11 @@ WRITES = WRITES + (
 
 WRITES = WRITES + (
     ("translate_words",
-     "Translate every word the DRAWN screens show that a language lacks — in an application drawn from a "
-     "design and shown in more than one language (`run_checks words` says how many). `language`: the tag "
-     "(\"ar\"); left out, every language besides the app's own. Batches in parallel, one version, projected. "
-     "A word translated wrongly is changed with `edit_definition` on `product`.",
+     "Translate every word the application shows that a language lacks — its pages, frame, menus, sign-in "
+     "screen and choices — in an application shown in more than one language. A word the table already holds, "
+     "or that the page says itself in that language, is kept. `language`: the tag (\"ar\"); left out, every "
+     "language besides the app's own. Batches in parallel, one version, projected. The person reviews and "
+     "edits every word in App settings → Languages.",
      {"language": "string"}),
 )
 

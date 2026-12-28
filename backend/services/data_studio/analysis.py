@@ -4,7 +4,9 @@ person may see, never by a model, and said in words the rows can back.
 
 - Trend: least squares over the periods, with how well it fits (r²). Said only when it explains something.
 - Forecast: Holt's linear smoothing (a level and a trend), its two weights picked by the smallest one-step error; the
-  band is ±1.96 of that error, widening with each step ahead. Needs six periods.
+  band is ±1.96 of that error, widening with each step ahead. Needs six periods. With two whole seasons (two years
+  by month, eight quarters, two weeks by day) Holt-Winters is tried too — a level, a trend and the season's pattern —
+  and used when its one-step error is at least a tenth smaller, and said (plan 2026-12-27 part 4).
 - Unusual: a point far from the median of its neighbours, by the robust z-score (median absolute deviation), over
   3.5. Needs six periods.
 - A period that hasn't finished (this month so far) is left out of all three, and said, so a half month never reads
@@ -51,14 +53,72 @@ def _holt(ys: list[float], a: float, b: float) -> tuple[float, float, float]:
     return level, slope, sse
 
 
-def forecast(ys: list[float], steps: int, *, floor: float | None = 0.0) -> list[dict[str, float]]:
-    """The next `steps` values with a band; empty when there are too few periods to say."""
+#: How many periods make a season, by bucket: a week of days, a year of months or quarters.
+SEASONS = {"day": 7, "month": 12, "quarter": 4}
+
+
+def _winters(ys: list[float], m: int, a: float, b: float, g: float) -> tuple[float, float, list[float], float, int]:
+    """Level, trend, the season's offsets, the squared one-step error and how many steps it was over, of additive
+    Holt-Winters with season length m."""
+    first, second = ys[:m], ys[m:2 * m]
+    level = sum(first) / m
+    slope = (sum(second) / m - level) / m
+    season = [y - level for y in first]
+    sse, n = 0.0, 0
+    for t in range(m, len(ys)):
+        y, s_old = ys[t], season[t - m]
+        guess = level + slope + s_old
+        sse += (y - guess) ** 2
+        n += 1
+        last = level
+        level = a * (y - s_old) + (1 - a) * (level + slope)
+        slope = b * (level - last) + (1 - b) * slope
+        season.append(g * (y - level) + (1 - g) * s_old)
+    return level, slope, season, sse, n
+
+
+def _seasonal(ys: list[float], m: int) -> tuple[float, float, list[float], float] | None:
+    """The best Holt-Winters fit and its one-step error, or None with fewer than two whole seasons."""
+    if m < 2 or len(ys) < 2 * m + 1:
+        return None
+    grid, gg = [i / 10 for i in range(1, 10)], (0.1, 0.3, 0.5, 0.7, 0.9)
+    best = min(((a, b, g) for a in grid for b in (0.1, 0.3, 0.5) for g in gg), key=lambda w: _winters(ys, m, *w)[3])
+    level, slope, season, sse, n = _winters(ys, m, *best)
+    return level, slope, season, math.sqrt(sse / max(1, n))
+
+
+def forecast(ys: list[float], steps: int, *, floor: float | None = 0.0, season: int | None = None) -> list[dict[str, float]]:
+    """The next `steps` values with a band; empty when there are too few periods to say. With `season` (periods in a
+    season), the season's pattern is used when it forecasts the past better; each value then says `seasonal`."""
     if len(ys) < MIN_FORECAST or steps < 1:
         return []
     grid = [i / 10 for i in range(1, 10)]
     a, b = min(((a, b) for a in grid for b in grid), key=lambda w: _holt(ys, *w)[2])
     level, slope, sse = _holt(ys, a, b)
     err = math.sqrt(sse / max(1, len(ys) - 1))
+    hw = _seasonal(ys, season) if season else None
+    if hw is not None:
+        # Holt's error over the same steps Holt-Winters was judged on, so the two are compared fairly
+        lv, sl = ys[0], ys[1] - ys[0]
+        late, k = 0.0, 0
+        for t, y in enumerate(ys[1:], start=1):
+            if t >= season:
+                late += (y - (lv + sl)) ** 2
+                k += 1
+            prev = lv
+            lv = a * y + (1 - a) * (lv + sl)
+            sl = b * (lv - prev) + (1 - b) * sl
+        if hw[3] < 0.9 * math.sqrt(late / max(1, k)):
+            h_level, h_slope, offsets, h_err = hw
+            out = []
+            for h in range(1, min(steps, FORECAST_MAX) + 1):
+                v = h_level + h * h_slope + offsets[len(offsets) - season + (h - 1) % season]
+                band = 1.96 * h_err * math.sqrt(h)
+                lo, hi = v - band, v + band
+                if floor is not None:
+                    v, lo, hi = max(floor, v), max(floor, lo), max(floor, hi)
+                out.append({"value": v, "lo": lo, "hi": hi, "seasonal": True})
+            return out
     out = []
     for h in range(1, min(steps, FORECAST_MAX) + 1):
         v = level + h * slope
@@ -171,7 +231,7 @@ def analyse(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]
         out["said"].append(f"{u['at']} was unusually {'high' if u['high'] else 'low'}: "
                            f"{_fig(u['value'], kind)} against a usual {_fig(u['usual'], kind)}.")
     if steps:
-        fc = forecast(ys, steps, floor=0.0 if min(ys) >= 0 else None)
+        fc = forecast(ys, steps, floor=0.0 if min(ys) >= 0 else None, season=SEASONS.get(bucket))
         at, ahead = pts[-1][0], []
         for f in fc:
             at = _next(bucket, at) if at else None
@@ -182,6 +242,10 @@ def analyse(q: dict[str, Any], cols: list[dict[str, Any]], rows: list[list[Any]]
         if ahead:
             out["said"].append(f"The forecast for {ahead[-1]['at']} is about {_fig(ahead[-1]['value'], kind)} "
                                f"(likely between {_fig(ahead[-1]['lo'], kind)} and {_fig(ahead[-1]['hi'], kind)}).")
+            if ahead[0].get("seasonal"):
+                out["seasonal"] = {"day": "week", "month": "year", "quarter": "year"}[bucket]
+                out["said"].append(f"It follows the pattern of each {out['seasonal']}, which forecasts the past better "
+                                   "than the trend alone.")
         elif len(ys) < MIN_FORECAST:
             out["notes"].append(f"A forecast needs {MIN_FORECAST} finished periods; this has {len(ys)}.")
     return out
@@ -211,9 +275,10 @@ def explain(org_id: Any, cat: Any, q: dict[str, Any], *, allowed: Any = None, to
         raise Q.QueryProblem("An average, a middle value, a rate or a share can't be split into the parts that moved it; "
                              "a count or a total can.")
     mode = cq["compare"] if isinstance(cq.get("compare"), str) else "previous_period"
-    lo, hi, against = Q.comparison_period(p, mode, today)
+    lo, hi, against = Q.comparison_period(p, mode, Q.as_of(cq) or today)
     base = {"from": cq["from"], "measures": [m] if not m.get("term") else [{"key": m["key"], "term": m["term"]}],
-            "where": cq["where"], "period": p, **({"calcs": cq["calcs"]} if cq.get("calcs") else {})}
+            "where": cq["where"], "period": p, **({"calcs": cq["calcs"]} if cq.get("calcs") else {}),
+            **({"as_at": cq["as_at"]} if cq.get("as_at") else {})}
     before_p = {"field": p["field"], "window": None, "range": {"from": lo.isoformat(), "to": hi.isoformat()}}
 
     kinds: list[str] = []

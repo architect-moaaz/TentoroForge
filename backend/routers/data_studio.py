@@ -118,6 +118,10 @@ async def overview(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_u
                 "fields": [{"name": f.name, "label": f.label, "kind": f.kind, "sensitive": f.sensitive,
                             "choices": f.choices, "links_to": f.links_to, "same_in_another_app": f.virtual} for f in r.fields],
                 "links": sorted({f.links_to for f in r.fields if f.links_to}),
+                # fields one link away, offered under "Through …" in the builder (plan 2026-12-23 part A)
+                "through": [{"name": p.name, "label": p.label, "kind": p.kind, "choices": list(p.choices),
+                             "links_to": p.links_to, "via": p.hops[0][0].label} for p in Q.reachable(cat, r)],
+                **({"combined": {"parts": [p["record"] for p in r.union]}} if r.union else {}),
             })
         is_app = getattr(a, "kind", "app") == "app"
         apps.append({"short_id": a.short_id, "name": a.name, "kind": getattr(a, "kind", "app"), "records": records,
@@ -216,6 +220,10 @@ class ExploreIn(BaseModel):
     where: list[dict[str, Any]] = PField(default_factory=list)
     sort: dict[str, Any] | None = None
     offset: int = 0
+    #: Only these records (a quality problem's, or a person's pick).
+    ids: list[str] | None = PField(default=None, max_length=5000)
+    #: The rows as they were at the end of a past day (plan 2026-12-27 part 3).
+    as_at: str | None = None
 
 
 @router.post("/explore")
@@ -230,10 +238,161 @@ async def explore(org_id: uuid.UUID, body: ExploreIn, user: PlatformUser = Depen
     copied = _copied(ctx.manifest, record.app, record.table).get("fields")
     try:
         out = await asyncio.to_thread(E.rows, org_id, ctx.cat, body.record, where=body.where, sort=body.sort,
-                                      offset=body.offset, copied=copied, allowed=allowed)
+                                      offset=body.offset, copied=None if body.as_at else copied, allowed=allowed,
+                                      ids=body.ids, as_at=body.as_at)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {**out, **_freshness(ctx.manifest, record.app), "notes": allowed.notes}
+
+
+@router.get("/quality")
+async def quality(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What is wrong with the apps' data (plan 2026-12-27 part 1), over the rows this person may see."""
+    from services.data_studio import quality as QL
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    have = {r.key for r in ctx.cat.records() if not r.union and (r.live or store.has_table(org_id, r.app, r.table))}
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": k}} for k in sorted(have)])
+    out = await asyncio.to_thread(QL.check_org, org_id, ctx.cat, allowed=allowed, have=have)
+    return {**out, "can_fix": A.allowed_to(c.who, c.settings, "writers"), "notes": allowed.notes}
+
+
+@router.get("/insights")
+async def this_week(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """This week in your data (plan 2026-12-27 part 5): what moved in the last 7 days across every app, the most
+    surprising first, over the rows this person may see."""
+    from services.data_studio import insights as IN
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    have = [r.key for r in ctx.cat.records() if not r.live and (r.union or store.has_table(org_id, r.app, r.table))]
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": k}} for k in sorted(have)])
+    out = await asyncio.to_thread(IN.week, org_id, ctx.cat, allowed=allowed)
+    return {**out, "notes": allowed.notes}
+
+
+@router.get("/quality/records/{record_key}")
+async def quality_of(org_id: uuid.UUID, record_key: str, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """One kind of record's problems, each with the records it names."""
+    from services.data_studio import quality as QL
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    record = ctx.cat.record(record_key)
+    if record is None or record.union:
+        raise HTTPException(status_code=404, detail="There is no such record type in your data.")
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": record_key}}])
+    try:
+        out = await asyncio.to_thread(QL.check_record, org_id, ctx.cat, record, allowed=allowed)
+    except Exception as exc:  # noqa: BLE001 — a copy that can't be read is said, never a 500
+        raise HTTPException(status_code=409, detail="Its copy could not be read; refresh the data and try again.") from exc
+    return {**out, "can_fix": A.allowed_to(c.who, c.settings, "writers") and not record.app.startswith(("src_", "feed_"))}
+
+
+@router.get("/history/records/{record_key}")
+async def history_days(org_id: uuid.UUID, record_key: str, user: PlatformUser = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """The days Data Studio has kept of one kind of record (dates only)."""
+    from services.data_studio import history as H
+
+    await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    try:
+        return H.days(org_id, ctx.cat, record_key)
+    except H.HistoryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class ChangesIn(BaseModel):
+    record: str
+    since: str
+    until: str | None = None
+
+
+@router.post("/history/changes")
+async def history_changes(org_id: uuid.UUID, body: ChangesIn, user: PlatformUser = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What changed in one kind of record between two days, over the records this person may read."""
+    from services.data_studio import history as H
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    if ctx.cat.record(body.record) is None:
+        raise HTTPException(status_code=404, detail="There is no such record type in your data.")
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(H.changes, org_id, ctx.cat, body.record, since=body.since, until=body.until,
+                                       allowed=allowed)
+    except H.HistoryProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class StoryIn(BaseModel):
+    record: str
+    id: str
+
+
+@router.post("/history/record")
+async def history_record(org_id: uuid.UUID, body: StoryIn, user: PlatformUser = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """One record across the days kept: each day something about it changed, and what."""
+    from services.data_studio import history as H
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    if ctx.cat.record(body.record) is None:
+        raise HTTPException(status_code=404, detail="There is no such record type in your data.")
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(H.story, org_id, ctx.cat, body.record, body.id, allowed=allowed)
+    except H.HistoryProblem as exc:
+        raise HTTPException(status_code=404 if "not one you can see" in str(exc) else 422, detail=str(exc)) from exc
+
+
+class UnderstandIn(BaseModel):
+    record: str
+    outcome: dict[str, Any]
+    where: list[dict[str, Any]] | None = None
+    learn_from: list[dict[str, Any]] | None = None
+    predict_for: list[dict[str, Any]] | None = None
+
+
+@router.post("/understand")
+async def understand(org_id: uuid.UUID, body: UnderstandIn, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """What goes with an outcome: the values with it far more or less than usual, and the groups where it is most
+    common, each with its records — over only the person's rows (plan 2026-12-27 part 6)."""
+    from services.data_studio import predict as P
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(P.drivers, org_id, ctx.cat, body.record, body.outcome, where=body.where,
+                                       allowed=allowed)
+    except P.PredictProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/predict")
+async def predict(org_id: uuid.UUID, body: UnderstandIn, user: PlatformUser = Depends(get_current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Which records are likely to have an outcome: learned from the decided ones, tried on some held back and said,
+    then the undecided ones scored, each with its reasons (plan 2026-12-27 part 4)."""
+    from services.data_studio import predict as P
+
+    c = await _ctx(org_id, user, db)
+    ctx = await R.context(db, org_id)
+    allowed = await R.slice_for(db, ctx, c.reader, [{"from": {"record": body.record}}])
+    try:
+        return await asyncio.to_thread(P.predict, org_id, ctx.cat, body.record, body.outcome,
+                                       learn_from=body.learn_from, predict_for=body.predict_for, allowed=allowed)
+    except P.PredictProblem as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 class QueryIn(BaseModel):
@@ -259,6 +418,8 @@ class DrillIn(BaseModel):
     query: dict[str, Any]
     at: list[dict[str, Any]]
     to: str
+    #: {"field", "bucket"?}: what to break the clicked group down by; none, the report's own next level
+    by: dict[str, Any] | None = None
 
 
 @router.post("/drill")
@@ -268,7 +429,7 @@ async def drill(org_id: uuid.UUID, body: DrillIn, user: PlatformUser = Depends(g
     c = await _ctx(org_id, user, db)
     ctx = await R.context(db, org_id)
     try:
-        d = Q.drill(ctx.cat, body.query, body.at, body.to)
+        d = Q.drill(ctx.cat, body.query, body.at, body.to, body.by)
         allowed = await R.slice_for(db, ctx, c.reader, [d["query"]])
         out = await asyncio.to_thread(Q.run, org_id, ctx.cat, d["query"], allowed=allowed)
     except Q.QueryProblem as exc:
@@ -480,7 +641,25 @@ class ItemPatch(BaseModel):
     note: str | None = None
 
 
-SAVED_KINDS = ("report", "board", "folder", "term")
+SAVED_KINDS = ("report", "board", "folder", "term", "combined")
+#: What decides what everyone's numbers read: only a data owner makes or changes one.
+OWNER_KINDS = ("combined",)
+
+
+class CombineDraftIn(BaseModel):
+    records: list[str]
+
+
+@router.post("/combined/draft")
+async def combined_draft(org_id: uuid.UUID, body: CombineDraftIn, user: PlatformUser = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A first draft of a combined record for the chosen kinds of record: the fields they share. Nothing is saved."""
+    from services.data_studio import combined
+    c = await _ctx(org_id, user, db)
+    if not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners combine records.")
+    cat, _ = await O.catalogue_for(db, org_id)
+    return combined.suggest(cat, body.records[:combined.MAX_PARTS])
 
 
 @router.get("/items")
@@ -498,6 +677,8 @@ async def create_item(org_id: uuid.UUID, body: ItemIn, user: PlatformUser = Depe
         raise HTTPException(status_code=422, detail=f"{body.kind} is not something Data Studio saves here.")
     if not A.allowed_to(c.who, c.settings, "creators"):
         raise HTTPException(status_code=403, detail="Your organisation lets only its owners and admins create in Data Studio.")
+    if body.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners combine records: it changes what everyone's reports read.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(body.kind, body.body, cat)
     if body.kind == "term":
@@ -521,6 +702,8 @@ async def get_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser = D
     item, have = await I.get(db, org_id, item_id, c.who)
     await I.event(db, org_id, item.id, c.who.email, "viewed")
     await db.commit()
+    if not A.at_least(have, "editor"):
+        return I.full(await I.live(db, item), have)        # a viewer sees the published board, never the draft
     return I.full(item, have)
 
 
@@ -533,6 +716,8 @@ async def update_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch,
         return await _change_term(db, c, item, have, body)
     if not A.at_least(have, "editor"):
         raise HTTPException(status_code=403, detail="You can view this, but not change it.")
+    if item.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners change a combined record.")
     cat, _ = await O.catalogue_for(db, org_id)
     clean_body = I.clean(item.kind, body.body, cat) if body.body is not None else None
     if body.move and body.folder_id:
@@ -655,9 +840,9 @@ async def delete_item(org_id: uuid.UUID, item_id: uuid.UUID, user: PlatformUser 
                       db: AsyncSession = Depends(get_db)) -> Response:
     c = await _ctx(org_id, user, db)
     item, _ = await I.get(db, org_id, item_id, c.who)
-    if item.kind == "term":
+    if item.kind == "term" or item.kind in OWNER_KINDS:
         if not A.is_data_owner(c.who, c.settings):
-            raise HTTPException(status_code=403, detail="Only the organisation's data owners remove a term.")
+            raise HTTPException(status_code=403, detail=f"Only the organisation's data owners remove a {'term' if item.kind == 'term' else 'combined record'}.")
     else:
         item, _ = await I.get(db, org_id, item_id, c.who, "owner")
     await I.remove(db, item, c.who)
@@ -693,6 +878,8 @@ async def restore_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RestoreIn,
                                                                 note=f"Back to version {body.version}"))
     if not A.at_least(have, "editor"):
         raise HTTPException(status_code=403, detail="You can view this, but not change it.")
+    if item.kind in OWNER_KINDS and not A.is_data_owner(c.who, c.settings):
+        raise HTTPException(status_code=403, detail="Only the organisation's data owners change a combined record.")
     await I.restore(db, item, c.who, body.version)
     await db.commit()
     return I.full(item, have)
@@ -754,6 +941,11 @@ class RunIn(BaseModel):
     drill: dict[str, Any] | None = None
     #: a board with pages: answer this page's tiles only
     page: str | None = None
+    #: the viewer's what-if values by id, and which option each switch is set to (plan 2026-12-23 part F)
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
+    #: an editor looking at what viewers see (a staged board's published version) instead of the draft
+    published: bool = False
 
 
 @router.post("/items/{item_id}/run")
@@ -761,12 +953,13 @@ async def run_item(org_id: uuid.UUID, item_id: uuid.UUID, body: RunIn, user: Pla
                    db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """A report's or board's answer, for the viewer (or the owner's numbers, when the owner chose that)."""
     c = await _ctx(org_id, user, db)
-    item, _ = await I.get(db, org_id, item_id, c.who)
+    item, have = await I.get(db, org_id, item_id, c.who)
     if item.kind not in ("report", "board"):
         raise HTTPException(status_code=422, detail="Only reports and boards have answers.")
     try:
         return await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period, drill=body.drill,
-                                page=body.page)
+                                page=body.page, params=body.params, switches=body.switches,
+                                draft=A.at_least(have, "editor") and not body.published)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -796,6 +989,25 @@ async def draft_board(org_id: uuid.UUID, body: DraftIn, user: PlatformUser = Dep
     item = await I.create(db, org_id, c.who, "board", got["name"], I.clean("board", got["body"]))
     await db.commit()
     return {**I.full(item, "owner"), "dropped": got.get("dropped", 0)}
+
+
+class StageIn(BaseModel):
+    #: True: edits become a draft, viewers keep what they see now; False: viewers see every save again
+    on: bool | None = None
+    #: the version viewers see from now on (the latest by default); an earlier one is a roll back
+    publish: int | None = None
+
+
+@router.post("/items/{item_id}/stage")
+async def stage_item(org_id: uuid.UUID, item_id: uuid.UUID, body: StageIn, user: PlatformUser = Depends(get_current_user),
+                     db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """A board's draft and published stages (plan 2026-12-23 part H): turn them on or off, publish, roll back."""
+    c = await _ctx(org_id, user, db)
+    item, have = await I.get(db, org_id, item_id, c.who, "editor", kind="board")
+    await I.set_stage(db, item, c.who, on=body.on, publish=body.publish if body.publish is not None
+                      else (item.version if body.on is None else None))
+    await db.commit()
+    return I.full(item, have)
 
 
 @router.get("/items/{item_id}/activity")
@@ -839,16 +1051,20 @@ class ExportIn(BaseModel):
     tile_id: str | None = None
     filters: list[dict[str, Any]] | None = None
     period: str | None = None
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
 
 
 @router.post("/items/{item_id}/export")
 async def export_item(org_id: uuid.UUID, item_id: uuid.UUID, body: ExportIn,
                       user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
     c = await _ctx(org_id, user, db)
-    item, _ = await I.get(db, org_id, item_id, c.who)
+    item, have = await I.get(db, org_id, item_id, c.who)
     if body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Export as pdf, png, xlsx, csv or pptx.")
-    result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period)
+        raise HTTPException(status_code=422, detail="Export as pdf, a paged pdf, png, xlsx, csv or pptx.")
+    result = await R.run_item(db, org_id, item, viewer=c.reader, filters=body.filters, period=body.period,
+                              params=body.params, switches=body.switches, most=X.most_rows(body.format),
+                              draft=A.at_least(have, "editor"))
     await I.event(db, org_id, item.id, c.who.email, "exported", {"format": body.format})
     await db.commit()
     return await _file(body.format, item.name, result, c.who.email, body.tile_id)
@@ -866,11 +1082,11 @@ async def export_answer(org_id: uuid.UUID, body: AnswerExportIn, user: PlatformU
     """An answer on screen, exported before it is saved."""
     c = await _ctx(org_id, user, db)
     if body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Export as pdf, png, xlsx, csv or pptx.")
+        raise HTTPException(status_code=422, detail="Export as pdf, a paged pdf, png, xlsx, csv or pptx.")
     ctx = await R.context(db, org_id)
     allowed = await R.slice_for(db, ctx, c.reader, [body.query])
     try:
-        out = await asyncio.to_thread(Q.run, org_id, ctx.cat, body.query, allowed=allowed)
+        out = await asyncio.to_thread(lambda: Q.run(org_id, ctx.cat, body.query, allowed=allowed, most=X.most_rows(body.format)))
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     record = ctx.cat.record(out["query"]["from"]["record"])
@@ -984,7 +1200,7 @@ async def add_schedule(org_id: uuid.UUID, item_id: uuid.UUID, body: ScheduleIn,
     c = await _ctx(org_id, user, db)
     item, _ = await I.get(db, org_id, item_id, c.who, "editor")
     if item.kind not in ("report", "board") or body.format not in X.FORMATS:
-        raise HTTPException(status_code=422, detail="Schedule a report or board as pdf, png, xlsx, csv or pptx.")
+        raise HTTPException(status_code=422, detail="Schedule a report or board as pdf, a paged pdf, png, xlsx, csv or pptx.")
     emails = sorted({e.strip().lower() for e in body.recipients if "@" in (e or "")})
     if not emails and not body.share_with:
         raise HTTPException(status_code=422, detail="Say who receives it.")

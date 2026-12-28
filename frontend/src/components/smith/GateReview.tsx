@@ -548,7 +548,61 @@ function ModuleCard({
   );
 }
 
+export interface BuildEstimate {
+  usd: number;
+  low: number | null;
+  high: number | null;
+  screens: number;
+  basis: "organisation" | "platform" | "typical";
+  builds: number;
+  said: string;
+  /** What the organisation's balance and limits still allow; null when nothing bounds it. */
+  left: number | null;
+  enough: boolean;
+}
+
+/** What building these modules (null: the whole app) is expected to cost, read again as the choice changes. */
+export function useBuildEstimate(projectId: string | null | undefined, modules: string[] | null) {
+  const [data, setData] = useState<BuildEstimate | null>(null);
+  const key = modules ? modules.slice().sort().join(",") : "";
+  useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    const t = setTimeout(async () => {
+      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      try {
+        const res = await authFetch(
+          `${API_BASE}/api/projects/${projectId}/build-estimate?modules=${encodeURIComponent(key)}`,
+          { credentials: "include", headers: token ? { Authorization: `Bearer ${token}` } : {} });
+        if (live) setData(res.ok ? ((await res.json()) as BuildEstimate) : null);
+      } catch {
+        if (live) setData(null);
+      }
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [projectId, key]);
+  return data;
+}
+
+const dollars = (x: number) => "$" + Math.round(x).toLocaleString();
+
+/** The cost line beside the build buttons: what it will cost, and a warning when what is left does not cover it. */
+export function EstimateLine({ e }: { e: BuildEstimate | null }) {
+  if (!e) return null;
+  const range = e.low != null && e.high != null && Math.round(e.low) !== Math.round(e.high)
+    ? ` (usually ${dollars(e.low)}–${dollars(e.high)})` : "";
+  return (
+    <span className={cn("block", !e.enough && "text-amber-700 dark:text-amber-400")} title={e.said} data-build-estimate="">
+      Estimated cost {dollars(e.usd)}{range}
+      {e.basis === "typical" ? " · a typical build" : ""}
+      {!e.enough && e.left != null ? ` · only ${dollars(e.left)} left, so the build won't start` : ""}
+    </span>
+  );
+}
+
 export interface ProductModelReviewProps {
+  /** For the cost estimate beside the build buttons. */
+  projectId?: string | null;
   doc: Record<string, unknown> | null | undefined;
   gates: GatesPayload;
   busy?: boolean;
@@ -561,6 +615,7 @@ export interface ProductModelReviewProps {
 }
 
 export function ProductModelReview({
+  projectId,
   doc,
   gates,
   busy,
@@ -594,6 +649,7 @@ export function ProductModelReview({
       return next;
     });
   const pickedPages = view.modules.filter((m) => picked.has(m.id)).reduce((k, m) => k + m.pages.length, 0);
+  const estimate = useBuildEstimate(projectId, allPicked || picked.size === 0 ? null : [...picked]);
   const foundationPages = view.foundation.auth.length + view.foundation.pages.length;
   const changedById = new Map((diff?.changed ?? []).map((c) => [c.id, c]));
   const addedModules = new Set(diff?.added ?? []);
@@ -778,9 +834,12 @@ export function ProductModelReview({
       </div>
       <Footer
         hint={
-          allPicked
-            ? `All ${n(view.modules.length, "module")} · ${n(c.pages, "screen")}`
-            : `${n(picked.size, "module")} of ${view.modules.length} · ${n(pickedPages + foundationPages, "screen")} of ${c.pages}`
+          <>
+            {allPicked
+              ? `All ${n(view.modules.length, "module")} · ${n(c.pages, "screen")}`
+              : `${n(picked.size, "module")} of ${view.modules.length} · ${n(pickedPages + foundationPages, "screen")} of ${c.pages}`}
+            <EstimateLine e={estimate} />
+          </>
         }
       >
         <Button onClick={onEdit}>

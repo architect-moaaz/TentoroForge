@@ -6,7 +6,7 @@
 import { use, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, KeyRound } from "lucide-react";
-import { ago, feedUrls, studio2, type ItemSummary } from "@/lib/data-studio";
+import { ago, feedUrls, studio2, type ItemSummary, namesApart } from "@/lib/data-studio";
 import { useOverview } from "@/components/data-studio/StudioHeader";
 import { Badge, btn, Busy, Dialog, Empty, Facts, field, Label, Notice, PageHead, Panel, pick, Spinner, StudioPage } from "@/components/data-studio/kit";
 
@@ -34,6 +34,7 @@ function MakeKey({ orgId, onClose }: { orgId: string; onClose: () => void }) {
     queryKey: ["studio-key-items", orgId],
     queryFn: async () => (await Promise.all(["report", "board", "source", "feed"].map((k) => studio2.items(orgId, k)))).flat(),
   });
+  const nameOf = namesApart(lists.data ?? []);
   const [name, setName] = useState("Excel");
   const [chosen, setChosen] = useState<string[]>([]);
   const [days, setDays] = useState<string>("365");
@@ -72,7 +73,7 @@ function MakeKey({ orgId, onClose }: { orgId: string; onClose: () => void }) {
                   {group(k).map((i) => (
                     <label key={i.id} className="flex items-center gap-2 text-sm text-ds-ink">
                       <input type="checkbox" checked={chosen.includes(i.id)}
-                        onChange={(e) => setChosen(e.target.checked ? [...chosen, i.id] : chosen.filter((x) => x !== i.id))} />{i.name}
+                        onChange={(e) => setChosen(e.target.checked ? [...chosen, i.id] : chosen.filter((x) => x !== i.id))} />{nameOf(i)}
                     </label>
                   ))}
                 </div>

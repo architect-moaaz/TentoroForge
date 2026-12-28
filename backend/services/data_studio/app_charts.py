@@ -34,7 +34,10 @@ APP_OPS = Q.OPS
 #: Studio's chart choices → the app's marks; the app's marks → Studio's.
 SHOW_TO_MARK = {"bar": "bar", "line": "line", "donut": "donut", "auto": "bar", "table": "bar", "area": "area",
                 "stacked": "bar", "combo": "bar", "waterfall": "bar", "funnel": "funnel", "treemap": "treemap",
-                "heatmap": "heatmap", "scatter": "scatter"}
+                "heatmap": "heatmap", "scatter": "scatter",
+                # the nearest mark the app draws for Studio's other ways
+                "sunburst": "treemap", "breakdown": "bar", "tree": "bar", "sankey": "bar", "graph": "bar",
+                "calendar": "line", "regions": "bar", "wordcloud": "bar", "bullet": "bar", "boxplot": "bar"}
 MARK_TO_SHOW = {"bar": "bar", "line": "line", "area": "area", "pie": "donut", "donut": "donut", "funnel": "funnel",
                 "treemap": "treemap", "heatmap": "heatmap", "scatter": "scatter"}
 
@@ -134,6 +137,15 @@ def to_spec(cat: Any, doc: dict, report: dict[str, Any], *, label: str, versions
                           "Make a board and put it on the page instead.")
     if q.get("compare"):
         raise NotForAnApp("It compares with an earlier period, which an app's chart doesn't do yet. "
+                          "Make a board and put it on the page instead.")
+    if q.get("as_at"):
+        raise NotForAnApp("It reads the records as they were on a past day, and an app's chart reads them as they are. "
+                          "Make a board and put it on the page instead.")
+    if q.get("show") in Q.SPREADS:
+        raise NotForAnApp("It spreads each record's value out (a histogram or a box plot), which an app's chart doesn't "
+                          "work out yet. Make a board and put it on the page instead.")
+    if len(q["dimensions"]) > 2:
+        raise NotForAnApp("It groups by three things, and an app's chart groups by two at most. "
                           "Make a board and put it on the page instead.")
     used: list[dict[str, Any]] = []
     where: list[dict[str, Any]] = []

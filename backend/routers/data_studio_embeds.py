@@ -198,6 +198,8 @@ class RunIn(BaseModel):
     period: str | None = None
     drill: dict[str, Any] | None = None
     page: str | None = None
+    params: dict[str, float] | None = None
+    switches: dict[str, int] | None = None
 
 
 @frame.post("/{embed_id}/run")
@@ -210,14 +212,15 @@ async def run_frame(embed_id: uuid.UUID, body: RunIn, db: AsyncSession = Depends
     who = await E.reader(db, e.org_id, email)
     try:
         result = await R.run_item(db, e.org_id, item, viewer=who, filters=body.filters, period=body.period, drill=body.drill,
-                                  page=body.page)
+                                  page=body.page, params=body.params, switches=body.switches)
     except Q.QueryProblem as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if not (body.drill or body.filters or body.period or body.page):     # a click on the open board is not another open
+    if not (body.drill or body.filters or body.period or body.page or body.params or body.switches):     # a click on the open board is not another open
         e.opens = (e.opens or 0) + 1
         e.last_opened_at = dt.datetime.now(dt.timezone.utc)
         await db.commit()
     from routers.data_studio_links import _layout
-    return {"name": item.name, "kind": item.kind, "who": email, "layout": _layout(item.body or {}),
+    shown = await I.live(db, item)
+    return {"name": shown.name, "kind": item.kind, "who": email, "layout": _layout(shown.body or {}),
             **result}
 

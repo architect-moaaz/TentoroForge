@@ -69,12 +69,13 @@ def test_places_are_drawn_as_a_map_by_default_and_the_points_add_up(cat):
     assert out["map"]["points"][0]["code"] == "DE" and 47 < out["map"]["points"][0]["lat"] < 55
 
 
-def test_a_map_can_be_asked_for_and_is_refused_where_it_makes_no_sense(cat):
+def test_a_map_can_be_asked_for_and_where_it_makes_no_sense_the_nearest_fit_is_drawn_and_said(cat):
     assert Q.run(ORG, cat, _q(show="map"))["chart"] == "map"
     assert Q.run(ORG, cat, _q(show="bar"))["chart"] == "bar"               # a bar can still be asked for
+    # one rule for every chart kind (query.fits): a way that doesn't fit is drawn as the nearest that does, and said
     for bad in ({"dimensions": [{"field": "note"}]}, {"dimensions": []}, {"dimensions": [{"field": "country"}, {"field": "note"}]}):
-        with pytest.raises(Q.QueryProblem, match="needs one country"):
-            Q.run(ORG, cat, _q(show="map", **bad))
+        out = Q.run(ORG, cat, _q(show="map", **bad))
+        assert out["chart"] != "map" and "map" not in out["fits"] and "can't be drawn as" in out["note"]
 
 
 def test_nothing_that_can_be_placed_is_a_bar_not_an_empty_map(cat):

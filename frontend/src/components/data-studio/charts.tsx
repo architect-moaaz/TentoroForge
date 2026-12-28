@@ -5,22 +5,25 @@
 // (`query.fits`). All plain SVG and elements, as AnswerChart is: the same picture everywhere it is shown.
 
 import { useState } from "react";
-import { latLng, show, toneOf, type Column, type ColourRule } from "@/lib/data-studio";
+import { latLng, show, toneOf, type Column, type ColourRule, type DrillAt } from "@/lib/data-studio";
 
 export const SERIES = Array.from({ length: 8 }, (_, i) => `var(--ds-s${i + 1})`);
 export const TONE = { good: "var(--ds-good)", warn: "var(--ds-warn)", bad: "var(--ds-bad)" } as const;
 export const TONE_SOFT = { good: "var(--ds-good-soft)", warn: "var(--ds-warn-soft)", bad: "var(--ds-bad-soft)" } as const;
 
 /** A point a person clicked: which column and which value (part B filters and drills by it). */
-export interface Picked { column: Column; value: unknown; row: unknown[] }
-type OnPick = ((p: Picked) => void) | undefined;
+/** What a click picked: the group (`column`, `value`), and, when one click names more than that group, `at` — a
+ *  matrix cell's row groups and its column, a map country's spellings, a histogram's band. `deeper`: the chart has a
+ *  finer level of its own under it (a matrix row's next row grouping). */
+export interface Picked { column: Column; value: unknown; row: unknown[]; at?: DrillAt[]; deeper?: boolean }
+export type OnPick = ((p: Picked) => void) | undefined;
 
-const key = (v: unknown) => (v === null || v === undefined ? "" : String(v));
-const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
-const cols = (columns: Column[], role: Column["role"]) => columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === role);
+export const key = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+export const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
+export const cols = (columns: Column[], role: Column["role"]) => columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === role);
 const additive = (m: Column) => m.kind !== "percent" && !/^(Average|Middle|Smallest|Largest)/.test(m.label);
 
-function Legend({ names, colours }: { names: string[]; colours: string[] }) {
+export function Legend({ names, colours }: { names: string[]; colours: string[] }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs text-ds-ink-2">
       {names.map((n, k) => (

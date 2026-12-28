@@ -3,7 +3,7 @@
 Opening something you cannot see offers "Ask for access"; the owner approves or declines (spec §4.1).
 
 Revision ID: ar1222_studio_access_requests
-Revises: cn1220_custom_connectors
+Revises: ds1224_studio_embeds
 Create Date: 2026-12-22
 """
 from alembic import op
@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import UUID
 
 
 revision = "ar1222_studio_access_requests"
-down_revision = "cn1220_custom_connectors"
+down_revision = "ds1224_studio_embeds"
 branch_labels = None
 depends_on = None
 

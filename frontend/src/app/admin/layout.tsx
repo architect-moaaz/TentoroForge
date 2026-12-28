@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, AppWindow, BarChart3, Building2, ChevronLeft, Coins, LayoutDashboard, LayoutTemplate, LogOut, ShieldCheck, Users, ToggleLeft, Radio, Bot } from "lucide-react";
+  Activity, AppWindow, BarChart3, Building2, ChevronLeft, Coins, LayoutDashboard, LayoutTemplate, LogOut, ShieldCheck, Users, ToggleLeft, Radio, Bot, HeartPulse } from "lucide-react";
 import { NotificationBell } from "@/components/NotificationBell";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -31,6 +31,7 @@ const NAV: { label?: string; items: NavItem[] }[] = [
       { href: "/admin/credits", label: "Credits", icon: Coins },
       { href: "/admin/features", label: "Features", icon: ToggleLeft },
       { href: "/admin/activity", label: "Activity", icon: Activity },
+      { href: "/admin/status", label: "Status", icon: HeartPulse },
       { href: "/admin/agents", label: "Agents", icon: Bot },
     ],
   },
@@ -65,7 +66,7 @@ function CockpitShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, logout } = useAuthStore();
   return (
-    <div className="fixed inset-0 flex overflow-clip bg-slate-50 dark:bg-slate-950">
+    <div className="fixed inset-x-0 bottom-0 top-[var(--impersonation-bar,0px)] flex overflow-clip bg-slate-50 dark:bg-slate-950">
       <aside className="flex w-[220px] flex-col border-r border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-4 dark:border-slate-800">
           <Link href="/" className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800">

@@ -26,6 +26,8 @@ def _module(monkeypatch, dotted: str, **attrs):
             m.__path__ = []
             monkeypatch.setitem(sys.modules, name, m)
     mod = sys.modules[dotted]
+    if dotted == "pyodbc":                  # the stand-in server has Microsoft's driver, as a ready one would
+        attrs.setdefault("drivers", lambda: ["ODBC Driver 18 for SQL Server"])
     for k, v in attrs.items():
         setattr(mod, k, v)
     if len(parts) > 1:

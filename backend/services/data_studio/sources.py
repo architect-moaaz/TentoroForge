@@ -1061,6 +1061,6 @@ def suggest_mode(t: Table, kind: str) -> tuple[str, str]:
 
 
 # The warehouse connectors: each uses its driver when the server has it, and says so plainly when it does not.
-from services.data_studio import warehouses as _warehouses  # noqa: E402
-
-ADAPTERS.update({a.kind: a for a in _warehouses.adapters()})
+# They register themselves at the end of their own module, so either module can be the first one imported: whichever
+# comes second finds the other complete (importing `warehouses` first used to stop on a half-made `sources`).
+from services.data_studio import warehouses as _warehouses  # noqa: E402,F401

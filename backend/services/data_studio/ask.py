@@ -9,6 +9,7 @@ corrected rather than shown as a failure.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -29,14 +30,17 @@ Reply with ONE JSON object and nothing else, in one of three shapes:
 
 REPORT is:
 {"from": {"record": "<record key>"},
- "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share (optional: show as % of the total)"}],
- "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}],
+ "measures": [{"key": "<short_name>", "aggregation": "count|sum|avg|median|min|max|distinct", "field": "<field name or calc key, omitted for count>", "as": "share|running_total|moving_average|rank|change|pct_change (optional: share is % of the total; the rest run along the first grouping, in the order shown)", "over": <steps for a moving average, 2-12, optional>}],
+ "dimensions": [{"field": "<field name>", "bucket": "day|week|month|quarter|year (dates only)"}]   (at most two; three for a matrix, sankey, sunburst, tree or breakdown),
+ "across": {"field": "<field name>", "bucket": "..."}   (optional, a matrix only: the grouping that makes its columns),
  "where": [{"field": "<field name>", "op": "is|is_not|in|gt|gte|lt|lte|between|contains|empty|not_empty", "value": ...}, {"term": "<an agreed term's exact name>"}],
- "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|this_year|last_year|all"},
- "compare": "previous_period|last_year" or {"target": <number>}   (optional),
+ "period": {"field": "<date field>", "window": "today|yesterday|this_week|last_week|this_month|last_month|last_7_days|last_30_days|last_90_days|this_quarter|last_quarter|this_year|last_year|month_to_date|quarter_to_date|year_to_date|last_12_months|all"},
+ "compare": "previous_period|last_year" or {"target": <number>} or {"as_at": "YYYY-MM-DD"}   (optional),
+ "as_at": "YYYY-MM-DD"   (optional: the records as they were at the end of that past day),
  "sort": {"by": "<measure key or dimension field>", "order": "asc|desc"},
+ "drill_path": [{"field": "<field name>", "bucket": "..."}]   (optional, up to four: where a click on the report goes down to, level by level, widest first),
  "limit": <number>,
- "show": "auto|number|kpi|bar|line|area|donut|table|stacked|combo|scatter|funnel|treemap|waterfall|heatmap|map",
+ "show": "auto|number|kpi|gauge|ring|bullet|cards|bar|line|area|donut|table|stacked|combo|scatter|funnel|treemap|waterfall|heatmap|map|regions|matrix|histogram|boxplot|sankey|sunburst|tree|breakdown|graph|calendar|gantt|wordcloud",
  "rules": [{"measure": "<measure key>", "op": "gt|gte|lt|lte", "value": <number>, "tone": "good|warn|bad"}]   (optional)}
 
 Rules:
@@ -47,10 +51,12 @@ Rules:
 - When the question uses an agreed term (listed under "Terms"), write {"term": "<its name>"} in "where" instead of copying its conditions; for a term that is a measure, write {"key": "<k>", "term": "<its name>"} as a measure. A term works only on the record type it names.
 - Never use a field marked sensitive.
 - "compared with last month", "vs last year", "how are we doing against the previous period" mean "compare": "previous_period" or "last_year", and the report must have a "period". A "target" is for one value and at most one dimension. Never invent a target the person did not give.
-- Leave "show" as "auto" unless the person names a way of drawing it. What each one needs: number and kpi, no dimensions (kpi is a number against its target); bar, donut (2 to 6 rows), funnel, treemap and waterfall, one dimension and one measure; line and area, a date dimension (a second dimension makes a line or band each); stacked and heatmap, two dimensions and one measure; combo, one dimension and two measures; scatter, two or more measures; map, a latitude and a longitude field. A way that doesn't fit is drawn as the nearest that does, and said.
+- "as at 30 November", "how many were open on 1 December", "what did it look like at the end of last month" mean "as_at" with that past day: the records as they were then, not the ones dated then. "compared with how it was on 30 November", "since 1 December" (for how many there are, not how many were made) mean "compare": {"as_at": that day}. Work the day out from today's date; never a day that has not passed.
+- Leave "show" as "auto" unless the person names a way of drawing it. What each one needs: number and kpi, no dimensions (kpi is a number against its target); bar, donut (2 to 6 rows), funnel, treemap and waterfall, one dimension and one measure; line and area, a date dimension (a second dimension makes a line or band each); stacked and heatmap, two dimensions and one measure; combo, one dimension and two measures; scatter, two or more measures; map, a latitude and a longitude field (drawn as dots), or exactly one dimension that is a place field such as a country, with one measure (drawn as bubbles per country); matrix, one to three dimensions as nested rows, optionally one "across" for its columns, any number of plain measures, with subtotals and a grand total; gauge (a dial), no dimensions and one measure; ring (a progress ring), one measure against a target or a percent; bullet, a measure against its "target", with at most one dimension; cards, no dimensions and two or more measures; histogram, no dimensions and one sum/avg of a number field (it counts how many records fall in each band of that field); boxplot, at most one dimension and one sum/avg of a number field (it shows how that field is spread in each group); regions, one place dimension such as a country, with one measure (each country filled in); sankey, sunburst, tree and breakdown, one to three dimensions and one measure (flows, rings within rings, a tree, a tree to click through); graph, two dimensions whose values link up, like from and to, and one measure (a network); calendar, a date dimension by day and one measure; gantt, a start and an end date (two "min"/"max" measures of dates by one dimension, or two date "columns" in a list); wordcloud, one text or choice dimension and one measure. A way that doesn't fit is drawn as the nearest that does, and said.
+- "So far this year", "year to date" and the like are the window year_to_date (quarter_to_date, month_to_date); "the last twelve months" is last_12_months. "Running total", "moving average", "rank" and "change on the month before" are a measure's "as", with a date or other dimension to run along.
 - "analyse": {"trend": true, "forecast": <periods ahead, up to 12>} (optional) draws a trend line and a forecast on a report over time; only when the person asks for a trend, a forecast or a prediction.
+- "drill_path" is for when the person says how a click should go deeper ("click a group to see …, then …"), or when the record has groupings that sit one inside another and the report is grouped by the widest of them; list them from the widest to the narrowest, the report's own grouping first. Leave it out otherwise: a click on a date already goes to its finer steps, and the person can pick any grouping on the screen.
 - "rules" colour a value, only when the person asks ("show anything under 1000 in red" means {"op": "lt", "value": 1000, "tone": "bad"}).
-- Use "show": "map" for something by country (a field of kind place) with one number; that needs exactly one dimension, a place field. A map of points needs a latitude and a longitude field.
 - Prefer the simplest report that answers the question.
 - A report on screen may carry "calcs" (calculations: {"key", "label", "expression"}) and "columns" (a list of records instead of totals). Keep them exactly as they are unless asked to change them; a calc's key can be used wherever a field name can.
 """
@@ -104,7 +110,8 @@ def ask(cat: Catalogue, question: str, *, complete: Callable[..., str] | None = 
         return {"cannot": "There is no data yet — build an app, then refresh Data Studio."}
     said = "\n".join(f"Earlier I asked: {h.get('question')}\nThey answered: {h.get('answer')}" for h in history or [])
     agreed = terms_text(terms)
-    user = (f"# The catalogue\n{for_the_model(cat)}\n\n"
+    user = (f"# Today\n{dt.date.today().isoformat()}\n\n"
+            f"# The catalogue\n{for_the_model(cat)}\n\n"
             + (f"# Terms this organisation agreed (use these definitions when the words appear)\n{agreed}\n\n" if agreed else "")
             + (f"# The report on screen now — change it as asked and reply with the whole changed report\n"
                f"{json.dumps(current)}\n\n# What to change\n{question}" if current else f"# The question\n{question}")
@@ -188,8 +195,8 @@ You are given the catalogue (record types and fields, names exact) and who the b
 
 REPORT has the shape described below. Start with one or two single numbers (no dimensions, w 1), then trends over time (a date dimension with a bucket, w 2), then breakdowns (w 2), and at most one table (w 4).
 
-REPORT: {"from": {"record": "<record key>"}, "measures": [{"key": "<k>", "aggregation": "count|sum|avg|min|max|distinct", "field": "<field>"}], "dimensions": [{"field": "<field>", "bucket": "day|week|month|quarter|year"}], "where": [{"field": "<field>", "op": "is|in|gt|lt|empty|not_empty", "value": ...}], "period": {"field": "<date field>", "window": "last_30_days|this_month|this_year|..."}, "limit": <n>}
-sum and avg only on money or number fields; never a field marked sensitive."""
+REPORT: {"from": {"record": "<record key>"}, "measures": [{"key": "<k>", "aggregation": "count|sum|avg|min|max|distinct", "field": "<field>"}], "dimensions": [{"field": "<field>", "bucket": "day|week|month|quarter|year"}], "where": [{"field": "<field>", "op": "is|in|gt|lt|empty|not_empty", "value": ...}], "period": {"field": "<date field>", "window": "last_30_days|this_month|this_year|..."}, "limit": <n>, "drill_path": [{"field": "<field>", "bucket": "..."}] (optional)}
+sum and avg only on money or number fields; never a field marked sensitive. Give a breakdown a "drill_path" only when its record has groupings that sit one inside another, widest first, starting with the tile's own grouping."""
 
 
 def draft_board(cat: Catalogue, for_whom: str, *, complete: Callable[..., str] | None = None,

@@ -76,9 +76,10 @@ def test_the_contract_and_the_rule_writer_know_it():
 
 def test_the_engine_narrows_reads_and_its_suite_passes():
     engine = (BACKEND / "templates" / "runtime" / "data-engine.ts").read_text(encoding="utf-8")
-    narrowed = engine.index('const narrowed = op === "read" && role ? rule.readsFor?.[role] : undefined;')
+    narrowed = engine.index('const narrowed = op === "read" && role && !inProcess ? rule.readsFor?.[role] : undefined;')
     assert narrowed < engine.index("if (role && (rule.unscopedRoles || []).includes(role)) continue;", narrowed)
     out = subprocess.run(["bash", str(BACKEND / "templates/runtime/__tests__/run-ownership-tests.sh")],
                          capture_output=True, text=True)
     assert out.returncode == 0, out.stdout[-1500:] + out.stderr[-1500:]
     assert "readsFor: a candidate reads live openings and the ones they applied to" in out.stdout
+    assert "readsFor: a process acting for the role reads as its exemption allows" in out.stdout

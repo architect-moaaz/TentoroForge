@@ -41,7 +41,10 @@ from schemas.auth import (
     ForgotPasswordResponse,
     ResetPasswordRequest,
     ResetPasswordResponse,
+    TwoStepCode,
+    TwoStepLogin,
 )
+from services import two_step as TS
 
 logger = logging.getLogger(__name__)
 
@@ -96,11 +99,144 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
 
     # Successful login — clear failed attempts
     clear_failed_attempts(req.email)
+    if user.two_step_on_at is not None:
+        # the password was right; the code is asked for next, on a ticket that says only that
+        return TokenResponse(two_step_required=True, two_step_token=_two_step_ticket(user.id))
     await record_sign_in(user, db)
 
     access_token = create_access_token(user.id)
     refresh_token = create_refresh_token(user.id)
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
+
+
+# --------------------------------------------------------------------------- #
+# Two-step sign-in (services/two_step.py)
+# --------------------------------------------------------------------------- #
+
+TWO_STEP_TICKET_MINUTES = 5
+
+
+def _two_step_ticket(user_id: uuid.UUID) -> str:
+    from datetime import timedelta
+    from jose import jwt
+    from auth import JWT_ALGORITHM, SECRET_KEY
+    return jwt.encode({"sub": str(user_id), "type": "two_step", "jti": str(uuid.uuid4()),
+                       "exp": datetime.now(timezone.utc) + timedelta(minutes=TWO_STEP_TICKET_MINUTES)},
+                      SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+
+def _spend(user: PlatformUser, code: str) -> bool:
+    """True if `code` is this login's authenticator code (not used before) or one of its recovery codes; either is
+    spent. Nothing is committed here."""
+    secret = TS.unseal(user.two_step_secret)
+    if secret:
+        step = TS.check(secret, code, last_step=user.two_step_last_step)
+        if step is not None:
+            user.two_step_last_step = step
+            return True
+    left = TS.use_recovery(user.two_step_recovery, code)
+    if left is not None:
+        user.two_step_recovery = left
+        return True
+    return False
+
+
+@router.post("/login/two-step", response_model=TokenResponse)
+async def login_two_step(req: TwoStepLogin, db: AsyncSession = Depends(get_db)):
+    """The second step: the code from the authenticator app (or a recovery code) after the right password."""
+    payload = decode_token(req.two_step_token, expected_type="two_step")
+    user = await db.get(PlatformUser, uuid.UUID(payload["sub"]))
+    if user is None or user.two_step_on_at is None:
+        raise HTTPException(status_code=401, detail="Sign in again.")
+    if user.disabled_at is not None:
+        raise HTTPException(status_code=401, detail=DISABLED_MESSAGE)
+    key = f"two-step:{user.email}"
+    check_login_attempts(key)                     # five wrong codes lock it as five wrong passwords would
+    if not _spend(user, req.code):
+        record_failed_attempt(key)
+        raise HTTPException(status_code=401, detail="That code isn't right, or it has been used. Try the newest one.")
+    clear_failed_attempts(key)
+    await db.commit()
+    await record_sign_in(user, db)
+    return TokenResponse(access_token=create_access_token(user.id), refresh_token=create_refresh_token(user.id))
+
+
+@router.get("/two-step")
+async def two_step_status(current_user: PlatformUser = Depends(get_current_user)):
+    return {"on": current_user.two_step_on_at is not None,
+            "since": current_user.two_step_on_at.isoformat() if current_user.two_step_on_at else None,
+            "recovery_left": len(current_user.two_step_recovery or []),
+            # a login that signs in with Google, Microsoft or SSO has no password here: its provider asks for the
+            # second step, where its organisation already sets it
+            "password_sign_in": bool(current_user.password_hash)}
+
+
+@router.post("/two-step/setup")
+async def two_step_setup(current_user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """A new secret for the authenticator app. It does nothing until a code from it is given back (`/two-step/on`)."""
+    if current_user.two_step_on_at is not None:
+        raise HTTPException(status_code=409, detail="Two-step sign-in is already on. Turn it off first to set up another phone.")
+    if not current_user.password_hash:
+        raise HTTPException(status_code=422, detail="You sign in with Google, Microsoft or your organisation's SSO, "
+                                                    "so the second step is set there.")
+    secret = TS.new_secret()
+    try:
+        current_user.two_step_secret = TS.seal(secret)
+    except TS.crypto.CryptoError as exc:
+        logger.error("two-step setup cannot seal a secret: %s", exc)
+        raise HTTPException(status_code=503, detail="Two-step sign-in can't be set up on this server yet: its "
+                                                    "encryption key is missing. Ask Forge support.") from exc
+    current_user.two_step_last_step = None
+    await db.commit()
+    return {"secret": secret, "link": TS.link(secret, current_user.email)}
+
+
+@router.post("/two-step/on")
+async def two_step_on(req: TwoStepCode, current_user: PlatformUser = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)):
+    """Turned on by the first code from the app: proof the phone has the secret. The recovery codes are shown once."""
+    if current_user.two_step_on_at is not None:
+        raise HTTPException(status_code=409, detail="Two-step sign-in is already on.")
+    secret = TS.unseal(current_user.two_step_secret)
+    if not secret:
+        raise HTTPException(status_code=422, detail="Start the setup first.")
+    step = TS.check(secret, req.code, last_step=None)
+    if step is None:
+        raise HTTPException(status_code=422, detail="That code isn't right. Check the phone's clock, and type the newest code.")
+    codes, hashes = TS.new_recovery_codes()
+    current_user.two_step_last_step, current_user.two_step_recovery = step, hashes
+    current_user.two_step_on_at = datetime.now(timezone.utc)
+    await db.commit()
+    logger.info("two-step sign-in turned on for %s", current_user.id)
+    return {"on": True, "recovery_codes": codes}
+
+
+@router.post("/two-step/off")
+async def two_step_off(req: TwoStepCode, current_user: PlatformUser = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)):
+    """Off only with a current code or a recovery code: a session left open is not enough to take it away."""
+    if current_user.two_step_on_at is None:
+        return {"on": False}
+    if not _spend(current_user, req.code):
+        raise HTTPException(status_code=422, detail="That code isn't right, or it has been used.")
+    current_user.two_step_on_at = None
+    current_user.two_step_secret = current_user.two_step_recovery = current_user.two_step_last_step = None
+    await db.commit()
+    logger.info("two-step sign-in turned off for %s", current_user.id)
+    return {"on": False}
+
+
+@router.post("/two-step/recovery-codes")
+async def two_step_new_recovery(req: TwoStepCode, current_user: PlatformUser = Depends(get_current_user),
+                                db: AsyncSession = Depends(get_db)):
+    """Ten new recovery codes for a current code; the old ones stop working."""
+    if current_user.two_step_on_at is None:
+        raise HTTPException(status_code=422, detail="Two-step sign-in is off.")
+    if not _spend(current_user, req.code):
+        raise HTTPException(status_code=422, detail="That code isn't right, or it has been used.")
+    codes, current_user.two_step_recovery = TS.new_recovery_codes()
+    await db.commit()
+    return {"recovery_codes": codes}
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -175,6 +311,7 @@ async def get_me(
         orgs=orgs,
         platform_role=current_user.platform_role,
         disabled=current_user.disabled_at is not None,
+        two_step=current_user.two_step_on_at is not None,
         impersonated_by=ImpersonatedBy(id=actor.id, email=actor.email) if impersonated and actor else None,
     )
 

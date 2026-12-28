@@ -341,10 +341,13 @@ async def health(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_use
                                .order_by(StudioRun.started_at.desc()).limit(500))).scalars().all():
         if r.item_id and r.item_id not in runs:
             runs[r.item_id] = r
+    # A try writes nothing, and is said to be one: Health showed "done · 8 rows" for a feed that had
+    # only been tried, counting the rows it read rather than the 6 it would write (2026-12-23).
     feeds = [{"id": str(i.id), "name": i.name, "kind": i.kind,
               "last": None if i.id not in runs else {"status": runs[i.id].status, "at": runs[i.id].ended_at.isoformat() if runs[i.id].ended_at else None,
-                                                     "rows_in": runs[i.id].rows_in, "set_aside": runs[i.id].rows_set_aside,
-                                                     "said": runs[i.id].message}}
+                                                     "dry_run": bool(runs[i.id].dry_run), "rows_in": runs[i.id].rows_in,
+                                                     "rows_written": runs[i.id].rows_new + runs[i.id].rows_changed + runs[i.id].rows_removed,
+                                                     "set_aside": runs[i.id].rows_set_aside, "said": runs[i.id].message}}
              for i in items if i.kind in ("source", "feed")]
     scheds = (await db.execute(select(StudioSchedule).where(StudioSchedule.org_id == org_id)
                                .order_by(StudioSchedule.created_at.desc()))).scalars().all()
@@ -356,7 +359,8 @@ async def health(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_use
     opened = dict((await db.execute(select(StudioEvent.item_id, func.count()).where(
         StudioEvent.org_id == org_id, StudioEvent.action.in_(I.OPENED), StudioEvent.at >= since)
         .group_by(StudioEvent.item_id))).all())
-    boards = sorted(({"id": str(i.id), "name": i.name, "opens_30d": int(opened.get(i.id) or 0)} for i in items if i.kind == "board"),
+    boards = sorted(({"id": str(i.id), "name": i.name, "opens_30d": int(opened.get(i.id) or 0),
+                      "created_at": i.created_at.isoformat() if i.created_at else None} for i in items if i.kind == "board"),
                     key=lambda b: -b["opens_30d"])
     return {"copy": copy, "apps": apps, "feeds": feeds,
             "schedules": [AL.view(s, by_id.get(s.item_id)) for s in scheds],

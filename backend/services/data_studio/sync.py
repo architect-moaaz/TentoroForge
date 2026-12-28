@@ -54,18 +54,24 @@ def plain(v: Any) -> Any:
 
 def columns_to_copy(record: RecordType, present: Iterable[str]) -> list[tuple[str, str]]:
     """`(column, name)` pairs to copy: every non-sensitive catalogue field the
-    table really has, plus its id and timestamps. Never a sensitive one."""
+    table really has, plus its id and timestamps. Never a sensitive one.
+
+    A design field stored in one of those columns is copied under its own name
+    as well. An app can name one `createdAt`, kept in `created_at`: the copy held only
+    `created_at`, so the catalogue dropped `createdAt` and every tile counting
+    "this month" by it said "has no field createdAt" (forge-v3, 2026-12-23).
+    Pairs are told apart by the name they are copied as, not by the column."""
     have = set(present)
     out: list[tuple[str, str]] = []
     for c in _ALWAYS:
         if c in have:
             out.append((c, c))
-    seen = {c for c, _ in out}
+    named = {n for _, n in out}
     for f in record.fields:
-        if f.sensitive or f.virtual or f.column not in have or f.column in seen:
+        if f.sensitive or f.virtual or f.column not in have or f.name in named:
             continue
         out.append((f.column, f.name))
-        seen.add(f.column)
+        named.add(f.name)
     return out
 
 
@@ -137,7 +143,12 @@ def copy_app(org_id: uuid.UUID, app: App, url: str, source: str,
                     continue
                 arrow, cut = copy_table(rows(record.table, [c for c, _ in pairs]), [n for _, n in pairs])
                 store.write_table(org_id, app.short_id, record.table, arrow)
-                tables[record.table] = {"rows": arrow.num_rows, "cut": cut, "fields": [n for _, n in pairs], "digest": digest_of(arrow)}
+                digest = digest_of(arrow)
+                tables[record.table] = {"rows": arrow.num_rows, "cut": cut, "fields": [n for _, n in pairs], "digest": digest}
+                try:                     # the day's copy, for "as at" (plan 2026-12-27 part 3); never fails the copy
+                    store.keep_history(org_id, app.short_id, record.table, arrow, digest)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[studio] %s.%s: today's copy not kept for history: %s", app.short_id, record.table, exc)
             except Exception as exc:  # noqa: BLE001 — one table failing is said, the rest still copy
                 logger.warning("[studio] %s.%s not copied: %s", app.short_id, record.table, exc)
                 tables[record.table] = {"rows": 0, "error": _plain_error(exc)}

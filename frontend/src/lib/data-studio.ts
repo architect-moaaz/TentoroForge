@@ -1,7 +1,9 @@
 // Data Studio — what the backend answers (backend/routers/data_studio.py).
 import { api } from "@/lib/api";
 
-export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent" | "place";
+export type FieldKind = "money" | "number" | "date" | "time" | "flag" | "choice" | "id" | "link" | "text" | "file" | "percent" | "place"
+  /** a histogram's band ("1,000 to 1,500"): its edges are on the column, in the kind of the field it spreads (`of`) */
+  | "range";
 
 export interface StudioField {
   name: string;
@@ -22,6 +24,10 @@ export interface StudioRecord {
   cut: boolean;
   fields: StudioField[];
   links: string[];
+  /** Fields one link away (`customerId.tier`), offered under "Through …" (plan 2026-12-23 part A). */
+  through?: (Omit<StudioField, "sensitive"> & { via: string })[];
+  /** A combined record: several kinds of record from different apps read as one. */
+  combined?: { parts: string[] };
 }
 
 export interface StudioApp {
@@ -60,6 +66,13 @@ export interface Column {
   bucket?: string | null;
   sensitive?: boolean;
   why?: string;
+  /** How a measure was added up (backend compile_sql). */
+  aggregation?: string;
+  /** A histogram's bands: each one's edges, in the kind of the field spread (`of`). */
+  edges?: [number, number][];
+  of?: FieldKind;
+  /** A box plot's part: the smallest, the lower quarter, the middle, the upper quarter, the largest, how many. */
+  spread?: "min" | "q1" | "median" | "q3" | "max" | "n";
 }
 
 export interface Freshness {
@@ -68,15 +81,26 @@ export interface Freshness {
   error?: string | null;
 }
 
-export interface MapData { points: { code: string; name: string; lat: number; lng: number; value: number }[]; unplaced: string[] }
 /** Every way an answer can be drawn (backend query.SHOWS). The engine says which fit each answer (`fits`). */
 export type ChartKind = "number" | "kpi" | "bar" | "line" | "area" | "donut" | "table" | "stacked" | "combo" | "scatter"
-  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map";
+  | "funnel" | "treemap" | "waterfall" | "heatmap" | "map" | "matrix" | "custom"
+  | "gauge" | "ring" | "bullet" | "cards" | "histogram" | "boxplot" | "sankey" | "sunburst" | "tree" | "breakdown"
+  | "graph" | "calendar" | "gantt" | "regions" | "wordcloud";
 export const CHART_WORDS: Record<ChartKind, string> = {
   number: "Number", kpi: "Against target", bar: "Bars", line: "Line", area: "Area", donut: "Ring", table: "Table",
   stacked: "Stacked bars", combo: "Bars and line", scatter: "Dots", funnel: "Funnel", treemap: "Blocks",
-  waterfall: "Waterfall", heatmap: "Heat map", map: "Map",
+  waterfall: "Waterfall", heatmap: "Heat map", map: "Map", matrix: "Matrix", custom: "Custom chart",
+  gauge: "Dial", ring: "Progress ring", bullet: "Bullet", cards: "Number cards", histogram: "Histogram",
+  boxplot: "Box plot", sankey: "Flows", sunburst: "Sunburst", tree: "Tree", breakdown: "Breakdown",
+  graph: "Network", calendar: "Calendar", gantt: "Timeline", regions: "Filled map", wordcloud: "Word cloud",
 };
+
+/** A matrix (backend query.matrix_of): nested row groupings, a column per value across, subtotals and a grand total. */
+export interface MatrixLine { at: unknown[]; level: number; total: boolean; cells: (unknown[] | null)[]; all: unknown[] | null }
+export interface MatrixData {
+  rows: Column[]; across: Column | null; values: Column[]; heads: unknown[];
+  lines: MatrixLine[]; grand: { cells: (unknown[] | null)[]; all: unknown[] | null }; cut: boolean; heads_cut: boolean;
+}
 
 /** A value above or below a figure shown good, as a warning, or bad (backend query._check_rules). */
 export interface ColourRule { measure: string; op: "gt" | "gte" | "lt" | "lte"; value: number; tone: "good" | "warn" | "bad" }
@@ -113,6 +137,18 @@ export interface Explanation {
   label: string; kind: FieldKind; now: number; before: number; change: number; pct: number | null; against: string; said: string;
   splits: { label: string; share: number; top: unknown[]; groups: { group: unknown; now: number; before: number; change: number }[] }[];
 }
+/** Countries placed for the bubble map (backend places.locate). */
+export interface MapData {
+  /** `values`: the data's own spellings of each country ("US", "United States"), so a click drills into them all. */
+  points: { code: string; name: string; lat: number; lng: number; value: number; values?: unknown[] }[]; unplaced: string[];
+}
+
+/** What a click on an answer can be broken down by (never a sensitive field or an amount), and the drill path saved
+ *  on its report, each level named (backend query.drill_choices). A board showing its owner's numbers offers no `by`. */
+export interface DrillChoices {
+  by: { field: string; label: string; kind: FieldKind }[];
+  path: { field: string; bucket: string | null; label: string }[];
+}
 
 export interface Answer extends Freshness {
   kind: "answer";
@@ -129,6 +165,10 @@ export interface Answer extends Freshness {
   how: string;
   /** For a map: one point per country at its middle (no coastlines), and the values that were not a country. */
   map?: MapData;
+  matrix?: MatrixData;
+  /** A custom chart: the ECharts option as the engine cleaned and bound it (backend visuals.py). */
+  visual?: Record<string, unknown>;
+  drill?: DrillChoices;
   /** After a clarifying question, for people who may write terms: what the person chose, ready to keep. */
   keep_as_term?: { name: string; definition: string; record: string; where: Record<string, unknown>[]; measure: Record<string, unknown> | null };
 }
@@ -154,6 +194,8 @@ export interface ExploreRows extends Freshness {
   rows: unknown[][];
   total: number;
   offset: number;
+  /** The past day these rows are as at, or none for now. */
+  as_at?: string | null;
 }
 
 const base = (orgId: string) => `/api/orgs/${orgId}/studio`;
@@ -162,7 +204,7 @@ export const studio = {
   overview: (orgId: string) => api.get<Overview>(base(orgId)),
   refresh: (orgId: string) => api.post<{ state: string }>(`${base(orgId)}/refresh`),
   prepare: (orgId: string, shortId: string) => api.post<{ changed: string[]; state: Door; note: string }>(`${base(orgId)}/apps/${shortId}/prepare`),
-  explore: (orgId: string, body: { record: string; where?: Condition[]; sort?: { by: string; order: "asc" | "desc" } | null; offset?: number }) =>
+  explore: (orgId: string, body: { record: string; where?: Condition[]; sort?: { by: string; order: "asc" | "desc" } | null; offset?: number; ids?: string[] | null; as_at?: string | null }) =>
     api.post<ExploreRows>(`${base(orgId)}/explore`, body),
   ask: (orgId: string, question: string, history: { question: string; answer: string }[] = []) =>
     api.post<Answer | Clarify | Cannot>(`${base(orgId)}/ask`, { question, history }),
@@ -198,6 +240,34 @@ export function freshness(f: Pick<Freshness, "source" | "synced_at">): string {
   return `${where} · updated ${ago}`;
 }
 
+/** Names that tell items apart. Two boards drafted a minute apart were both "Customer Reviewer /
+ *  Approver Board", and the key form, Health and "Add it to" showed two identical lines (2026-12-23).
+ *  A name used once is shown as it is; a repeated one says when each was made, and a number if
+ *  that is the same too. */
+export function namesApart<T extends { id: string; name: string; created_at?: string | null }>(items: T[]): (item: T) => string {
+  const key = (n: string) => n.trim().toLowerCase();
+  const count = new Map<string, number>();
+  for (const i of items) count.set(key(i.name), (count.get(key(i.name)) ?? 0) + 1);
+  const made = (at?: string | null) => {
+    const d = at ? new Date(at) : null;
+    return d && !Number.isNaN(d.getTime())
+      ? d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  };
+  const label = new Map<string, string>();
+  const used = new Map<string, number>();
+  const ordered = [...items].sort((a, b) => Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? ""));
+  for (const i of ordered) {
+    if ((count.get(key(i.name)) ?? 0) < 2) { label.set(i.id, i.name); continue; }
+    const when = made(i.created_at);
+    let text = when ? `${i.name} · made ${when}` : i.name;
+    const seen = (used.get(key(text)) ?? 0) + 1;
+    used.set(key(text), seen);
+    if (seen > 1 || !when) text = `${text} (${seen > 1 ? seen : ordered.filter((o) => key(o.name) === key(i.name)).indexOf(i) + 1})`;
+    label.set(i.id, text);
+  }
+  return (item) => label.get(item.id) ?? item.name;
+}
+
 /** A few questions worth asking, from what the organisation's apps actually keep. */
 export function suggestions(o: Overview | undefined): string[] {
   const out: string[] = [];
@@ -229,8 +299,8 @@ export interface Me {
 }
 
 export interface ItemSummary {
-  id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed"; name: string; folder_id: string | null;
-  owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null;
+  id: string; kind: "report" | "board" | "folder" | "term" | "source" | "feed" | "combined"; name: string; folder_id: string | null;
+  owner_id: string; trusted: boolean; version: number; level: Level; updated_at: string | null; created_at?: string | null;
   /** Shapes for a list card, never a value from the data (backend items.glance). */
   glance?: {
     chart?: ChartKind; record?: string | null;
@@ -280,10 +350,12 @@ export function termKind(body: Record<string, any> | undefined): TermKind {
 
 export interface Tile {
   id: string; kind: "report" | "text"; title?: string; text?: string; w: number; h: number; report_id?: string | null;
-  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string;
-  error?: string; note?: string; map?: MapData; rules?: ColourRule[]; fits?: ChartKind[];
+  query?: Record<string, unknown> | null; columns?: Column[]; rows?: unknown[][]; chart?: Answer["chart"]; how?: string; map?: MapData; matrix?: MatrixData;
+  visual?: Record<string, unknown>;
+  error?: string; note?: string; rules?: ColourRule[]; fits?: ChartKind[];
   /** What a drilled tile is, in words ("Status Settled, by carrier"). */
   drilled?: string;
+  drill?: DrillChoices;
   analysis?: Analysis; analyse?: { trend?: boolean; forecast?: number } | null;
   /** Board layout (plan …-beyond.md part E): the page it is on, its place on a free layout, hidden on phones. */
   page?: string; pos?: TilePos; phone?: boolean;
@@ -294,6 +366,14 @@ export interface BoardView { id: string; name: string; filters: BoardFilter[]; p
 /** How a board is laid out and looks, kept in its body beside the tiles (backend items._clean_board). */
 export interface BoardLook {
   pages?: BoardPage[]; layout?: "flow" | "free"; theme?: ThemeId; density?: "comfortable" | "compact"; views?: BoardView[];
+  params?: BoardParam[]; switches?: BoardSwitch[];
+}
+/** A what-if value a viewer slides; a formula names it as [Name] (backend items._clean_params). */
+export interface BoardParam { id: string; name: string; min: number; max: number; step: number; value: number }
+/** Which field (a grouping) or which number (a value) the tiles of one kind of record use, picked by the viewer. */
+export interface BoardSwitch {
+  id: string; name: string; record?: string; slot?: "value" | "grouping";
+  options: { label: string; field?: string | null; aggregation?: string }[]; value: number;
 }
 
 export type ThemeId = "studio" | "ocean" | "forest" | "sunset" | "berry" | "mono" | "contrast";
@@ -354,12 +434,19 @@ export interface FilterOption {
   /** On the bar at once (choices, yes/no); the rest are added from "More filters". */
   shown: boolean; tiles: number;
 }
-export interface DrillStep { at: { field: string; value: unknown }[]; to: "down" | "records" }
+/** One group a click names: a value; `values`, several that stand for one (a map's country); `range`, a
+ *  histogram's band [from, to). */
+export interface DrillAt { field: string; value?: unknown; values?: unknown[]; range?: [number, number] }
+/** What a click goes down by, when the person picked it; none, the report's own next level. */
+export interface DrillBy { field: string; bucket?: string | null }
+export interface DrillStep { at: DrillAt[]; to: "down" | "records"; by?: DrillBy }
 export interface Drill { tile: string; steps: DrillStep[] }
 
 export interface RunResult {
   tiles: Tile[]; filters: BoardFilter[]; period: string | null; fresh: string; notes: string[];
   rows_mode: "own" | "same" | "link"; filter_options: FilterOption[];
+  /** The what-if values and switch picks the answer used, by id. */
+  params?: Record<string, number>; switches?: Record<string, number>;
 }
 
 const FINER: Record<string, string> = { year: "quarter", quarter: "month", month: "day", week: "day" };
@@ -391,8 +478,23 @@ export function canDrillDown(columns: Column[], at: Column): boolean {
   return !!at.bucket && at.bucket in FINER;
 }
 
-/** The board filter a click stands for: the value picked, or the dates of the clicked date group. */
+/** The level a click goes down to on the report's saved drill path: the one after the deepest level clicked (a
+ *  date at that step or a finer one counts as it); null when the path has nothing past it (backend
+ *  query._next_level). `clicked`: every group the click names — a matrix cell names its row groups and its column. */
+export function nextOnPath(path: DrillChoices["path"] | undefined, clicked: { field: string; bucket?: string | null }[]): DrillChoices["path"][number] | null {
+  if (!path?.length || !clicked.length) return null;
+  const steps = ["year", "quarter", "month", "week", "day"];
+  const reached = (p: DrillChoices["path"][number]) => clicked.some((d) =>
+    p.field === d.field && !(p.bucket && d.bucket && steps.indexOf(p.bucket) > steps.indexOf(d.bucket)));
+  let i = -1;
+  path.forEach((p, k) => { if (reached(p)) i = k; });
+  return path.slice(i + 1).find((p) => !reached(p)) ?? null;
+}
+
+/** The board filter a click stands for: the value picked, or the dates of the clicked date group. A histogram's band
+ *  is not a value a board can be filtered by. */
 export function filterFor(at: Column, value: unknown): BoardFilter | null {
+  if (at.kind === "range") return null;
   if (at.bucket) {
     const r = bucketRange(at.bucket, value);
     return r ? { label: at.label, op: "between", value: r } : null;
@@ -424,6 +526,7 @@ export interface SourceView extends ItemSummary {
 }
 export const FORMATS = [
   { id: "pdf", name: "PDF", about: "Every tile, with the filters and how fresh the data is on the cover." },
+  { id: "paged", name: "Paged report (PDF)", about: "Every row of one report to 20,000, for paper: headings on each page, page numbers, totals at the end." },
   { id: "xlsx", name: "Excel", about: "A sheet per tile with its data and an Excel chart." },
   { id: "csv", name: "CSV", about: "The rows behind one report." },
   { id: "png", name: "Picture (PNG)", about: "The whole board, sharp enough for slides." },
@@ -447,6 +550,8 @@ export const studio2 = {
   answerMatch: (orgId: string, a: MatchSide, b: MatchSide, answer: "yes" | "no" | "unsure") =>
     api.post<MatchAnswered>(`${b2(orgId)}/matches`, { a: { record: a.record, field: a.field }, b: { record: b.record, field: b.field }, answer }),
   removeMatch: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/matches/${id}`),
+  combinedDraft: (orgId: string, records: string[]) =>
+    api.post<{ fields: { name: string; label: string; kind: string }[]; parts: { record: string; fields: Record<string, string> }[] }>(`${b2(orgId)}/combined/draft`, { records }),
   askAccess: (orgId: string, id: string, body: { level?: "viewer" | "editor"; note?: string }) =>
     api.post<AccessRequest>(`${b2(orgId)}/items/${id}/access-requests`, body),
   accessRequests: (orgId: string) => api.get<{ waiting: AccessRequest[]; mine: AccessRequest[] }>(`${b2(orgId)}/access-requests`),
@@ -489,11 +594,14 @@ export const studio2 = {
   remove: (orgId: string, id: string) => api.delete<void>(`${b2(orgId)}/items/${id}`),
   versions: (orgId: string, id: string) => api.get<{ version: number; name: string; saved_at: string }[]>(`${b2(orgId)}/items/${id}/versions`),
   restore: (orgId: string, id: string, version: number) => api.post<Item>(`${b2(orgId)}/items/${id}/restore`, { version }),
-  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null } = {}) =>
+  run: (orgId: string, id: string, body: { filters?: BoardFilter[] | null; period?: string | null; drill?: Drill | null;
+    params?: Record<string, number> | null; switches?: Record<string, number> | null; published?: boolean } = {}) =>
     api.post<RunResult>(`${b2(orgId)}/items/${id}/run`, body),
+  /** A board's draft and published stages: turn them on or off, publish a version (the latest by default). */
+  stage: (orgId: string, id: string, body: { on?: boolean; publish?: number }) => api.post<Item>(`${b2(orgId)}/items/${id}/stage`, body),
   explain: (orgId: string, query: Record<string, unknown>) => api.post<Explanation>(`${b2(orgId)}/explain`, { query }),
-  drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"]) =>
-    api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to }),
+  drill: (orgId: string, query: Record<string, unknown>, at: DrillStep["at"], to: DrillStep["to"], by?: DrillBy) =>
+    api.post<Answer & { drilled: string; notes?: string[] }>(`${b2(orgId)}/drill`, { query, at, to, ...(by ? { by } : {}) }),
   query: (orgId: string, query: Record<string, unknown>) => api.post<Answer>(`${b2(orgId)}/query`, { query }),
   functions: (orgId: string) => api.get<{ functions: { name: string; group: string; usage: string; about: string; example: string }[]; operators: { symbol: string; about: string }[] }>(`${b2(orgId)}/functions`),
   checkFormula: (orgId: string, body: { record: string; label?: string; expression: string; calcs?: unknown[] }) =>
@@ -542,6 +650,135 @@ export const studio2 = {
   undo: (orgId: string, runId: string) => api.post<{ message: string }>(`${b2(orgId)}/runs/${runId}/undo`, {}),
   editCell: (orgId: string, record: string, id: string, changes: Record<string, unknown>) => api.post<{ ok: boolean; message: string }>(`${b2(orgId)}/explore/cell`, { record, id, changes }),
   addRows: (orgId: string, record: string, rows: Record<string, unknown>[]) => api.post<{ added: number; results: { row: number; ok: boolean; message: string }[] }>(`${b2(orgId)}/explore/rows`, { record, rows }),
+  // data quality, and changing many records at once
+  quality: (orgId: string) => api.get<QualityAll>(`${b2(orgId)}/quality`),
+  qualityOf: (orgId: string, record: string) => api.get<QualityRecord & { can_fix: boolean }>(`${b2(orgId)}/quality/records/${encodeURIComponent(record)}`),
+  bulkPlan: (orgId: string, body: BulkAsk) => api.post<BulkPlan>(`${b2(orgId)}/bulk/plan`, body),
+  bulkApply: (orgId: string, body: BulkAsk & { expect: number }) => api.post<BulkDone>(`${b2(orgId)}/bulk/apply`, body),
+  bulkRecent: (orgId: string) => api.get<{ changes: BulkChange[] }>(`${b2(orgId)}/bulk/recent`),
+  historyDays: (orgId: string, record: string) => api.get<HistoryDays>(`${b2(orgId)}/history/records/${encodeURIComponent(record)}`),
+  historyChanges: (orgId: string, record: string, since: string, until?: string | null) => api.post<HistoryChanges>(`${b2(orgId)}/history/changes`, { record, since, until: until ?? null }),
+  historyRecord: (orgId: string, record: string, id: string) => api.post<RecordStory>(`${b2(orgId)}/history/record`, { record, id }),
+  thisWeek: (orgId: string) => api.get<ThisWeek>(`${b2(orgId)}/insights`),
+  understand: (orgId: string, record: string, outcome: Outcome, where?: Condition[]) =>
+    api.post<Drivers>(`${b2(orgId)}/understand`, { record, outcome, where: where ?? null }),
+  predict: (orgId: string, record: string, outcome: Outcome) => api.post<Predictions>(`${b2(orgId)}/predict`, { record, outcome }),
+  bulkUndo: (orgId: string, runId: string) => api.post<{ put_back: number; skipped: string[]; shown: boolean; message: string }>(`${b2(orgId)}/bulk/${runId}/undo`, {}),
+};
+
+/** A day as YYYY-MM-DD, so many days before today (by the person's own calendar). */
+// ── Understand and predict (plan 2026-12-27, parts 4 and 6) ───────────────
+
+/** What a person wants understood: a value a field can have ("Status is Cancelled"), yes/no, or a number. `open`:
+ * the values that mean it isn't decided yet, so those records are predicted for, not learned from. */
+export interface Outcome { field: string; is?: string | boolean; open?: string[] }
+
+export interface Driver { field: string; label: string; when: string; count: number; value: number; usual?: number; times: number | null; said: string; ids: string[] }
+export interface Segment { when: string[]; count: number; value: number; times: number | null; said: string; ids: string[] }
+
+export interface Drivers {
+  record: string; name: string; records: number; usual: number; usual_said: string;
+  outcome: { field: string; kind: "yes_no" | "number"; label: string; words: string };
+  drivers: Driver[]; segments: Segment[]; fields: { field: string; label: string; strength: number }[];
+  left_out: string[]; none: boolean;
+}
+
+export interface Prediction { id: string; name: string; score: number; why: { said: string; up: boolean; by: number }[] }
+
+export interface Predictions {
+  record: string; name: string; outcome: Drivers["outcome"];
+  quality: { grade: "good" | "fair" | "weak"; said: string; auc?: number; lift?: number; held_back: number };
+  left_out: string[]; learned_from: number; scored: number; likely?: number | null; rows: Prediction[];
+  weights?: { field: string; label: string; weight: number }[]; ids?: string[]; said?: string; note?: string;
+}
+
+// ── This week in your data (plan 2026-12-27, part 5) ──────────────────────
+
+export interface WeekInsight {
+  record: string; name: string; app: string; when?: string;
+  kind: "count" | "amount" | "mix" | "changes"; field?: string; value?: string; up: boolean; score: number;
+  said: string; why?: string | null;
+  /** The nine 7-day totals ending today, oldest first (count and amount). */
+  series?: number[];
+  /** The report that shows it, to open as a report. */
+  query?: Record<string, unknown>;
+  since?: string;
+}
+
+export interface ThisWeek { from: string; to: string; said: string; insights: WeekInsight[]; looked: number; quiet: string[]; not_read: string[]; notes?: string[] }
+
+/** The fields an outcome can be named on: a choice, a yes/no, or a number — never a sensitive one. */
+export function outcomeFields(rec: StudioRecord | undefined): StudioField[] {
+  return (rec?.fields ?? []).filter((f) => !f.sensitive && (f.kind === "choice" || f.kind === "flag" || f.kind === "number" || f.kind === "money" || f.kind === "percent"));
+}
+
+export function daysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export type HistoryDays = { record: string; name: string; days: string[]; first: string | null; last: string | null;
+  keeps: { every_day_for: number; monthly_for_months: number } };
+
+export type FieldMove = { field: string; label: string; before?: unknown; after?: unknown };
+
+export type HistoryChanges = {
+  record: string; name: string; since: string; until: string | null; read_since: string | null; read_until: string | null;
+  now: number; added: number; removed: number; changed: number; words: string;
+  fields: { field: string; label: string; count: number }[];
+  sample: { id: string; name: string | null; fields: FieldMove[] }[];
+  added_sample: { id: string; name: string | null }[]; removed_sample: { id: string; name: string | null }[];
+};
+
+export type RecordStory = { record: string; id: string; first: string | null;
+  steps: { day: string; first?: boolean; added?: boolean; removed?: boolean; fields: FieldMove[] }[] };
+
+export type QualityCheck = "missing" | "not_allowed" | "broken_link" | "duplicate" | "bad_format" | "odd_date" | "unusual";
+
+export type QualityProblem = {
+  check: QualityCheck;
+  field: string | null;
+  label: string | null;
+  severity: "fault" | "note";
+  count: number;
+  said: string;
+  /** The records it names (up to 2,000); only on one record's check. */
+  ids?: string[];
+  fix: { kind: "set"; field: string } | { kind: "remove"; keeps: string } | null;
+  values?: [string, number][];
+  choices?: string[];
+  groups?: { value: string; count: number; ids: string[] }[];
+};
+
+export type QualityRecord = {
+  record: string; name: string; app: string;
+  rows: number | null; clean?: number; score: number | null;
+  problems: QualityProblem[]; error?: string;
+};
+
+export type QualityAll = {
+  apps: { app: string; name: string; source: boolean; rows: number; score: number | null; faults: number; records: QualityRecord[] }[];
+  rows: number; score: number | null; can_fix: boolean; notes: string[];
+};
+
+export type BulkAsk = {
+  record: string; ids?: string[] | null; where?: Condition[]; every?: boolean;
+  set?: Record<string, unknown>; remove?: boolean;
+};
+
+export type BulkPlan = {
+  record: string; name: string; app: string; app_name: string; side: string;
+  count: number; already: number; changes: Record<string, unknown>; remove: boolean;
+  sample: { id: string; name: string | null; fields: { field: string; before?: unknown; after?: unknown }[] }[];
+  more: number; warnings: string[]; words: string;
+};
+
+export type BulkDone = { run: string | null; changed: number; removed: number; refused: number; reasons: string[]; shown: boolean; message: string };
+
+export type BulkChange = {
+  id: string; words: string | null; status: string; record: string | null; side: string | null; at: string;
+  changed: number; removed: number; refused: number; undone: boolean; can_undo: boolean;
 };
 
 /** Download an export as the signed-in person (or through a link). */
@@ -565,7 +802,9 @@ export const WINDOWS: { id: string; label: string }[] = [
   { id: "all", label: "All time" }, { id: "today", label: "Today" }, { id: "this_week", label: "This week" },
   { id: "last_week", label: "Last week" }, { id: "this_month", label: "This month" }, { id: "last_month", label: "Last month" },
   { id: "last_7_days", label: "Last 7 days" }, { id: "last_30_days", label: "Last 30 days" }, { id: "last_90_days", label: "Last 90 days" },
-  { id: "this_quarter", label: "This quarter" }, { id: "this_year", label: "This year" }, { id: "last_year", label: "Last year" },
+  { id: "this_quarter", label: "This quarter" }, { id: "last_quarter", label: "Last quarter" }, { id: "this_year", label: "This year" },
+  { id: "last_year", label: "Last year" }, { id: "month_to_date", label: "Month so far" }, { id: "quarter_to_date", label: "Quarter so far" },
+  { id: "year_to_date", label: "Year so far" }, { id: "last_12_months", label: "Last 12 months" },
 ];
 
 
@@ -616,6 +855,22 @@ export function sayAnswer(a: Pick<Answer, "chart" | "columns" | "rows" | "query"
   if (!mea) return [`Here ${a.rows.length === 1 ? "is the 1 row" : `are the ${a.rows.length.toLocaleString()} rows`} that match.`];
   const [m, mi] = mea;
   const fig = (v: unknown) => ({ n: show(v, m.kind) });
+  if (a.chart === "histogram" && dim && dim[0].kind === "range") {
+    // the band most records fall in, and how many records there are
+    const counts = a.rows.map((r) => Number(r[mi]) || 0);
+    const all = counts.reduce((x, y) => x + y, 0);
+    const most = counts.indexOf(Math.max(...counts));
+    return [`Of `, { n: all.toLocaleString() }, ` records, the most (`, { n: counts[most].toLocaleString() }, `) have ${dim[0].label.toLowerCase()} from ${String(a.rows[most][dim[1]])}.`];
+  }
+  const middle = cols.find(([c]) => c.spread === "median");
+  if (a.chart === "boxplot" && middle) {
+    const [c, ci] = middle;
+    const name = c.label.replace(/^Middle /, "");
+    if (!dim) return [`The middle ${name} is `, { n: show(a.rows[0][ci], c.kind) }, `; half of them are between `,
+      { n: show(a.rows[0][cols.find(([x]) => x.spread === "q1")![1]], c.kind) }, ` and `, { n: show(a.rows[0][cols.find(([x]) => x.spread === "q3")![1]], c.kind) }, `.`];
+    const top = a.rows.reduce((b, r) => (Number(r[ci]) > Number(b[ci]) ? r : b), a.rows[0]);
+    return [`${show(top[dim[1]], dim[0].kind)} has the highest middle ${name}, `, { n: show(top[ci], c.kind) }, `.`];
+  }
   if (!dim || a.chart === "number") {
     const moved = comparison(a.columns, a.rows[0], m.key);
     return [`${m.label}: `, fig(a.rows[0][mi]), ...(moved ? [", ", { n: moved.change }, ` ${moved.against}`] : []), "."];
@@ -685,10 +940,10 @@ export type Health = {
   copy: { state?: string; finished_at: string | null; refresh_minutes: number; old: boolean };
   apps: { short_id: string; name: string; copied_at: string | null; from?: string; rows: number; tables: number;
           failed: { table: string; said: string }[]; error?: string | null }[];
-  feeds: { id: string; name: string; kind: string; last: null | { status: string; at: string | null; rows_in: number; set_aside: number; said: string | null } }[];
+  feeds: { id: string; name: string; kind: string; last: null | { status: string; at: string | null; dry_run?: boolean; rows_in: number; rows_written?: number; set_aside: number; said: string | null } }[];
   schedules: Alert[];
   ask: { usd: number; calls: number };
-  boards: { most: { id: string; name: string; opens_30d: number }[]; unused: { id: string; name: string; opens_30d: number }[] };
+  boards: { most: { id: string; name: string; opens_30d: number; created_at?: string | null }[]; unused: { id: string; name: string; opens_30d: number; created_at?: string | null }[] };
 };
 
 // ── Studio keys (plan 2026-12-22, part 4) ───────────────────────────────────

@@ -4,9 +4,12 @@
 // said in one sentence. Plain elements and one SVG — no chart library, so it
 // draws the same here, on a board, on a link and in every export.
 
-import { useState } from "react";
-import { comparison, sayAnswer, show, toneOf, type Analysis, type Answer, type ColourRule, type Column, type MapData } from "@/lib/data-studio";
+import { Fragment, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { comparison, sayAnswer, show, toneOf, type Analysis, type Answer, type ColourRule, type Column, type MapData, type MatrixData, type MatrixLine } from "@/lib/data-studio";
+import { CustomVisual } from "@/components/data-studio/CustomVisual";
 import { Combo, Funnel, Kpi, MapDots, Scatter, SeriesLine, Stacked, TONE, TONE_SOFT, Treemap, Waterfall, type Picked } from "@/components/data-studio/charts";
+import { BoxPlot, Breakdown, Bullet, Calendar, Cards, Gantt, Gauge, Graph, Histogram, Regions, Ring, Sankey, Sunburst, Tree, WordCloud } from "@/components/data-studio/charts-more";
 
 const MAX_BARS = 12;
 
@@ -23,12 +26,18 @@ export function Sentence({ answer, size = "lg" }: { answer: Pick<Answer, "chart"
   );
 }
 
-export function AnswerChart({ chart, columns, rows, compact = false, map, rules, onPick, analysis, trend = false }: {
-  chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean; map?: MapData; rules?: ColourRule[];
+export function AnswerChart({ chart, columns, rows, compact = false, rules, onPick, analysis, trend = false, map, matrix, visual }: {
+  chart: string; columns: Column[]; rows: unknown[][]; compact?: boolean; rules?: ColourRule[];
   /** Trend, forecast and unusual points of an answer over time; `trend` draws the trend line. */
   analysis?: Analysis; trend?: boolean;
   /** A bar, slice, block, dot or row was clicked (board click-to-filter, drill). */
   onPick?: (p: Picked) => void;
+  /** Countries placed (a bubble map of one place grouping). */
+  map?: MapData;
+  /** Nested rows with subtotals, a column per value across, a grand total. */
+  matrix?: MatrixData;
+  /** A custom chart's ECharts option, cleaned and bound by the engine. */
+  visual?: Record<string, unknown>;
 }) {
   const dims = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "dimension");
   const measures = columns.map((c, i) => [c, i] as const).filter(([c]) => c.role === "measure");
@@ -37,11 +46,28 @@ export function AnswerChart({ chart, columns, rows, compact = false, map, rules,
   }
   const one = dims.length === 1 && measures.length === 1;
   const p = { columns, rows, compact, onPick };
-  if (chart === "map" && map?.points.length && measures.length && !p.columns.some((c) => /^(lat|latitude)$/i.test(c.key))) {
-    return <BubbleMap map={map} m={measures[0][0]} compact={compact} />;      // one country grouping and a number
-  }
+  if (chart === "matrix" && matrix) return <Matrix m={matrix} compact={compact} rules={rules} onPick={onPick} />;
+  if (chart === "custom" && visual) return <CustomVisual option={visual} columns={columns} rows={rows} compact={compact} />;
+  if (chart === "regions" && map?.points.length && measures.length) return <Regions map={map} m={measures[0][0]} d={dims[0]?.[0]} compact={compact} onPick={onPick} />;
+  if (chart === "map" && map?.points.length && measures.length) return <BubbleMap map={map} m={measures[0][0]} compact={compact} />;
   if (chart === "map") return <MapDots {...p} />;
   if (chart === "kpi" && measures.length && !dims.length) return <Kpi columns={columns} rows={rows} rules={rules} compact={compact} />;
+  if (chart === "gauge" && measures.length && !dims.length) return <Gauge {...p} rules={rules} />;
+  if (chart === "ring" && measures.length && !dims.length) return <Ring {...p} rules={rules} />;
+  if (chart === "cards" && measures.length && !dims.length) return <Cards {...p} rules={rules} />;
+  if (chart === "bullet" && measures.length && dims.length <= 1 && columns.some((c) => c.key.endsWith("__target"))) return <Bullet {...p} rules={rules} />;
+  if (chart === "histogram" && dims.length === 1 && dims[0][0].kind === "range") return <Histogram {...p} />;
+  if (chart === "boxplot" && columns.some((c) => c.spread === "median")) return <BoxPlot {...p} />;
+  if (chart === "gantt") return <Gantt {...p} />;
+  if (dims.length >= 1 && measures.length === 1 && !dims.some(([c]) => c.kind === "range")) {
+    if (chart === "sankey" && dims.length >= 2) return <Sankey {...p} />;
+    if (chart === "sunburst") return <Sunburst {...p} />;
+    if (chart === "tree") return <Tree {...p} />;
+    if (chart === "breakdown") return <Breakdown {...p} />;
+    if (chart === "graph" && dims.length === 2) return <Graph {...p} />;
+    if (chart === "calendar" && dims[0][0].bucket === "day") return <Calendar {...p} />;
+    if (chart === "wordcloud" && one) return <WordCloud {...p} />;
+  }
   if ((chart === "line" || chart === "area") && dims.length === 2 && measures.length === 1) return <SeriesLine {...p} area={chart === "area"} />;
   if (chart === "stacked" && dims.length === 2 && measures.length === 1) return <Stacked {...p} />;
   if (chart === "heatmap" && dims.length === 2 && measures.length === 1) return <Pivot columns={columns} rows={rows} di={[dims[0][1], dims[1][1]]} mi={measures[0][1]} heat />;
@@ -116,6 +142,95 @@ function BubbleMap({ map, m, compact }: { map: MapData; m: Column; compact: bool
         </ul>
       )}
       {map.unplaced.length > 0 && <figcaption className="text-[12px] text-ds-ink-3">Not shown on the map, because they are not countries I know: {map.unplaced.join(", ")}.</figcaption>}
+    </figure>
+  );
+}
+
+/** A matrix: row groupings nested (a group opens and closes), a column per value across with a total column, each
+ *  group's subtotal on its own line and the grand total last. The totals are the data's own (GROUPING SETS), so an
+ *  average's subtotal is the average of its records, never the sum of the averages shown. */
+function Matrix({ m, compact, rules, onPick }: { m: MatrixData; compact: boolean; rules?: ColourRule[]; onPick?: (p: Picked) => void }) {
+  const [shut, setShut] = useState<Set<string>>(new Set());
+  const key = (at: unknown[]) => JSON.stringify(at);
+  const hidden = (ln: MatrixLine) => ln.at.some((_, i) => i < ln.at.length - 1 && shut.has(key(ln.at.slice(0, i + 1))));
+  const toggle = (at: unknown[]) => setShut((s) => { const n = new Set(s); const k = key(at); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const many = m.values.length > 1;
+  const across = m.across;
+  // a click picks the line's row groups, and the column the cell sits under (none for a total)
+  const picked = (at: unknown[], head?: number): Picked | null => {
+    const col = head !== undefined && across ? across : m.rows[at.length - 1];
+    if (!col) return null;
+    const groups = at.map((v, i) => ({ field: m.rows[i].key, value: v }));
+    if (head !== undefined && across) groups.push({ field: across.key, value: m.heads[head] });
+    return { column: col, value: head !== undefined && across ? m.heads[head] : at[at.length - 1], row: [], at: groups,
+             deeper: head === undefined && at.length < m.rows.length };
+  };
+  const cell = (v: unknown, c: Column, strong = false, at?: unknown[], head?: number) => {
+    const tone = toneOf(rules, c.key, v);
+    const p = onPick && at ? picked(at, head) : null;
+    return (
+      <td className={`whitespace-nowrap px-3 ${compact ? "py-1" : "py-1.5"} text-right ${strong ? "font-semibold" : ""} ${tone ? TONE[tone] : "text-ds-ink"} ${p ? "cursor-pointer hover:bg-ds-act-soft" : ""}`}
+        onClick={p ? () => onPick!(p) : undefined}>
+        {v === null || v === undefined ? <span className="text-ds-ink-3">—</span> : show(v, c.kind)}
+      </td>
+    );
+  };
+  const cells = (line: { cells: (unknown[] | null)[]; all: unknown[] | null; at?: unknown[] }, strong: boolean) => (
+    <>
+      {across && line.cells.map((c, h) => m.values.map((v, j) => <Fragment key={`${h}.${j}`}>{cell(c?.[j], v, strong, line.at, h)}</Fragment>))}
+      {m.values.map((v, j) => <Fragment key={`all.${j}`}>{cell(line.all?.[j], v, true, line.at)}</Fragment>)}
+    </>
+  );
+  const th = "whitespace-nowrap px-3 py-2 text-xs font-semibold text-ds-ink-2";
+  return (
+    <figure className="space-y-2">
+      <div className="max-h-[70vh] overflow-auto rounded-xl border border-ds-line">
+        <table className="w-full text-sm tabular-nums">
+          <thead className="sticky top-0 bg-ds-wash">
+            <tr>
+              <th scope="col" rowSpan={many && across ? 2 : 1} className={`${th} text-left`}>{m.rows.map((r) => r.label).join(" › ")}</th>
+              {across && m.heads.map((h, i) => (
+                <th key={i} scope="colgroup" colSpan={m.values.length} className={`${th} text-right`}>{show(h, across.kind)}</th>
+              ))}
+              {across ? <th scope="colgroup" colSpan={m.values.length} className={`${th} text-right text-ds-ink`}>Total</th>
+                : m.values.map((v) => <th key={v.key} scope="col" className={`${th} text-right`}>{v.label}</th>)}
+            </tr>
+            {many && across && (
+              <tr>
+                {[...m.heads, "total"].map((_, h) => m.values.map((v) => (
+                  <th key={`${h}.${v.key}`} scope="col" className={`${th} text-right font-medium`}>{v.label}</th>
+                )))}
+              </tr>
+            )}
+          </thead>
+          <tbody className="divide-y divide-ds-line">
+            {m.lines.filter((ln) => !hidden(ln)).map((ln) => {
+              const open = !shut.has(key(ln.at));
+              const name = show(ln.at[ln.at.length - 1], m.rows[ln.level - 1]?.kind ?? "text");
+              return (
+                <tr key={key(ln.at)} className={ln.total ? "bg-ds-wash/50" : "hover:bg-ds-wash/60"}>
+                  <th scope="row" className={`whitespace-nowrap px-3 ${compact ? "py-1" : "py-1.5"} text-left ${ln.total ? "font-semibold text-ds-ink" : "font-normal text-ds-ink"}`}
+                    style={{ paddingLeft: `${0.75 + (ln.level - 1) * 1.25}rem` }}>
+                    {ln.total ? (
+                      <button type="button" onClick={() => toggle(ln.at)} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-ds-act">
+                        <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />{name}
+                      </button>
+                    ) : onPick ? (
+                      <button type="button" onClick={() => { const p = picked(ln.at); if (p) onPick(p); }} className="hover:text-ds-act hover:underline">{name}</button>
+                    ) : name}
+                  </th>
+                  {cells(ln, ln.total)}
+                </tr>
+              );
+            })}
+            <tr className="border-t-2 border-ds-line bg-ds-wash">
+              <th scope="row" className="px-3 py-2 text-left font-semibold text-ds-ink">Grand total</th>
+              {cells(m.grand, true)}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {(m.cut || m.heads_cut) && <figcaption className="text-[13px] text-ds-ink-2">Only part of it is shown. Filter it, or group by fewer things.</figcaption>}
     </figure>
   );
 }

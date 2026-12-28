@@ -47,6 +47,7 @@ from routers.app_keys import router as app_keys_router
 from routers.app_embeds import router as app_embeds_router
 from routers.app_emails import router as app_emails_router
 from routers.app_sign_in import router as app_sign_in_router
+from routers.app_languages import router as app_languages_router
 from routers.orgs import router as orgs_router
 from routers.project_events import router as project_events_router
 # Schema editor (Phase 5 port): output_projects must be registered BEFORE the
@@ -94,6 +95,7 @@ from routers.agent_tunnel import router as agent_tunnel_router
 from routers.ai_features import router as ai_features_router
 from routers.portal import router as portal_router
 from routers.health import router as health_router
+from routers.status import router as status_router
 from routers.quality import router as quality_router
 from routers.runtime_exceptions import router as runtime_exceptions_router
 from routers.incidents import router as incidents_router
@@ -120,12 +122,12 @@ from routers.data_studio import router as data_studio_router
 from routers.data_studio_links import router as data_studio_links_router
 from routers.data_studio_sources import router as data_studio_sources_router
 from routers.data_studio_feeds import router as data_studio_feeds_router
-from routers.data_studio_access import router as data_studio_access_router
-from routers.data_studio_matches import router as data_studio_matches_router
 from routers.data_studio_app_charts import router as data_studio_app_charts_router
 from routers.data_studio_alerts import router as data_studio_alerts_router
 from routers.data_studio_keys import feeds as data_studio_key_feeds_router, manage as data_studio_keys_router
 from routers.data_studio_embeds import frame as data_studio_embed_frame_router, manage as data_studio_embeds_router
+from routers.data_studio_access import router as data_studio_access_router
+from routers.data_studio_matches import router as data_studio_matches_router
 from routers.admin import router as admin_router
 from routers.admin_agents import router as admin_agents_router
 from routers.admin_credits import router as admin_credits_router
@@ -234,6 +236,7 @@ app.add_middleware(
 
 # Register routers
 app.include_router(health_router)
+app.include_router(status_router)
 app.include_router(quality_router)
 app.include_router(runtime_exceptions_router)
 app.include_router(incidents_router)
@@ -267,6 +270,7 @@ app.include_router(app_keys_router)
 app.include_router(app_embeds_router)
 app.include_router(app_emails_router)
 app.include_router(app_sign_in_router)
+app.include_router(app_languages_router)
 app.include_router(domains_router)
 app.include_router(verify_router)
 app.include_router(remote_verify_router)
@@ -330,14 +334,14 @@ app.include_router(data_studio_router)
 app.include_router(data_studio_links_router)
 app.include_router(data_studio_sources_router)
 app.include_router(data_studio_feeds_router)
-app.include_router(data_studio_access_router)
-app.include_router(data_studio_matches_router)
 app.include_router(data_studio_app_charts_router)
 app.include_router(data_studio_alerts_router)
 app.include_router(data_studio_keys_router)
 app.include_router(data_studio_key_feeds_router)
 app.include_router(data_studio_embeds_router)
 app.include_router(data_studio_embed_frame_router)
+app.include_router(data_studio_access_router)
+app.include_router(data_studio_matches_router)
 app.include_router(admin_router)
 app.include_router(admin_agents_router)
 app.include_router(admin_credits_router)
@@ -507,6 +511,12 @@ async def _start_connection_health():
     app.state.connection_health = asyncio.create_task(health.watch_forever())
 
 
+async def _start_status_checks():
+    """Forge's status page: each part checked once a minute — see `services.status_page`."""
+    from services import status_page
+    app.state.status_checks = asyncio.create_task(status_page.watch_forever())
+
+
 async def _start_studio_clock():
     """Data Studio's scheduled exports and feeds, and old copies refreshed — see `services.data_studio.clock`."""
     from services.data_studio import clock
@@ -571,7 +581,7 @@ async def _run_the_loops_once():
     app.state.leading = asyncio.create_task(leader.run_when_leading([
         _start_timer_scheduler, _follow_open_mobile_builds, _start_lost_run_watch,
         _start_dev_server_reaper, _start_domain_watch, _start_test_clock, _start_job_recovery,
-        _start_insights_worker, _start_studio_clock, _start_connection_health,
+        _start_insights_worker, _start_studio_clock, _start_connection_health, _start_status_checks,
     ]))
 
 
