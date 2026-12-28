@@ -1,0 +1,9 @@
+{
+  "name": "@tentoroforge/words-reader",
+  "private": true,
+  "type": "module",
+  "description": "What words.mjs imports. Declared HERE, beside the script, because that is where Node resolves from: in the backend image there is no repo root above /app/services/drawn to borrow from, so every read of an app's words failed with 'Cannot find package typescript imported from /app/services/drawn/words.mjs' (forge-v3, 2026-12-28, caught by the deploy's proof before the cutover).",
+  "dependencies": {
+    "typescript": "5.9.3"
+  }
+}
