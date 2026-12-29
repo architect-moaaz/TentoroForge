@@ -252,11 +252,11 @@ def edit_product(svc: Any, change: str, *, app_root: str | None = None, client: 
         from services.blueprint.projection import project_navigation
         files += project_navigation(svc.doc, app_root)["files"]
     if app_root and ({"languages", "locale"} & set(changed)):
-        # The frame's switch reads the list; the tokens load each script's face.
-        from services.blueprint.languages import project_languages
-        from services.blueprint.projection import project_design_tokens
+        # The frame's switch reads the list; tokens.css loads each script's face, and only that part of it
+        # changes (`project_script_fonts`): the rest is the design's (review of #98).
+        from services.blueprint.languages import project_languages, project_script_fonts
         files += project_languages(svc.doc, app_root)["files"]
-        files += project_design_tokens(svc.doc, app_root)["files"]
+        files += project_script_fonts(svc.doc, app_root)
     return {"applied": True, "changed": changed, "name": app.get("name"), "note": str(data.get("note") or "").strip(),
             "edited_paths": files}
 

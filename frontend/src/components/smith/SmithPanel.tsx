@@ -1245,7 +1245,7 @@ export function SmithPanel({
             {kindOf(m) === "user" ? (
               <p className="whitespace-pre-wrap">{m.text}</p>
             ) : kindOf(m) === "heal" && m.selfHeal ? (
-              <SelfHealCard metadata={m.selfHeal} createdAt={m.at} />
+              <SelfHealCard metadata={m.selfHeal} createdAt={m.at} projectId={projectId} />
             ) : kindOf(m) === "update" ? (
               // A CHANGE, AS A CARD: what it did, then the files it touched.
               <UpdateCard text={m.text} files={m.diffSummary || filesNamed(m.text).join(", ")} />
@@ -1526,6 +1526,12 @@ export function SmithPanel({
           busy={busy}
           onApprove={approveRequirements}
           onEdit={() => composerRef.current?.focus()}
+          projectId={projectId}
+          learning={gates.data.learning}
+          onAdd={(r) => {
+            if (!busy && projectId) sendText(`Add this requirement: ${r}`);
+          }}
+          onLearningChanged={() => void gates.reload()}
           className="min-h-0 flex-1"
         />
       ) : openGate === "product_model" && gates.data ? (

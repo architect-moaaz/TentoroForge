@@ -144,6 +144,13 @@ def record(output_dir: str | Path, incident: dict[str, Any]) -> dict[str, Any] |
             os.fsync(fh.fileno())
     except Exception:  # noqa: BLE001 — never break the app being described
         return None
+    if kind != KIND_CRASH:
+        # A crash reaches the learning stream with its `runtime_exceptions` row.
+        try:
+            from services.learning.adapters import from_incident
+            from_incident(output_dir, line)
+        except Exception:  # noqa: BLE001
+            pass
     return line
 
 

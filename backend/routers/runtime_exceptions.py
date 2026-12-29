@@ -194,6 +194,8 @@ async def ingest_runtime_exception(
             existing.occurrence_count, project_id, dedup_key,
         )
         _append_to_ledger(project, body)
+        from services.learning.adapters import from_runtime_exception
+        from_runtime_exception(existing, output_dir=project.output_dir, new=False)
         return RuntimeExceptionOut.model_validate(existing)
 
     row = RuntimeException(
@@ -225,6 +227,8 @@ async def ingest_runtime_exception(
         body.workflow_id, body.node_id,
     )
     _append_to_ledger(project, body)
+    from services.learning.adapters import from_runtime_exception
+    from_runtime_exception(row, output_dir=project.output_dir, new=True)
 
     # Kick self-heal in the background — feature-gated so we can flip it
     # off if it misbehaves in prod.
@@ -329,3 +333,22 @@ async def _schedule_self_heal(project_id: uuid.UUID, exc_id: uuid.UUID) -> None:
             "[self-heal] background task failed project=%s exc=%s",
             project_id, exc_id,
         )
+
+
+@router.post("/api/projects/{project_id}/self-heal/{commit}/undo")
+async def undo_self_heal(
+    project_id: uuid.UUID,
+    commit: str = Path(..., pattern=r"^[0-9a-f]{7,64}$"),
+    db: AsyncSession = Depends(get_db),
+    _project: Project = Depends(member_project),
+) -> dict:
+    """The owner's one-click undo of a fix Smith proved and applied: its commit reverted, its watch ended."""
+    from services.learning import applock, watch
+
+    if _project.output_dir and applock.holder(_project.output_dir) is not None:
+        raise HTTPException(status_code=409, detail="Smith is writing this app now. Try again in a minute.")
+    out = await watch.undo(db, project_id, commit, by="owner")
+    if not out.get("ok"):
+        raise HTTPException(status_code=409, detail=out.get("why") or "It could not be undone.")
+    await db.commit()
+    return {"undone": commit}

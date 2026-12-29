@@ -14,7 +14,7 @@
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Building2, Copy, Mail, MapPin, RefreshCw, Upload, Users, X as XIcon } from "lucide-react";
+import { Building2, Copy, GraduationCap, Mail, MapPin, RefreshCw, Upload, Users, X as XIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -106,6 +106,55 @@ function PublishingRegion({ orgId, card }: { orgId: string; card: string }) {
           {(data?.regions ?? []).map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
         </select>
       </div>
+    </section>
+  );
+}
+
+interface LearningChoice { contributes: boolean; house_rules: string[]; about: string }
+
+/** Whether this organisation's apps help Forge learn for everyone. On unless an admin turns it off. */
+function HelpForgeLearn({ orgId, card }: { orgId: string; card: string }) {
+  const queryClient = useQueryClient();
+  const key = ["org", orgId, "learning"];
+  const { data } = useQuery({ queryKey: key, queryFn: () => api.get<LearningChoice>(`/api/orgs/${orgId}/learning`) });
+  const save = useMutation({
+    mutationFn: (contributes: boolean) => api.put<LearningChoice>(`/api/orgs/${orgId}/learning`, { contributes }),
+    onSuccess: (r) => {
+      queryClient.setQueryData(key, r);
+      toast.success(r.contributes ? "Your apps now help Forge learn for everyone." : "Your apps now help only your own organisation.");
+    },
+    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Could not change it."),
+  });
+  const [rules, setRules] = useState<string | null>(null);
+  const shown = rules ?? (data?.house_rules ?? []).join("\n");
+  const saveRules = useMutation({
+    mutationFn: (text: string) => api.put<LearningChoice>(`/api/orgs/${orgId}/learning`, {
+      house_rules: text.split("\n").map((r) => r.trim()).filter(Boolean),
+    }),
+    onSuccess: (r) => { queryClient.setQueryData(key, r); setRules(null); toast.success("House rules saved."); },
+    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Could not save them."),
+  });
+  return (
+    <section className={`${card} p-6`} aria-label="Help Forge learn">
+      <h2 className="flex items-center gap-2 text-base font-semibold"><GraduationCap className="h-4 w-4" /> Help Forge learn</h2>
+      <p className="mt-1 text-sm text-muted-foreground">{data?.about ?? "\u00a0"}</p>
+      <label className="mt-5 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={data?.contributes ?? true} disabled={!data || save.isPending}
+          onChange={(e) => save.mutate(e.target.checked)} />
+        Let what Forge learns from our apps help everyone
+      </label>
+      <label className="mt-5 block text-sm font-medium" htmlFor="house-rules">House rules</label>
+      <p className="text-xs text-muted-foreground">
+        How your apps should look and read, one rule per line. Every app built for your organisation follows them,
+        unless the person asking says otherwise. Read by your apps only.
+      </p>
+      <textarea id="house-rules" rows={4} value={shown} disabled={!data || saveRules.isPending}
+        onChange={(e) => setRules(e.target.value)}
+        className="mt-2 w-full rounded-md border bg-transparent px-3 py-2 text-sm" />
+      {rules !== null && (
+        <button type="button" onClick={() => saveRules.mutate(rules)} disabled={saveRules.isPending}
+          className="mt-2 rounded-md border px-3 py-1.5 text-sm">Save house rules</button>
+      )}
     </section>
   );
 }
@@ -252,6 +301,7 @@ function OrgSettings({ orgId }: { orgId: string }) {
         </section>
 
         <PublishingRegion orgId={orgId} card={card} />
+        <HelpForgeLearn orgId={orgId} card={card} />
       </div>
 
       {inviting && <InviteDialog orgId={orgId} onClose={() => setInviting(false)} onDone={(got) => { setOutcomes((all) => [...got, ...all]); refreshMembers(); }} />}

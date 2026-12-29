@@ -206,6 +206,9 @@ def _own_app_register(tmp_path, monkeypatch):
     """Each test its own register of applications (services/app_register):
     a shared one would carry one test's deleted applications into the next."""
     monkeypatch.setenv("FORGE_APP_REGISTER", str(tmp_path / "apps.json"))
+    # The learning stream spools under its own folder per test: a shared one
+    # would hand one test's events to the next test's flush.
+    monkeypatch.setenv("FORGE_LEARNING_DIR", str(tmp_path / "learning"))
 
 
 @pytest_asyncio.fixture

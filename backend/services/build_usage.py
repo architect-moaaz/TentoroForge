@@ -227,6 +227,8 @@ def record_usage(
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
+        from services.learning.adapters import from_usage_row
+        from_usage_row(entry)
     except Exception:  # noqa: BLE001 — accounting must never break a build
         logger.debug("[build-usage] record failed", exc_info=True)
 

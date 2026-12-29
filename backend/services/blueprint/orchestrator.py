@@ -2511,6 +2511,8 @@ def _observe_with_database(observer_agent: Any, key: str, app_root: str | None, 
     database said about its tables (`data_gate`). Filed like any finding, so a
     table the database refuses goes back to the entity's author with the
     database's own words, while nothing downstream is built on it yet."""
+    if app_root and getattr(observer_agent, "output_dir", "") is None:
+        observer_agent.output_dir = str(Path(app_root).parent)
     obs = observer_agent.observe(key, **kw)
     if key in DATABASE_CHECKED_NODES and app_root:
         from services.blueprint.data_gate import early_findings
