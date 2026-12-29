@@ -71,6 +71,7 @@ class RunLedger:
         observer: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.run_id = run_id
+        self._output_dir = Path(output_dir)
         self.path = Path(output_dir) / LEDGER_DIR / f"{run_id}.jsonl"
         self._observer = observer
         self._t0 = time.monotonic()
@@ -102,6 +103,14 @@ class RunLedger:
                 os.fsync(fh.fileno())
         except Exception:  # noqa: BLE001 — never break the run being recorded
             pass
+        # The same story, once more, for what Forge learns from. Heartbeats and
+        # steps say nothing to learn from and are left out there.
+        if obj.get("event") not in ("run:heartbeat", "turn:step", "plan", "node:start", "node:subject"):
+            try:
+                from services.learning.adapters import from_run_event
+                from_run_event(self._output_dir, self.run_id, obj)
+            except Exception:  # noqa: BLE001
+                pass
 
     def planned(self, nodes: list[str], already: list[str] | None = None) -> None:
         """The plan, before anything runs.

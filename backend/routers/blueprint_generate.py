@@ -1583,7 +1583,51 @@ async def read_gates(
     except FileNotFoundError:
         raise HTTPException(status_code=404,
                             detail="no Blueprint for this project") from None
-    return _gates.payload(svc.doc, output_dir)
+    out = _gates.payload(svc.doc, output_dir)
+    # What learning brings to the review: the app as Forge reads it, and learned questions.
+    try:
+        from platform_admin import is_super_admin
+        from services.learning import knowledge as _knowledge
+
+        out["learning"] = _knowledge.gate_view(output_dir, super_admin=is_super_admin(user))
+        _knowledge.note_shown(output_dir, out["learning"], project_id=project.id,
+                              org_id=getattr(project, "org_id", None))
+    except Exception:  # noqa: BLE001 — the review stands without it
+        logger.warning("[learning] gate view not read for %s", project_id, exc_info=True)
+    return out
+
+
+class ProfileCorrection(BaseModel):
+    type: list[str] | None = None
+    domain: list[str] | None = None
+    users: list[str] | None = None
+    traits: list[str] | None = None
+
+
+@router.post("/api/projects/{project_id}/profile")
+async def correct_profile(
+    project_id: uuid.UUID,
+    body: ProfileCorrection,
+    user: PlatformUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The person says what the app is, where Forge read it wrong. Kept over every later reading."""
+    project = await get_project_with_auth(project_id, user, db)
+    from platform_admin import is_super_admin
+    from services.learning import knowledge as _knowledge
+    from services.learning import profiles as _profiles
+
+    output_dir = _output_dir(project)
+    change = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not change:
+        raise HTTPException(status_code=422, detail="say what the app is: a type, domain, users or traits")
+    await _profiles.correct(db, project, output_dir, change, by=user.id)
+    await db.commit()
+    try:
+        await _knowledge.resolve(db, output_dir)
+    except Exception:  # noqa: BLE001
+        logger.warning("[learning] knowledge pack not rewritten for %s", project_id, exc_info=True)
+    return _knowledge.gate_view(output_dir, super_admin=is_super_admin(user))
 
 
 @router.get("/api/projects/{project_id}/blueprint/verification")
@@ -2025,7 +2069,7 @@ async def smith_chat(
     from services.blueprint.plan_forecast import forecast
     from services.smith_chat_v2 import ChatV2Request, handle_chat_v2
 
-    output_dir, app_root = await prepare_project_tree(project, db)
+    output_dir, app_root = await prepare_project_tree(project, db, person_id=getattr(user, "id", None))
 
     # THE DOCUMENTS ATTACHED TO THIS TURN. A BRD or PRD, read at upload, joins
     # the evidence the definition reads — the same path a document supplied on
@@ -2060,6 +2104,8 @@ async def smith_chat(
             said["messages"] += 1
             said["chars"] += len(str(data.get("text") or ""))
             said["status"] = str(data.get("status") or said["status"])
+            if data.get("intent"):
+                said["intent"] = data.get("intent")
         elif event == "plan":
             said["ran"] = True
         loop.call_soon_threadsafe(
@@ -2172,6 +2218,14 @@ async def smith_chat(
             # with the very first plan. The ask has no answer buttons on purpose: a second open question beside the platform
             # question made the page send both answers as one reply, which read as neither.
             _chat_so_far = [(t.role, t.text) for t in req.history if t.text]
+            # THE ONE-TAP ANSWER to "was that a fix, or a new idea?" (services.learning.iterations):
+            # recognised only right after the question, recorded, and not a brief to reason about.
+            from services.learning import iterations as _iterations
+            _sort_answer = _iterations.answer_in(req.message, _chat_so_far)
+            if _sort_answer:
+                _iterations.take_answer(output_dir, _sort_answer, project_id=project_id)
+                emit("message", {"text": _iterations.THANKS, "status": "reported"})
+                return {"status": "reported"}
             if maps_key.key_saved_in(req.message, _chat_so_far):
                 emit("message", {"text": maps_key.SAVED_TEXT, "status": "reported"})
                 return {"status": "reported"}
@@ -2819,6 +2873,19 @@ async def smith_chat(
                 said["status"] or "-", said["ran"], said["events"],
                 bool(req.approved),
             )
+            # What Forge learns from: the person's words and how the turn ended.
+            # A turn that ran the build is a build, and the run ledger tells it.
+            if not said["ran"] and (req.message or "").strip() and said["status"] != "reported":
+                from services.learning import iterations as _iterations
+                from services.learning.adapters import from_smith_reply
+                _turn_event = from_smith_reply(output_dir, project_id=project_id, asked=req.message,
+                                               meta={"status": said["status"], "intent": said.get("intent")},
+                                               person_id=getattr(user, "id", None))
+                # Unsure what kind of change that was, once a day at most: one tap to say.
+                if _turn_event and _iterations.should_ask(output_dir, req.message, said["status"]):
+                    _iterations.asked(output_dir, turn_event=_turn_event, words=req.message)
+                    emit("message", {"text": _iterations.ASK_TEXT, "status": "reported",
+                                     "options": [_iterations.ANSWER_FIX, _iterations.ANSWER_NEW]})
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
     async def stream():
@@ -2978,7 +3045,7 @@ def busy_message(run: dict) -> str:
             "you'll see it here, with the offer to verify it; ask again then.")
 
 
-async def prepare_project_tree(project: Any, db: Any) -> tuple[Path, str]:
+async def prepare_project_tree(project: Any, db: Any, *, person_id: Any = None) -> tuple[Path, str]:
     """The project's tree, ready for a turn: the output directory, the design
     references, the organisation's design language, its MCP servers and the
     app's reporter. What every Smith turn did first; the Drafts Room's
@@ -2988,6 +3055,10 @@ async def prepare_project_tree(project: Any, db: Any) -> tuple[Path, str]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     output_dir.mkdir(parents=True, exist_ok=True)
+    # ONE WRITER AT A TIME: a heal proving and applying a fix holds the app (`learning.applock`).
+    from services.learning import applock as _applock
+    if not await _applock.wait_free(output_dir):
+        raise HTTPException(status_code=409, detail="Smith is applying a fix to this app. Try again in a few minutes.")
     _adopt_design_references(output_dir, str(project.id))
     # THE COMPANY'S OWN DESIGN LANGUAGE, when the organisation finished
     # discovery. Copied in on every turn, used only if the owner says so at
@@ -2996,6 +3067,9 @@ async def prepare_project_tree(project: Any, db: Any) -> tuple[Path, str]:
     app_root = str(output_dir / "app")
     await _adopt_mcp_servers(output_dir, project, db)
     await _adopt_skills(output_dir, project, db)
+    # What Forge has learned that applies here: who the app is for, their house rules and taste.
+    from services.learning import knowledge as _knowledge
+    await _knowledge.adopt(output_dir, project, db, person_id=person_id)
     # Its failures reach Smith's inbox (services/app_reporting).
     try:
         from services.app_reporting import wire as _wire_reporting

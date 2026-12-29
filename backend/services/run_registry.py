@@ -318,13 +318,19 @@ def ledger_snapshot(output_dir: str | Path, *, turns: bool = True) -> dict[str, 
 
 
 
-def work_in_flight(output_dir: str | Path) -> bool:
+def work_in_flight(output_dir: str | Path, *, ignore_lock: bool = False) -> bool:
     """Whether a build, a check or a Smith turn is working on the application
-    now — a ledger of its that has not ended and is not stale."""
+    now — a ledger of its that has not ended and is not stale — or a heal holds
+    the app's lock (`learning.applock`) while it writes."""
     import glob
     import os
     runs = sorted(glob.glob(os.path.join(str(output_dir), ".forge", "runs", "*.jsonl")))
-    return any((_fold(path) or {}).get("active") for path in runs[-6:])
+    if any((_fold(path) or {}).get("active") for path in runs[-6:]):
+        return True
+    if ignore_lock:
+        return False
+    from services.learning.applock import holder
+    return holder(output_dir) is not None
 
 
 def live_state(output_dir: str | Path) -> str:

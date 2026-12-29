@@ -1144,7 +1144,15 @@ class ModelRouter:
     by_agent: dict[str, ModelClient] = field(default_factory=dict)
 
     def for_task(self, node: str, agent: str) -> ModelClient:
-        return self.by_node.get(node) or self.by_agent.get(agent) or self.default
+        client = self.by_node.get(node) or self.by_agent.get(agent) or self.default
+        # A setting being tried on a share of builds (`learning.experiments`); today's client otherwise.
+        try:
+            from services import skills
+            from services.learning import experiments
+
+            return experiments.tune(client, node, agent, skills.current() or None)
+        except Exception:  # noqa: BLE001 — an experiment never stops a build
+            return client
 
     def assignments(self) -> dict[str, str]:
         """What actually runs where — for logging a run's provenance."""

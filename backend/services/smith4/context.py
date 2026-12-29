@@ -34,7 +34,10 @@ def _with_skills(page: str, output_dir: str) -> str:
     """The page, with the platform's skills and the app's own below it."""
     try:
         from services import skills
-        extra = skills.smith_section(output_dir)
+        from services.learning import knowledge
+        extra = "\n\n".join(s for s in (skills.smith_section(output_dir),
+                                         knowledge.block_for("smith", output_dir),
+                                         knowledge.smith_block(output_dir)) if s)
     except Exception:  # noqa: BLE001 — the page stands without it
         extra = ""
     return (page + "\n\n" + extra) if extra else page

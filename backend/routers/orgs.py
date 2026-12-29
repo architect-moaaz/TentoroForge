@@ -212,6 +212,71 @@ async def set_deploy_region(
     return {"region": region, "label": regions.get(region)["label"], "regions": regions.catalogue()}
 
 
+class _Learning(_BaseModel):
+    contributes: bool | None = None
+    #: The organisation's own house rules for how its apps look and read, one per line.
+    house_rules: list[str] | None = None
+
+
+def _learning_choice(settings: dict | None) -> dict:
+    contributes = bool(((settings or {}).get("learning") or {}).get("contributes", True))
+    rules = [str(r) for r in (((settings or {}).get("learning") or {}).get("house_rules") or [])]
+    return {
+        "contributes": contributes,
+        "house_rules": rules,
+        "about": ("Forge learns from every app it builds. With this on, what goes wrong and how it was "
+                  "fixed in your apps (never your data, names or words as written) can help Forge build "
+                  "better apps for everyone. With it off, it only helps your own organisation's apps."),
+    }
+
+
+@router.get("/api/orgs/{org_id}/learning")
+async def get_learning_choice(
+    org_id: uuid.UUID,
+    user: PlatformUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Whether this organisation's apps help Forge learn beyond the organisation. On unless turned off."""
+    await _require_org_member(org_id, user, db)
+    org = await db.get(Organization, org_id)
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return _learning_choice(org.settings)
+
+
+@router.put("/api/orgs/{org_id}/learning")
+async def set_learning_choice(
+    org_id: uuid.UUID,
+    body: _Learning,
+    user: PlatformUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """An organisation's admins choose. Events already written keep the choice they were written
+    with until the next flush reads this one; lessons above the organisation re-check their support."""
+    from sqlalchemy.orm.attributes import flag_modified
+    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    org = await db.get(Organization, org_id)
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    learning = dict((org.settings or {}).get("learning") or {})
+    if body.contributes is not None:
+        learning["contributes"] = bool(body.contributes)
+    if body.house_rules is not None:
+        # The organisation's own words, read only by its own apps: kept as written.
+        learning["house_rules"] = [" ".join(r.split())[:300] for r in body.house_rules if r and r.strip()][:12]
+    org.settings = {**(org.settings or {}), "learning": learning}
+    flag_modified(org, "settings")
+    if body.contributes is False:
+        # From now on, and for what is already in the stream: no lesson above the
+        # organisation may count this organisation's events.
+        from sqlalchemy import update
+
+        from models.learning import LearningEvent
+        await db.execute(update(LearningEvent).where(LearningEvent.org_id == org_id).values(contributes=False))
+    await db.commit()
+    return _learning_choice(org.settings)
+
+
 @router.post("/api/orgs/{org_id}/logo", response_model=OrgResponse)
 async def upload_org_logo(
     org_id: uuid.UUID,

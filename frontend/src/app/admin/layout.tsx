@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, AppWindow, BarChart3, Building2, ChevronLeft, Coins, LayoutDashboard, LayoutTemplate, LogOut, ShieldCheck, Users, ToggleLeft, Radio, Bot, HeartPulse } from "lucide-react";
+  Activity, AppWindow, BarChart3, Building2, ChevronLeft, Coins, LayoutDashboard, LayoutTemplate, LogOut, ShieldCheck, Users, ToggleLeft, Radio, Bot, HeartPulse, GraduationCap } from "lucide-react";
 import { NotificationBell } from "@/components/NotificationBell";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -33,6 +33,7 @@ const NAV: { label?: string; items: NavItem[] }[] = [
       { href: "/admin/activity", label: "Activity", icon: Activity },
       { href: "/admin/status", label: "Status", icon: HeartPulse },
       { href: "/admin/agents", label: "Agents", icon: Bot },
+      { href: "/admin/learning", label: "Learning", icon: GraduationCap },
     ],
   },
   {
