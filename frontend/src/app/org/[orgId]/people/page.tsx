@@ -494,6 +494,7 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
           </TableBody>
         </Table>
       </div>
+      {people.length >= 2000 && <p className="mt-3 text-sm text-muted-foreground">Showing the first 2,000 people. Search to find anyone else.</p>}
 
       <Dialog
         open={showForm}
