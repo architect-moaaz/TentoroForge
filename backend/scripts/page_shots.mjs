@@ -237,6 +237,22 @@ async function liveWatch(page, what, url) {
   } catch { /* the check goes on without a picture */ }
 }
 
+// A TAB THE APP OPENED IS THIS CHECK'S TO CLOSE. A control that opens a new
+// tab (a document, a print view) left it open until the whole check was over,
+// each a process of ~100–220 MB: 185 of them held 6.7 GB of forge-v3's sixteen
+// and a backend worker was killed for it (2026-12-29). Every tab a page opens,
+// and every tab those open, is in the list `tabsOf` returns.
+function tabsOf(page) {
+  const tabs = [];
+  const took = (tab) => { tabs.push(tab); tab.on("popup", took); };
+  page.on("popup", took);
+  return tabs;
+}
+const closeAll = (pages) => Promise.all(pages.map((p) => p.close().catch(() => {})));
+// Between one page of the app and the next nothing is in use, so whatever is
+// still open was left behind: by a step that threw, or a tab opened late.
+const closeLeft = () => closeAll(browser.contexts().flatMap((c) => c.pages()));
+
 async function open(context, url, { shot } = {}) {
   const page = await context.newPage();
   await liveWatch(page, "Opening", url);
@@ -361,6 +377,7 @@ async function press(context, url, control, firstIndex = null) {
   await liveWatch(page, "Pressing the controls on", url);
   const errors = watch(page);
   const calls = [];
+  const tabs = tabsOf(page);
   let dialog = null;
   page.on("dialog", async (d) => { dialog = d.message().slice(0, 120); await d.accept().catch(() => {}); });
   page.on("response", async (res) => {
@@ -391,6 +408,7 @@ async function press(context, url, control, firstIndex = null) {
     // fifteen controls read as "errors". The page's own load errors are reported
     // once, on the page; a control is blamed only for what happens after it is pressed.
     errors.splice(0, errors.length);
+    await closeAll(tabs.splice(0, tabs.length));          // a tab the page opened by itself is not this press's
     const before = await fingerprint(page);
     const target = page.locator("button, a[href], [role='button'], [role='menuitem'], [role='tab']")
       .nth(control.index);
@@ -402,7 +420,7 @@ async function press(context, url, control, firstIndex = null) {
     for (let waited = 0; waited < 8000; waited += 400) {
       await page.waitForTimeout(400);
       after = await fingerprint(page).catch(() => before);
-      if (calls.length || dialog || errors.length || after.url !== before.url || after.dialogs !== before.dialogs
+      if (calls.length || dialog || tabs.length || errors.length || after.url !== before.url || after.dialogs !== before.dialogs
           || after.expanded !== before.expanded || after.toasts !== before.toasts || after.text !== before.text
           || after.chosen !== before.chosen) break;
     }
@@ -425,6 +443,8 @@ async function press(context, url, control, firstIndex = null) {
       outcome = bad ? "workflow-failed" : refused ? "refused" : "workflow";
       detail = bad ? `HTTP ${bad.status}${bad.error ? ": " + bad.error : ""}`
         : refused ? `the app refused: ${refused.error || "no reason given"}` : `ran (${calls.length})`;
+    } else if (tabs.length) {
+      ({ outcome, detail } = await openedTab(context, tabs[0]));
     } else if (after.url !== before.url) {
       const res = await context.request.get(after.url).catch(() => null);
       const status = res?.status() ?? 0;
@@ -458,8 +478,26 @@ async function press(context, url, control, firstIndex = null) {
     return { label: control.label, kind: control.kind, outcome: "error",
              detail: `could not be pressed: ${e.message.split("\n")[0].slice(0, 200)}` };
   } finally {
-    await page.close();
+    await closeAll([...tabs, page]);
   }
+}
+
+// WHAT A NEW TAB SHOWS. The page itself does not change when a control opens
+// one, so a working link read as "nothing", was pressed three times, and was
+// reported as dead. A page of the app is judged as a link's is; somewhere
+// else, or a file, is only said.
+async function openedTab(context, tab) {
+  await tab.waitForLoadState("load", { timeout: 15000 }).catch(() => {});
+  const at = tab.url();
+  if (!at.startsWith(cfg.baseUrl)) {
+    return { outcome: "navigated", detail: `opened a new tab${/^https?:/.test(at) ? ` at ${new URL(at).host}` : ""}` };
+  }
+  const status = (await context.request.get(at).catch(() => null))?.status() ?? 0;
+  const landed = await tab.locator("[data-forge-page-state]").first()
+    .getAttribute("data-forge-page-state", { timeout: 1000 }).catch(() => null);
+  const bad = status >= 400 || (landed && landed !== "loading");
+  return { outcome: bad ? "broken-link" : "navigated",
+           detail: `opened ${new URL(at).pathname} in a new tab (HTTP ${status}${landed ? `, shows the ${landed} page` : ""})` };
 }
 
 // ---------------------------------------------------------------------------
@@ -619,6 +657,7 @@ async function look(context, url) {
   found.opened = [];
   for (const o of found.openers.slice(0, MAX_OPENERS)) {
     const page = await context.newPage();
+    const tabs = tabsOf(page);
     try {
       await page.goto(cfg.baseUrl + url, { waitUntil: "load", timeout: 60000 });
       await page.waitForTimeout(700);
@@ -635,7 +674,7 @@ async function look(context, url) {
       const shows = await page.evaluate(OPENED);
       for (const s of shows) found.opened.push({ opener: o.label, where: o.where, ...s });
     } catch { /* a press that could not be made is the press check's business */ }
-    finally { await page.close(); }
+    finally { await closeAll([...tabs, page]); }
   }
   delete found.openers;
   return found;
@@ -655,6 +694,7 @@ for (const p of cfg.pages) {
     out.push({ id: p.id, route: p.route, as: p.as ?? null,
                unavailable: String(e?.message || e).split("\n")[0].slice(0, 300) });
   }
+  await closeLeft();
 }
 console.log(JSON.stringify(out));
 await browser.close();

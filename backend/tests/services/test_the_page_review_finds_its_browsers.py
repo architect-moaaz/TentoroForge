@@ -23,7 +23,7 @@ def _env_of_run(tmp_path, monkeypatch, *, home, preset=None):
     if preset:
         monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", preset)
     monkeypatch.setattr(page_review.Path, "home", classmethod(lambda cls: home))
-    monkeypatch.setattr(page_review.subprocess, "run", fake_run)
+    monkeypatch.setattr("services.check_browsers.run", fake_run)
     monkeypatch.setattr(page_review, "_playwright_modules", lambda: tmp_path)
     monkeypatch.setattr(page_review, "_link_node_modules", lambda modules, link: link.mkdir())
     app = type("A", (), {"base": "http://127.0.0.1:1"})()

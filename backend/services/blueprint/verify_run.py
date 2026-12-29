@@ -88,8 +88,8 @@ def waiting_notice(emit: Callable[[str, dict], None] | None) -> Callable[[int, f
 
     def tell(places: int, seconds: float) -> None:
         mins = int(seconds // 60)
-        emit("message", {"text": (f"Other apps are being checked and all {places} places are in use. Yours starts as soon "
-                                  "as one frees up" + (f" (waiting {mins} min so far)." if mins else "."))})
+        emit("message", {"text": (f"Other apps are being checked: all {places} places are in use, or the machine is "
+                                  "short of memory. Yours starts as soon as there is room" + (f" (waiting {mins} min so far)." if mins else "."))})
     return tell
 
 

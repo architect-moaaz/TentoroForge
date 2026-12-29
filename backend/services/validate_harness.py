@@ -24,6 +24,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from services import check_browsers
+
 _SENTINEL_START = "===FINDINGS==="
 _SENTINEL_END = "===END==="
 _ROUTE_RE = re.compile(r'"(/[^"]*)":\s*\(\)\s*=>')
@@ -88,10 +90,9 @@ def run_crawl(app_dir: str | Path, base_url: str, node: str = "node") -> dict:
     }
     script = Path(__file__).resolve().parents[1] / "scripts" / "crawl.mjs"
     try:
-        proc = subprocess.run(
-            [node, str(script), json.dumps(cfg)],
-            cwd=str(app_dir), capture_output=True, text=True, timeout=600,
-        )
+        proc = check_browsers.run([node, str(script), json.dumps(cfg)], cwd=str(app_dir), timeout=600)
+    except check_browsers.BrowserUnavailable as exc:
+        return {"ok": False, "error": str(exc), "findings": []}
     except FileNotFoundError:
         return {"ok": False, "error": "node not found", "findings": []}
     except subprocess.TimeoutExpired:
