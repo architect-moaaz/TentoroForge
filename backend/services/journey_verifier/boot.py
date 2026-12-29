@@ -73,6 +73,12 @@ def booted_app(
 
     # start_new_session so we can SIGTERM the whole tree (next dev
     # spawns child workers).
+    # ROOM FIRST: a dev server grows to gigabytes, so it starts only once the machine can take it.
+    from services import dev_servers
+    try:
+        dev_servers.wait_for_memory(dev_servers.TRIAL_FREE_MB, wait_s=dev_servers.SLOT_WAIT_S, what="a journey's app")
+    except dev_servers.SlotUnavailable as exc:
+        raise BootError(str(exc)) from exc
     proc = subprocess.Popen(
         [tool("npm"), "run", "dev"],
         cwd=str(output_dir),

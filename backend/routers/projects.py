@@ -428,11 +428,15 @@ async def preview_start(
         _wire_reporting(app_dir, getattr(project, "id", None))
     except OSError:
         pass
+    from services import dev_servers
     try:
         port = await start_preview(project.short_id, str(app_dir))
         project.preview_port = port
         await db.commit()
         return {"port": port, "servePath": preview_serve_path(project), "serveUrl": _serve_url(project)}
+    except dev_servers.SlotUnavailable as e:
+        # The machine had no room for it: busy, not broken, and the next open tries again.
+        raise HTTPException(status_code=503, detail=f"The machine is busy right now; try the Preview again in a minute ({e}).")
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
 

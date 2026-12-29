@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
+from services import check_browsers
 from services.drafts_room import calls as callrec
 from services.drafts_room import evidence as ev
 from services.drafts_room import store
@@ -250,8 +251,7 @@ async def _walk(walk: Walk, step) -> None:
 
     from services.smith.web import _guarded_context
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        try:
+        async with check_browsers.opened(p, headless=True) as browser:
             context = await _guarded_context(browser, walk.device)
             stop_file = store.job_dir(walk.job["session_id"], walk.job["id"]) / "stop"
             while walk.queue and not walk.stopped_on:
@@ -272,8 +272,6 @@ async def _walk(walk: Walk, step) -> None:
                 except Exception as exc:  # noqa: BLE001 — one page failing is a gap
                     walk.gaps.append(f"{url} could not be read: {type(exc).__name__}")
                 await asyncio.sleep(PACE_S)
-        finally:
-            await browser.close()
 
 
 # --------------------------------------------------------------------------- #

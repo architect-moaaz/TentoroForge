@@ -40,6 +40,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from services import check_browsers
+
 logger = logging.getLogger(__name__)
 
 #: How long the whole read may take. A company site that has not painted in
@@ -237,8 +239,7 @@ async def _read_rendered(url: str) -> Reading:
 
     reading = Reading(url=url, rendered=True)
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        try:
+        async with check_browsers.opened(p, headless=True) as browser:
             context = await browser.new_context(
                 viewport=VIEWPORT, user_agent=USER_AGENT)
             page = await context.new_page()
@@ -266,8 +267,6 @@ async def _read_rendered(url: str) -> Reading:
                     logger.debug("[brand] screenshot failed for %s", url)
             finally:
                 await context.close()
-        finally:
-            await browser.close()
     return reading
 
 

@@ -218,6 +218,10 @@ async def start_preview(project_id: str, output_dir: str) -> int:
     # left open on forge-v3 starved the host until its workers died
     # (2026-10-05). The stalest goes before another one starts.
     await asyncio.to_thread(dev_servers.make_room, keep=dev_servers.MAX_PREVIEWS - 1)
+    # AND ONLY ONCE THE MACHINE CAN TAKE IT. A person is waiting on the answer, so not for long: past it they are told
+    # the machine is busy, and the next open tries again.
+    await asyncio.to_thread(dev_servers.wait_for_memory, dev_servers.PREVIEW_FREE_MB,
+                            wait_s=dev_servers.PREVIEW_WAIT_S, what="a Preview")
 
     # basePath so Next generates page + asset URLs under the platform
     # proxy path. Reads next.config.ts (env-gated PREVIEW_BASE_PATH).
@@ -422,6 +426,13 @@ async def _restart_preview(project_id: str) -> bool:
     # Start new Next.js dev server on same port — under the same prefix it
     # was first started with: restarted without it, every page and asset URL
     # it emitted missed the proxy, and the Preview it was meant to heal died.
+    # ROOM FIRST: a server that stopped starts again only once the machine can take it.
+    try:
+        await asyncio.to_thread(dev_servers.wait_for_memory, dev_servers.PREVIEW_FREE_MB,
+                                wait_s=dev_servers.PREVIEW_WAIT_S, what="a Preview's restart")
+    except dev_servers.SlotUnavailable as exc:
+        logger.warning("Preview %s not restarted: %s", project_id, exc)
+        return False
     prefix = f"/api/projects/{project_id}/preview/serve"
     new_proc = await asyncio.create_subprocess_exec(
         "npx", "next", "dev", "--port", str(port),

@@ -13,9 +13,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import AsyncIterator
 import asyncio
+import contextlib
 import logging
 import tempfile
 
+from services import check_browsers
 from services.fidelity_mapper import fidelity_page_type_for
 from services.fidelity_scorer import score_against_reference
 
@@ -49,9 +51,10 @@ async def run_fidelity_scoring(
         yield {"type": "skip", "reason": "no_pages"}
         return
 
-    async with async_playwright() as pw:
+    # The exit stack gives the browser's place back however this ends (`check_browsers.opened`).
+    async with async_playwright() as pw, contextlib.AsyncExitStack() as held:
         try:
-            browser = await pw.chromium.launch(headless=True)
+            browser = await held.enter_async_context(check_browsers.opened(pw, headless=True))
         except Exception as e:
             yield {"type": "skip", "reason": f"browser_launch_failed: {e}"}
             return

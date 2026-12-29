@@ -45,6 +45,16 @@ async def _super_admin_from_query_token(token: str, db: AsyncSession) -> Platfor
     return user
 
 
+@router.get("/machine")
+async def machine(admin: PlatformUser = Depends(require_super_admin)) -> dict:
+    """What the machine holds now (`services.memory_guard.snapshot`): free memory, the line under which the guard
+    ends work, and what the platform is running - so an operator sees a host filling before it does."""
+    import asyncio
+
+    from services import memory_guard
+    return await asyncio.to_thread(memory_guard.snapshot)
+
+
 @router.get("/live/available")
 async def live_available(admin: PlatformUser = Depends(require_super_admin)) -> dict:
     """Whether live activity can run here — it needs Redis."""

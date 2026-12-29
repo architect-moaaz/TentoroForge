@@ -25,6 +25,7 @@ from auth import get_current_user
 from database import get_db
 from models.auth import PlatformUser
 from models.org import OrgMemberRole
+from services import check_browsers
 from services.data_studio import access as A
 from services.data_studio.aiguard import ai_thread
 from services.data_studio import doorway
@@ -1042,6 +1043,10 @@ async def _file(fmt: str, title: str, result: dict[str, Any], who: str, tile_id:
                                        complete=llm_client.complete if fmt == "pptx" else None)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except check_browsers.BrowserUnavailable as exc:
+        # A PDF or a picture is drawn by a browser, and every browser place on the machine was taken for the whole
+        # short wait: the machine is busy, the board is not broken (`services.check_browsers.opened`).
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return Response(content=data, media_type=X.FORMATS[fmt],
                     headers={"Content-Disposition": f'attachment; filename="{X.filename(title, fmt)}"'})
 
