@@ -29,7 +29,7 @@ def shots(tmp_path, monkeypatch):
     def stop(*a, **k):
         raise _Stop()          # the link is made before node is run: stop there
 
-    monkeypatch.setattr(pr.subprocess, "run", stop)
+    monkeypatch.setattr("services.check_browsers.run", stop)
     app = type("App", (), {"base": "http://localhost:1"})()
     return tmp_path / "out", modules, app
 

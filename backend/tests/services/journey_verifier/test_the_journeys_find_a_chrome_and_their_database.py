@@ -78,7 +78,7 @@ def test_the_run_is_given_the_database_copy_the_sizes_and_the_chrome(tmp_path, m
     monkeypatch.setattr(harness, "_wait_for_boot", lambda *a, **k: True)
     monkeypatch.setattr(harness, "_env", lambda: {"PATH": "x"})
     monkeypatch.setattr(harness, "installed_chromium", lambda cwd: "C:/chrome/chrome.exe")
-    monkeypatch.setattr(harness.subprocess, "run",
+    monkeypatch.setattr(harness.check_browsers, "run",
                         lambda argv, **kw: seen.update(env=kw["env"]) or SimpleNamespace(stdout="", stderr="", returncode=1))
 
     harness.run_journey_suite(tmp_path, base_url="http://127.0.0.1:5000",
@@ -99,7 +99,7 @@ def test_an_explicit_chrome_beats_the_one_that_was_found(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "_wait_for_boot", lambda *a, **k: True)
     monkeypatch.setattr(harness, "_env", lambda: {})
     monkeypatch.setattr(harness, "installed_chromium", lambda cwd: "found")
-    monkeypatch.setattr(harness.subprocess, "run",
+    monkeypatch.setattr(harness.check_browsers, "run",
                         lambda argv, **kw: seen.update(env=kw["env"]) or SimpleNamespace(stdout="", stderr="", returncode=1))
 
     harness.run_journey_suite(tmp_path, chromium="mine")

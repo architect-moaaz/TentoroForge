@@ -111,7 +111,7 @@ def test_a_phone_run_uses_its_own_file_and_results_at_phone_size_only(tmp_path, 
         seen["stale_removed"] = not (app / "journeys" / "results.native.json").exists()
         class P: stdout = ""; stderr = ""; returncode = 1  # noqa: E702
         return P()
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(harness.check_browsers, "run", fake_run)
 
     out = harness.run_journey_suite(app, base_url="http://localhost:1", target="native", viewports="desktop,mobile")
 

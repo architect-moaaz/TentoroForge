@@ -107,7 +107,7 @@ def test_the_shot_config_carries_who_opens_each_page(monkeypatch, tmp_path):
         seen["cfg"] = json.loads(Path(cmd[2]).read_text())
         return SimpleNamespace(stdout="[]\n", stderr="", returncode=0)
 
-    monkeypatch.setattr(pr.subprocess, "run", run)
+    monkeypatch.setattr("services.check_browsers.run", run)
     pr.shoot(_app(), DOC, ["PAGE-003", "PAGE-009"], tmp_path / "round-1")
     pages = {p["id"]: p for p in seen["cfg"]["pages"]}
     assert seen["cfg"]["email"] == pr.ADMIN_EMAIL
