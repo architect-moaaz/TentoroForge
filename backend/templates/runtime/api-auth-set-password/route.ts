@@ -22,6 +22,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { forgeInvites } from "@/db/schema/_forge_invites";
 import { eq } from "drizzle-orm";
+import { toShow } from "@/sdk/words";
 
 export const runtime = "nodejs";
 
@@ -55,7 +56,7 @@ export async function GET(request: Request): Promise<Response> {
     const invite = await pending(token);
     if (!invite) {
       return Response.json(
-        { error: { code: "INVALID_TOKEN", message: "This link has expired or has already been used." } },
+        { error: { code: "INVALID_TOKEN", message: toShow("This link has expired or has already been used.") } },
         { status: 404 },
       );
     }
@@ -65,7 +66,7 @@ export async function GET(request: Request): Promise<Response> {
   } catch (err) {
     console.error("[api/auth/set-password] GET", err);
     return Response.json(
-      { error: { code: "INTERNAL_ERROR", message: "Could not check that link." } },
+      { error: { code: "INTERNAL_ERROR", message: toShow("Could not check that link.") } },
       { status: 500 },
     );
   }
@@ -85,7 +86,7 @@ export async function POST(request: Request): Promise<Response> {
     const invite = await pending(token);
     if (!invite) {
       return Response.json(
-        { error: { code: "INVALID_TOKEN", message: "This link has expired or has already been used." } },
+        { error: { code: "INVALID_TOKEN", message: toShow("This link has expired or has already been used.") } },
         { status: 404 },
       );
     }
@@ -98,7 +99,7 @@ export async function POST(request: Request): Promise<Response> {
     if (invited && roleRules().length) {
       try { who = await (await import("@/lib/sign-in-guard")).withAllRoles(who as any); }
       catch {
-        return Response.json({ error: { code: "SIGN_IN_UNAVAILABLE", message: "Your account could not be checked just now. Try again in a moment." } },
+        return Response.json({ error: { code: "SIGN_IN_UNAVAILABLE", message: toShow("Your account could not be checked just now. Try again in a moment.") } },
           { status: 503 });
       }
     }
@@ -142,7 +143,7 @@ export async function POST(request: Request): Promise<Response> {
   } catch (err) {
     console.error("[api/auth/set-password] POST", err);
     return Response.json(
-      { error: { code: "INTERNAL_ERROR", message: "Could not set that password." } },
+      { error: { code: "INTERNAL_ERROR", message: toShow("Could not set that password.") } },
       { status: 500 },
     );
   }

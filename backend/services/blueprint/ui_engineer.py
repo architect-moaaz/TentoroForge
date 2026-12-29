@@ -552,6 +552,13 @@ const t = useT();  t({ en: "Orders", hi: "ऑर्डर" })
    application. The frame holds the only switch — a page never draws one of its own.
 <LanguageSwitch className? />
    That switch, for the sign-in and sign-up pages only: they have no frame.
+<Sentence text="{name} replied to you {when}" name={row.name} when={ago} />
+   A sentence with a value in it, written WHOLE with a {place} for each value: never text around
+   {row.name}, whose pieces no translation can put in another language's order. Each value is
+   shown in its place; a value that is itself a fixed text is a <Sentence text="…" /> too.
+toShow("That code has expired.")
+   A text the page shows later — an error put into state, a message kept for a toast — marked
+   where it is written, so it is listed with the app's other words and shown translated.
 
 // ---- @/sdk/camera — view.tsx, only on a page that uses the camera ----
 <CameraCapture onCapture={(dataUrl) => …} label?="Take photo" facing?="environment" | "user" className? />
@@ -935,7 +942,7 @@ view.tsx — "use client" on the first line.
     WorkflowForm, WorkflowButton, WidgetView, ImageSearch, NearMe, formatDistance, distanceKm, useRuleHints,
     useLive — `useLive(10)` in a view whose records change while someone watches: it re-reads
     the page every 10 seconds while the tab is open; a section marked `live` calls it),
-    "@/sdk/camera" (CameraCapture, BarcodeScanner), "@/sdk/i18n" (useT, useLanguage, LanguageSwitch), and
+    "@/sdk/camera" (CameraCapture, BarcodeScanner), "@/sdk/i18n" (useT, useLanguage, LanguageSwitch, Sentence, toShow), and
     `import type { Page, SeriesPoint, QueryRow, WidgetData } from "@/sdk/server"`.
   Nothing else is installed; an import of any other package fails to compile.
   WHAT IS NOT YOURS TO REWRITE — these carry the wiring, and only they do:

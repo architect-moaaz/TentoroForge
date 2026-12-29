@@ -209,6 +209,8 @@ _PLATFORM_REFRESH_FOUNDATION_FILES = (
     # ViewerTime mounts `DrawnWords` from it (App settings → Languages, #98): the two travel together, or
     # a publish whose SDK refresh failed would ship the new ViewerTime against an i18n without that export.
     "src/sdk/i18n.tsx",
+    # i18n re-exports `toShow` from it, and the platform's pages import it (`<Sentence>`, review of #98).
+    "src/sdk/words.ts",
 )
 
 

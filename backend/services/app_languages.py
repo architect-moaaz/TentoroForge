@@ -192,38 +192,48 @@ def _where(rel: str) -> str:
     return "Built-in parts"
 
 
-def _codes(root: Path | None) -> list[tuple[str, str]]:
-    """`(where, code)` for every screen file of the app's tree."""
-    out: list[tuple[str, str]] = []
+def _codes(root: Path | None) -> list[tuple[str, str, str]]:
+    """`(where, code, kind)` for every screen file of the app's tree, and every
+    other `.ts` file that marks a text to be shown later (`toShow("…")`, a
+    server page's problem or a route's reason: `@/sdk/words`)."""
+    out: list[tuple[str, str, str]] = []
     if root is None or not (root / "src").is_dir():
         return out
     for path in sorted((root / "src").rglob("*")):
-        if path.suffix not in (".tsx", ".jsx") or not path.is_file():
+        if path.suffix not in (".tsx", ".jsx", ".ts") or path.name.endswith(".d.ts") or not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()
-        if set(rel.split("/")[:-1]) & _SKIP_PARTS or ".test." in path.name or ".spec." in path.name:
+        parts = set(rel.split("/")[:-1])
+        # A route's reasons are shown too (a set-password link that expired): its `.ts` is read for what it marks.
+        skip = _SKIP_PARTS - {"api"} if path.suffix == ".ts" else _SKIP_PARTS
+        if parts & skip or ".test." in path.name or ".spec." in path.name:
             continue
         try:
-            out.append((_where(rel), path.read_text("utf-8")))
+            code = path.read_text("utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        if path.suffix == ".ts":
+            if "toShow(" in code:
+                out.append(("Messages from the server" if "api" in parts else _where(rel), code, "ts"))
+        else:
+            out.append((_where(rel), code, "tsx"))
     return out
 
 
-def _blueprint_codes(doc: dict) -> list[tuple[str, str]]:
+def _blueprint_codes(doc: dict) -> list[tuple[str, str, str]]:
     """The coded pages as the Blueprint holds them, for an app with no tree yet."""
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, str]] = []
     for row in doc.get("pageCode") or []:
         if isinstance(row, dict) and not row.get("deleted"):
             where = str(row.get("route") or row.get("page") or "Screens")
-            out += [(where, str(row[k])) for k in ("view", "load") if row.get(k)]
+            out += [(where, str(row[k]), "tsx" if k == "view" else "ts") for k in ("view", "load") if row.get(k)]
     return out
 
 
-def _read(codes: list[tuple[str, str]]) -> list[tuple[str, list[str], list[dict]]]:
+def _read(codes: list[tuple[str, str, str]]) -> list[tuple[str, list[str], list[dict]]]:
     if not codes:
         return []
-    items = [{"id": str(i), "code": c} for i, (_w, c) in enumerate(codes)]
+    items = [{"id": str(i), "code": c, "kind": k} for i, (_w, c, k) in enumerate(codes)]
     try:
         done = subprocess.run(["node", str(_SCRIPT), "--said"], input=json.dumps(items), capture_output=True,
                               text=True, check=True, cwd=str(_SCRIPT.parent), timeout=180)
@@ -275,6 +285,17 @@ def _schema_words(root: Path | None) -> list[tuple[str, str]]:
     return out
 
 
+def _menu_words(doc: dict) -> list[str]:
+    """The public menu's names (`projection.public_nav`, written to `src/contracts/public-nav.ts`
+    as data the frame shows): from the Blueprint, as the projection names them."""
+    try:
+        from services.blueprint.projection import public_nav
+        return [str(i.get("label") or "") for i in public_nav(doc).get("items") or []]
+    except Exception:  # noqa: BLE001 — a Blueprint the menu cannot be read from lists the rest
+        logger.warning("[languages] the public menu's names could not be read", exc_info=True)
+        return []
+
+
 def _choice_words(doc: dict) -> list[str]:
     data = doc.get("data") or {}
     out: list[str] = []
@@ -292,7 +313,7 @@ def _fingerprint(doc: dict, root: Path | None) -> tuple:
     newest, count = 0.0, 0
     if root is not None and (root / "src").is_dir():
         for path in (root / "src").rglob("*"):
-            if path.suffix in (".tsx", ".jsx", ".json"):
+            if path.suffix in (".tsx", ".jsx", ".json", ".ts"):
                 count += 1
                 try:
                     newest = max(newest, path.stat().st_mtime)
@@ -400,6 +421,8 @@ def scan(output_dir: str | Path, doc: dict) -> dict:
         add(text, where)
     for text in _choice_words(doc):
         add(text, "Choices")
+    for text in _menu_words(doc):
+        add(text, "Menu and frame")
     out = {"words": dict(sorted(words.items(), key=lambda kv: kv[0].lower())), "said": said,
            "plain": frozenset(plain)}
     with _SCAN_LOCK:
@@ -540,7 +563,8 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
     tag = _other(svc, tag)
     table = _table(svc.doc, tag)
     own = page_owned(scan(output_dir, svc.doc), tag)
-    set_n = removed = skipped = 0
+    from services.blueprint.languages import keeps_places
+    set_n = removed = skipped = misplaced = 0
     for raw, text in changes.items():
         source = squeeze(raw)
         if not source:
@@ -548,6 +572,10 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
         text = squeeze(text)
         if len(text) > MAX_TEXT:
             raise LanguagesRefused(f"A translation is longer than {MAX_TEXT} characters: {source[:40]!r}.")
+        if text and not keeps_places(source, text):
+            # "If {email} has …" said without `{email}` would not be shown (`<Sentence>`): not saved.
+            misplaced += 1
+            continue
         if text and source in own:
             # The page says this itself, and the page's own wins: saved, it would change nothing shown.
             if text != own[source]:
@@ -562,6 +590,9 @@ def set_words(output_dir: str | Path, tag: str, changes: dict[str, str], *, aske
             removed += 1
     left = (f" {skipped} word{'s' if skipped != 1 else ''} the page translates itself {'were' if skipped != 1 else 'was'} "
             "skipped: change those by asking Smith to edit the page.") if skipped else ""
+    if misplaced:
+        left += (f" {misplaced} translation{'s' if misplaced != 1 else ''} {'were' if misplaced != 1 else 'was'} not saved: "
+                 "a translation keeps each {…} of its sentence as it is, where the value goes in its own language.")
     if not set_n and not removed:
         return {"said": ("Nothing changed." + left).strip(), "saved": 0, "removed": 0, "skipped": skipped, "version": None}
     before = svc.snapshot()

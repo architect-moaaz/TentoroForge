@@ -3,6 +3,7 @@ import { apiPath } from "@/lib/api-path";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { passwordHint, passwordRules } from "@/lib/password-rules";
+import { Sentence, toShow } from "@/sdk/i18n";
 
 /**
  * Where a setup link lands — the screen on which a person invited to the
@@ -45,7 +46,7 @@ function SetPasswordForm() {
         if (!live) return;
         if (!res.ok) {
           setEmail("");
-          setError(body?.error?.message || "This link has expired or has already been used.");
+          setError(body?.error?.message || toShow("This link has expired or has already been used."));
           return;
         }
         setEmail(String(body.email || ""));
@@ -53,7 +54,7 @@ function SetPasswordForm() {
       } catch {
         if (live) {
           setEmail("");
-          setError("Could not check that link. Try opening it again.");
+          setError(toShow("Could not check that link. Try opening it again."));
         }
       }
     })();
@@ -66,7 +67,7 @@ function SetPasswordForm() {
     e.preventDefault();
     setError("");
     if (password !== confirm) {
-      setError("The two passwords do not match.");
+      setError(toShow("The two passwords do not match."));
       return;
     }
     setIsSaving(true);
@@ -78,7 +79,7 @@ function SetPasswordForm() {
       });
       const body = await res.json();
       if (!res.ok) {
-        setError(body?.error?.message || "Could not set that password.");
+        setError(body?.error?.message || toShow("Could not set that password."));
         return;
       }
       setDone(true);
@@ -86,7 +87,7 @@ function SetPasswordForm() {
       // in by nothing but their own memory — the login page takes no hints.
       setTimeout(() => router.push("/login"), 1200);
     } catch {
-      setError("Could not reach the server. Try again.");
+      setError(toShow("Could not reach the server. Try again."));
     } finally {
       setIsSaving(false);
     }
@@ -116,7 +117,8 @@ function SetPasswordForm() {
       <div className="space-y-3">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Password set</h1>
         <p className="text-sm text-muted-foreground">
-          You can now sign in to {APP_NAME} as <span className="font-medium text-foreground">{email}</span>.
+          <Sentence text="You can now sign in to {app} as {email}." app={APP_NAME}
+            email={<span className="font-medium text-foreground">{email}</span>} />
         </p>
       </div>
     );
@@ -129,7 +131,7 @@ function SetPasswordForm() {
           {purpose === "reset" ? "Choose a new password" : "Set your password"}
         </h1>
         <p className="text-sm text-muted-foreground">
-          For <span className="font-medium text-foreground">{email}</span> on {APP_NAME}.
+          <Sentence text="For {email} on {app}." app={APP_NAME} email={<span className="font-medium text-foreground">{email}</span>} />
         </p>
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
