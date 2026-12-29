@@ -507,6 +507,26 @@ def paused() -> bool:
     return (home() / PAUSED).exists()
 
 
+#: An app kept by hand holds this file; what it says is the reason. It is a fact about the app, kept with it.
+#: Forge's learning never writes into such an app: no heal, no learned fix, no undo of a fix (by the watch or by
+#: the owner's one click), no file of its own. The app's errors stay open, with this as the reason, and
+#: learning still reads it.
+KEPT_BY_HAND = Path(".forge") / "kept-by-hand"
+def kept_by_hand(output_dir: str | Path | None) -> str | None:
+    """Why Forge does not write into this app, or None when it may."""
+    if not output_dir:
+        return None
+    try:
+        said = (Path(output_dir) / KEPT_BY_HAND).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        # There but unreadable (a folder, no permission, not text): the safe side is to leave the app alone.
+        said = ""
+    said = " ".join(said.split())[:200]
+    return "the app is kept by hand, so Forge does not write into it" + (f" ({said})" if said else "")
+
+
 def _schedule() -> dict[str, str]:
     try:
         return json.loads((home() / SCHEDULE).read_text(encoding="utf-8"))

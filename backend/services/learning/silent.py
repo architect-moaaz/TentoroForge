@@ -63,7 +63,8 @@ def check_app(output_dir: str | Path, project_id: Any, *, runner_factory: Any = 
     from services.learning.heal import RUNNER_FACTORY
 
     out = {"statements": 0, "silent": 0, "buttons": 0, "accessibility": 0}
-    items = statements.refresh(output_dir)
+    # An app kept by hand is still read (the audits below), but its statements are not: they are kept in its folder.
+    items = [] if events.kept_by_hand(output_dir) else statements.refresh(output_dir)
     if items:
         try:
             runner = (runner_factory or RUNNER_FACTORY)(output_dir)
