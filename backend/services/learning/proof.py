@@ -9,15 +9,24 @@
    last time must still pass. A fix that changes the data model starts a fresh
    copy of the data, so the change runs on copied data first.
 
-The copy is made from the app's last commit, so nothing unproven is in it.
+The copy is the app as it is on disk, uncommitted work included: that is what
+the fix will meet. Smith's own edits were already taken off it (`guard`).
+
+A copy sends nothing out (`copy_guard.cjs`): it runs with the app's own
+settings and a copy of its data, so mail, push, payments and connected systems
+would otherwise be reached for real. A copy is made only with room to spare
+on the disk, and one a stopped backend left behind is swept (`sweep_copies`).
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import logging
 import os
 import re
 import shutil
 import subprocess
+import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -66,24 +75,6 @@ def head(output_dir: str | Path) -> str | None:
         return None
 
 
-def take_patch(output_dir: str | Path, paths: list[str]) -> str:
-    """The uncommitted change to `paths` as a patch, and the paths put back as committed."""
-    if not paths:
-        return ""
-    _git(output_dir, "add", "--intent-to-add", "--", *paths, check=False)
-    patch = _git(output_dir, "diff", "--binary", "HEAD", "--", *paths, check=False)
-    tracked = set(_git(output_dir, "ls-tree", "-r", "--name-only", "HEAD", "--", *paths, check=False).split())
-    _git(output_dir, "reset", "-q", "--", *paths, check=False)
-    for rel in paths:
-        if rel in tracked:
-            _git(output_dir, "checkout", "HEAD", "--", rel, check=False)
-        else:
-            target = Path(output_dir) / rel
-            if target.is_file():
-                target.unlink()
-    return patch
-
-
 def apply_patch(where: str | Path, patch: str, *, check_only: bool = False) -> tuple[bool, str]:
     if not patch.strip():
         return False, "the fix changes nothing"
@@ -107,29 +98,127 @@ class Runner(Protocol):
     def close(self) -> None: ...
 
 
-_IGNORE = shutil.ignore_patterns("node_modules", ".next", ".next-*", ".git", ".forge-check", "*.log", "copies")
+_NAMES = ("node_modules", ".next", ".next-*", ".git", ".forge-check", ".forge-jit", "*.log")
+#: Forge's history of the app, never read by a running copy: on a large app the
+#: Blueprint's old versions alone were 10 GB.
+_HISTORY = (".forge/blueprint/versions", ".forge/figma", ".forge/backups", ".forge/trials", ".forge/runs",
+            ".forge/editor", ".forge/learning")
+#: Free disk a copy must leave, in GB, counting what it copies and builds.
+DISK_FLOOR_GB = float(os.environ.get("FORGE_LEARNING_DISK_FLOOR_GB") or 12)
+#: What a copy's dev server builds beside what is copied.
+BUILD_ROOM_GB = 1.5
+GUARD_JS = Path(__file__).with_name("copy_guard.cjs")
+#: What a copy's server prints because it sends nothing out, never the app's fault: the held call itself, and
+#: Next falling back to a system font it could not fetch (the page still renders).
+QUIET = ("[forge-copy]", "from Google Fonts")
+#: Calls a page makes for itself that change nothing anywhere: held, but never the reason a step failed.
+HARMLESS = frozenset({"fonts.googleapis.com", "fonts.gstatic.com", "registry.npmjs.org"})
+
+
+def _ignore_for(source: Path):
+    names = shutil.ignore_patterns(*_NAMES)
+
+    def ignore(folder: str, entries: list[str]) -> set[str]:
+        out = set(names(folder, entries))
+        rel = os.path.relpath(folder, source).replace(os.sep, "/")
+        for entry in entries:
+            if (entry if rel == "." else f"{rel}/{entry}") in _HISTORY:
+                out.add(entry)
+        return out
+
+    return ignore
+
+
+def no_room(source: str | Path) -> str:
+    """Why a proof copy of `source` does not fit on this disk now, or "" when it does: the copy and the room its
+    build needs, with `DISK_FLOOR_GB` still free after. Asked before anything is spent on a fix that could not be
+    proven."""
+    need = copy_size(source) + int(BUILD_ROOM_GB * 2**30)
+    parent = events.home() / "copies"
+    parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(parent, 0o700)  # a copy holds the app's settings files
+    free = shutil.disk_usage(parent).free
+    if free - need < DISK_FLOOR_GB * 2**30:
+        return (f"not enough disk for a copy: {free / 2**30:.1f} GB free, a copy needs {need / 2**30:.1f} GB and "
+                f"{DISK_FLOOR_GB:g} GB must stay free")
+    return ""
+
+
+def copy_size(source: str | Path) -> int:
+    """What `CopyRunner` would copy, in bytes."""
+    source = Path(source)
+    ignore = _ignore_for(source)
+    total = 0
+    for here, dirs, files in os.walk(source):
+        skipped = ignore(here, dirs + files)
+        dirs[:] = [d for d in dirs if d not in skipped]
+        for f in files:
+            if f not in skipped:
+                with contextlib.suppress(OSError):
+                    total += os.lstat(os.path.join(here, f)).st_size
+    return total
+
+
+def _settings_as_the_original(source: Path, copy: Path) -> None:
+    """Each settings file (`.env*`) in the copy: the original's mode, and its owner where this process may set
+    it; where it may not, readable by this process alone."""
+    for here, dirs, files in os.walk(copy):
+        dirs[:] = [d for d in dirs if d != "node_modules"]
+        for name in files:
+            if not name.startswith(".env"):
+                continue
+            mine = Path(here) / name
+            theirs = source / mine.relative_to(copy)
+            try:
+                st = os.lstat(theirs)
+            except OSError:
+                continue
+            os.chmod(mine, st.st_mode & 0o7777)
+            try:
+                os.chown(mine, st.st_uid, st.st_gid)
+            except OSError:
+                if os.lstat(mine).st_uid != st.st_uid:
+                    os.chmod(mine, 0o600)
+
+
+def sweep_copies() -> int:
+    """Copies whose maker has stopped (its lock is free), removed."""
+    root = events.home() / "copies"
+    if not root.exists():
+        return 0
+    gone = 0
+    for folder in root.iterdir():
+        lock = folder / ".copy.lock"
+        if not lock.exists() and time.time() - folder.stat().st_mtime < 600:
+            continue  # being made
+        with open(lock, "a+") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            shutil.rmtree(folder, ignore_errors=True)
+            gone += 1
+    return gone
 
 
 class CopyRunner:
-    """The app at its last commit, copied, with a running copy of its data."""
+    """The app as it is on disk, copied, with a running copy of its data that reaches nothing outside."""
 
     def __init__(self, output_dir: str | Path):
         self.source = Path(output_dir)
         self.dir = events.home() / "copies" / f"{self.source.name}-{uuid.uuid4().hex[:8]}"
+        self._lock: Any = None
+        sweep_copies()
+        why = no_room(self.source)
+        if why:
+            raise ProofUnavailable(why)
         try:
-            self.dir.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(self.source, self.dir, ignore=_IGNORE, symlinks=True)
-            # The copy is the last commit: anything uncommitted in the app is put back as committed.
-            if (self.source / ".git").exists():
-                for rel in _git(self.source, "diff", "--name-only", "HEAD", check=False).split():
-                    blob = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=str(self.source),
-                                          capture_output=True, timeout=60)
-                    target = self.dir / rel
-                    if blob.returncode == 0:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(blob.stdout)
-                    elif target.exists():
-                        target.unlink()
+            self.dir.mkdir()
+            self._lock = open(self.dir / ".copy.lock", "a+")
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.copytree(self.source, self.dir, ignore=_ignore_for(self.source), symlinks=True,
+                            dirs_exist_ok=True)
+            _settings_as_the_original(self.source, self.dir)
             modules = self.source / "app" / "node_modules"
             if modules.exists():
                 os.symlink(modules, self.dir / "app" / "node_modules")
@@ -139,6 +228,9 @@ class CopyRunner:
         from services.smith.trials import Bench
 
         self.bench = Bench(str(self.dir), idle_s=0)
+        guard = str(GUARD_JS)
+        self.bench.extra_env = {"NODE_OPTIONS": f'--require "{guard}"' if " " in guard else f"--require {guard}"}
+        self.bench.quiet = QUIET
         self._doc: dict | None = None
 
     def doc(self) -> dict:
@@ -150,7 +242,30 @@ class CopyRunner:
                 self._doc = {}
         return self._doc
 
+    def _held_since(self, at: int) -> list[str]:
+        """Outgoing calls the copy held (`copy_guard.cjs`) since `at` in its server log."""
+        try:
+            data = self.bench.log.read_bytes()
+            fresh = data[at if at <= len(data) else 0:].decode("utf-8", "replace")  # emptied when the server started
+        except OSError:
+            return []
+        return sorted(set(re.findall(r"\[forge-copy\] held an outgoing connection to (\S+?):", fresh)) - HARMLESS)
+
     def act(self, action: dict[str, Any]) -> tuple[bool, str]:
+        """The action on the copy. One that failed after the copy held a call it made outside is not a fault of
+        the app: it is reported as not tried (`ProofUnavailable`), never as broken."""
+        try:
+            at = self.bench.log.stat().st_size
+        except (OSError, AttributeError):
+            at = 0
+        failed, said = self._act(action)
+        held = self._held_since(at) if failed else []
+        if held:
+            raise ProofUnavailable(f"it needs a call outside the app ({', '.join(held[:3])}), which a copy never "
+                                   f"makes, so it cannot be tried here")
+        return failed, said
+
+    def _act(self, action: dict[str, Any]) -> tuple[bool, str]:
         from services.smith import trials
 
         try:
@@ -200,6 +315,10 @@ class CopyRunner:
         if bench is not None:
             bench.close()
         shutil.rmtree(self.dir, ignore_errors=True)
+        if self._lock is not None:
+            with contextlib.suppress(OSError):
+                self._lock.close()
+            self._lock = None
 
 
 # ── the proof ──────────────────────────────────────────────────────────────

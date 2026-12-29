@@ -191,6 +191,10 @@ class Bench:
         #: Names and values the copy's environment gets beyond the platform's
         #: (a check's own signing secrets). Set before the first `app()`.
         self.extra_env: dict[str, str] = {}
+        #: Server lines that are not the app's fault on this bench: a copy that
+        #: sends nothing out (`learning.proof.CopyRunner`) prints what it held,
+        #: and Next its fallback for a font it could not fetch.
+        self.quiet: tuple[str, ...] = ()
         #: The last `try_workflow`'s tables before and after it ran.
         self.last_written: tuple[dict[str, Any], dict[str, Any]] | None = None
         #: ONE SIGNED-OUT VISITOR FOR THE TURN. A shopper's browser keeps the
@@ -254,7 +258,7 @@ class Bench:
         fresh, self._log_at = data[self._log_at:], len(data)
         text = fresh.decode("utf-8", "replace")
         self.restarts += text.count(_RESTARTING)
-        lines = [l.strip() for l in text.splitlines()]
+        lines = [l.strip() for l in text.splitlines() if not any(q in l for q in self.quiet)]
         return [l[:300] for l in lines if l and _SERVER_ERROR.search(l)][:15]
 
     def reset(self) -> None:

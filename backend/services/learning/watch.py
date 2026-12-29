@@ -2,7 +2,7 @@
 
 The window is 24 hours or 200 sessions, whichever comes later. Inside it, the
 same error again, or a new error in a file the fix touched, reverts the fix on
-its own (a `git revert` of its commit), reopens the errors and tells the owner.
+its own (its patch backwards, `guard.revert`), reopens the errors and tells the owner.
 At the end of it the fix is kept, and becomes strong evidence: a fix other apps
 can take (`fixes.similar`).
 
@@ -12,7 +12,6 @@ is watched for the 24 hours alone, and the watch says so.
 from __future__ import annotations
 
 import logging
-import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -47,12 +46,11 @@ async def start(db, *, project_id: Any, output_dir: str | Path, commit: str, pre
 
 
 def revert(output_dir: str | Path, commit: str) -> tuple[bool, str]:
-    proc = subprocess.run(["git", "revert", "--no-edit", commit], cwd=str(output_dir), capture_output=True,
-                          text=True, timeout=120)
-    if proc.returncode != 0:
-        subprocess.run(["git", "revert", "--abort"], cwd=str(output_dir), capture_output=True, timeout=60)
-        return False, (proc.stderr or proc.stdout).strip()[:400]
-    return True, ""
+    """The fix taken back out as its own patch backwards (`guard.revert`): an edit made since that nobody
+    committed stays, and where the two share lines nothing is changed and the owner is told."""
+    from services.learning import guard
+
+    return guard.revert(output_dir, commit)
 
 
 def _touches(source_file: str | None, files: list[str]) -> bool:
