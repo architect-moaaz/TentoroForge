@@ -280,6 +280,8 @@ class OrgPerson(Base):
     __tablename__ = "org_people"
     __table_args__ = (
         UniqueConstraint("org_id", "email", name="uq_person_email"),
+        # The organisation's own number for a person; empty for as many as have none.
+        UniqueConstraint("org_id", "employee_id", name="uq_person_employee_id"),
         Index("ix_person_org", "org_id"),
         Index("ix_person_dept", "department_id"),
         Index("ix_person_team", "team_id"),
@@ -296,6 +298,8 @@ class OrgPerson(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     first_name: Mapped[str] = mapped_column(String(100), nullable=False)
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    #: The organisation's own ID for the person ("EMP-0042").
+    employee_id: Mapped[str | None] = mapped_column(String(64))
     title: Mapped[str | None] = mapped_column(String(255))
     department_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL")

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { getSession, signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { afterSignIn, roleAfterSignIn } from "@/lib/landing";
-import { fetchEnrolment, stopMessage, type AuthenticatorEnrolment, type SignInStop } from "@/sdk/auth";
+import { fetchEnrolment, stopMessage, toRequestAccess, type AuthenticatorEnrolment, type SignInStop } from "@/sdk/auth";
 
 /**
  * The sign-in form's state. Past the password the platform may stop short of
@@ -54,6 +54,7 @@ export function useLogin(callbackUrl: string = "/dashboard") {
       if (result?.error) {
         let s: SignInStop | null = null;
         try { s = result.error.startsWith("{") ? JSON.parse(result.error) : null; } catch { s = null; }
+        if (toRequestAccess(s)) return;
         setStop(s);
         if (s?.code === "AUTHENTICATOR_ENROL") {
           // The set-up comes in a body, fetched with the stop's ticket.

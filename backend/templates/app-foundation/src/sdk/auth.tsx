@@ -34,7 +34,10 @@ function messageOf(body: unknown, fallback: string): string {
  *  address is paused, or a two-step code is wanted (or was wrong). */
 export interface SignInStop {
   code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL"
-    | "AUTHENTICATOR_UNREADABLE" | "SIGN_IN_UNAVAILABLE";
+    | "AUTHENTICATOR_UNREADABLE" | "SIGN_IN_UNAVAILABLE" | "APP_ACCESS";
+  /** APP_ACCESS: the app is for other people in the organisation; the page
+   *  where this one asks to be let in (the hooks go there themselves). */
+  at?: string; message?: string;
   until?: number; sentTo?: string; wait?: number; notice?: string; left?: number;
   /** "authenticator": the code is the one the person's authenticator app shows
    *  (a backup code is taken too); absent, it was emailed to `sentTo`. */
@@ -70,6 +73,13 @@ function stopOf(error: unknown): SignInStop | null {
   if (typeof error !== "string" || !error.startsWith("{")) return null;
   try { const r = JSON.parse(error); return r && typeof r.code === "string" ? r as SignInStop : null; } catch { return null; }
 }
+/** THE APP IS FOR SOMEBODY ELSE: to the page where the person asks to be let
+ *  in. True when that is where they are going. */
+export function toRequestAccess(stop: { code: string; at?: string } | null): boolean {
+  if (stop?.code !== "APP_ACCESS" || !stop.at?.startsWith("/api/auth/request-access?")) return false;
+  window.location.assign(apiPath(stop.at));
+  return true;
+}
 /** A stop in words. */
 export function stopMessage(stop: SignInStop | null): string | null {
   if (!stop) return null;
@@ -77,6 +87,7 @@ export function stopMessage(stop: SignInStop | null): string | null {
     case "SIGN_IN_PAUSED": return `Sign-in is paused after 5 failed attempts. Try again after ${new Date(stop.until ?? Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}, or reset your password.`;
     case "TWO_STEP_REQUIRED": return null;
     case "AUTHENTICATOR_ENROL": return null;
+    case "APP_ACCESS": return stop.message ?? "This app is only for some people in your organisation.";
     case "SIGN_IN_UNAVAILABLE": return "Signing in could not be checked just now. Try again in a moment.";
     case "AUTHENTICATOR_UNREADABLE": return "Your authenticator app cannot be checked any more. Ask an administrator to reset it; you will set it up again at your next sign-in.";
     case "TWO_STEP_WRONG":
@@ -137,6 +148,7 @@ export function useSignIn() {
       if (!r || r.error) {
         const s = stopOf(r?.error);
         if (s) {
+          if (toRequestAccess(s)) return false;
           if (s.pending) last.current = { pending: s.pending };
           setStop(s);
           if (s.code === "SIGN_IN_PAUSED" || s.code === "AUTHENTICATOR_UNREADABLE" || s.code === "SIGN_IN_UNAVAILABLE") setStep("password");
@@ -334,7 +346,9 @@ export function useSignUp() {
         setError(messageOf(await res.json().catch(() => null), "Creating the account failed."));
         return false;
       }
-      await signIn("credentials", { email: input.email, password: input.password, redirect: false });
+      const entered = await signIn("credentials", { email: input.email, password: input.password, redirect: false });
+      // The account is made; the app may still be for other people.
+      if (toRequestAccess(stopOf(entered?.error))) return true;
       // Where this way in goes next (an employer's onboarding), else where a new account goes.
       router.push(input.then || AFTER_SIGNUP);
       router.refresh();
@@ -504,6 +518,7 @@ function useArrival(setError: (s: string | null) => void, magic?: (token: string
         setFinishing(true);
         const r = await signIn("magic", { token, redirect: false });
         if (!live) return;
+        if (toRequestAccess(stopOf(r?.error))) return;
         if (!r || r.error) { setError(SIGN_IN_ERRORS.CredentialsSignin); setFinishing(false); return; }
       } else if (code) {
         return;

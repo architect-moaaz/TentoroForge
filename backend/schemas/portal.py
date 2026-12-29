@@ -21,6 +21,9 @@ class PortalApp(BaseModel):
     icon: str | None = None
     preview_port: int | None = None
     badges: PortalAppBadges = PortalAppBadges()
+    #: False: for another department. `id` then only names it for a request.
+    can_open: bool = True
+    request: str | None = None
 
 
 class PortalTask(BaseModel):

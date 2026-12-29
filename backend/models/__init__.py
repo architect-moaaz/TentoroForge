@@ -31,6 +31,7 @@ from models.template_gallery import TemplateEvent, TemplateListing, TemplateRevi
 from models.discovery import DiscoverySession
 from models.brand_profile import OrgBrandProfile, BrandDiscoveryStatus
 from models.rules import ProjectRule, AppAccessPolicy, FieldAccessPolicy
+from models.app_access import AppAccessSetting, AppAccessRequest
 from models.decision import (
     DecisionTable,
     DecisionTableVersion,
@@ -107,6 +108,8 @@ __all__ = [
     "BrandDiscoveryStatus",
     "ProjectRule",
     "AppAccessPolicy",
+    "AppAccessSetting",
+    "AppAccessRequest",
     "FieldAccessPolicy",
     "DecisionTable",
     "DecisionTableVersion",

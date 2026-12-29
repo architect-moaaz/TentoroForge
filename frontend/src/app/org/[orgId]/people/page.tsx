@@ -3,7 +3,11 @@
 import { use, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Search, Pencil, Trash2 } from "lucide-react";
-import { api } from "@/lib/api";
+import { toast } from "sonner";
+import { api, ApiError } from "@/lib/api";
+import { FormError } from "@/components/org/FormError";
+import { UploadList } from "@/components/org/UploadList";
+import { useMyPlace } from "@/components/org/useMyPlace";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -36,6 +40,8 @@ interface Person {
   email: string;
   first_name: string;
   last_name: string;
+  employee_id: string | null;
+  role_ids?: string[];
   title: string | null;
   department_id: string | null;
   team_id: string | null;
@@ -58,9 +64,15 @@ interface Team {
   department_id: string | null;
 }
 
+interface Role {
+  id: string;
+  name: string;
+}
+
 function PersonForm({
   orgId,
   person,
+  roles,
   departments,
   teams,
   people,
@@ -68,6 +80,7 @@ function PersonForm({
 }: {
   orgId: string;
   person?: Person;
+  roles: Role[];
   departments: Department[];
   teams: Team[];
   people: Person[];
@@ -78,11 +91,16 @@ function PersonForm({
     email: person?.email || "",
     first_name: person?.first_name || "",
     last_name: person?.last_name || "",
+    employee_id: person?.employee_id || "",
+    role_ids: person?.role_ids ?? [],
+    is_active: person?.is_active ?? true,
     title: person?.title || "",
     department_id: person?.department_id || "",
     team_ids: person?.team_ids ?? (person?.team_id ? [person.team_id] : []),
     manager_id: person?.manager_id || "",
   });
+  // Being in People does not let somebody sign in to Forge; an invitation does.
+  const [invite, setInvite] = useState(false);
   const toggleTeam = (id: string) =>
     setForm((f) => ({
       ...f,
@@ -96,8 +114,19 @@ function PersonForm({
       person
         ? api.put(`/api/orgs/${orgId}/people/${person.id}`, data)
         : api.post(`/api/orgs/${orgId}/people`, data),
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ["org", orgId, "people"] });
+      if (invite && !person) {
+        try {
+          const sent = await api.post<{ joined: boolean; emailed: boolean; invite_url: string }>(`/api/orgs/${orgId}/invite`, { email: form.email, role: "member" });
+          if (sent.joined) toast.success(`${form.first_name} can sign in to Forge`);
+          else if (sent.emailed) toast.success(`Invitation sent to ${form.email}`);
+          else toast.success("Added. The invitation could not be emailed, so pass on this link", { description: sent.invite_url, duration: 30_000 });
+        } catch (e) {
+          // Somebody who is a member already needs no invitation.
+          if (!(e instanceof ApiError && e.status === 409)) toast.error(`${form.first_name} was added, but not invited: ${e instanceof Error ? e.message : "try again in Settings"}`);
+        }
+      }
       onClose();
     },
   });
@@ -117,6 +146,9 @@ function PersonForm({
           email: form.email,
           first_name: form.first_name,
           last_name: form.last_name,
+          employee_id: form.employee_id || null,
+          role_ids: form.role_ids,
+          ...(person ? { is_active: form.is_active } : {}),
           title: form.title || null,
           department_id: form.department_id || null,
           team_ids: form.team_ids,
@@ -156,13 +188,25 @@ function PersonForm({
             required
           />
         </div>
-        <div className="space-y-2">
-          <Label>Title</Label>
-          <Input
-            value={form.title}
-            onChange={(e) => setForm({ ...form, title: e.target.value })}
-            placeholder="e.g. Software Engineer"
-          />
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label htmlFor="person-employee-id">Employee ID</Label>
+            <Input
+              id="person-employee-id"
+              value={form.employee_id}
+              maxLength={64}
+              onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+              placeholder="e.g. EMP-1042"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Title</Label>
+            <Input
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder="e.g. Software Engineer"
+            />
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
@@ -235,6 +279,33 @@ function PersonForm({
             </div>
           )}
         </div>
+        {roles.length > 0 && (
+          <div className="space-y-2">
+            <Label>Roles</Label>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-md border p-3">
+              {roles.map((r) => (
+                <label key={r.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input type="checkbox" className="h-4 w-4 accent-primary" checked={form.role_ids.includes(r.id)}
+                         onChange={() => setForm((f) => ({ ...f, role_ids: f.role_ids.includes(r.id) ? f.role_ids.filter((x) => x !== r.id) : [...f.role_ids, r.id] }))} />
+                  <span>{r.name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+        {person && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" className="h-4 w-4 accent-primary" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+            <span>Active <span className="text-muted-foreground">(someone inactive cannot open any app)</span></span>
+          </label>
+        )}
+        {!person && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" className="h-4 w-4 accent-primary" checked={invite} onChange={(e) => setInvite(e.target.checked)} />
+            <span>Invite them to sign in to Forge</span>
+          </label>
+        )}
+        <FormError error={mutation.error} />
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -254,6 +325,7 @@ function PersonForm({
 
 function PeopleDirectory({ orgId }: { orgId: string }) {
   const queryClient = useQueryClient();
+  const { isAdmin } = useMyPlace(orgId);
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editPerson, setEditPerson] = useState<Person | undefined>();
@@ -261,7 +333,7 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
   const { data: people = [] } = useQuery({
     queryKey: ["org", orgId, "people", search],
     queryFn: () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: "2000" });
       if (search) params.set("search", search);
       return api.get<Person[]>(
         `/api/orgs/${orgId}/people?${params.toString()}`,
@@ -279,12 +351,18 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
     queryFn: () => api.get<Team[]>(`/api/orgs/${orgId}/teams`),
   });
 
+  const { data: roles = [] } = useQuery({
+    queryKey: ["org", orgId, "roles"],
+    queryFn: () => api.get<Role[]>(`/api/orgs/${orgId}/roles`),
+  });
+  const roleMap = Object.fromEntries(roles.map((r) => [r.id, r.name]));
+
   const deptMap = Object.fromEntries(departments.map((d) => [d.id, d.name]));
   const teamMap = Object.fromEntries(teams.map((t) => [t.id, t.name]));
   // Managers may be outside the current search: the whole directory names them.
   const { data: everyone = [] } = useQuery({
     queryKey: ["org", orgId, "people", "", "all"],
-    queryFn: () => api.get<Person[]>(`/api/orgs/${orgId}/people?limit=200`),
+    queryFn: () => api.get<Person[]>(`/api/orgs/${orgId}/people?limit=2000`),
   });
   const personMap = Object.fromEntries(everyone.map((p) => [p.id, `${p.first_name} ${p.last_name}`]));
 
@@ -300,22 +378,27 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
     <div className="p-8">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold text-foreground">People</h1>
-        <Button
-          onClick={() => {
-            setEditPerson(undefined);
-            setShowForm(true);
-          }}
-        >
-          <Plus className="mr-2 h-4 w-4" />
-          Add Person
-        </Button>
+        {isAdmin && (
+          <div className="flex gap-2">
+            <UploadList orgId={orgId} kind="people" />
+            <Button
+              onClick={() => {
+                setEditPerson(undefined);
+                setShowForm(true);
+              }}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Add Person
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="mb-4 flex items-center gap-2">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search by name or email..."
+            placeholder="Search by name, email or ID..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-10"
@@ -328,20 +411,22 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
+              <TableHead>ID</TableHead>
               <TableHead>Email</TableHead>
               <TableHead>Title</TableHead>
               <TableHead>Department</TableHead>
               <TableHead>Teams</TableHead>
+              <TableHead>Roles</TableHead>
               <TableHead>Reports to</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="w-[100px]">Actions</TableHead>
+              {isAdmin && <TableHead className="w-[100px]">Actions</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
             {people.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={isAdmin ? 10 : 9}
                   className="py-8 text-center text-muted-foreground"
                 >
                   No people found
@@ -353,6 +438,7 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
                   <TableCell className="font-medium">
                     {person.first_name} {person.last_name}
                   </TableCell>
+                  <TableCell className="text-muted-foreground">{person.employee_id || "\u2014"}</TableCell>
                   <TableCell>{person.email}</TableCell>
                   <TableCell>{person.title || "\u2014"}</TableCell>
                   <TableCell>
@@ -364,6 +450,9 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
                     {(person.team_ids ?? (person.team_id ? [person.team_id] : [])).map((id) => teamMap[id]).filter(Boolean).join(", ") || "\u2014"}
                   </TableCell>
                   <TableCell>
+                    {(person.role_ids ?? []).map((id) => roleMap[id]).filter(Boolean).join(", ") || "\u2014"}
+                  </TableCell>
+                  <TableCell>
                     {person.manager_id ? personMap[person.manager_id] || "\u2014" : "\u2014"}
                   </TableCell>
                   <TableCell>
@@ -371,12 +460,13 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
                       {person.is_active ? "Active" : "Inactive"}
                     </Badge>
                   </TableCell>
-                  <TableCell>
+                  {isAdmin && <TableCell>
                     <div className="flex items-center gap-1">
                       <Button
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
+                        aria-label={`Edit ${person.first_name} ${person.last_name}`}
                         onClick={() => {
                           setEditPerson(person);
                           setShowForm(true);
@@ -389,7 +479,7 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
                         size="icon"
                         className="h-8 w-8 text-destructive"
                         onClick={() => {
-                          if (confirm("Delete this person?")) {
+                          if (confirm(`Delete ${person.first_name} ${person.last_name}?`)) {
                             deleteMutation.mutate(person.id);
                           }
                         }}
@@ -397,7 +487,7 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </div>
-                  </TableCell>
+                  </TableCell>}
                 </TableRow>
               ))
             )}
@@ -411,7 +501,7 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
           if (!open) setShowForm(false);
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {editPerson ? "Edit Person" : "Add Person"}
@@ -420,6 +510,7 @@ function PeopleDirectory({ orgId }: { orgId: string }) {
           <PersonForm
             orgId={orgId}
             person={editPerson}
+            roles={roles}
             departments={departments}
             teams={teams}
             people={everyone}

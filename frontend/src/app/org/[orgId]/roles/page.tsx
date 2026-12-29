@@ -4,6 +4,9 @@ import { use, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Shield } from "lucide-react";
 import { api } from "@/lib/api";
+import { FormError } from "@/components/org/FormError";
+import { UploadList } from "@/components/org/UploadList";
+import { useMyPlace } from "@/components/org/useMyPlace";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -80,6 +83,7 @@ function RoleForm({
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
         </div>
+        <FormError error={mutation.error} />
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -95,6 +99,7 @@ function RoleForm({
 
 function RolesPage({ orgId }: { orgId: string }) {
   const queryClient = useQueryClient();
+  const { isAdmin } = useMyPlace(orgId);
   const [showForm, setShowForm] = useState(false);
   const [editRole, setEditRole] = useState<Role | undefined>();
 
@@ -102,6 +107,17 @@ function RolesPage({ orgId }: { orgId: string }) {
     queryKey: ["org", orgId, "roles"],
     queryFn: () => api.get<Role[]>(`/api/orgs/${orgId}/roles`),
   });
+
+  // Who holds each role.
+  const { data: people = [] } = useQuery({
+    queryKey: ["org", orgId, "people", "", "all"],
+    queryFn: () => api.get<{ id: string; first_name: string; last_name: string; role_ids?: string[] }[]>(`/api/orgs/${orgId}/people?limit=2000`),
+  });
+  const holders = (roleId: string) => people.filter((p) => p.role_ids?.includes(roleId)).map((p) => `${p.first_name} ${p.last_name}`);
+  const heldBy = (roleId: string) => {
+    const names = holders(roleId);
+    return names.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}` : "Nobody yet";
+  };
 
   const deleteMutation = useMutation({
     mutationFn: (roleId: string) =>
@@ -115,15 +131,20 @@ function RolesPage({ orgId }: { orgId: string }) {
     <div className="p-8">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold text-foreground">Roles</h1>
-        <Button
-          onClick={() => {
-            setEditRole(undefined);
-            setShowForm(true);
-          }}
-        >
-          <Plus className="mr-2 h-4 w-4" />
-          Add Role
-        </Button>
+        {isAdmin && (
+          <div className="flex gap-2">
+            <UploadList orgId={orgId} kind="roles" />
+            <Button
+              onClick={() => {
+                setEditRole(undefined);
+                setShowForm(true);
+              }}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Add Role
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -145,9 +166,10 @@ function RolesPage({ orgId }: { orgId: string }) {
                     {role.description && (
                       <CardDescription>{role.description}</CardDescription>
                     )}
+                    <p className="mt-1 text-xs text-muted-foreground">{heldBy(role.id)}</p>
                   </div>
                 </div>
-                {!role.is_default && (
+                {isAdmin && (
                   <div className="flex items-center gap-1">
                     <Button
                       variant="ghost"
@@ -160,18 +182,18 @@ function RolesPage({ orgId }: { orgId: string }) {
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button
+                    {!role.is_default && <Button
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8 text-destructive"
                       onClick={() => {
-                        if (confirm("Delete this role?")) {
+                        if (confirm(`Delete ${role.name}? Apps that only it could open will be closed to everyone but admins.`)) {
                           deleteMutation.mutate(role.id);
                         }
                       }}
                     >
                       <Trash2 className="h-4 w-4" />
-                    </Button>
+                    </Button>}
                   </div>
                 )}
               </div>

@@ -4,6 +4,9 @@ import { use, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, X } from "lucide-react";
 import { api } from "@/lib/api";
+import { FormError } from "@/components/org/FormError";
+import { UploadList } from "@/components/org/UploadList";
+import { useMyPlace } from "@/components/org/useMyPlace";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +31,7 @@ interface Team {
   name: string;
   description: string | null;
   department_id: string | null;
+  lead_person_id: string | null;
   created_at: string;
 }
 
@@ -50,6 +54,7 @@ interface Person {
  *  other teams alone. */
 function TeamMembers({ orgId, team }: { orgId: string; team: Team }) {
   const queryClient = useQueryClient();
+  const { isAdmin } = useMyPlace(orgId);
   const [adding, setAdding] = useState("");
   const { data: members = [] } = useQuery({
     queryKey: ["org", orgId, "teams", team.id, "members"],
@@ -57,7 +62,7 @@ function TeamMembers({ orgId, team }: { orgId: string; team: Team }) {
   });
   const { data: everyone = [] } = useQuery({
     queryKey: ["org", orgId, "people", "", "all"],
-    queryFn: () => api.get<Person[]>(`/api/orgs/${orgId}/people?limit=200`),
+    queryFn: () => api.get<Person[]>(`/api/orgs/${orgId}/people?limit=2000`),
   });
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["org", orgId, "teams", team.id, "members"] });
@@ -87,15 +92,15 @@ function TeamMembers({ orgId, team }: { orgId: string; team: Team }) {
                 {m.first_name} {m.last_name}
                 {m.title && <span className="text-xs text-muted-foreground"> · {m.title}</span>}
               </span>
-              <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground" title="Remove from this team"
+              {isAdmin && <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground" title="Remove from this team"
                       onClick={() => remove.mutate(m.id)}>
                 <X className="h-3.5 w-3.5" />
-              </Button>
+              </Button>}
             </li>
           ))}
         </ul>
       )}
-      {candidates.length > 0 && (
+      {isAdmin && candidates.length > 0 && (
         <div className="flex items-center gap-2">
           <Select value={adding || "none"} onValueChange={(v) => setAdding(v === "none" ? "" : v)}>
             <SelectTrigger className="h-8 text-xs">
@@ -120,11 +125,13 @@ function TeamMembers({ orgId, team }: { orgId: string; team: Team }) {
 function TeamForm({
   orgId,
   team,
+  people,
   departments,
   onClose,
 }: {
   orgId: string;
   team?: Team;
+  people: Person[];
   departments: Department[];
   onClose: () => void;
 }) {
@@ -133,6 +140,7 @@ function TeamForm({
     name: team?.name || "",
     description: team?.description || "",
     department_id: team?.department_id || "",
+    lead_person_id: team?.lead_person_id || "",
   });
 
   const mutation = useMutation({
@@ -154,6 +162,7 @@ function TeamForm({
           name: form.name,
           description: form.description || null,
           department_id: form.department_id || null,
+          lead_person_id: form.lead_person_id || null,
         });
       }}
     >
@@ -196,6 +205,17 @@ function TeamForm({
             </SelectContent>
           </Select>
         </div>
+        <div className="space-y-2">
+          <Label>Lead</Label>
+          <Select value={form.lead_person_id || "none"} onValueChange={(v) => setForm({ ...form, lead_person_id: v === "none" ? "" : v })}>
+            <SelectTrigger aria-label="Lead"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Nobody</SelectItem>
+              {people.map((p) => <SelectItem key={p.id} value={p.id}>{p.first_name} {p.last_name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <FormError error={mutation.error} />
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -211,6 +231,7 @@ function TeamForm({
 
 function TeamsPage({ orgId }: { orgId: string }) {
   const queryClient = useQueryClient();
+  const { isAdmin } = useMyPlace(orgId);
   const [showForm, setShowForm] = useState(false);
   const [editTeam, setEditTeam] = useState<Team | undefined>();
 
@@ -223,6 +244,12 @@ function TeamsPage({ orgId }: { orgId: string }) {
     queryKey: ["org", orgId, "departments"],
     queryFn: () => api.get<Department[]>(`/api/orgs/${orgId}/departments`),
   });
+
+  const { data: people = [] } = useQuery({
+    queryKey: ["org", orgId, "people", "", "all"],
+    queryFn: () => api.get<Person[]>(`/api/orgs/${orgId}/people?limit=2000`),
+  });
+  const nameOf = Object.fromEntries(people.map((p) => [p.id, `${p.first_name} ${p.last_name}`]));
 
   const deptMap = Object.fromEntries(departments.map((d) => [d.id, d.name]));
 
@@ -238,15 +265,20 @@ function TeamsPage({ orgId }: { orgId: string }) {
     <div className="p-8">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold text-foreground">Teams</h1>
-        <Button
-          onClick={() => {
-            setEditTeam(undefined);
-            setShowForm(true);
-          }}
-        >
-          <Plus className="mr-2 h-4 w-4" />
-          Add Team
-        </Button>
+        {isAdmin && (
+          <div className="flex gap-2">
+            <UploadList orgId={orgId} kind="teams" />
+            <Button
+              onClick={() => {
+                setEditTeam(undefined);
+                setShowForm(true);
+              }}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Add Team
+            </Button>
+          </div>
+        )}
       </div>
 
       {teams.length === 0 ? (
@@ -272,8 +304,11 @@ function TeamsPage({ orgId }: { orgId: string }) {
                         {deptMap[team.department_id]}
                       </p>
                     )}
+                    {team.lead_person_id && nameOf[team.lead_person_id] && (
+                      <p className="mt-1 text-xs text-muted-foreground">Lead: {nameOf[team.lead_person_id]}</p>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1">
+                  {isAdmin && <div className="flex items-center gap-1">
                     <Button
                       variant="ghost"
                       size="icon"
@@ -297,7 +332,7 @@ function TeamsPage({ orgId }: { orgId: string }) {
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>
-                  </div>
+                  </div>}
                 </div>
               </CardHeader>
               <CardContent>
@@ -316,6 +351,7 @@ function TeamsPage({ orgId }: { orgId: string }) {
           <TeamForm
             orgId={orgId}
             team={editTeam}
+            people={people}
             departments={departments}
             onClose={() => setShowForm(false)}
           />

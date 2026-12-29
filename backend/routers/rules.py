@@ -23,6 +23,8 @@ from models.project import (
     MessageType,
     Version,
 )
+from models.org import OrgMemberRole
+from services.org_access import require_org_member
 from models.rules import AppAccessPolicy, FieldAccessPolicy, ProjectRule
 from schemas.rules import (
     AccessPolicyCreate,
@@ -579,6 +581,17 @@ async def list_access_policies(
     return result.scalars().all()
 
 
+async def _known_target(db: AsyncSession, org_id: uuid.UUID, req: AccessPolicyCreate) -> None:
+    from models.org import Department, OrgGroup, OrgPerson, OrgRole
+
+    table = {"department": Department, "group": OrgGroup, "role": OrgRole, "person": OrgPerson}.get(req.target_type)
+    if table is None or req.access_level not in ("user", "admin", "none"):
+        raise HTTPException(status_code=422, detail="Choose a department, group, role or person, and what they may do.")
+    row = await db.get(table, req.target_id)
+    if row is None or row.org_id != org_id:
+        raise HTTPException(status_code=404, detail=f"That {req.target_type} is not in this organisation.")
+
+
 @router.post("/api/projects/{project_id}/access-policies", response_model=AccessPolicyResponse, status_code=201)
 async def create_access_policy(
     project_id: uuid.UUID,
@@ -586,7 +599,11 @@ async def create_access_policy(
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await get_project_with_auth(project_id, user, db)
+    # WHO MAY OPEN AN APP IS THE ADMINS' TO SAY. Any member could write these
+    # while nothing read them; they decide the door now (`services.app_access`).
+    project = await get_project_with_auth(project_id, user, db)
+    await require_org_member(project.org_id, user, db, min_role=OrgMemberRole.admin)
+    await _known_target(db, project.org_id, req)
 
     policy = AppAccessPolicy(
         project_id=project_id,
@@ -607,7 +624,8 @@ async def delete_access_policy(
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await get_project_with_auth(project_id, user, db)
+    project = await get_project_with_auth(project_id, user, db)
+    await require_org_member(project.org_id, user, db, min_role=OrgMemberRole.admin)
     result = await db.execute(
         select(AppAccessPolicy).where(
             AppAccessPolicy.id == policy_id,

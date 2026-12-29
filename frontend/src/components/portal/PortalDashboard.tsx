@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   AppWindow,
+  Lock,
   ClipboardCheck,
   Activity,
   Loader2,
@@ -27,6 +28,7 @@ import {
   CardDescription,
   CardContent,
 } from "@/components/ui/card";
+import { RequestAccess } from "@/components/org/RequestAccess";
 import { TaskInbox } from "@/components/portal/TaskInbox";
 import { ActivityFeed } from "@/components/portal/ActivityFeed";
 import { PortalSearch } from "@/components/portal/PortalSearch";
@@ -80,6 +82,7 @@ export function PortalDashboard({ orgId }: PortalDashboardProps) {
   });
 
   const apps = data?.apps ?? [];
+  const openApps = apps.filter((a) => a.can_open !== false);
   const tasks = data?.tasks ?? [];
   const activity = data?.activity ?? [];
   const stats = statsData?.stats;
@@ -274,10 +277,10 @@ export function PortalDashboard({ orgId }: PortalDashboardProps) {
           )}
 
           {/* Task Inbox — standalone component with its own data fetching */}
-          {tab === "tasks" && <TaskInbox orgId={orgId} apps={apps} />}
+          {tab === "tasks" && <TaskInbox orgId={orgId} apps={openApps} />}
 
           {/* Activity Feed — standalone component with its own data fetching */}
-          {tab === "activity" && <ActivityFeed orgId={orgId} apps={apps} />}
+          {tab === "activity" && <ActivityFeed orgId={orgId} apps={openApps} />}
         </>
       )}
 
@@ -288,6 +291,20 @@ export function PortalDashboard({ orgId }: PortalDashboardProps) {
 }
 
 function AppCard({ app, orgId }: { app: PortalApp; orgId: string }) {
+  if (app.can_open === false) {
+    return (
+      <Card data-closed-app="" className="bg-muted/30">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base text-muted-foreground"><Lock className="h-4 w-4 shrink-0" aria-hidden />{app.name}</CardTitle>
+          <CardDescription className="line-clamp-2 text-xs">{app.description || "No description"}</CardDescription>
+        </CardHeader>
+        <CardContent className="flex min-h-9 items-center justify-between pt-0">
+          <span className="text-xs text-muted-foreground">{app.request === "rejected" ? "Not approved" : "For another department"}</span>
+          <RequestAccess orgId={orgId} app={{ app: app.id, name: app.name, request: app.request ?? null }} />
+        </CardContent>
+      </Card>
+    );
+  }
   const totalBadges =
     app.badges.pending_tasks + app.badges.alerts + app.badges.new_items;
 

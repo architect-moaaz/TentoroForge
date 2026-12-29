@@ -149,7 +149,7 @@ eqJson(person("p2").failedSignIns, 2, "two wrong passwords at the same moment co
 
 const after = g.afterReset({ ...person("p1"), emailVerification: "pending", signInPausedUntil: new Date() }, "$2a$12$hash");
 eqJson([after.failedSignIns, after.signInPausedUntil, after.signedInDevices, after.sessionVersion, after.emailVerification],
-       [0, null, [], 2, "verified"], "a reset lifts the pause, forgets every session, moves the version on and proves the address");
+       [0, null, [], 2, g.provedMark(person("p1").email)], "a reset lifts the pause, forgets every session, moves the version on and proves the address");
 
 ok(["password", "signInCodeHash", "emailCodeHash", "signedInDevices", "sessionVersion", "failedSignIns"].every((c) => g.SIGN_IN_COLUMNS.includes(c)),
    "the sign-in's own columns are named for the session and the data API to leave out");

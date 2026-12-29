@@ -49,6 +49,8 @@ from routers.app_emails import router as app_emails_router
 from routers.app_sign_in import router as app_sign_in_router
 from routers.app_languages import router as app_languages_router
 from routers.orgs import router as orgs_router
+from routers.app_access import router as app_access_router
+from routers.org_import import router as org_import_router
 from routers.project_events import router as project_events_router
 # Schema editor (Phase 5 port): output_projects must be registered BEFORE the
 # UUID-based projects router so non-UUID ids ('test-app', etc.) reach the
@@ -244,6 +246,8 @@ app.include_router(incidents_router)
 app.include_router(project_events_router)
 app.include_router(auth_router)
 app.include_router(orgs_router)
+app.include_router(app_access_router)
+app.include_router(org_import_router)
 app.include_router(brand_discovery_router)
 # output_projects BEFORE projects so /api/projects/<short-id> routes win
 # first-match for non-UUID ids (the schema editor uses filesystem dirs).

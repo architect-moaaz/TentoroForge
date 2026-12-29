@@ -10,6 +10,9 @@ export interface Project {
   db_port: number | null;
   created_at: string;
   updated_at: string;
+  /** In a list of apps: whether the reader may open this one. When not, `id`
+   *  only names it for a request; it is not the app's id. */
+  access?: { can_open: boolean; reason: string; request: string | null } | null;
 }
 
 export interface ChatMessage {

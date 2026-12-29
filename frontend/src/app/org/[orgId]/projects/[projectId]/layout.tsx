@@ -11,6 +11,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { ClosedAppPanel, closedAppOf } from "@/components/org/RequestAccess";
 import { Button } from "@/components/ui/button";
 import type { Project } from "@/types/project";
 import { Badge } from "@/components/ui/badge";
@@ -24,9 +25,11 @@ function ProjectLayout({
   orgId: string;
   projectId: string;
 }) {
-  const { data: project, isLoading } = useQuery({
+  const { data: project, isLoading, error } = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => api.get<Project>(`/api/projects/${projectId}`),
+    // An app for another department stays closed however often it is asked.
+    retry: (n, e) => !closedAppOf(e) && n < 3,
   });
 
   if (isLoading) {
@@ -36,6 +39,9 @@ function ProjectLayout({
       </div>
     );
   }
+
+  const closed = closedAppOf(error);
+  if (closed) return <ClosedAppPanel orgId={orgId} app={closed} />;
 
   return (
     <div className="flex h-full flex-col">

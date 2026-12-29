@@ -172,7 +172,9 @@ function StartInner() {
   const params = useSearchParams();
   const me = useAuthStore((s) => s.user);
   const [step, setStep] = useState<Step>("type");
-  const [type, setType] = useState<AccountType>("personal");
+  // Only the platform admin creates organisations; everyone else can only join.
+  const canCreate = me?.platform_role === "super_admin";
+  const [type, setType] = useState<AccountType>(me?.platform_role === "super_admin" ? "personal" : "joining");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -219,12 +221,12 @@ function StartInner() {
   // once, at arrival: a later re-render must not drag the person back to it.
   const arrived = useRef(false);
   useEffect(() => {
-    if (arrived.current) return;
+    if (arrived.current || !me) return;   // who they are decides which paths are theirs
     arrived.current = true;
     const t = params.get("type");
     if (t === "joining") { setType("joining"); setStep("join"); }
-    else if (t === "business" || t === "personal") { setType(t); setStep("create"); }
-  }, [params]);
+    else if (canCreate && (t === "business" || t === "personal")) { setType(t); setStep("create"); }
+  }, [params, me, canCreate]);
 
   async function lookWhoInvitedMe() {
     setChecking(true);
@@ -331,7 +333,7 @@ function StartInner() {
           <section data-step="type">
             <h1 className="text-center text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">Select an account type</h1>
             <div role="radiogroup" aria-label="Account type" className="mt-8 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-              {ACCOUNT_TYPES.map((a, i) => (
+              {ACCOUNT_TYPES.filter((a) => canCreate || a.value === "joining").map((a, i) => (
                 <button key={a.value} type="button" role="radio" aria-checked={type === a.value} onClick={() => setType(a.value)}
                         className={`flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors ${i > 0 ? "border-t border-slate-100 dark:border-slate-800" : ""} ${type === a.value ? "bg-slate-50 dark:bg-slate-800/60" : "hover:bg-slate-50 dark:hover:bg-slate-800/40"}`}>
                   <span>
@@ -541,9 +543,11 @@ function StartInner() {
                   <Button type="button" variant="outline" className="rounded-full" onClick={lookWhoInvitedMe} disabled={checking}>
                     <RefreshCw className={`mr-2 h-4 w-4 ${checking ? "animate-spin" : ""}`} />Check again
                   </Button>
-                  <Button type="button" variant="ghost" className="rounded-full" onClick={() => { setType("personal"); setStep("create"); }}>
-                    Create an organisation instead
-                  </Button>
+                  {canCreate && (
+                    <Button type="button" variant="ghost" className="rounded-full" onClick={() => { setType("personal"); setStep("create"); }}>
+                      Create an organisation instead
+                    </Button>
+                  )}
                 </div>
               </div>
             )}

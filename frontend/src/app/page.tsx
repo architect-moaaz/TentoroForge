@@ -38,6 +38,8 @@ interface Org {
 function OrgSelector() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
+  // Only the platform admin creates organisations; everyone else is added to one.
+  const isAdmin = user?.platform_role === "super_admin";
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -116,9 +118,10 @@ function OrgSelector() {
             <p className="text-xs font-medium uppercase tracking-widest text-primary mb-2">Workspace</p>
             <h2 className="text-3xl font-bold tracking-tight">Your Organizations</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Select an organization to start building, or create a new one.
+              Select an organization to start building.
             </p>
           </div>
+          {isAdmin && (
           <Dialog open={showCreate} onOpenChange={setShowCreate}>
             <DialogTrigger asChild>
               <Button className="rounded-xl shadow-sm transition-all hover:shadow-md active:scale-[0.98]">
@@ -187,6 +190,7 @@ function OrgSelector() {
               </form>
             </DialogContent>
           </Dialog>
+          )}
         </div>
 
         {orgs.length === 0 ? (
@@ -196,14 +200,20 @@ function OrgSelector() {
                 T
               </div>
             </div>
-            <h3 className="text-xl font-semibold">No organizations yet</h3>
+            <h3 className="text-xl font-semibold">
+              {isAdmin ? "No organizations yet" : "Waiting for your admin"}
+            </h3>
             <p className="mt-2 text-sm text-muted-foreground max-w-sm">
-              Create your first organization to start building apps with AI-powered code generation.
+              {isAdmin
+                ? "Create your first organization to start building apps with AI-powered code generation."
+                : "Your admin has not added you to an organization yet. Once they do, it will show up here."}
             </p>
-            <Button className="mt-6 rounded-xl shadow-sm" onClick={() => setShowCreate(true)}>
-              <Plus className="mr-2 h-4 w-4" />
-              Create Your First Organization
-            </Button>
+            {isAdmin && (
+              <Button className="mt-6 rounded-xl shadow-sm" onClick={() => setShowCreate(true)}>
+                <Plus className="mr-2 h-4 w-4" />
+                Create Your First Organization
+              </Button>
+            )}
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -254,7 +264,8 @@ function OrgSelector() {
               );
             })}
 
-            {/* Create new org card */}
+            {/* Create new org card (platform admin only) */}
+            {isAdmin && (
             <Card
               className="cursor-pointer rounded-2xl border-2 border-dashed border-muted-foreground/20 shadow-none transition-all duration-200 hover:border-primary/30 hover:bg-primary/5 bg-transparent"
               onClick={() => setShowCreate(true)}
@@ -268,6 +279,7 @@ function OrgSelector() {
                 </div>
               </CardHeader>
             </Card>
+            )}
           </div>
         )}
 

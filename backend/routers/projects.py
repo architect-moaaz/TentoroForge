@@ -25,6 +25,7 @@ from models.project import (
     Version,
 )
 from schemas.project import (
+    AppDoor,
     ProjectCreate,
     ProjectUpdate,
     ProjectResponse,
@@ -82,7 +83,7 @@ async def list_projects(
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await _require_org_member(org_id, user, db)
+    member = await _require_org_member(org_id, user, db)
     q = select(Project).where(
         Project.org_id == org_id,
         Project.status != ProjectStatus.archived,
@@ -90,8 +91,20 @@ async def list_projects(
     if status:
         q = q.where(Project.status == status)
     q = q.order_by(Project.updated_at.desc())
-    result = await db.execute(q)
-    return result.scalars().all()
+    projects = list((await db.execute(q)).scalars().all())
+    # EVERY APP IS SHOWN, ONLY SOME OPEN: one for another department is listed
+    # by name, without its id, addresses or ports (`app_access.handle`).
+    from services import app_access as aa
+    got = await aa.decisions(db, org_id, user, member, projects)
+    out = []
+    for p in projects:
+        d = got[p.id]
+        row = ProjectResponse.model_validate(p)
+        row.access = AppDoor(can_open=d.allowed, reason=d.reason, request=d.request)
+        if not d.allowed:
+            row.id, row.short_id, row.preview_port, row.db_port = aa.handle(p.id), "", None, None
+        out.append(row)
+    return out
 
 
 @router.get("/api/projects/{project_id}", response_model=ProjectResponse)
@@ -114,8 +127,13 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_project_with_auth(project_id, user, db)
+    # A NEW NAME DOES NOT OPEN THE DOOR: who an app is for is read from its
+    # name, so renaming "HR Portal" to "Portal" would have opened it to all.
+    from services import app_access as aa
+    before = (await aa.OrgRules.load(db, project.org_id, [project.id])).policy(project)
     for field, value in req.model_dump(exclude_unset=True).items():
         setattr(project, field, value)
+    await aa.keep_closed(db, project, before, user)
     await db.commit()
     await db.refresh(project)
     return project

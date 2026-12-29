@@ -30,6 +30,7 @@ from schemas.portal import (
     CostEntry,
     ErrorLogEntry,
 )
+from services import app_access as aa
 from services.project_service import get_project_with_auth
 from services.features import feature_gate
 
@@ -44,6 +45,15 @@ router = APIRouter(tags=["portal"], dependencies=[Depends(feature_gate("portal")
 _require_org_member = require_org_member
 
 
+def _closed(project: Project, door: aa.Decision) -> dict:
+    """An app the reader may not open: its name and purpose, and the way to ask."""
+    return PortalApp(
+        id=str(aa.handle(project.id)), name=project.name, description=project.description,
+        status=project.status.value if hasattr(project.status, "value") else str(project.status),
+        can_open=False, request=door.request,
+    ).model_dump()
+
+
 # ---------------------------------------------------------------------------
 # Portal dashboard
 # ---------------------------------------------------------------------------
@@ -55,7 +65,7 @@ async def get_portal_dashboard(
     db: AsyncSession = Depends(get_db),
 ):
     """Aggregate portal data: apps, pending tasks, activity feed."""
-    await _require_org_member(org_id, user, db)
+    member = await _require_org_member(org_id, user, db)
 
     # Fetch all org projects
     result = await db.execute(
@@ -64,13 +74,17 @@ async def get_portal_dashboard(
             Project.status != ProjectStatus.archived,
         )
     )
-    projects = result.scalars().all()
+    projects = list(result.scalars().all())
+    doors = await aa.decisions(db, org_id, user, member, projects)
 
     apps: list[dict] = []
     tasks: list[dict] = []
     activity: list[dict] = []
 
     for project in projects:
+        if not doors[project.id].allowed:
+            apps.append(_closed(project, doors[project.id]))
+            continue
         # Count pending agent jobs as "tasks"
         job_count_result = await db.execute(
             select(func.count(AgentJob.id)).where(
@@ -164,7 +178,7 @@ async def list_portal_apps(
     db: AsyncSession = Depends(get_db),
 ):
     """List all apps in the org with optional search/filter."""
-    await _require_org_member(org_id, user, db)
+    member = await _require_org_member(org_id, user, db)
 
     query = select(Project).where(
         Project.org_id == org_id,
@@ -178,7 +192,8 @@ async def list_portal_apps(
     query = query.order_by(Project.updated_at.desc())
 
     result = await db.execute(query)
-    projects = result.scalars().all()
+    projects = list(result.scalars().all())
+    doors = await aa.decisions(db, org_id, user, member, projects)
 
     apps: list[dict] = []
     for project in projects:
@@ -188,6 +203,9 @@ async def list_portal_apps(
             desc_match = project.description and term in project.description.lower()
             if not name_match and not desc_match:
                 continue
+        if not doors[project.id].allowed:
+            apps.append(_closed(project, doors[project.id]))
+            continue
 
         job_count_result = await db.execute(
             select(func.count(AgentJob.id)).where(
@@ -235,7 +253,7 @@ async def list_portal_tasks(
     db: AsyncSession = Depends(get_db),
 ):
     """Unified task inbox across all apps."""
-    await _require_org_member(org_id, user, db)
+    member = await _require_org_member(org_id, user, db)
 
     # Get org projects, optionally filtered by app_id
     proj_query = select(Project).where(
@@ -249,7 +267,7 @@ async def list_portal_tasks(
             pass
 
     result = await db.execute(proj_query)
-    projects = result.scalars().all()
+    projects = await aa.opens(db, org_id, user, member, list(result.scalars().all()))
 
     tasks: list[dict] = []
     for project in projects:
@@ -299,7 +317,7 @@ async def list_portal_activity(
     db: AsyncSession = Depends(get_db),
 ):
     """Cross-app activity feed."""
-    await _require_org_member(org_id, user, db)
+    member = await _require_org_member(org_id, user, db)
 
     proj_query = select(Project).where(
         Project.org_id == org_id,
@@ -312,7 +330,7 @@ async def list_portal_activity(
             pass
 
     result = await db.execute(proj_query)
-    projects = result.scalars().all()
+    projects = await aa.opens(db, org_id, user, member, list(result.scalars().all()))
 
     activity: list[dict] = []
     per_project_limit = max(10, limit // max(len(projects), 1))
@@ -375,7 +393,7 @@ async def get_portal_stats(
     db: AsyncSession = Depends(get_db),
 ):
     """Dashboard summary stats."""
-    await _require_org_member(org_id, user, db)
+    member = await _require_org_member(org_id, user, db)
 
     # Total apps (non-archived)
     total_apps_result = await db.execute(
@@ -397,12 +415,12 @@ async def get_portal_stats(
 
     # Pending tasks across all projects
     project_ids_result = await db.execute(
-        select(Project.id).where(
+        select(Project).where(
             Project.org_id == org_id,
             Project.status != ProjectStatus.archived,
         )
     )
-    project_ids = [r for r in project_ids_result.scalars().all()]
+    project_ids = [p.id for p in await aa.opens(db, org_id, user, member, list(project_ids_result.scalars().all()))]
 
     pending_tasks = 0
     total_versions = 0

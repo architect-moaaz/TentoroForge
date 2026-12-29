@@ -6,6 +6,9 @@ export interface PortalApp {
   icon?: string;
   preview_port: number | null;
   badges: PortalAppBadges;
+  /** False: for another department; `id` then only names it for a request. */
+  can_open?: boolean;
+  request?: string | null;
 }
 
 export interface PortalAppBadges {
