@@ -463,6 +463,12 @@ def critic_prompt(context: dict[str, Any]) -> tuple[str, str]:
         "If the output is complete, the verdict is pass and findings is "
         "empty. A fail verdict requires at least one finding."
     )
+    # WHAT FORGE HAS LEARNED TO CHECK HERE (`learning.knowledge.checks_for`):
+    # faults seen again and again in this step, each now a check.
+    learned = [c for c in context.get("lessonChecks") or [] if c]
+    if learned:
+        system += ("\n\nAlso check each of these. A failure is a finding like any other:\n"
+                   + "".join(f"- {c}\n" for c in learned))
     # WHAT EVERY CHECK SHARES GOES IN THE CACHED HALF. The person's request
     # rode in each check's message beside the one subject judged: Mozato's
     # 78k-character prompt was ~19k of every ~21k-token check, 255 checks, none
@@ -470,6 +476,7 @@ def critic_prompt(context: dict[str, Any]) -> tuple[str, str]:
     # same text for every check of a run, so the first writes it and the rest
     # read it at a tenth of the price; the message keeps only the subject.
     shared = {k: context[k] for k in ("application", "userRequest") if context.get(k)}
+    context = {k: v for k, v in context.items() if k != "lessonChecks"}
     if shared:
         system += ("\n\nThe application, and what the person asked for — the same "
                    "for every output you judge in this build:\n```json\n"
@@ -504,6 +511,9 @@ class Observer:
         )
         self.critic = critic
         self.rounds = max(1, int(rounds))
+        #: The app being built, for the lessons that are checks here. Set by the orchestrator.
+        from services import skills as _skills
+        self.output_dir: str | None = _skills.current() or None
         self.usage = usage
         self._lock = threading.Lock()
         #: Every observation made, in order — the account of what was judged.
@@ -590,6 +600,9 @@ class Observer:
             # The node wrote nothing this subject can be judged on. A
             # critique of an empty output is a critique of the prompt.
             return None
+        if self.output_dir:
+            from services.learning import knowledge
+            context["lessonChecks"] = knowledge.checks_for(obs.node, self.output_dir)
         system, user = critic_prompt(context)
         t0 = time.monotonic()
         try:

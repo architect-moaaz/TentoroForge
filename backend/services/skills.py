@@ -596,9 +596,19 @@ def _warn_unknown_agent(agent: str) -> None:
 
 def block_for(agent: str, output_dir: str | Path | None = None, *,
               total: int = TOTAL_CHARS, per: int = PER_SKILL_CHARS) -> str:
-    """The skills `agent` reads for the app, as one block for its prompt; ""
-    when the app has none in use for this agent."""
+    """The skills `agent` reads for the app, then what Forge has learned for it
+    (`learning.knowledge`), as one block for its prompt; "" when there is neither."""
     output_dir = output_dir or current()
+    skills_block = _skills_block(agent, output_dir, total=total, per=per)
+    if not output_dir or agent in READS_NONE:
+        return skills_block
+    from services.learning import knowledge
+
+    learned = knowledge.block_for(agent, output_dir)
+    return (skills_block + ("\n" if skills_block else "") + learned) if learned else skills_block
+
+
+def _skills_block(agent: str, output_dir: str | Path | None, *, total: int, per: int) -> str:
     if not output_dir:
         return ""
     if agent not in AGENTS:

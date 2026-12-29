@@ -662,6 +662,11 @@ class BlueprintService:
         # needs to rebuild the versions whose files this drops.
         if before is not None:
             self.prune_versions()
+        try:
+            from services.learning.adapters import from_blueprint_commit
+            from_blueprint_commit(self.root.parent.parent, version=new_version, entry=record)
+        except Exception:  # noqa: BLE001 — the account of a commit never undoes it
+            pass
         return record
 
     def snapshot(self) -> dict:

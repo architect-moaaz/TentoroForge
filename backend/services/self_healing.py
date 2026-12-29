@@ -42,6 +42,7 @@ import logging
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from sqlalchemy import func, select
 
@@ -124,7 +125,15 @@ async def _heal_application(project_id: uuid.UUID) -> dict:
             break
         import time
         _heal_turns[project_id].append(time.time())
-        out = await _heal_batch(project_id, output_dir, batch)
+        # ONE WRITER PER APP: the heal holds the app while it fixes, proves and applies.
+        from services.learning import applock
+        try:
+            async with applock.hold(output_dir, "self-heal"):
+                out = await _heal_batch(project_id, output_dir, batch)
+        except applock.Busy as exc:
+            for b in batch:
+                await _mark_exception(b["id"], status=RuntimeExceptionStatus.open, summary=str(exc)[:2000])
+            return {"status": "deferred", "reason": str(exc)}
     return out
 
 
@@ -200,6 +209,21 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
     # the chat panel replaces the progress card with the final result card.
     in_progress_conv_id = await _persist_self_heal_progress(proj_id, snapshot, others)
 
+    # A FIX PROVEN IN ANOTHER APP FOR THE SAME ERROR comes first: tried on a copy,
+    # applied if it passes, and Smith is not asked (`learning.heal.try_similar`).
+    from services.learning import heal as _heal
+    try:
+        async with async_session() as db:
+            borrowed = await _heal.try_similar(db, proj_id, output_dir, batch, org_id=await _org_of(proj_id) or None)
+            await db.commit()
+    except Exception:  # noqa: BLE001 — Smith is asked as before
+        logger.warning("[self-heal] could not try a fix from another app", exc_info=True)
+        borrowed = None
+    if borrowed is not None and borrowed.applied:
+        return await _finish_heal(proj_id, output_dir, batch, in_progress_conv_id, borrowed,
+                                  {"answer": "The same error was fixed in another app; that fix was proven here "
+                                             "on a copy and applied.", "edited_paths": borrowed.files})
+
     from services.smith4.platform import smith_result as _smith_turn
     try:
         # The crash is the ask. The loop reads the page or workflow the
@@ -230,49 +254,79 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
     answer = smith_result.get("answer")
     diagnosis = smith_result.get("diagnosis")
 
-    resolution_commit: str | None = None
-    if edited_paths:
+    # PROVEN ON A COPY, THEN APPLIED AT ONCE (`learning.heal`). Smith's edits
+    # come off the live app as a patch; the patch must make the failing action
+    # fail-then-pass on a copy, compile, and break no statement that held; then
+    # it is committed (only what the heal touched, register SX-3) and watched.
+    outcome = _heal.Outcome(why="no fix produced")
+    if edited_paths and not smith_result.get("question"):
         try:
             from services.post_generate_fixes import apply_post_generate_fixes
-            from services.fix_applier import _commit
             apply_post_generate_fixes(output_dir)
-            summary = ", ".join(edited_paths[:3])
-            if len(edited_paths) > 3:
-                summary += f" (+{len(edited_paths) - 3} more)"
-            _commit(output_dir,
-                    f"smith(self-heal {len(batch)} error(s)): {summary}",
-                    git=True,
-                    # Stage ONLY what the heal touched (register SX-3). The
-                    # paths are right here in `edited_paths`; without them
-                    # this fell back to `git add -A` and swept whatever the
-                    # user had in progress under output_dir into a commit
-                    # attributed to Smith — which S24-6/S24-9 then let "undo
-                    # that" destroy.
-                    paths=list(edited_paths or []))
-            resolution_commit = _read_head_commit(output_dir)
-            logger.info("[self-heal] committed %d file(s) commit=%s",
-                        len(edited_paths), resolution_commit)
-        except Exception:  # noqa: BLE001
-            logger.exception("[self-heal] commit failed")
+            async with async_session() as db:
+                outcome = await _heal.prove_and_apply(
+                    db, proj_id, output_dir, batch, list(edited_paths),
+                    why=str(answer or (diagnosis or {}).get("explanation") or ""))
+                await db.commit()
+            logger.info("[self-heal] proof=%s applied=%s commit=%s", outcome.proof.get("passed"),
+                        outcome.applied, outcome.commit)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[self-heal] proof or apply failed")
+            outcome = _heal.Outcome(why=f"the proof could not run: {exc}")
+    elif edited_paths:
+        # Smith asked instead of finishing: what it changed is unproven, so it does not stay live.
+        from services.learning.proof import take_patch
+        take_patch(output_dir, list(edited_paths))
+    return await _finish_heal(proj_id, output_dir, batch, in_progress_conv_id, outcome, smith_result)
 
-    chat_message = _format_chat_message(snapshot, smith_result,
-                                        resolution_commit, others=others)
+
+async def _finish_heal(proj_id: uuid.UUID, output_dir: str, batch: list[dict], in_progress_conv_id: Any,
+                       outcome: Any, smith_result: dict) -> dict:
+    """Tell the owner, mark the errors, and record what was learned."""
+    from services.learning import heal as _heal
+
+    snapshot, others = batch[0], batch[1:]
+    exc_ids = [b["id"] for b in batch]
+    answer = smith_result.get("answer")
+    diagnosis = smith_result.get("diagnosis")
+    resolution_commit = outcome.commit
+    edited_paths = outcome.files if outcome.applied else (smith_result.get("edited_paths") or [])
+    told = dict(smith_result)
+    if outcome.proof:
+        told["proof"] = {k: outcome.proof.get(k) for k in ("passed", "why", "reproduced", "fixed", "compiles") if k in outcome.proof}
+    if outcome.applied:
+        from services.learning.watch import HOURS, SESSIONS
+        told["watch"] = {"id": outcome.watch_id, "hours": HOURS, "sessions": SESSIONS, "status": "watching",
+                         "from_another_app": bool(outcome.from_app), "undo": True}
+    if edited_paths and not smith_result.get("question"):
+        told["answer"] = (str(answer or (diagnosis or {}).get("explanation") or "").strip() + "\n\n"
+                          + _heal.said(outcome)).strip()
+        told["untried"] = False
+        if not outcome.applied:
+            told["edited_paths"] = []
+    chat_message = _format_chat_message(snapshot, told, resolution_commit, others=others)
     conv_id = await _persist_self_heal_message(
-        proj_id, chat_message, snapshot, edited_paths, resolution_commit,
-        smith_result=smith_result,
+        proj_id, chat_message, snapshot, edited_paths if outcome.applied else [], resolution_commit,
+        smith_result=told,
         existing_conv_id=in_progress_conv_id,
         others=others,
     )
 
-    # A change no try has proven yet leaves the errors open: the next time the
-    # app runs that code is the proof.
-    resolved = bool(edited_paths) and not smith_result.get("question") and not smith_result.get("untried")
+    # Resolved only when the fix was proven on a copy and is live; a fix that
+    # was not proven was not applied, and its errors stay open.
+    resolved = bool(outcome.applied)
+    from services.learning.adapters import from_self_heal
+    for exc_id in exc_ids:
+        from_self_heal(output_dir, exception_id=exc_id, project_id=proj_id,
+                       outcome="accepted" if resolved else ("asked" if smith_result.get("question") else "failed"),
+                       edited_paths=edited_paths, attempt=snapshot.get("heal_attempts"),
+                       why=str(outcome.why or answer or (diagnosis or {}).get("explanation") or "")[:400])
     for exc_id in exc_ids:
         if resolved:
             await _mark_exception(
                 exc_id,
                 status=RuntimeExceptionStatus.resolved,
-                summary=(answer or "Smith applied a fix.")[:2000],
+                summary=(told.get("answer") or "Smith applied a fix.")[:2000],
                 commit=resolution_commit,
                 conversation_id=conv_id,
             )
@@ -281,8 +335,8 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
                 exc_id,
                 status=RuntimeExceptionStatus.open,
                 summary=(
-                    (smith_result.get("question") or smith_result.get("answer")
-                     or (diagnosis or {}).get("explanation") or "no fix produced")
+                    (smith_result.get("question") or told.get("answer")
+                     or (diagnosis or {}).get("explanation") or outcome.why or "no fix produced")
                 )[:2000],
                 conversation_id=conv_id,
             )
@@ -290,7 +344,7 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
         return {"status": "resolved", "commit": resolution_commit,
                 "attempts": snapshot["heal_attempts"], "files": edited_paths, "errors": len(batch)}
     return {"status": "attempted", "attempts": snapshot["heal_attempts"],
-            "reason": "no edits landed", "errors": len(batch)}
+            "reason": outcome.why or "no edits landed", "errors": len(batch)}
 
 
 # --------------------------------------------------------------------------- #
@@ -787,6 +841,10 @@ def _terminal_metadata(exc_snapshot: dict, edited_paths: list[str], commit: str 
     summary = (smith_result or {}).get("answer") or ((smith_result or {}).get("diagnosis") or {}).get("explanation")
     if summary:
         metadata["summary"] = str(summary)[:1500]
+    # The proof on a copy, and the watch a live fix is under (`learning.heal`).
+    for key in ("proof", "watch"):
+        if (smith_result or {}).get(key):
+            metadata[key] = smith_result[key]
     return metadata
 
 

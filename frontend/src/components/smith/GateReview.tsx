@@ -36,6 +36,7 @@ import {
 import { cn } from "@/lib/utils";
 import { AppTile, blueprintName } from "./BlueprintSummary";
 import { authFetch } from "@/lib/api";
+import { GateLearning, type GateLearningView } from "./GateLearning";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:6500";
 
@@ -108,6 +109,8 @@ export interface GatesPayload {
   built: boolean;
   requirements: { version: number; items: RequirementItem[]; diff: RequirementsDiff | null; approval: Approval };
   product_model: { version: number; items: ModelView; diff: ModelDiff | null; approval: Approval };
+  /** What learning brings: the app as Forge reads it, and questions learned from apps like it. */
+  learning?: GateLearningView;
 }
 
 /**
@@ -267,6 +270,11 @@ export interface RequirementsReviewProps {
   onApprove: () => void;
   onEdit: () => void;
   className?: string;
+  projectId?: string | null;
+  learning?: GateLearningView;
+  /** "Add this" on a learned question: sent to Smith as the person's own ask. */
+  onAdd?: (requirement: string) => void;
+  onLearningChanged?: () => void;
 }
 
 /** Requirements by area, in the order the areas first appear. */
@@ -332,7 +340,18 @@ function RequirementRow({
   );
 }
 
-export function RequirementsReview({ doc, data, busy, onApprove, onEdit, className }: RequirementsReviewProps) {
+export function RequirementsReview({
+  doc,
+  data,
+  busy,
+  onApprove,
+  onEdit,
+  className,
+  projectId,
+  learning,
+  onAdd,
+  onLearningChanged,
+}: RequirementsReviewProps) {
   const diff = data.diff;
   const [onlyChanges, setOnlyChanges] = useState(false);
   const added = new Set(diff?.added ?? []);
@@ -351,6 +370,14 @@ export function RequirementsReview({ doc, data, busy, onApprove, onEdit, classNa
           What the app must do, before anything is designed. Tell Smith what to change, or approve
           them and Smith works out the modules, screens and records.
         </p>
+        {learning && (
+          <GateLearning
+            projectId={projectId}
+            view={learning}
+            onAdd={(r) => onAdd?.(r)}
+            onChanged={() => onLearningChanged?.()}
+          />
+        )}
         {diff && (diff.added.length > 0 || diff.removed.length > 0 || diff.changed.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-dashed px-2.5 py-2 text-xs">
             <span className="text-muted-foreground">Since v{data.version - 1}:</span>

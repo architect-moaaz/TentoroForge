@@ -93,3 +93,34 @@ describe("one heal of several errors", () => {
     v.unmount();
   });
 });
+
+describe("a fix proven on a copy", () => {
+  it("says it was tried first, that it is watched, and offers undo", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const r = createRoot(root);
+    act(() => {
+      r.render(<SelfHealCard projectId="p1" metadata={{
+        self_heal: true, status: "resolved", commit: "abcdef1234", edited_paths: ["app/src/lib/x.ts"],
+        proof: { passed: true }, watch: { hours: 24, sessions: 200, undo: true },
+      } as SelfHealMetadata} />);
+    });
+    expect(root.textContent).toContain("Tried on a copy of the app first");
+    expect(root.textContent).toContain("Watched for 24 hours or 200 sessions");
+    expect(root.textContent).toContain("Undo this fix");
+    act(() => r.unmount());
+  });
+
+  it("says why an unproven fix was not applied", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const r = createRoot(root);
+    act(() => {
+      r.render(<SelfHealCard metadata={{ self_heal: true, status: "failed",
+        proof: { passed: false, why: "the error could not be made to fail on a copy" } } as SelfHealMetadata} />);
+    });
+    expect(root.textContent).toContain("not applied: the error could not be made to fail on a copy");
+    expect(root.textContent).not.toContain("Undo this fix");
+    act(() => r.unmount());
+  });
+});

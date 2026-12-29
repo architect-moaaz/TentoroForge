@@ -11,8 +11,11 @@ import {
   Hourglass,
   Loader2,
   RotateCcw,
+  ShieldCheck,
   TriangleAlert,
+  Undo2,
 } from "lucide-react";
+import { authFetch, describeDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 /**
@@ -51,6 +54,10 @@ export interface SelfHealMetadata {
   question?: string;
   /** Smith's own account of what it found or did. */
   summary?: string;
+  /** The fix tried on a copy of the app before it went live. */
+  proof?: { passed?: boolean; why?: string; reproduced?: boolean | null; fixed?: boolean | null; compiles?: boolean | null };
+  /** A live fix is watched; it is undone on its own if the error comes back. */
+  watch?: { id?: string; hours?: number; sessions?: number; status?: string; from_another_app?: boolean; undo?: boolean };
   /** The other errors this one heal took with the first. */
   others?: {
     exception_id?: string;
@@ -64,6 +71,8 @@ export interface SelfHealMetadata {
 interface Props {
   metadata: SelfHealMetadata;
   createdAt?: string | number;
+  /** Given, a fix that went live can be undone from the card. */
+  projectId?: string | null;
 }
 
 /** Where the error happened, in the words the app uses for it. */
@@ -109,11 +118,28 @@ const TONE: Record<SelfHealStatus, { badge: string; icon: ReactNode; title: (abo
   },
 };
 
-export function SelfHealCard({ metadata, createdAt }: Props) {
+export function SelfHealCard({ metadata, createdAt, projectId }: Props) {
   const status: SelfHealStatus = metadata.status in TONE ? metadata.status : "failed";
   const tone = TONE[status];
   const [errorOpen, setErrorOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [undo, setUndo] = useState<{ busy?: boolean; done?: boolean; error?: string }>({});
+
+  async function undoFix() {
+    if (!projectId || !metadata.commit) return;
+    setUndo({ busy: true });
+    try {
+      const res = await authFetch(`/api/projects/${projectId}/self-heal/${metadata.commit}/undo`, { method: "POST" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setUndo({ error: describeDetail(body?.detail) || "It could not be undone." });
+        return;
+      }
+      setUndo({ done: true });
+    } catch {
+      setUndo({ error: "It could not be undone. Try again." });
+    }
+  }
 
   const files = metadata.edited_paths ?? [];
   const attempt = metadata.attempt ?? null;
@@ -260,6 +286,39 @@ export function SelfHealCard({ metadata, createdAt }: Props) {
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {metadata.proof && status !== "in_progress" && (
+        <p className={cn("mt-3 flex items-start gap-1.5 text-xs",
+          metadata.proof.passed ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground")}>
+          <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0" />
+          {metadata.proof.passed
+            ? "Tried on a copy of the app first: the error happened there, and the fix stopped it."
+            : `Tried on a copy of the app and not applied: ${metadata.proof.why || "it was not proven"}.`}
+        </p>
+      )}
+
+      {status === "resolved" && metadata.watch && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span className="flex items-start gap-1.5">
+            <Hourglass className="mt-0.5 h-3 w-3 shrink-0" />
+            {undo.done
+              ? "Undone. The app is back as it was before this fix, and the error is open again."
+              : `Watched for ${metadata.watch.hours ?? 24} hours or ${metadata.watch.sessions ?? 200} sessions. If the error comes back, the fix is undone on its own.`}
+          </span>
+          {projectId && metadata.commit && metadata.watch.undo !== false && !undo.done && (
+            <button
+              type="button"
+              onClick={undoFix}
+              disabled={undo.busy}
+              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium text-foreground hover:bg-muted disabled:opacity-60"
+            >
+              {undo.busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />}
+              Undo this fix
+            </button>
+          )}
+          {undo.error && <span className="text-rose-600 dark:text-rose-400">{undo.error}</span>}
         </div>
       )}
 

@@ -132,6 +132,7 @@ from routers.admin import router as admin_router
 from routers.admin_agents import router as admin_agents_router
 from routers.admin_credits import router as admin_credits_router
 from routers.admin_live import router as admin_live_router
+from routers.admin_learning import router as admin_learning_router
 from routers.features import router as features_router, admin_router as admin_features_router
 
 # Middleware
@@ -346,6 +347,7 @@ app.include_router(admin_router)
 app.include_router(admin_agents_router)
 app.include_router(admin_credits_router)
 app.include_router(admin_live_router)
+app.include_router(admin_learning_router)
 app.include_router(features_router)
 app.include_router(admin_features_router)
 
@@ -523,6 +525,13 @@ async def _start_studio_clock():
     app.state.studio_clock = asyncio.create_task(clock.watch_forever())
 
 
+async def _start_learning_stream():
+    """Spooled learning events into the database every minute, old detail aged
+    into counts once a day — see `services.learning.events`."""
+    from services.learning import events
+    app.state.learning_stream = asyncio.create_task(events.watch_forever())
+
+
 async def _start_test_clock():
     """Calls each live test side's tick — Vercel runs crons on production
     only; see `services.deploy.test_clock`."""
@@ -582,6 +591,7 @@ async def _run_the_loops_once():
         _start_timer_scheduler, _follow_open_mobile_builds, _start_lost_run_watch,
         _start_dev_server_reaper, _start_domain_watch, _start_test_clock, _start_job_recovery,
         _start_insights_worker, _start_studio_clock, _start_connection_health, _start_status_checks,
+        _start_learning_stream,
     ]))
 
 
