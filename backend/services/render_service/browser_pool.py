@@ -7,10 +7,12 @@ release."""
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import AsyncIterator
 
 from playwright.async_api import Browser, BrowserContext, async_playwright
+
+from services import check_browsers
 
 
 class BrowserPool:
@@ -27,12 +29,15 @@ class BrowserPool:
             if self._browser is not None:
                 return
             self._playwright = await async_playwright().start()
-            self._browser = await self._playwright.chromium.launch(headless=self._headless)
+            # One of the machine's browser places, held while the pool lives and given back in `stop`.
+            self._held = AsyncExitStack()
+            self._browser = await self._held.enter_async_context(
+                check_browsers.opened(self._playwright, headless=self._headless))
 
     async def stop(self) -> None:
         async with self._lock:
             if self._browser is not None:
-                await self._browser.close()
+                await self._held.aclose()          # closes the browser and gives its place back
                 self._browser = None
             if self._playwright is not None:
                 await self._playwright.stop()

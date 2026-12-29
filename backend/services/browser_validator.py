@@ -13,6 +13,8 @@ import logging
 import re
 from pathlib import Path
 
+from services import check_browsers
+
 logger = logging.getLogger(__name__)
 
 MAX_BROWSER_FIX_CYCLES = 2
@@ -68,132 +70,132 @@ async def run_browser_validation(output_dir: str, port: int) -> dict:
     seen_errors = set()
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        context = await browser.new_context(viewport={"width": 1280, "height": 720})
-        page = await context.new_page()
+        # The browser and its place are given back however this ends: an error mid-page used to leave both.
+        async with check_browsers.opened(p, headless=True) as browser:
+            context = await browser.new_context(viewport={"width": 1280, "height": 720})
+            page = await context.new_page()
 
-        for route in pages:
-            url = f"{base}{route}"
-            page_console_errors = []
-            page_network_errors = []
-            page_exceptions = []
+            for route in pages:
+                url = f"{base}{route}"
+                page_console_errors = []
+                page_network_errors = []
+                page_exceptions = []
 
-            def on_console(msg):
-                if msg.type == "error":
-                    text = msg.text[:300]
-                    if "Failed to load resource" not in text:
-                        key = f"console|{route}|{text[:80]}"
-                        if key not in seen_errors:
-                            seen_errors.add(key)
-                            page_console_errors.append(text)
+                def on_console(msg):
+                    if msg.type == "error":
+                        text = msg.text[:300]
+                        if "Failed to load resource" not in text:
+                            key = f"console|{route}|{text[:80]}"
+                            if key not in seen_errors:
+                                seen_errors.add(key)
+                                page_console_errors.append(text)
 
-            def on_pageerror(error):
-                text = str(error)[:300]
-                page_exceptions.append(text)
+                def on_pageerror(error):
+                    text = str(error)[:300]
+                    page_exceptions.append(text)
 
-            def on_response(response):
-                if response.status >= 400 and not response.url.endswith(".map"):
-                    rel_url = response.url.replace(base, "")
-                    if rel_url.startswith("/api/auth/"):
-                        return  # Auth errors handled separately
-                    key = f"net|{rel_url}|{response.status}"
-                    if key not in seen_apis:
-                        seen_apis.add(key)
-                        page_network_errors.append({
-                            "url": rel_url,
-                            "status": response.status,
-                            "page": route,
-                        })
+                def on_response(response):
+                    if response.status >= 400 and not response.url.endswith(".map"):
+                        rel_url = response.url.replace(base, "")
+                        if rel_url.startswith("/api/auth/"):
+                            return  # Auth errors handled separately
+                        key = f"net|{rel_url}|{response.status}"
+                        if key not in seen_apis:
+                            seen_apis.add(key)
+                            page_network_errors.append({
+                                "url": rel_url,
+                                "status": response.status,
+                                "page": route,
+                            })
 
-            page.on("console", on_console)
-            page.on("pageerror", on_pageerror)
-            page.on("response", on_response)
+                page.on("console", on_console)
+                page.on("pageerror", on_pageerror)
+                page.on("response", on_response)
 
-            try:
-                resp = await page.goto(url, wait_until="networkidle", timeout=15000)
-                status = resp.status if resp else 0
-
-                if status == 404:
-                    result["missing_routes"].append(route)
-
-                await page.wait_for_timeout(1500)
-
-                # ── Visual quality checks ──
                 try:
-                    visual_issues = await page.evaluate("""() => {
-                        const issues = [];
-                        const body = document.body;
-                        const computed = window.getComputedStyle(body);
+                    resp = await page.goto(url, wait_until="networkidle", timeout=15000)
+                    status = resp.status if resp else 0
 
-                        // Check if CSS variables are defined
-                        const root = document.documentElement;
-                        const rootStyle = window.getComputedStyle(root);
-                        const hasPrimary = rootStyle.getPropertyValue('--primary').trim();
-                        const hasBackground = rootStyle.getPropertyValue('--background').trim();
-                        if (!hasPrimary && !hasBackground) {
-                            issues.push('CSS_VARS_MISSING: --primary and --background not defined — design spec CSS not loaded');
-                        }
+                    if status == 404:
+                        result["missing_routes"].append(route)
 
-                        // Check if body has default white background (unstyled)
-                        const bgColor = computed.backgroundColor;
-                        if (bgColor === 'rgba(0, 0, 0, 0)' || bgColor === 'rgb(255, 255, 255)') {
-                            // Check if root has background
-                            const rootBg = rootStyle.getPropertyValue('--background').trim();
-                            if (!rootBg) {
-                                issues.push('NO_STYLING: Page has default white background — CSS/Tailwind not applied');
+                    await page.wait_for_timeout(1500)
+
+                    # ── Visual quality checks ──
+                    try:
+                        visual_issues = await page.evaluate("""() => {
+                            const issues = [];
+                            const body = document.body;
+                            const computed = window.getComputedStyle(body);
+
+                            // Check if CSS variables are defined
+                            const root = document.documentElement;
+                            const rootStyle = window.getComputedStyle(root);
+                            const hasPrimary = rootStyle.getPropertyValue('--primary').trim();
+                            const hasBackground = rootStyle.getPropertyValue('--background').trim();
+                            if (!hasPrimary && !hasBackground) {
+                                issues.push('CSS_VARS_MISSING: --primary and --background not defined — design spec CSS not loaded');
                             }
-                        }
 
-                        // Check if any Tailwind classes resolved (look for computed styles)
-                        const cards = document.querySelectorAll('[class*="card"], [class*="rounded"]');
-                        if (cards.length === 0 && document.querySelectorAll('button, input, a').length > 3) {
-                            issues.push('NO_COMPONENTS: Page has buttons/inputs but no styled cards/containers');
-                        }
+                            // Check if body has default white background (unstyled)
+                            const bgColor = computed.backgroundColor;
+                            if (bgColor === 'rgba(0, 0, 0, 0)' || bgColor === 'rgb(255, 255, 255)') {
+                                // Check if root has background
+                                const rootBg = rootStyle.getPropertyValue('--background').trim();
+                                if (!rootBg) {
+                                    issues.push('NO_STYLING: Page has default white background — CSS/Tailwind not applied');
+                                }
+                            }
 
-                        // Check for hardcoded gray colors (sign of unstyled page)
-                        const allText = body.innerHTML;
-                        const hardcodedCount = (allText.match(/bg-gray-|text-gray-|border-gray-/g) || []).length;
-                        const cssVarCount = (allText.match(/bg-background|text-foreground|bg-primary|text-primary|bg-card/g) || []).length;
-                        if (hardcodedCount > 5 && cssVarCount === 0) {
-                            issues.push('HARDCODED_COLORS: Page uses hardcoded gray colors instead of design spec CSS variables');
-                        }
+                            // Check if any Tailwind classes resolved (look for computed styles)
+                            const cards = document.querySelectorAll('[class*="card"], [class*="rounded"]');
+                            if (cards.length === 0 && document.querySelectorAll('button, input, a').length > 3) {
+                                issues.push('NO_COMPONENTS: Page has buttons/inputs but no styled cards/containers');
+                            }
 
-                        return issues;
-                    }""")
+                            // Check for hardcoded gray colors (sign of unstyled page)
+                            const allText = body.innerHTML;
+                            const hardcodedCount = (allText.match(/bg-gray-|text-gray-|border-gray-/g) || []).length;
+                            const cssVarCount = (allText.match(/bg-background|text-foreground|bg-primary|text-primary|bg-card/g) || []).length;
+                            if (hardcodedCount > 5 && cssVarCount === 0) {
+                                issues.push('HARDCODED_COLORS: Page uses hardcoded gray colors instead of design spec CSS variables');
+                            }
 
-                    for vi in visual_issues:
-                        result["page_errors"].append({
-                            "page": route,
-                            "error": f"VISUAL: {vi}",
-                        })
-                except Exception:
-                    pass  # Visual checks are best-effort
+                            return issues;
+                        }""")
 
-            except Exception as e:
-                result["page_errors"].append({
-                    "page": route,
-                    "error": f"Failed to load: {str(e)[:200]}",
-                })
+                        for vi in visual_issues:
+                            result["page_errors"].append({
+                                "page": route,
+                                "error": f"VISUAL: {vi}",
+                            })
+                    except Exception:
+                        pass  # Visual checks are best-effort
 
-            page.remove_listener("console", on_console)
-            page.remove_listener("pageerror", on_pageerror)
-            page.remove_listener("response", on_response)
-
-            # Collect results
-            for err in page_console_errors:
-                result["console_errors"].append({"page": route, "error": err})
-            for exc in page_exceptions:
-                result["js_exceptions"].append({"page": route, "error": exc})
-            for net_err in page_network_errors:
-                if net_err["status"] == 404 and net_err["url"].startswith("/api/"):
-                    result["missing_apis"].append(net_err)
-                else:
+                except Exception as e:
                     result["page_errors"].append({
                         "page": route,
-                        "error": f"[{net_err['status']}] {net_err['url']}",
+                        "error": f"Failed to load: {str(e)[:200]}",
                     })
 
-        await browser.close()
+                page.remove_listener("console", on_console)
+                page.remove_listener("pageerror", on_pageerror)
+                page.remove_listener("response", on_response)
+
+                # Collect results
+                for err in page_console_errors:
+                    result["console_errors"].append({"page": route, "error": err})
+                for exc in page_exceptions:
+                    result["js_exceptions"].append({"page": route, "error": exc})
+                for net_err in page_network_errors:
+                    if net_err["status"] == 404 and net_err["url"].startswith("/api/"):
+                        result["missing_apis"].append(net_err)
+                    else:
+                        result["page_errors"].append({
+                            "page": route,
+                            "error": f"[{net_err['status']}] {net_err['url']}",
+                        })
+
 
     # Determine pass/fail
     critical_count = (

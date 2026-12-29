@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
+from services import check_browsers
 from services.drafts_room import dossier as dossiers
 from services.drafts_room import store
 
@@ -120,8 +121,7 @@ async def _page_images(url: str, device: str, limit: int) -> tuple[int | None, l
     from services.smith import web
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        try:
+        async with check_browsers.opened(p, headless=True) as browser:
             context = await web._guarded_context(browser, device)
             page = await context.new_page()
             resp = await page.goto(url, wait_until="domcontentloaded", timeout=web.TIMEOUT_S * 1000 // 2)
@@ -154,8 +154,6 @@ async def _page_images(url: str, device: str, limit: int) -> tuple[int | None, l
                 if len(out) >= limit:
                     break
             return (resp.status if resp else None), out
-        finally:
-            await browser.close()
 
 
 # --------------------------------------------------------------------------- #

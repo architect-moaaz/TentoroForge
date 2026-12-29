@@ -402,6 +402,16 @@ class RunningApp:
     def _start_server(self) -> None:
         """Start `next dev` on this copy's port and wait until it answers."""
         assert self.clone is not None
+        # A START AFTER THE FIRST WAITS FOR ROOM TOO. The first was let in by `TrialSlot.acquire`; a server started
+        # again (grown too big, or ended by `services.memory_guard` because the machine was filling) would otherwise
+        # start at once on a machine that is still full, and the guard and the restart would take turns.
+        if self.generation > 0:
+            from services import dev_servers
+            try:
+                dev_servers.wait_for_memory(dev_servers.TRIAL_FREE_MB, wait_s=dev_servers.SLOT_WAIT_S,
+                                            what="a check server's restart")
+            except dev_servers.SlotUnavailable as exc:
+                raise ReviewUnavailable(str(exc)) from exc
         sink: Any = self._sink if self._sink is not None else subprocess.DEVNULL
         self.proc = subprocess.Popen(
             [tool("npx"), "next", "dev", "--port", str(self.port)], cwd=self.root,

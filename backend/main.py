@@ -582,6 +582,14 @@ async def _offer_custom_connectors():
 
 
 @app.on_event("startup")
+async def _guard_the_machines_memory():
+    """EVERY WORKER offers to guard the machine's memory (`services.memory_guard`); a file lock lets one act, so it
+    needs no database, and when that worker ends another takes over at its next look."""
+    from services import memory_guard
+    app.state.memory_guard = asyncio.create_task(memory_guard.guard_forever())
+
+
+@app.on_event("startup")
 async def _run_the_loops_once():
     """ONE WORKER RUNS THE PLATFORM'S LOOPS (`services.leader`). Every startup
     hook ran in both workers: a due timer fired twice, an Expo build was

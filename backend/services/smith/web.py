@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urljoin, urlparse
 
+from services import check_browsers
 from services.smith.secrets_scrub import scrub
 
 logger = logging.getLogger(__name__)
@@ -410,15 +411,12 @@ async def _rendered_html(url: str) -> str:
     from playwright.async_api import async_playwright
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        try:
+        async with check_browsers.opened(p, headless=True) as browser:
             context = await _guarded_context(browser)
             page = await context.new_page()
             await page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT_S * 1000 // 2)
             await page.wait_for_timeout(2500)
             return await page.content()
-        finally:
-            await browser.close()
 
 
 def fetch_url(url: str, said: Iterable[str], part: int = 1) -> str:
@@ -490,8 +488,7 @@ async def _look(url: str, device: str, shot_path: str) -> dict[str, Any]:
 
     reading = Reading(url=url, rendered=True)
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        try:
+        async with check_browsers.opened(p, headless=True) as browser:
             context = await _guarded_context(browser, device)
             page = await context.new_page()
             resp = await page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT_S * 1000 // 2)
@@ -506,8 +503,6 @@ async def _look(url: str, device: str, shot_path: str) -> dict[str, Any]:
                                                "height": min(int(full or height), height * SCREENS)})
             final = page.url
             status = resp.status if resp else None
-        finally:
-            await browser.close()
     if status is not None and status >= 400:
         # The site's refusal page is not the site's design: nothing measured,
         # nothing described (H&M and Ajio answered 403 "Access Denied").

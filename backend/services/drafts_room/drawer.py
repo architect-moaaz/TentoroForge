@@ -23,6 +23,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from services import check_browsers
 from services.drafts_room import brand as brands
 from services.drafts_room import store
 
@@ -177,16 +178,13 @@ def picture(html: str, viewport: str) -> bytes | None:
     w, h = VIEWPORTS.get(viewport) or VIEWPORTS["desktop"]
     try:
         with _RENDERS, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True)
-            try:
+            with check_browsers.opened_sync(pw, headless=True) as browser:
                 tab = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
                 tab.set_content(html, wait_until="load")
                 tab.wait_for_timeout(300)
                 tall = int(tab.evaluate("document.documentElement.scrollHeight") or h)
                 return tab.screenshot(full_page=True, type="png",
                                       clip={"x": 0, "y": 0, "width": w, "height": min(max(tall, h), 4000)})
-            finally:
-                browser.close()
     except Exception as exc:  # noqa: BLE001 — a browser that will not run is a machine fact
         logger.info("drafts room: no picture of the drawing (%s: %s)", type(exc).__name__, str(exc)[:160])
         return None

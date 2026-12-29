@@ -218,6 +218,16 @@ def _own_app_register(tmp_path, monkeypatch):
         pass
 
 
+@pytest.fixture(autouse=True)
+def _the_machines_memory_is_not_an_input(tmp_path, monkeypatch):
+    """What runs heavy work waits for free memory (`dev_servers.memory_mb`), read from the machine and the container.
+    The machine running the tests is not what a test is about: on a small one every check would wait. Each test reads
+    no figure (unknown: never a reason to wait) unless it gives one of its own."""
+    from services import dev_servers
+    monkeypatch.setattr(dev_servers, "MEMINFO", tmp_path / "no-meminfo")
+    monkeypatch.setattr(dev_servers, "CGROUP", tmp_path / "no-cgroup")
+
+
 @pytest_asyncio.fixture
 async def test_db():
     """Create fresh in-memory tables for each test."""

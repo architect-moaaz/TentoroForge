@@ -1237,6 +1237,10 @@ def verify_boot(app_root: str | Path, *, entry: str = "/",
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
 
+    # ROOM FIRST: a dev server grows to gigabytes, so it starts only once the machine can take it. A wait that runs
+    # out raises `dev_servers.SlotUnavailable` (the machine was busy), never `BootFailed`: the app is not at fault.
+    from services import dev_servers
+    dev_servers.wait_for_memory(dev_servers.TRIAL_FREE_MB, wait_s=dev_servers.BUILD_ROOM_WAIT_S, what="the boot check")
     started = time.monotonic()
     # ITS OWN PROCESS GROUP, BECAUSE `npm` IS NOT THE SERVER. `npm run dev`
     # spawns `next dev`, which spawns `next-server`, and all of them inherit
@@ -1450,7 +1454,6 @@ def verify_build(app_root: str | Path, *, timeout: int = 900,
     the claim. A generated app that has not been compiled has not been checked.
     """
     import os
-    import subprocess
 
     root = Path(app_root)
     steps = tuple(
@@ -1471,15 +1474,13 @@ def verify_build(app_root: str | Path, *, timeout: int = 900,
     for name, cmd in steps:
         if name == "install":
             _clear_unfinished_install(root)
-        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
-                              timeout=timeout, env=env)
+        proc = _run_step(name, cmd, root=root, timeout=timeout, env=env)
         # WINDOWS CAN FAIL A GOOD BUILD AT ITS END. `next build` ends its worker processes with a kill, and Windows
         # sometimes answers `kill EPERM` for one that is already gone: the build failed with that and no compile error
         # (Cart Buddy, 2026-10-22) and passed, exit 0, when the same command was run again. That one error is tried once
         # more; a compile error never is.
         if proc.returncode != 0 and _WINDOWS_KILL_RACE.search((proc.stdout or "") + (proc.stderr or "")):
-            proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
-                                  timeout=timeout, env=env)
+            proc = _run_step(name, cmd, root=root, timeout=timeout, env=env)
         out[name] = proc.returncode
         if proc.returncode != 0:
             raise BuildFailed(
@@ -1491,6 +1492,25 @@ def verify_build(app_root: str | Path, *, timeout: int = 900,
     if build and dispatches:
         out["dispatches"] = verify_dispatches(root, timeout=timeout)
     return out
+
+
+def _run_step(name: str, cmd: list[str], *, root: Path, timeout: float | None, env: dict[str, str]) -> Any:
+    """One step of `verify_build`. `next build` grows to gigabytes, so it runs in one of the machine's
+    `dev_servers.MAX_BUILDS` places, once `BUILD_FREE_MB` is free: several at once beside the check servers and
+    their browsers are how a host fills. A build whose turn never came raises `dev_servers.SlotUnavailable`: the
+    machine was busy. Never `BuildFailed`, which sends the app's code to be repaired for a fault it does not have."""
+    import subprocess
+
+    from services import dev_servers
+    if name != "build":
+        return subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout, env=env)
+    place = dev_servers.TrialSlot(slots=dev_servers.MAX_BUILDS, name="build-slot", need_mb=dev_servers.BUILD_FREE_MB,
+                                  wait_s=dev_servers.BUILD_ROOM_WAIT_S, what="apps were already being built")
+    place.acquire()
+    try:
+        return subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout, env=env)
+    finally:
+        place.release()
 
 
 #: The build-time dry run of every control→workflow wire (see

@@ -174,6 +174,10 @@ async def start_project_environment(
     # Capture stdout+stderr so a crash isn't silent. Log tail is
     # read + shown on poll-timeout so the caller knows WHY the server
     # never came up (missing env, port conflict, template file error).
+    # ROOM FIRST: a dev server grows to gigabytes, so it starts only once the machine can take it.
+    from services import dev_servers
+    await asyncio.to_thread(dev_servers.wait_for_memory, dev_servers.PREVIEW_FREE_MB,
+                            wait_s=dev_servers.PREVIEW_WAIT_S, what="an app environment")
     proc = await asyncio.create_subprocess_exec(
         "npx", "next", "dev", "--port", str(port),
         cwd=output_dir,
@@ -395,6 +399,14 @@ async def _restart_preview_server(project_short_id: str) -> bool:
     if db_port:
         env["DATABASE_URL"] = f"postgresql://postgres:postgres@localhost:{db_port}/{project_short_id}"
 
+    from services import dev_servers
+    # ROOM FIRST: a server that stopped starts again only once the machine can take it.
+    try:
+        await asyncio.to_thread(dev_servers.wait_for_memory, dev_servers.PREVIEW_FREE_MB,
+                                wait_s=dev_servers.PREVIEW_WAIT_S, what="a Preview's restart")
+    except dev_servers.SlotUnavailable as exc:
+        logger.warning("Preview %s not restarted: %s", project_short_id, exc)
+        return False
     new_proc = await asyncio.create_subprocess_exec(
         "npx", "next", "dev", "--port", str(port),
         cwd=output_dir,

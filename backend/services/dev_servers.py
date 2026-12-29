@@ -174,17 +174,80 @@ TRIAL_FREE_MB = int(os.environ.get("FORGE_TRIAL_FREE_MB") or 2048)
 FREE_SHARE = 0.15
 
 
-def memory_mb() -> tuple[int, int] | None:
-    """(available, total) memory of the machine in MB; None where it cannot
-    be read (no /proc: a laptop), and then nothing waits for it."""
+#: Where memory is read. Module attributes so a test can point them at files of its own.
+MEMINFO = Path("/proc/meminfo")
+CGROUP = Path("/sys/fs/cgroup")
+
+
+def _host_memory_mb() -> tuple[int, int] | None:
     try:
-        text = Path("/proc/meminfo").read_text()
+        text = MEMINFO.read_text()
         found = {k: int(v.split()[0]) // 1024 for k, v in
                  (line.split(":", 1) for line in text.splitlines() if ":" in line)
                  if k in ("MemAvailable", "MemTotal")}
         return found["MemAvailable"], found["MemTotal"]
     except (OSError, ValueError, KeyError, IndexError):
         return None
+
+
+def _read_bytes(path: Path) -> int | None:
+    try:
+        text = path.read_text().strip()
+        return None if not text or text == "max" else int(text.split()[0])
+    except (OSError, ValueError):
+        return None
+
+
+def _stat(path: Path) -> dict[str, int]:
+    try:
+        return {k: int(v) for k, _, v in (line.partition(" ") for line in path.read_text().splitlines()) if v.isdigit()}
+    except OSError:
+        return {}
+
+
+def _container_memory_mb() -> tuple[int, int] | None:
+    """(available, limit) under THE BACKEND CONTAINER'S OWN LIMIT, in MB; None without one. Everything this platform
+    starts runs inside it, and when it is full the kernel picks what to kill inside it, a worker as readily as a
+    browser, however much the host has spare. Held memory counts less the file cache the kernel can drop: all of the
+    inactive part, half of the active one (the rest is code the programs are running, and dropping it is the thrash
+    that froze a host). cgroup v2 first, v1 where the host still has it."""
+    limit = _read_bytes(CGROUP / "memory.max")
+    if limit is not None:
+        used, stat = _read_bytes(CGROUP / "memory.current") or 0, _stat(CGROUP / "memory.stat")
+        cache = stat.get("inactive_file", 0) + stat.get("active_file", 0) // 2
+    else:
+        v1 = CGROUP / "memory"
+        limit = _read_bytes(v1 / "memory.limit_in_bytes")
+        if limit is None or limit >= 1 << 60:      # v1 writes "no limit" as a huge number
+            return None
+        used, stat = _read_bytes(v1 / "memory.usage_in_bytes") or 0, _stat(v1 / "memory.stat")
+        cache = stat.get("total_inactive_file", 0) + stat.get("total_active_file", 0) // 2
+    mb = 1024 * 1024
+    return max(0, limit - max(0, used - cache)) // mb, limit // mb
+
+
+def memory_mb() -> tuple[int, int] | None:
+    """(available, total) memory in MB for what the platform starts: the tighter of the machine
+    and the backend container's own limit. None where neither can be read (no /proc: a laptop),
+    and then nothing waits for it."""
+    seen = [m for m in (_host_memory_mb(), _container_memory_mb()) if m is not None]
+    return min(seen) if seen else None
+
+
+def wait_for_memory(need_mb: int, *, wait_s: float, what: str) -> None:
+    """Wait until `short_of_memory(need_mb)` clears, for work that holds no place of its own (a Preview, a boot
+    check): it starts only when the machine can take it. Raises `SlotUnavailable` after `wait_s`."""
+    started = time.monotonic()
+    told = -1.0
+    while (free := short_of_memory(need_mb)) is not None:
+        waited = time.monotonic() - started
+        if waited >= wait_s:
+            raise SlotUnavailable(f"the machine was short of memory ({free} MB free) for the whole {wait_s:.0f}s "
+                                  f"{what} waited")
+        if told < 0 or waited - told >= 60:
+            told = waited
+            logger.info("[dev-servers] %s waits: %s MB free", what, free)
+        time.sleep(min(2.0, max(0.05, wait_s - waited)))
 
 
 def short_of_memory(need_mb: int) -> int | None:
@@ -195,6 +258,18 @@ def short_of_memory(need_mb: int) -> int | None:
         return None
     free, total = seen
     return free if free < min(need_mb, int(total * FREE_SHARE)) else None
+
+
+#: How many `next build`s run at once on the machine, and the free memory one waits for, in MB. A build grows to
+#: gigabytes, like a check server, and was the one heavy thing that waited for nothing.
+MAX_BUILDS = int(os.environ.get("FORGE_MAX_BUILDS") or 2)
+BUILD_FREE_MB = int(os.environ.get("FORGE_BUILD_FREE_MB") or 2048)
+#: The free memory a Preview's server waits for before it starts, in MB, and for how long a person waits on it.
+PREVIEW_FREE_MB = int(os.environ.get("FORGE_PREVIEW_FREE_MB") or 2048)
+PREVIEW_WAIT_S = 120
+#: How long a build's own steps (its `next build`, its boot check) wait for room, in seconds. A build has paid for its
+#: model work by then; a busy machine makes it later, and only after this long does it end, saying the machine was busy.
+BUILD_ROOM_WAIT_S = float(os.environ.get("FORGE_BUILD_ROOM_WAIT_S") or 3600)
 
 
 def capped_env(env: dict[str, str], *, heap_mb: int | None = None) -> dict[str, str]:

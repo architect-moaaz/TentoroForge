@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from services import check_browsers
 from services.blueprint.prompt_json import prompt_json
 
 logger = logging.getLogger(__name__)
@@ -188,6 +189,8 @@ def page_facts(facts: dict, where: str) -> list[str]:
 #: Renders at once per process: Chromium is ~150 MB each, and twelve pages
 #: compose in parallel.
 _RENDERS = threading.BoundedSemaphore(4)
+#: How long a look waits for one of the machine's browser places, in seconds.
+LOOK_BROWSER_WAIT_S = 120
 
 
 class LookUnavailable(RuntimeError):
@@ -409,8 +412,9 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
     with _RENDERS:
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True)
-                try:
+                # A build composes many pages at once and looks at each: a look waits longer for a browser than a
+                # person's request does, and past that the page goes on without it (`LookUnavailable`).
+                with check_browsers.opened_sync(pw, headless=True, wait_s=LOOK_BROWSER_WAIT_S) as browser:
                     for name, (dataset, (w, h), most) in plan.items():
                         said = _DATASET_WORDS.get(dataset, dataset)
                         tag = f"{said}: " if said else ""
@@ -447,8 +451,6 @@ def render(doc: dict, page: dict, app_root: Path, load: str, view: str, out_dir:
                             except Exception as exc:  # noqa: BLE001 — a measure never costs the look
                                 logger.info("[page_look] could not measure %s: %s", name, exc)
                         tab.close()
-                finally:
-                    browser.close()
         except LookUnavailable:
             raise
         except Exception as exc:  # noqa: BLE001 — a browser that will not run is a machine fact

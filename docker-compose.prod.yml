@@ -73,6 +73,13 @@ services:
     # waits up to 30 s for open connections (--timeout-graceful-shutdown),
     # then the shutdown hook up to FORGE_STOP_WAIT_S (90 s) for running jobs.
     stop_grace_period: 150s
+    # THE BACKEND CAN NEVER TAKE THE WHOLE MACHINE. It starts the heavy work (browsers, app dev servers, builds); when
+    # that once filled a host with no swap, every container on it froze, the database and the web server with them,
+    # until a reboot. Under this limit the rest of the machine keeps its memory whatever the backend does. Inside it,
+    # `dev_servers.memory_mb` reads the same limit: work waits for room before it starts, and `services/memory_guard.py`
+    # ends work well before the limit, so the kernel never has to choose a victim here. Leave about 3.5 GB of the host
+    # for the other containers. Changing it recreates the backend container.
+    mem_limit: ${FORGE_BACKEND_MEMORY:-12g}
     depends_on:
       postgres:
         condition: service_healthy

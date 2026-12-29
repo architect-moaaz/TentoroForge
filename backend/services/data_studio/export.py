@@ -14,6 +14,8 @@ import html
 import io
 from typing import Any, Callable
 
+from services import check_browsers
+
 FORMATS = {"pdf": "application/pdf", "png": "image/png",
            # a paged report (plan 2026-12-23 part G): every row to PAGED_MAX, printed for paper
            "paged": "application/pdf",
@@ -173,8 +175,7 @@ def render(html_text: str, fmt: str, *, header: str | None = None, footer: str |
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
-        try:
+        with check_browsers.opened_sync(p) as browser:
             page = browser.new_page(viewport={"width": 1280, "height": 900}, device_scale_factor=2 if fmt == "png" else 1)
             page.set_content(html_text, wait_until="load")
             if fmt == "pdf" and (header or footer):
@@ -189,8 +190,6 @@ def render(html_text: str, fmt: str, *, header: str | None = None, footer: str |
                 return page.pdf(format="A4", landscape=True, print_background=True,
                                 margin={"top": "10mm", "bottom": "10mm", "left": "8mm", "right": "8mm"})
             return page.screenshot(full_page=True, type="png")
-        finally:
-            browser.close()
 
 
 # ── Excel ──────────────────────────────────────────────────────────────────

@@ -86,6 +86,8 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
+from services import check_browsers
+
 logger = logging.getLogger(__name__)
 
 #: A route the app owns as its own URL. §34's other two presentations open over
@@ -346,8 +348,7 @@ async def _shoot(
         groups.setdefault(target.role, []).append(target)
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        try:
+        async with check_browsers.opened(p, headless=True) as browser:
             for role, group in sorted(groups.items()):
                 session = (sessions or {}).get(role) or (sessions or {}).get("")
                 context = await browser.new_context(
@@ -361,8 +362,6 @@ async def _shoot(
                                  timeout_ms=timeout_ms)
                 finally:
                     await context.close()
-        finally:
-            await browser.close()
     return out
 
 
