@@ -7,9 +7,13 @@ it:
   (`fixes.similar`) is tried: if it applies here and passes the same proof, it
   is applied without asking Smith anything.
 * Smith's edits are taken off the live app as a patch the moment its turn
-  ends, so nothing unproven stays live.
+  ends, so nothing unproven stays live. The patch is measured against a copy
+  of the app made just before the turn (`guard`), never against its last
+  commit, and the files are put back byte for byte: work nobody committed stays.
 * The patch is proven on a copy (`proof.prove`): reproduce first, then the fix.
-* Proven, it goes live at once: applied, committed, and watched (`watch`).
+* Proven, it goes live at once: applied, committed, and watched (`watch`). The
+  commit carries only the fix's own lines (`guard.commit_patch`), and nothing is
+  written if a file it touches changed after it was proven.
   Not proven, it is not applied, the errors stay open, and the owner is told why.
 """
 from __future__ import annotations
@@ -19,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from services.learning import fixes, proof, statements, watch
+from services.learning import fixes, guard, proof, statements, watch
 
 logger = logging.getLogger(__name__)
 
@@ -54,23 +58,19 @@ def _prove(output_dir: str, batch: list[dict[str, Any]], patch: str, *, preventi
 
 
 def _commit(output_dir: str, patch: str, message: str) -> tuple[str | None, str]:
-    from services.fix_applier import _commit as commit_paths
-
-    ok, said = proof.apply_patch(output_dir, patch)
-    if not ok:
-        return None, f"the proven fix no longer applies: {said}"
-    files = proof.files_of(patch)
-    commit_paths(output_dir, message, git=True, paths=files)
-    return proof.head(output_dir), ""
+    commit, said = guard.commit_patch(output_dir, patch, message)
+    return commit, ("" if commit else f"the proven fix was not applied: {said}")
 
 
 async def _apply(db, project_id: Any, output_dir: str, batch: list[dict[str, Any]], patch: str,
-                 proven: proof.Proof, *, why: str, before: str | None, from_app: str | None = None,
-                 signatures: list[str] | None = None) -> Outcome:
+                 proven: proof.Proof, *, why: str, before: str | None, touched: dict[str, str | None],
+                 from_app: str | None = None, signatures: list[str] | None = None) -> Outcome:
+    """`touched`: the patch's files as they were when the proof began; any change since, and nothing is written."""
     from services.run_registry import work_in_flight
 
     out = Outcome(files=proof.files_of(patch), proof=proven.as_dict(), from_app=from_app)
-    if work_in_flight(output_dir, ignore_lock=True) or proof.head(output_dir) != before:
+    if (work_in_flight(output_dir, ignore_lock=True) or proof.head(output_dir) != before
+            or guard.fingerprint(output_dir, touched) != touched):
         out.why = "the app changed while the fix was being proven, so it was not applied; the error stays open"
         return out
     label = ("a fix proven in another app" if from_app else f"{len(batch)} error(s)") if batch else \
@@ -92,29 +92,76 @@ async def _apply(db, project_id: Any, output_dir: str, batch: list[dict[str, Any
 async def try_similar(db, project_id: Any, output_dir: str, batch: list[dict[str, Any]], *,
                       org_id: Any = None) -> Outcome | None:
     """A fix proven in another app for the same error, tried here before Smith is asked."""
+    from services.learning import events
+
+    if events.paused():
+        return None
     before = proof.head(output_dir)
     for sig in dict.fromkeys(signature_of(e) for e in batch):
         for fix in await fixes.similar(db, sig, exclude_project=project_id, org_id=org_id):
             ok, _said = proof.apply_patch(output_dir, fix["patch"], check_only=True)
-            if not ok:
+            if not ok or not guard.can_commit(output_dir, fix["patch"])[0]:
                 continue
+            touched = guard.fingerprint(output_dir, proof.files_of(fix["patch"]))
             proven = _prove(output_dir, batch, fix["patch"])
             if proven.passed:
                 return await _apply(db, project_id, output_dir, batch, fix["patch"], proven,
                                     why=fix["why"] or "the fix that worked in another app", before=before,
-                                    from_app=fix["app"])
+                                    touched=touched, from_app=fix["app"])
     return None
 
 
 async def prove_and_apply(db, project_id: Any, output_dir: str, batch: list[dict[str, Any]],
-                          edited_paths: list[str], *, why: str) -> Outcome:
-    """Smith's edits: off the live app, proven on a copy, then applied and watched."""
+                          kept: guard.Guard, *, why: str) -> Outcome:
+    """Smith's edits: off the live app, proven on a copy, then applied and watched.
+
+    `kept` recorded what the heal wrote. Those files are put back as they were
+    before its first write, then the fix (what Smith's turn wrote) is proven.
+    If anything else in the app changed while the heal ran, nothing is applied:
+    those files are left as they are, and so is any of the heal's own files that
+    someone changed after it wrote it.
+    """
     before = proof.head(output_dir)
-    patch = proof.take_patch(output_dir, edited_paths)
+    mine = kept.changed()
+    smiths = [r for r in kept.written("smith") if r in mine]
+    big = kept.unrestorable(mine)
+    try:
+        patch = "" if (big or not smiths) else kept.patch(smiths)
+    except guard.GuardError as exc:
+        patch, big = "", [str(exc)]
+    left = kept.restore([r for r in mine if r not in big]) if mine else []
+    kept.settle()
+    held = kept.others + kept.later + left
+    if kept.unrecorded:
+        return Outcome(files=smiths, why="a write of the heal's could not be recorded, so nothing was applied: what "
+                                         "it recorded was put back, and anything else left as it is")
+    if held:
+        return Outcome(files=smiths, why="the app changed while the heal ran, so nothing was applied: " + "; ".join(
+            f"{r} was {kept.left_why.get(r, 'left as it is')}" for r in held[:3]))
+    if big:
+        return Outcome(files=smiths, why=f"the fix changed a file too big to be taken back, so it was not proven "
+                                         f"and is left as Smith made it: {', '.join(big[:3])}")
+    if not patch:
+        return Outcome(why="no fix produced")
+    ok, said = guard.can_commit(output_dir, patch)
+    if not ok:
+        return Outcome(files=proof.files_of(patch), why=said)
+    touched = guard.fingerprint(output_dir, proof.files_of(patch))
     proven = _prove(output_dir, batch, patch)
     if not proven.passed:
         return Outcome(files=proof.files_of(patch), proof=proven.as_dict(), why=proven.why)
-    return await _apply(db, project_id, output_dir, batch, patch, proven, why=why, before=before)
+    return await _apply(db, project_id, output_dir, batch, patch, proven, why=why, before=before, touched=touched)
+
+
+def put_back(kept: guard.Guard) -> list[str]:
+    """Smith's turn ended without a fix to prove (it asked, or it failed): what the heal wrote is put back,
+    and nothing else. Returns the files left, with the reasons in `kept.left_why`."""
+    if kept.settled:
+        return []
+    mine = kept.changed()
+    left = kept.restore(mine) if mine else []
+    kept.settle()
+    return left + kept.others + kept.later
 
 
 APPLIED = ".forge/learning/heals-applied.json"
@@ -159,14 +206,19 @@ async def apply_learned(db, project_id: Any, output_dir: str, *, tell: Any = Non
             # Already in this app, or this app's files differ: nothing to bring.
             _note_applied(output_dir, sig, f"not tried: {said_}")
             continue
+        ok, said_ = guard.can_commit(output_dir, patch)
+        if not ok:
+            _note_applied(output_dir, sig, f"not tried: {said_}")
+            continue
         before = proof.head(output_dir)
+        touched = guard.fingerprint(output_dir, proof.files_of(patch))
         proven = _prove(output_dir, [], patch, preventive=True)
         if not proven.passed:
             _note_applied(output_dir, sig, f"not applied: {proven.why}")
             done.append(Outcome(files=proof.files_of(patch), proof=proven.as_dict(), why=proven.why))
             continue
         out = await _apply(db, project_id, output_dir, [], patch, proven, why=h.get("why") or "",
-                           before=before, from_app="other apps", signatures=[sig])
+                           before=before, touched=touched, from_app="other apps", signatures=[sig])
         _note_applied(output_dir, sig, "applied" if out.applied else f"not applied: {out.why}")
         if out.applied:
             text = (f"I brought in a fix before this app hit the error it prevents. {h.get('why') or ''}".strip()
@@ -187,8 +239,12 @@ async def apply_learned_everywhere(db, *, now: Any = None) -> dict[str, int]:
     from services.learning.silent import recent_apps
     from services.run_registry import work_in_flight
 
+    from services.flag_profile import is_on
+    from services.learning import events
+
     total = {"apps": 0, "applied": 0}
-    if not fixes.heals():
+    # No route writes a fix into an app while self-heal is off, or while learning is paused.
+    if not is_on("FORGE_SELF_HEAL") or events.paused() or not fixes.heals():
         return total
     for project_id, output_dir in await recent_apps(db, now=now):
         if work_in_flight(output_dir):
