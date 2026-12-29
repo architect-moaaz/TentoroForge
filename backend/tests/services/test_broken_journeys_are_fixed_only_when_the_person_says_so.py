@@ -139,7 +139,7 @@ def test_a_run_can_be_limited_to_some_journeys(monkeypatch, tmp_path):
     (tmp_path / "journeys").mkdir()
     (tmp_path / "journeys" / "driver.spec.ts").write_text("x")
     monkeypatch.setattr(harness, "_wait_for_boot", lambda *a, **k: True)
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(harness.check_browsers, "run", fake_run)
     try:
         harness.run_journey_suite(tmp_path, base_url="http://x", only=["a-b", "c"])
     except RuntimeError:
@@ -479,7 +479,7 @@ def test_the_suite_is_run_with_that_limit(monkeypatch, tmp_path):
     (tmp_path / "journeys" / "driver.spec.ts").write_text("x")
     (tmp_path / "journeys" / "journeys.json").write_text(json.dumps({"journeys": [{}] * 6}))
     monkeypatch.setattr(harness, "_wait_for_boot", lambda *a, **k: True)
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(harness.check_browsers, "run", fake_run)
     with pytest.raises(RuntimeError):
         harness.run_journey_suite(tmp_path, base_url="http://x")
     assert seen["timeout"] == harness.BASE_S + 6 * 2 * harness.PER_JOURNEY_S

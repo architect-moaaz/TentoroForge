@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from services import check_browsers
 from services.proc_compat import tool
 
 
@@ -233,7 +234,7 @@ def run_journey_suite(
     link_node_modules(journeys_dir, cwd)
     pw_cmd, via_cmd = playwright_command(cwd)
     started = time.monotonic()
-    proc = subprocess.run(
+    proc = check_browsers.run(
         [
             *pw_cmd,
             "--config", str(journeys_dir / "playwright.config.ts"),
@@ -241,8 +242,6 @@ def run_journey_suite(
         ],
         cwd=cwd,
         env={**_env(), **extra},
-        capture_output=True,
-        text=True,
         timeout=suite_timeout_s(journeys_dir, target),
     )
     duration_ms = int((time.monotonic() - started) * 1000)

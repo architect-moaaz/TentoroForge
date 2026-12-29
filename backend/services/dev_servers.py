@@ -16,7 +16,8 @@ So every server is written down here — one small file per process group, in a
 directory every worker and every checkout on the machine shares — and a reaper
 in each worker ends:
 
-  * a server whose owner process is gone: nothing will ever use or stop it;
+  * a server whose owner process is gone: nothing will ever use or stop it
+    (a check's browser is written down here too, for the same end);
   * a Preview nobody has opened for `PREVIEW_IDLE_S`;
   * the least recently used Previews beyond `MAX_PREVIEWS`.
 
@@ -164,6 +165,38 @@ MAX_TRIALS = int(os.environ.get("FORGE_MAX_TRIAL_SERVERS") or 2)
 SLOT_WAIT_S = float(os.environ.get("FORGE_TRIAL_SLOT_WAIT_S") or 900)
 
 
+#: FREE MEMORY A CHECK WAITS FOR. A place being free says how many checks run,
+#: not what else the machine holds: with every rule above kept, forge-v3 went
+#: down to 450 MB (2026-12-29). A server for trying an app starts once this
+#: much is free, in MB (0: never wait), and never asks for more than
+#: `FREE_SHARE` of the machine, so a small one can still check its apps.
+TRIAL_FREE_MB = int(os.environ.get("FORGE_TRIAL_FREE_MB") or 2048)
+FREE_SHARE = 0.15
+
+
+def memory_mb() -> tuple[int, int] | None:
+    """(available, total) memory of the machine in MB; None where it cannot
+    be read (no /proc: a laptop), and then nothing waits for it."""
+    try:
+        text = Path("/proc/meminfo").read_text()
+        found = {k: int(v.split()[0]) // 1024 for k, v in
+                 (line.split(":", 1) for line in text.splitlines() if ":" in line)
+                 if k in ("MemAvailable", "MemTotal")}
+        return found["MemAvailable"], found["MemTotal"]
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
+
+
+def short_of_memory(need_mb: int) -> int | None:
+    """The MB available when that is less than a check needing `need_mb` may
+    start with; None when there is enough, or it cannot be told."""
+    seen = memory_mb() if need_mb > 0 else None
+    if seen is None:
+        return None
+    free, total = seen
+    return free if free < min(need_mb, int(total * FREE_SHARE)) else None
+
+
 def capped_env(env: dict[str, str], *, heap_mb: int | None = None) -> dict[str, str]:
     """`env` with the dev server's heap cap in `NODE_OPTIONS` (one already
     there is kept). `heap_mb` names the cap; a Preview's by default."""
@@ -175,7 +208,7 @@ def capped_env(env: dict[str, str], *, heap_mb: int | None = None) -> dict[str, 
 
 
 class SlotUnavailable(RuntimeError):
-    """Every slot for trying an app stayed taken for the whole wait."""
+    """Every slot stayed taken, or the machine short of memory, for the whole wait."""
 
 
 def _try_lock(fh: Any) -> bool:
@@ -217,40 +250,61 @@ class TrialSlot:
 
     A lock file per slot in the directory every worker shares, held with
     `flock`: released when it is let go, and by the kernel when the process
-    holding it dies — a worker killed mid-trial never strands a slot."""
+    holding it dies — a worker killed mid-trial never strands a slot.
 
-    def __init__(self, *, wait_s: float | None = None, slots: int | None = None, on_wait: Any = None):
+    With a place in hand it also waits for free memory (`need_mb`), so those
+    behind it do not all start on the same free gigabyte. `name` is another
+    kind of place, counted apart (`services.check_browsers`)."""
+
+    def __init__(self, *, wait_s: float | None = None, slots: int | None = None, on_wait: Any = None,
+                 name: str = "trial-slot", need_mb: int | None = None, what: str = "apps were already being tried"):
         self.wait_s = SLOT_WAIT_S if wait_s is None else wait_s
         self.slots = max(1, MAX_TRIALS if slots is None else slots)
+        self.name = name
+        self.need_mb = TRIAL_FREE_MB if need_mb is None else need_mb
+        self.what = what
         self._fh: Any = None
         #: Called as `on_wait(slots, seconds_waited)` when every place is taken, then again each minute: how a person
         #: in the line is told they are waiting and not stuck.
         self.on_wait = on_wait
+
+    def _take(self) -> int | None:
+        for i in range(self.slots):
+            fh = open(DIR / f"{self.name}-{i}.lock", "a+")  # noqa: SIM115 — held until release
+            if _try_lock(fh):
+                self._fh = fh
+                return i
+            fh.close()
+        return None
 
     def acquire(self) -> int:
         DIR.mkdir(parents=True, exist_ok=True)
         started = time.monotonic()
         deadline = started + self.wait_s
         told = -1.0
-        while True:
-            for i in range(self.slots):
-                fh = open(DIR / f"trial-slot-{i}.lock", "a+")  # noqa: SIM115 — held until release
-                if not _try_lock(fh):
-                    fh.close()
-                    continue
-                self._fh = fh
-                return i
-            waited = time.monotonic() - started
-            if self.on_wait is not None and (told < 0 or waited - told >= 60):
-                told = waited
-                try:
-                    self.on_wait(self.slots, waited)
-                except Exception:  # noqa: BLE001 - telling someone they wait never stops the wait
-                    pass
-            if time.monotonic() >= deadline:
-                raise SlotUnavailable(f"{self.slots} apps were already being tried for the whole "
-                                      f"{self.wait_s:.0f}s wait")
-            time.sleep(2)
+        mine: int | None = None
+        try:
+            while True:
+                if mine is None:
+                    mine = self._take()
+                free = None if mine is None else short_of_memory(self.need_mb)
+                if mine is not None and free is None:
+                    return mine
+                waited = time.monotonic() - started
+                if self.on_wait is not None and (told < 0 or waited - told >= 60):
+                    told = waited
+                    try:
+                        self.on_wait(self.slots, waited)
+                    except Exception:  # noqa: BLE001 - telling someone they wait never stops the wait
+                        pass
+                if time.monotonic() >= deadline:
+                    raise SlotUnavailable(
+                        f"{self.slots} {self.what} for the whole {self.wait_s:.0f}s wait" if mine is None else
+                        f"the machine was short of memory ({free} MB free) for the whole {self.wait_s:.0f}s wait")
+                time.sleep(2)
+        except BaseException:
+            self.release()
+            raise
 
     def release(self) -> None:
         if self._fh is not None:

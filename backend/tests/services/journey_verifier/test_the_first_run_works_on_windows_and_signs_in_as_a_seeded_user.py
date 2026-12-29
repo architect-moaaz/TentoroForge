@@ -42,7 +42,7 @@ def test_the_runner_starts_the_resolved_npx_not_a_bare_name(tmp_path, monkeypatc
         seen["argv"] = argv
         return SimpleNamespace(stdout="", stderr="", returncode=1)
 
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(harness.check_browsers, "run", fake_run)
     harness.run_journey_suite(tmp_path, base_url="http://localhost:3000")
 
     # Resolved, never a bare name (a bare "npx" raises WinError 2): Playwright's own program under Node when it is

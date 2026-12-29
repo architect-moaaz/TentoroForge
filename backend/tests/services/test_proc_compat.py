@@ -96,7 +96,7 @@ def test_screenshot_output_with_non_ascii_text_is_read_as_utf8(tmp_path, monkeyp
         seen.update(kw)
         return sp.CompletedProcess(argv, 1, stdout=None, stderr=None)   # what the broken decode produced
 
-    monkeypatch.setattr(page_review.subprocess, "run", fake_run)
+    monkeypatch.setattr("services.check_browsers.run", fake_run)
     monkeypatch.setattr(page_review, "_playwright_modules", lambda: tmp_path)
     monkeypatch.setattr(page_review, "_link_node_modules", lambda modules, link: link.mkdir())
     app = type("A", (), {"base": "http://127.0.0.1:1"})()

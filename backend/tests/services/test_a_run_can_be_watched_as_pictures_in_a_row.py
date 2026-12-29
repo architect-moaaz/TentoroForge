@@ -56,7 +56,7 @@ def test_the_run_is_given_the_folder(monkeypatch, tmp_path):
     (tmp_path / "journeys").mkdir()
     (tmp_path / "journeys" / "driver.spec.ts").write_text("x")
     monkeypatch.setattr(harness, "_wait_for_boot", lambda *a, **k: True)
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(harness.check_browsers, "run", fake_run)
     with pytest.raises(RuntimeError):
         harness.run_journey_suite(tmp_path, base_url="http://x", frames_dir=tmp_path / "f")
     assert seen["JOURNEY_FRAMES_DIR"] == str(tmp_path / "f")
@@ -71,7 +71,7 @@ def test_without_a_folder_the_run_has_no_picture_setting(monkeypatch, tmp_path):
     (tmp_path / "journeys").mkdir()
     (tmp_path / "journeys" / "driver.spec.ts").write_text("x")
     monkeypatch.setattr(harness, "_wait_for_boot", lambda *a, **k: True)
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(harness.check_browsers, "run", fake_run)
     monkeypatch.delenv("JOURNEY_FRAMES_DIR", raising=False)
     with pytest.raises(RuntimeError):
         harness.run_journey_suite(tmp_path, base_url="http://x")
@@ -357,7 +357,7 @@ def test_the_run_is_told_where_the_note_is(monkeypatch, tmp_path):
     (tmp_path / "journeys").mkdir()
     (tmp_path / "journeys" / "driver.spec.ts").write_text("x")
     monkeypatch.setattr(harness, "_wait_for_boot", lambda *a, **k: True)
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(harness.check_browsers, "run", fake_run)
     with pytest.raises(RuntimeError):
         harness.run_journey_suite(tmp_path, base_url="http://x")
     assert seen["JOURNEY_CREDS_FILE"] == str(tmp_path / "journeys" / harness.CREDS_FILE)
