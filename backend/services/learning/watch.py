@@ -101,7 +101,7 @@ async def check(db, *, now: datetime | None = None,
     from services.learning.signatures import for_runtime_error
 
     now = _aware(now) if now else datetime.now(timezone.utc)
-    out = {"reverted": 0, "kept": 0, "watching": 0}
+    out = {"reverted": 0, "kept": 0, "watching": 0, "held": 0}
     watching = (await db.execute(select(LearningWatch).where(LearningWatch.status == "watching"))).scalars().all()
     for w in watching:
         project = await db.get(Project, w.project_id) if w.project_id else None
@@ -114,8 +114,26 @@ async def check(db, *, now: datetime | None = None,
                  in set(w.signatures)]
         near = [r for r in fresh if _touches(r.source_file, w.files)]
         if (again or near) and output_dir:
-            ok, said = reverter(output_dir, w.commit)
             why = ("the same error came back" if again else "a new error appeared in a file it changed")
+            kept = events.kept_by_hand(output_dir)
+            if kept:
+                # Taking the fix back out is a write too: it is left in, and the owner is told.
+                w.status, w.ended_at = "held", now
+                w.reason = f"{why}, but {kept}: the fix is left in, to take out by hand"
+                for exc_id in w.exception_ids:
+                    row = next((r for r in rows if str(r.id) == exc_id), None)
+                    if row is not None:
+                        row.status = RuntimeExceptionStatus.open
+                        row.resolution_summary = f"The fix should come out: {w.reason}."
+                events.record("heal.held", output_dir=output_dir, project_id=w.project_id, outcome="held",
+                              payload={"commit": w.commit, "why": why, "signatures": w.signatures, "watch": str(w.id)})
+                await tell(w.project_id,
+                           f"My fix ({w.commit[:8]}) should come out: {why} after it went live. But {kept}, so I "
+                           f"left it in. Take it out by hand.",
+                           {"self_heal_watch": True, "status": w.status, "commit": w.commit, "reason": w.reason})
+                out["held"] += 1
+                continue
+            ok, said = reverter(output_dir, w.commit)
             w.status, w.ended_at = ("reverted" if ok else "revert_failed"), now
             w.reason = why if ok else f"{why}, and the revert did not apply: {said}"
             for exc_id in w.exception_ids:
@@ -161,6 +179,9 @@ async def undo(db, project_id: Any, commit: str, *, by: str,
     project = await db.get(Project, project_id)
     if project is None or not project.output_dir:
         return {"ok": False, "why": "no such app"}
+    kept = events.kept_by_hand(project.output_dir)
+    if kept:
+        return {"ok": False, "why": f"{kept}: take the fix out by hand"}
     ok, said = reverter(project.output_dir, commit)
     if not ok:
         return {"ok": False, "why": said or "the undo did not apply"}

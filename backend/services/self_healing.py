@@ -120,6 +120,11 @@ async def _heal_application(project_id: uuid.UUID) -> dict:
         output_dir = await _output_dir_of(project_id)
         if not output_dir:
             return {"status": "skipped", "reason": "project missing or no output_dir"}
+        kept = _learning.kept_by_hand(output_dir)
+        if kept:
+            # Before Smith is asked: no turn of the heal writes into an app kept by hand. Its errors stay open, saying why.
+            await _say_kept_by_hand(project_id, kept)
+            return {"status": "deferred", "reason": f"{kept}; the app's errors stay open"}
         if not await _wait_until_idle(output_dir):
             return {"status": "deferred", "reason": "the application stayed busy; its errors stay open"}
         if _turns_left(project_id) <= 0:
@@ -145,6 +150,19 @@ async def _heal_application(project_id: uuid.UUID) -> dict:
                 await _mark_exception(b["id"], status=RuntimeExceptionStatus.open, summary=str(exc)[:2000])
             return {"status": "deferred", "reason": str(exc)}
     return out
+
+
+async def _say_kept_by_hand(project_id: uuid.UUID, kept: str) -> None:
+    """The app's open errors keep their status and say why no heal takes them."""
+    said = f"Not repaired: {kept}. Fix it by hand."
+    async with async_session() as db:
+        rows = (await db.execute(select(RuntimeException).where(
+            RuntimeException.project_id == project_id,
+            RuntimeException.status == RuntimeExceptionStatus.open,
+        ))).scalars().all()
+        for row in rows:
+            row.resolution_summary = said
+        await db.commit()
 
 
 async def _output_dir_of(project_id: uuid.UUID) -> str | None:

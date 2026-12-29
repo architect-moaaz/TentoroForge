@@ -68,7 +68,14 @@ async def _apply(db, project_id: Any, output_dir: str, batch: list[dict[str, Any
     """`touched`: the patch's files as they were when the proof began; any change since, and nothing is written."""
     from services.run_registry import work_in_flight
 
+    from services.learning import events
+
     out = Outcome(files=proof.files_of(patch), proof=proven.as_dict(), from_app=from_app)
+    kept = events.kept_by_hand(output_dir)
+    if kept:
+        # The one place a fix is written: every route to it (a heal, a fix from another app, a learned fix) stops here.
+        out.why = f"{kept}; the error stays open"
+        return out
     if (work_in_flight(output_dir, ignore_lock=True) or proof.head(output_dir) != before
             or guard.fingerprint(output_dir, touched) != touched):
         out.why = "the app changed while the fix was being proven, so it was not applied; the error stays open"
@@ -94,7 +101,8 @@ async def try_similar(db, project_id: Any, output_dir: str, batch: list[dict[str
     """A fix proven in another app for the same error, tried here before Smith is asked."""
     from services.learning import events
 
-    if events.paused():
+    if events.paused() or events.kept_by_hand(output_dir):
+        # Even its checks (applying the fix "check only") write into the app's history.
         return None
     before = proof.head(output_dir)
     for sig in dict.fromkeys(signature_of(e) for e in batch):
@@ -195,7 +203,12 @@ async def apply_learned(db, project_id: Any, output_dir: str, *, tell: Any = Non
     compile, and break nothing that worked, on a copy first; then it is applied
     and watched like any other heal. Each is tried once per app.
     """
-    done = []
+    from services.learning import events
+
+    done: list[Outcome] = []
+    if events.kept_by_hand(output_dir):
+        # Not tried, and not noted in the app either.
+        return done
     seen = _applied(output_dir)
     for h in fixes.heals(with_patch=True):
         sig, patch = h.get("signature"), h.get("patch") or ""
@@ -247,7 +260,7 @@ async def apply_learned_everywhere(db, *, now: Any = None) -> dict[str, int]:
     if not is_on("FORGE_SELF_HEAL") or events.paused() or not fixes.heals():
         return total
     for project_id, output_dir in await recent_apps(db, now=now):
-        if work_in_flight(output_dir):
+        if work_in_flight(output_dir) or events.kept_by_hand(output_dir):
             continue
         try:
             async with applock.hold(output_dir, "learned heal", wait_s=0):
