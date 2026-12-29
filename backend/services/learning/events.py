@@ -483,7 +483,11 @@ async def erase_org(db, org_id: Any) -> int:
 
 
 async def _step(db, name: str, fn: Callable[[], Any]) -> None:
-    """One scheduled step: committed on its own, so one that fails never skips the rest."""
+    """One scheduled step: committed on its own, so one that fails never skips the rest.
+    Not run while the loop is paused."""
+    if paused():
+        logger.info("[learning] paused: %s not run", name)
+        return
     try:
         await fn()
         await db.commit()
@@ -494,23 +498,61 @@ async def _step(db, name: str, fn: Callable[[], Any]) -> None:
         await db.rollback()
 
 
+#: On the volume: when each scheduled step last ran, so a restart does not run them again.
+SCHEDULE = "schedule.json"
+#: Its presence pauses the loop before its next step, with no restart: `touch <learning dir>/paused`.
+#: Heals and learned fixes do not write to any app while it is there.
+PAUSED = "paused"
+def paused() -> bool:
+    return (home() / PAUSED).exists()
+
+
+def _schedule() -> dict[str, str]:
+    try:
+        return json.loads((home() / SCHEDULE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _ran(step: str, when: str) -> None:
+    doc = _schedule()
+    doc[step] = when
+    path = home() / SCHEDULE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 async def watch_forever(interval_s: float = 60.0) -> None:
     """Flush every minute; check fixes being watched every five.
     Every hour: sort changes, recount patterns, relearn taste, move a staged release on.
     Once a day: age out, turn the day's candidate patterns into lessons, replay, look for
     silent faults, apply learned fixes, read Forge's own history.
     Once a week: recheck scopes, rebuild reference patterns, retire, check the reviewer
-    for drift, and conclude experiments."""
+    for drift, and conclude experiments.
+
+    One worker runs this loop (`services.leader.run_when_leading`). When each
+    step last ran is kept on the volume (`SCHEDULE`), so a restart or a cutover
+    does not run the day's or the week's steps again. `PAUSED` is read before
+    every step, so even a long daily pass stops at the next one."""
     from database import async_session
 
-    last_aged = None
-    last_counted = None
-    last_week = None
+    started = False
     last_watched = 0.0
     while True:
         try:
             async with async_session() as db:
                 await flush_quietly(db)
+                if not started:
+                    from services.learning import guard, proof
+
+                    # What a stopped backend left: heals put back or finished, copies removed.
+                    await asyncio.to_thread(guard.recover)
+                    await asyncio.to_thread(proof.sweep_copies)
+                    started = True
+                if paused():
+                    raise _Skip
                 from services.learning import (experiments, fixes, forge_dev, heal, iterations, overlays,
                                                patterns, pipeline, reference, replay, retire, reviewer, rollout,
                                                scopes, silent, watch)
@@ -518,10 +560,13 @@ async def watch_forever(interval_s: float = 60.0) -> None:
                 if time.monotonic() - last_watched >= 300:
                     await _step(db, "watch", lambda: watch.check(db))
                     last_watched = time.monotonic()
-                today = _now().date()
-                hour = _now().replace(minute=0, second=0, microsecond=0)
-                week = today.isocalendar()[:2]
-                if last_counted != hour:
+                ran = _schedule()
+                today = _now().date().isoformat()
+                hour = _now().replace(minute=0, second=0, microsecond=0).isoformat()
+                week = "%d-W%02d" % _now().date().isocalendar()[:2]
+                if ran.get("hourly") != hour:
+                    _ran("hourly", hour)
+
                     async def hourly() -> None:
                         await iterations.label_pending(db)
                         await flush_quietly(db)
@@ -530,8 +575,10 @@ async def watch_forever(interval_s: float = 60.0) -> None:
 
                     await _step(db, "hourly counts", hourly)
                     await _step(db, "rollout", lambda: rollout.advance(db))
-                    last_counted = hour
-                if last_aged != today:
+                if ran.get("daily") != today:
+                    # Marked before it runs: a step that stops the worker is not run again on the next start.
+                    _ran("daily", today)
+
                     async def aged() -> None:
                         kept = await pipeline.evidence_kept(db)
                         await age_out(db, keep_evidence=lambda: kept)
@@ -549,16 +596,21 @@ async def watch_forever(interval_s: float = 60.0) -> None:
                     from services.learning import code_merge
 
                     await _step(db, "code merges", lambda: code_merge.consider_open(db))
-                    last_aged = today
-                if last_week != week:
+                if ran.get("weekly") != week:
+                    _ran("weekly", week)
                     await _step(db, "scopes", lambda: scopes.recheck(db))
                     await _step(db, "reference patterns", lambda: reference.rebuild(db))
                     await _step(db, "retire", lambda: retire.weekly(db))
                     await _step(db, "reviewer drift", lambda: reviewer.drift_check(db))
                     await _step(db, "experiments", lambda: experiments.conclude(db))
-                    last_week = week
         except asyncio.CancelledError:
             raise
+        except _Skip:
+            pass
         except Exception:  # noqa: BLE001
             logger.warning("[learning] watch pass failed", exc_info=True)
         await asyncio.sleep(interval_s)
+
+
+class _Skip(Exception):
+    """The loop is paused."""

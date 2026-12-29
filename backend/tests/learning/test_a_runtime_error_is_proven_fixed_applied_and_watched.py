@@ -3,7 +3,7 @@ watched; a fix that brings the error back is undone on its own; the same
 error in a second app is fixed from the first app's proven fix without asking
 Smith; and a fix nobody can show is needed is never applied.
 
-The copy is real (`proof.CopyRunner` copies the app at its last commit); only
+The copy is real (`proof.CopyRunner` copies the app as it is on disk); only
 "trying" the failing action is stood in for: it fails while the code says BUG.
 """
 import subprocess
@@ -259,3 +259,19 @@ async def test_a_fix_kept_in_two_apps_reaches_a_third_before_it_fails(test_db, a
     assert told and told[0]["watch"]["undo"] and told[0]["commit"] == out.commit
     async with async_session() as db:
         assert await heal.apply_learned(db, pid3, str(third)) == []  # once per app
+
+
+@pytest.mark.asyncio
+async def test_with_no_room_for_a_proof_copy_smith_is_not_asked(test_db, auth_client, org_id, tmp_path, smith,
+                                                                monkeypatch):
+    """A fix is applied only once proven on a copy: with no disk for the copy, the heal waits, the error stays open
+    and nothing is spent on a turn whose fix would be put back."""
+    out = _app(tmp_path, "shop")
+    built = proof.head(out)
+    pid, exc_id = await _project(auth_client, org_id, out)
+    monkeypatch.setattr(proof, "DISK_FLOOR_GB", 10**6)
+    result = await _heal(pid)
+    assert result["status"] == "deferred" and "not enough disk for a copy" in result["reason"], result
+    assert smith.calls == [] and _Runner.tries == []
+    assert await _status(exc_id) == "open"
+    assert proof.head(out) == built and (out / FILE).read_text() != smith.fix

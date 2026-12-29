@@ -112,6 +112,10 @@ async def invoke_smith_on_exception(
 
 async def _heal_application(project_id: uuid.UUID) -> dict:
     out: dict = {"status": "skipped", "reason": "nothing open"}
+    from services.learning import events as _learning
+    if _learning.paused():
+        # Learning is paused on this host (`learning.events.PAUSED`): no heal writes to any app; errors stay open.
+        return {"status": "deferred", "reason": "learning is paused; the app's errors stay open"}
     for _ in range(_ROUNDS):
         output_dir = await _output_dir_of(project_id)
         if not output_dir:
@@ -120,6 +124,12 @@ async def _heal_application(project_id: uuid.UUID) -> dict:
             return {"status": "deferred", "reason": "the application stayed busy; its errors stay open"}
         if _turns_left(project_id) <= 0:
             return {"status": "rate_limited", "reason": f"{_MAX_HEAL_TURNS_PER_HOUR} heal turns in the last hour"}
+        # A HEAL IS APPLIED ONLY ONCE PROVEN ON A COPY (`learning.proof`). With no room for that copy, Smith is not
+        # asked: a fix that could not be proven would be put back, and the turn spent for nothing.
+        from services.learning import proof as _proof
+        no_room = await asyncio.to_thread(_proof.no_room, output_dir)
+        if no_room:
+            return {"status": "deferred", "reason": f"{no_room}; the app's errors stay open"}
         batch = await _claim_open_errors(project_id)
         if not batch:
             break
@@ -224,6 +234,34 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
                                   {"answer": "The same error was fixed in another app; that fix was proven here "
                                              "on a copy and applied.", "edited_paths": borrowed.files})
 
+    # WHAT THE HEAL WRITES IS RECORDED AS IT WRITES IT (`learning.guard`): only
+    # those files are ever put back, removed or committed, so a file nobody has
+    # committed, or one someone else changes meanwhile, is never lost to a heal.
+    # What a stopped heal left is put back first, by its record.
+    from services.learning import guard as _guard
+    try:
+        _guard.recover(output_dir)
+        kept = await asyncio.to_thread(_guard.Guard.take, output_dir)
+    except Exception as exc:  # noqa: BLE001 — Smith is not asked without a way back
+        logger.exception("[self-heal] could not keep a copy of the app before the heal")
+        for exc_id in exc_ids:
+            await _mark_exception(exc_id, status=RuntimeExceptionStatus.open,
+                                  summary=f"Not healed: the app could not be copied first ({exc!r}).")
+        return {"status": "error", "reason": f"no copy of the app before the heal: {exc}"[:400]}
+    try:
+        return await _heal_turn(proj_id, output_dir, batch, exc_ids, prompt, snapshot, in_progress_conv_id, kept)
+    finally:
+        try:
+            _heal.put_back(kept)  # nothing once the proof has put the turn's changes back
+            kept.close()
+        except Exception:  # noqa: BLE001 — kept for `recover` on the next start
+            logger.exception("[self-heal] could not put the app back; its copy is kept for the next start")
+            kept.close(keep=True)
+
+
+async def _heal_turn(proj_id: uuid.UUID, output_dir: str, batch: list[dict], exc_ids: list, prompt: str,
+                     snapshot: dict, in_progress_conv_id: Any, kept: Any) -> dict:
+    from services.learning import heal as _heal
     from services.smith4.platform import smith_result as _smith_turn
     try:
         # The crash is the ask. The loop reads the page or workflow the
@@ -237,10 +275,11 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
         from services.build_usage import acting
         with acting(org=await _org_of(proj_id)):
             from services.blueprint.run_ledger import with_ledger
-            smith_result = await asyncio.to_thread(
-                with_ledger, output_dir, "heal", _smith_turn, str(proj_id), output_dir, prompt_with_anchors,
-                commit=False, unattended=True,
-            )
+            with kept.recording("smith"):  # what the turn writes is recorded as it writes it
+                smith_result = await asyncio.to_thread(
+                    with_ledger, output_dir, "heal", _smith_turn, str(proj_id), output_dir, prompt_with_anchors,
+                    commit=False, unattended=True,
+                )
     except Exception as exc:  # noqa: BLE001
         logger.exception("[self-heal] Smith crashed")
         for exc_id in exc_ids:
@@ -250,7 +289,6 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
             )
         return {"status": "error", "reason": str(exc)[:400]}
 
-    edited_paths = smith_result.get("edited_paths") or []
     answer = smith_result.get("answer")
     diagnosis = smith_result.get("diagnosis")
 
@@ -259,13 +297,15 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
     # fail-then-pass on a copy, compile, and break no statement that held; then
     # it is committed (only what the heal touched, register SX-3) and watched.
     outcome = _heal.Outcome(why="no fix produced")
-    if edited_paths and not smith_result.get("question"):
+    if not smith_result.get("question"):
         try:
-            from services.post_generate_fixes import apply_post_generate_fixes
-            apply_post_generate_fixes(output_dir)
+            if kept.written("smith"):
+                from services.post_generate_fixes import apply_post_generate_fixes
+                with kept.recording("pass"):  # only what the pass writes itself is the heal's
+                    apply_post_generate_fixes(output_dir)
             async with async_session() as db:
                 outcome = await _heal.prove_and_apply(
-                    db, proj_id, output_dir, batch, list(edited_paths),
+                    db, proj_id, output_dir, batch, kept,
                     why=str(answer or (diagnosis or {}).get("explanation") or ""))
                 await db.commit()
             logger.info("[self-heal] proof=%s applied=%s commit=%s", outcome.proof.get("passed"),
@@ -273,10 +313,9 @@ async def _heal_batch(project_id: uuid.UUID, output_dir: str, batch: list[dict])
         except Exception as exc:  # noqa: BLE001
             logger.exception("[self-heal] proof or apply failed")
             outcome = _heal.Outcome(why=f"the proof could not run: {exc}")
-    elif edited_paths:
+    else:
         # Smith asked instead of finishing: what it changed is unproven, so it does not stay live.
-        from services.learning.proof import take_patch
-        take_patch(output_dir, list(edited_paths))
+        _heal.put_back(kept)
     return await _finish_heal(proj_id, output_dir, batch, in_progress_conv_id, outcome, smith_result)
 
 

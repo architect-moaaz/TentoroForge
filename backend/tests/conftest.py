@@ -209,6 +209,13 @@ def _own_app_register(tmp_path, monkeypatch):
     # The learning stream spools under its own folder per test: a shared one
     # would hand one test's events to the next test's flush.
     monkeypatch.setenv("FORGE_LEARNING_DIR", str(tmp_path / "learning"))
+    # A proof copy keeps 12 GB free on the host; a test's copies are a few kilobytes, so the laptop's free disk
+    # is not what decides whether a test's heal is proven (a test of the floor sets its own).
+    try:
+        from services.learning import proof as _proof
+        monkeypatch.setattr(_proof, "DISK_FLOOR_GB", 0.0)
+    except Exception:  # noqa: BLE001 — a test run without the learning package
+        pass
 
 
 @pytest_asyncio.fixture
