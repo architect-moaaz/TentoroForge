@@ -90,7 +90,9 @@ def translate_words(output_dir: str, tag: str = "", *, client: Any = None, reaso
         asked = set(words)
         got = {str(w.get("source")): str(w.get("text") or "").strip() for w in body.get("words") or []
                if isinstance(w, dict)}
-        return t, {k: v for k, v in got.items() if k in asked and v}, ""
+        from services.blueprint.languages import keeps_places
+        # A sentence's places kept, or it is left for the next sweep (`<Sentence>` would not show it).
+        return t, {k: v for k, v in got.items() if k in asked and v and keeps_places(k, v)}, ""
 
     jobs = [(t, left[i:i + BATCH]) for t in tags for left in [untranslated(output_dir, svc.doc, t)]
             for i in range(0, len(left), BATCH)]

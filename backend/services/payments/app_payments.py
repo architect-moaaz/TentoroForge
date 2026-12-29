@@ -545,6 +545,22 @@ def install_runtime(app_root: str | Path, doc: dict | None = None) -> list[str]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
         changed.append(rel)
+    # WHAT THE PAGES SAY THEIR WORDS WITH (`@/sdk/i18n`'s `<Sentence>`, `@/sdk/words`' `toShow`, review of #98):
+    # the platform's own SDK files, written with the pages that import them, or an app given payments outside a
+    # Smith sync (which brings the whole SDK) would not compile; `i18n` reads the app's languages module.
+    from services.blueprint.languages import ensure_languages_module
+    sdk = Path(_TEMPLATE_DIR).parents[0] / "app-foundation" / "src" / "sdk"
+    for name in ("words.ts", "i18n.tsx"):
+        src, dst = sdk / name, root / "src" / "sdk" / name
+        try:
+            if not src.is_file() or (dst.is_file() and dst.read_bytes() == src.read_bytes()):
+                continue
+        except OSError:
+            pass
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        changed.append(f"src/sdk/{name}")
+    changed += ensure_languages_module(root, doc)
     # THE APP'S CURRENCY, which the library falls back to (`@/lib/money`). A
     # build writes it; an app from before that has none, and a bundler refuses
     # an import it cannot resolve, inside a try or not.

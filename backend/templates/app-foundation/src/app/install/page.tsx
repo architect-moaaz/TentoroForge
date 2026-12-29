@@ -5,6 +5,7 @@ import * as React from "react";
 import { QRCode } from "@tentoroforge/library";
 import { InstallButton, isInstalled, isIOS } from "@/components/PwaRegister";
 import { MOBILE } from "@/lib/mobile";
+import { Sentence } from "@/sdk/i18n";
 
 export default function InstallPage() {
   const [address, setAddress] = React.useState("");
@@ -41,14 +42,15 @@ export default function InstallPage() {
             <ol className="list-decimal space-y-2 pl-5 text-foreground">
               <li>Open this page in Safari.</li>
               <li>Tap the Share button.</li>
-              <li>Choose <strong>Add to Home Screen</strong>.</li>
+              <li><Sentence text="Choose {action}." action={<strong><Sentence text="Add to Home Screen" /></strong>} /></li>
             </ol>
           ) : (
             <div className="space-y-3">
               <InstallButton className="min-h-11 rounded-full bg-accent px-6 text-sm font-medium text-white" />
               <p className="text-sm text-muted-foreground">
-                No Install button? Open your browser&apos;s menu and choose <strong>Install app</strong> or{" "}
-                <strong>Add to Home screen</strong>.
+                <Sentence text="No Install button? Open your browser's menu and choose {install} or {add}."
+                  install={<strong><Sentence text="Install app" /></strong>}
+                  add={<strong><Sentence text="Add to Home screen" /></strong>} />
               </p>
             </div>
           )}

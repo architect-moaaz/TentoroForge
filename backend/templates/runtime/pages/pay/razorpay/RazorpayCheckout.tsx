@@ -5,6 +5,7 @@
  * closed window is not a failure: the payer can open it again. Forge runtime.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toShow } from "@/sdk/words";
 
 declare global { interface Window { Razorpay?: any } }
 
@@ -17,7 +18,7 @@ function load(src: string = SCRIPT): Promise<void> {
     const s = document.createElement("script");
     s.src = src; s.async = true;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Razorpay's checkout could not be loaded. Check your connection and try again."));
+    s.onerror = () => reject(new Error(toShow("Razorpay's checkout could not be loaded. Check your connection and try again.")));
     document.body.appendChild(s);
   });
 }
@@ -35,7 +36,7 @@ export function RazorpayCheckout(p: { keyId: string; appName?: string; script?: 
         body: JSON.stringify({ ...(p.kind === "subscription" ? { subscription: p.id } : { payment: p.id }), ...answer }) });
       const j = await r.json().catch(() => ({}));
       if (j?.redirect) { window.location.assign(j.redirect); return; }
-      throw new Error(j?.error || "The payment could not be confirmed.");
+      throw new Error(j?.error || toShow("The payment could not be confirmed."));
     } catch (e) {
       setSaid((e as Error).message); setState("failed");
     }
@@ -55,7 +56,7 @@ export function RazorpayCheckout(p: { keyId: string; appName?: string; script?: 
         modal: { ondismiss: () => setState((s) => (s === "confirming" ? s : "closed")) },
       });
       rzp.on("payment.failed", (resp: any) => {
-        setSaid(resp?.error?.description || "The payment did not go through. You can try again.");
+        setSaid(resp?.error?.description || toShow("The payment did not go through. You can try again."));
       });
       rzp.open();
       setState("open");

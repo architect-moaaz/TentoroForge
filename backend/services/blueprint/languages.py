@@ -83,6 +83,16 @@ def respelled(table: dict) -> dict:
     return out
 
 
+_PLACE = re.compile(r"\{(\w+)\}")
+
+
+def keeps_places(source: str, text: str) -> bool:
+    """A translation of "If {email} has an account" keeps `{email}`: a
+    `<Sentence>` puts the value there, and one that lost or renamed a place is
+    not shown (`@/sdk/i18n`), so it is not saved either."""
+    return sorted(_PLACE.findall(source)) == sorted(_PLACE.findall(text))
+
+
 def script_fonts(doc: dict) -> dict[str, str]:
     """`{base language: font family}` for the languages that need one."""
     return {base(t): SCRIPT_FONTS[base(t)] for t in languages(doc) if base(t) in SCRIPT_FONTS}
@@ -286,5 +296,5 @@ def page_rule(doc: dict) -> str:
 
 
 __all__ = ["SCRIPT_FONTS", "base", "languages", "script_fonts", "project_languages", "project_script_fonts",
-           "fonts_import", "script_rules", "jsx_decoded", "respelled", "ensure_languages_module",
+           "fonts_import", "script_rules", "jsx_decoded", "respelled", "keeps_places", "ensure_languages_module",
            "page_rule"]

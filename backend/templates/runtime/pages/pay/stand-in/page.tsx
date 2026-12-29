@@ -9,6 +9,8 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { liveSide } from "@/lib/payments";
+import { Sentence } from "@/sdk/i18n";
+import { toShow } from "@/sdk/words";
 
 export const dynamic = "force-dynamic";
 
@@ -48,9 +50,17 @@ export default async function StandInCheckout({ searchParams }: { searchParams: 
   const value = kind === "subscription" ? subscription : kind === "card" ? method : session;
   const live = liveSide();
   // What the person reads, in words: "succeeded" is the ledger's.
-  const STATE: Record<string, string> = { succeeded: "paid", active: "active", trialing: "active", cancelled: "cancelled",
-    failed: "not paid", expired: "ended", refunded: "refunded", partially_refunded: "partly refunded",
-    replaced: "replaced by a newer card", removed: "removed" };
+  const STATE: Record<string, string> = { succeeded: toShow("paid"), active: toShow("active"), trialing: toShow("active"),
+    cancelled: toShow("cancelled"), failed: toShow("not paid"), expired: toShow("ended"), refunded: toShow("refunded"),
+    partially_refunded: toShow("partly refunded"), replaced: toShow("replaced by a newer card"), removed: toShow("removed") };
+  // ONE SENTENCE EACH, with the state in its place (`<Sentence>`): "This", "is" and "already." were three pieces no
+  // translation could put in another language's order. The state is a word of its own, translated as one.
+  const state = <Sentence text={STATE[String(row?.status)] ?? String(row?.status ?? "")} />;
+  const already = kind === "card" && row?.status === "active" ? <Sentence text="This card is saved already." />
+    : kind === "card" && row?.status === "failed" ? <Sentence text="This card was not saved." />
+    : kind === "card" ? <Sentence text="This card is {state} already." state={state} />
+    : kind === "subscription" ? <Sentence text="This subscription is {state} already." state={state} />
+    : <Sentence text="This payment is {state} already." state={state} />;
   return (
     <main className="flex min-h-screen items-center justify-center p-6">
       <div className="w-full max-w-md rounded-lg border border-border p-6 shadow-sm" data-stand-in={kind}>
@@ -60,7 +70,7 @@ export default async function StandInCheckout({ searchParams }: { searchParams: 
         ) : !row ? (
           <p>There is nothing to pay here.</p>
         ) : !waiting ? (
-          <p>This {kind} is {kind === "card" && row.status === "active" ? "saved" : kind === "card" && row.status === "failed" ? "not saved" : STATE[String(row.status)] ?? String(row.status)} already.</p>
+          <p>{already}</p>
         ) : kind === "card" ? (
           <>
             <h1 className="mb-1 text-2xl font-semibold">Save a card</h1>
@@ -77,7 +87,7 @@ export default async function StandInCheckout({ searchParams }: { searchParams: 
           <>
             <h1 className="mb-1 text-2xl font-semibold">{shown(Number(row.amount_minor), String(row.currency))}
               {kind === "subscription" && <span className="text-base font-normal text-muted-foreground"> / {row.interval}</span>}</h1>
-            <p className="mb-6 text-sm text-muted-foreground">{kind === "subscription" ? `Subscription to ${row.plan_id}` : row.description || "Payment"}</p>
+            <p className="mb-6 text-sm text-muted-foreground">{kind === "subscription" ? <Sentence text="Subscription to {plan}" plan={String(row.plan_id)} /> : row.description || "Payment"}</p>
             <p className="mb-4 text-sm">No payment gateway is connected where this copy runs, so nothing is charged. Choose what the real checkout would have answered.</p>
             <form method="post" action={`${base}/api/pay/stand-in`} className="flex gap-2">
               <input type="hidden" name={field} value={value} />

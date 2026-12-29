@@ -15,6 +15,8 @@
  */
 import * as React from "react";
 import { LANGUAGES, PRIMARY } from "@/lib/languages";
+// A text shown later, marked where it is written (`@/sdk/words`); here too, for a client page.
+export { toShow } from "./words";
 
 const COOKIE = "forge-lang";
 const EVENT = "forge-lang-change";
@@ -94,7 +96,7 @@ export function useLanguage(): { lang: string; setLang: (tag: string) => void; l
 // does not hold (a name, a number, what a record says) is left as it is, and
 // so is anything marked `translate="no"`.
 const SPOKEN = ["placeholder", "title", "alt", "aria-label", "label"];
-const SKIP = "script,style,textarea,code,pre,[translate='no'],[contenteditable='true']";
+const SKIP = "script,style,textarea,code,pre,[translate='no'],[contenteditable='true'],[data-forge-sentence]";
 const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/+$/, "");
 const tables: Record<string, Promise<Record<string, string>>> = {};
 
@@ -205,7 +207,9 @@ function sayAll(root: Element, words: Record<string, string> | null): boolean {
 // frame, the drawn frame and the sign-in forms each mount `DrawnWords`, and a
 // page may show several of them at once. They share one watcher for the
 // chosen language; the last to go stops it.
-let watcher: { lang: string; holders: number; stop: () => void } | null = null;
+let watcher: { lang: string; stop: () => void } | null = null;
+// The language each mounted `DrawnWords` asks for.
+const holders = new Map<symbol, string>();
 // Nothing was ever shown in another language: in the primary one there is nothing to put back.
 let translated = false;
 
@@ -240,21 +244,25 @@ function startWatching(lang: string): () => void {
   };
 }
 
+// A frame that has just mounted still says the primary language, until its stored
+// choice is read. It must not take the page from the ones already showing the
+// chosen one: it did, and when it left again nothing watched the page, which
+// stayed in the primary language until it was reloaded.
+function settleWatcher(): void {
+  const asked = [...holders.values()];
+  const lang = asked.find((l) => l !== PRIMARY) ?? asked[0];
+  if (watcher?.lang === lang) return;
+  watcher?.stop();
+  watcher = lang === undefined ? null : { lang, stop: startWatching(lang) };
+}
+
 function holdWatcher(lang: string): () => void {
-  if (watcher && watcher.lang === lang) {
-    watcher.holders += 1;
-  } else {
-    watcher?.stop();
-    watcher = { lang, holders: 1, stop: startWatching(lang) };
-  }
-  const mine = watcher;
+  const me = Symbol("words");
+  holders.set(me, lang);
+  settleWatcher();
   return () => {
-    if (watcher !== mine) return;          // a newer language took over already
-    mine.holders -= 1;
-    if (mine.holders <= 0) {
-      mine.stop();
-      watcher = null;
-    }
+    holders.delete(me);
+    settleWatcher();
   };
 }
 
@@ -263,6 +271,45 @@ export function DrawnWords() {
   const { lang } = useLanguage();
   React.useEffect(() => holdWatcher(lang), [lang]);
   return null;
+}
+
+// A SENTENCE WITH A NAME OR A VALUE IN IT. "If {email} has an account here, …"
+// was written as text around `{sentTo}`, so the table saw pieces — "If", "has an
+// account here, …" — that no translation can put in another language's order,
+// and the pieces stayed English in a right-to-left page. `<Sentence>` keeps the
+// whole sentence as one text with a place for each value, listed as it is
+// written (`words.mjs`), translated as a whole, and the values put in their
+// places; each value is set apart (`<bdi>`) so a name or an address keeps its
+// own direction inside the other language. A translation that lost a place is
+// not shown: the sentence stays in the app's own language (and the Languages
+// page does not save one, `app_languages.set_words`).
+const PLACE = /\{(\w+)\}/g;
+
+function placesOf(text: string): string[] {
+  return [...text.matchAll(PLACE)].map((m) => m[1]).sort();
+}
+
+export function Sentence({ text, ...values }: { text: string } & Record<string, React.ReactNode>) {
+  const { lang } = useLanguage();
+  const [table, setTable] = React.useState<Record<string, string> | null>(null);
+  React.useEffect(() => {
+    if (lang === PRIMARY) { setTable(null); return; }
+    let live = true;
+    wordTable(lang).then((t) => { if (live) setTable(t); });
+    return () => { live = false; };
+  }, [lang]);
+  const own = squeeze(text);
+  const theirs = table?.[own];
+  const said = theirs && placesOf(theirs).join() === placesOf(own).join() ? theirs : own;
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const m of said.matchAll(PLACE)) {
+    parts.push(said.slice(at, m.index));
+    parts.push(<bdi key={parts.length}>{values[m[1]] ?? m[0]}</bdi>);
+    at = (m.index ?? 0) + m[0].length;
+  }
+  parts.push(said.slice(at));
+  return <span data-forge-sentence="">{parts}</span>;
 }
 
 /** `const t = useT(); t({ en: "Save", hi: "सहेजें" })` — what the page says in

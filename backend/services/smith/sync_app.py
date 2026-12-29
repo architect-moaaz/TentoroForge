@@ -658,6 +658,8 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         ensure_sdk(doc, root)
         after = _fingerprint(root)
         changed += sorted(k for k in after if k.startswith("src/sdk/") and before.get(k) != after[k])
+        # After the SDK: the platform's pages import `@/sdk/i18n` and `@/sdk/words`.
+        changed += refresh_platform_pages(root, doc)
     if complete:
         changed += complete_imports(root)
         changed += place_file_links(root)
@@ -691,6 +693,74 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         reapply(root.parent)
     except Exception:  # noqa: BLE001 — a patch is never a reason to lose the refresh
         logger.warning("[engine] patches could not be re-applied for %s", root, exc_info=True)
+    return changed
+
+
+#: THE PLATFORM'S OWN PAGES, copied into an app when it is first built and, until
+#: now, never again: a fix to one (a sentence translated whole, review of #98)
+#: reached only apps built after it. Kept current where the app's copy is the
+#: platform's AS IT WAS WRITTEN — its text, with the app's name put back as the
+#: placeholder the build fills, is one of the versions below — so a page the app
+#: or Smith changed is never written over. A test holds the current template's
+#: checksum here: a change to one of these pages adds its new version.
+_FOUNDATION_DIR = Path(__file__).resolve().parents[2] / "templates" / "app-foundation"
+PLATFORM_PAGES: dict[str, tuple[str, ...]] = {
+    "src/app/install/page.tsx": (
+        "6cf507213f1c8ab3c24d0c52567389030bf32b76",
+        "0153328500a1f667d1653ffcb7853a483f745d80",
+    ),
+    "src/app/reset-password/page.tsx": (
+        "ff7a9efe7c8fabf0df352e5d1a1b8ee7bd1b8e79",
+        "57ef708d30c4d321e0341bd16a78b35aabafb588",
+        "5daa73fbaed00cec7d4abc91bcbd531211c0962c",
+    ),
+    "src/app/set-password/page.tsx": (
+        "4893c84e5033fe7a09ac59c0d34c246090e82c6a",
+        "5d6dec1eb13e18d0ba60836299094468c085698d",
+        "9c24a5a1b86d96dfa068f2e687d62e0211d92cfc",
+        "a932f9975e50e284b583ee7e62baeb3a758154a2",
+    ),
+    "src/app/offline/page.tsx": (
+        "0e2bf2f8d8772ab7f85b486c123d0006f835d7cf",
+    ),
+}
+
+
+def _page_checksum(text: str) -> str:
+    import hashlib
+    import re as _re
+    return hashlib.sha1(_re.sub(r'const APP_NAME = "[^"\n]*";', 'const APP_NAME = "__APP_NAME__";', text)
+                        .encode("utf-8")).hexdigest()
+
+
+def refresh_platform_pages(app_root: str | Path, doc: dict | None = None) -> list[str]:
+    """The platform's pages in an app brought up to the platform's, where the
+    app's copy is one the platform wrote; the app's name kept as it was."""
+    import re as _re
+    root = Path(app_root)
+    changed: list[str] = []
+    for rel, versions in PLATFORM_PAGES.items():
+        src, dst = _FOUNDATION_DIR / rel, root / rel
+        if not (src.is_file() and dst.is_file()):
+            continue                                    # never added here: a build decides which pages an app has
+        try:
+            have = dst.read_text("utf-8")
+            if _page_checksum(have) not in versions:
+                continue                                # the app's own page now
+            m = _re.search(r'const APP_NAME = ("[^"\n]*");', have)
+            text = src.read_text("utf-8")
+            if m:
+                text = text.replace('const APP_NAME = "__APP_NAME__";', f"const APP_NAME = {m.group(1)};")
+            if text != have:
+                dst.write_text(text, "utf-8")
+                changed.append(rel)
+        except (OSError, UnicodeDecodeError):
+            logger.warning("[engine] the platform page %s could not be refreshed for %s", rel, root, exc_info=True)
+    # WHAT THE PAGES NOW IMPORT comes with them (`@/lib/api-path`, `@/lib/password-rules`, `@/sdk/i18n` in an app
+    # built before them): a refresh that does not complete the whole tree (`complete=False`, the Data Studio door)
+    # would otherwise leave a page its app cannot compile. Only from the pages written, not the whole tree.
+    if changed:
+        changed += complete_imports(root, files=[root / rel for rel in changed])
     return changed
 
 
@@ -819,7 +889,7 @@ def _platform_source(mod: str) -> tuple[str, str] | None:
     return None
 
 
-def complete_imports(app_root: str | Path) -> list[str]:
+def complete_imports(app_root: str | Path, files: list[Path] | None = None) -> list[str]:
     """Every platform module the app imports and does not have, written from
     the platform's template. Returns the paths it wrote.
 
@@ -832,15 +902,16 @@ def complete_imports(app_root: str | Path) -> list[str]:
     has to come with them. Only a MISSING file is written (nothing the app
     has is replaced), only from the platform's own templates, and what it
     imports in turn is completed too. An import of something the platform
-    does not ship is left alone — that is the app's own code to answer for."""
+    does not ship is left alone — that is the app's own code to answer for.
+    `files`: start from these (what was just written) instead of walking the whole tree."""
     root = Path(app_root)
     src = root / "src"
     if not src.is_dir():
         return []
     written: list[str] = []
     looked: set[str] = set()
-    queue = [f for f in src.rglob("*") if f.suffix in (".ts", ".tsx") and f.is_file()
-             and not any(part in _SKIP for part in f.parts)]
+    queue = [Path(f) for f in files] if files is not None else [
+        f for f in src.rglob("*") if f.suffix in (".ts", ".tsx") and f.is_file() and not any(part in _SKIP for part in f.parts)]
     while queue:
         f = queue.pop()
         try:

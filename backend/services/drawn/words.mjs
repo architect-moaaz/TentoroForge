@@ -3,7 +3,7 @@
 // words of the attributes a person reads or hears (placeholder, title, alt,
 // aria-label). Nothing a comparison, a class or a call takes.
 //
-// stdin: [{"id": string, "code": string}]   stdout: {"<id>": [string]}
+// stdin: [{"id": string, "code": string, "kind"?: "ts"}]   stdout: {"<id>": [string]}
 // (with --said: {"<id>": {"words": [string], "said": [{language: text}]}})
 import ts from "typescript";
 
@@ -49,11 +49,33 @@ function shown(node) {
   }
 }
 
-export function wordsOf(code) {
-  const file = ts.createSourceFile("x.tsx", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+// A sentence with a place for a value, `<Sentence text="If {email} has …" email={…} />`,
+// is listed whole, places and all; a text kept to be shown later is marked where it
+// is written, `toShow("…")` (`@/sdk/words`), in a page, a server page or a route.
+function sentenceText(node) {
+  if (!ts.isJsxAttribute(node) || node.name.getText() !== "text" || !node.initializer) return null;
+  const tag = node.parent?.parent;
+  if (!tag || !(ts.isJsxOpeningElement(tag) || ts.isJsxSelfClosingElement(tag)) || tag.tagName.getText() !== "Sentence") return null;
+  const init = node.initializer;
+  if (ts.isStringLiteral(init)) return decoded(init.text);
+  const inner = ts.isJsxExpression(init) ? init.expression : null;
+  return inner && (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) ? inner.text : null;
+}
+
+function markedText(node) {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "toShow") return null;
+  const [arg] = node.arguments;
+  return node.arguments.length === 1 && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) ? arg.text : null;
+}
+
+export function wordsOf(code, kind = "tsx") {
+  const file = ts.createSourceFile(`x.${kind}`, code, ts.ScriptTarget.Latest, true,
+    kind === "ts" ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
   const out = new Set();
   const add = (s) => { const n = norm(s); if (n && worded(n)) out.add(n); };
   const visit = (node) => {
+    const whole = sentenceText(node) ?? markedText(node);
+    if (whole !== null) add(whole);
     if (ts.isJsxText(node)) add(decoded(node.text));
     else if (ts.isJsxAttribute(node) && SPOKEN.has(node.name.getText()) && node.initializer && ts.isStringLiteral(node.initializer)) add(decoded(node.initializer.text));
     else if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && shown(node)) add(node.text);
@@ -97,9 +119,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const out = {};
     // `--said`: each code's words and its own translations, `{words, said}`.
     const both = process.argv.includes("--said");
-    for (const { id, code } of JSON.parse(input || "[]")) {
+    for (const { id, code, kind } of JSON.parse(input || "[]")) {
       const text = String(code || "");
-      out[id] = both ? { words: wordsOf(text), said: saidOf(text) } : wordsOf(text);
+      const k = kind === "ts" ? "ts" : "tsx";
+      out[id] = both ? { words: wordsOf(text, k), said: k === "ts" ? [] : saidOf(text) } : wordsOf(text, k);
     }
     process.stdout.write(JSON.stringify(out));
   });

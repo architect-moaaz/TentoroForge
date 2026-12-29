@@ -1,6 +1,7 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import { usePasswordReset } from "@/sdk/auth";
+import { Sentence } from "@/sdk/i18n";
 import { passwordHint, passwordProblem, passwordRules } from "@/lib/password-rules";
 
 /**
@@ -60,7 +61,7 @@ function ResetForm() {
     <form className="w-full max-w-sm space-y-5" onSubmit={(e) => { e.preventDefault(); void reset(email.trim(), code, password); }}>
       <div className="space-y-1.5">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Reset your password</h1>
-        <p className="text-sm text-muted-foreground">If {sentTo} has an account here, a 6-digit code is on its way. It works for 10 minutes.</p>
+        <p className="text-sm text-muted-foreground"><Sentence text="If {email} has an account here, a 6-digit code is on its way. It works for 10 minutes." email={sentTo} /></p>
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="space-y-1.5">
@@ -69,7 +70,7 @@ function ResetForm() {
           onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} className={field + " tracking-[0.4em]"} />
         <button type="button" disabled={pending || resendIn > 0} onClick={() => void request(email.trim())}
           className="text-xs text-primary hover:underline disabled:text-muted-foreground disabled:no-underline">
-          {resendIn > 0 ? `Didn’t get it? Resend in 0:${String(resendIn).padStart(2, "0")}` : "Send a new code"}
+          {resendIn > 0 ? <Sentence text="Didn’t get it? Resend in 0:{seconds}" seconds={String(resendIn).padStart(2, "0")} /> : "Send a new code"}
         </button>
       </div>
       <div className="space-y-1.5">

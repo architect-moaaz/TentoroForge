@@ -9,6 +9,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auth } from "@/auth";
 import { RazorpayCheckout } from "./RazorpayCheckout";
+import { toShow } from "@/sdk/words";
 
 export const dynamic = "force-dynamic";
 
@@ -32,24 +33,24 @@ export default async function RazorpayPay({ searchParams }: { searchParams: Prom
   try {
     if (paymentId && /^[0-9a-f-]{36}$/i.test(paymentId)) {
       const row = rows(await db.execute(sql`SELECT id, provider, provider_ref, status, amount_minor, currency, description, success_url FROM forge_payments WHERE id = ${paymentId}::uuid LIMIT 1`))[0];
-      if (!row || row.provider !== "razorpay") problem = "This payment is not waiting for Razorpay.";
+      if (!row || row.provider !== "razorpay") problem = toShow("This payment is not waiting for Razorpay.");
       else if (row.status === "succeeded") props = { done: row.success_url };
       else props = { kind: "payment", id: row.id, gatewayRef: row.provider_ref, amountMinor: Number(row.amount_minor), currency: row.currency, description: row.description ?? "" };
     } else if (subscriptionId && /^[0-9a-f-]{36}$/i.test(subscriptionId)) {
       const session = await auth();
       const uid = String((session?.user as any)?.id ?? "");
       const row = rows(await db.execute(sql`SELECT id, user_id, provider, provider_ref, status, plan_id FROM forge_subscriptions WHERE id = ${subscriptionId}::uuid LIMIT 1`))[0];
-      if (!row || row.provider !== "razorpay" || row.user_id !== uid) problem = "This subscription is not waiting for Razorpay.";
+      if (!row || row.provider !== "razorpay" || row.user_id !== uid) problem = toShow("This subscription is not waiting for Razorpay.");
       else props = { kind: "subscription", id: row.id, gatewayRef: row.provider_ref, plan: row.plan_id,
         email: (session?.user as any)?.email ?? "", userName: (session?.user as any)?.name ?? "" };
     } else {
-      problem = "Nothing to pay here.";
+      problem = toShow("Nothing to pay here.");
     }
   } catch (err) {
     console.error("[pay] razorpay page:", err);
-    problem = "The payment could not be read just now. Please go back and try again.";
+    problem = toShow("The payment could not be read just now. Please go back and try again.");
   }
-  if (!keyId && !problem) problem = "Razorpay is not set up where this app runs.";
+  if (!keyId && !problem) problem = toShow("Razorpay is not set up where this app runs.");
   return (
     <main className="flex min-h-screen items-center justify-center bg-muted/40 p-6">
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-sm">
