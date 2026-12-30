@@ -31,7 +31,13 @@ def defined(output_dir: str) -> bool:
 
 
 def _with_skills(page: str, output_dir: str) -> str:
-    """The page, with the platform's skills and the app's own below it."""
+    """The page, with the platform's skills and the app's own below it.
+
+    The platform's craft (`blueprint.skills.FOR_AGENT["smith"]`) is read
+    outside the guard: like a build agent's, a skill that is not on disk is an
+    error, not a Smith quietly without its craft."""
+    from services.blueprint import skills as design_skills
+    craft = design_skills.for_agent("smith")
     try:
         from services import skills
         from services.learning import knowledge
@@ -40,6 +46,7 @@ def _with_skills(page: str, output_dir: str) -> str:
                                          knowledge.smith_block(output_dir)) if s)
     except Exception:  # noqa: BLE001 — the page stands without it
         extra = ""
+    extra = "\n\n".join(s for s in (craft, extra) if s)
     return (page + "\n\n" + extra) if extra else page
 
 

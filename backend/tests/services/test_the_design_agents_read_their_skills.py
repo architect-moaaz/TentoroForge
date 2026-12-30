@@ -26,7 +26,9 @@ def test_every_skill_an_agent_reads_is_on_disk_and_says_where_it_came_from():
             assert meta["name"] == name and meta["description"], (agent, name)
             # every skill says where it comes from: a distilled one names its vendored source,
             # one written for Forge says so (visual-direction, 2026-12-03)
-            assert "emilkowalski/skills" in meta["source"] or meta["source"].startswith("written for Forge")
+            src = meta["source"]
+            assert src.startswith("written for Forge") or any(
+                (ROOT / m).is_file() for m in re.findall(r"backend/(skills/vendor/\S+?\.md)", src)), (name, src)
             assert not body.startswith("---") and len(body) > 1500
 
 
@@ -54,10 +56,14 @@ def test_the_page_writer_and_the_kit_engineer_read_both_skills_in_their_shared_p
 
 
 def test_a_skill_written_for_a_person_in_a_chat_is_not_handed_over_as_it_is():
-    for name in ("interface-polish", "worst-case-data"):
+    every = {n for names in skills.FOR_AGENT.values() for n in names}
+    for name in every:
         body = skills.skill(name)[1]
-        for chat in ("Initial Response", "fix all", "Fix on request", "Say `fix"):
-            assert chat not in body, (name, chat)
+        for chat in ("Initial Response", "fix all", "Fix on request", "Say `fix",
+                     # unslop's and impeccable's steps for an agent with a browser and a person to ask
+                     "wait for their answer", "take a screenshot", "snapshot.mjs", "scripts/impeccable",
+                     "the report", "story video"):
+            assert chat.lower() not in body.lower(), (name, chat)
 
 
 def test_the_classes_the_skills_name_exist_in_the_application():
@@ -71,3 +77,79 @@ def test_the_classes_the_skills_name_exist_in_the_application():
     assert 'DEFAULT: "var(--motion-duration-fast' in config and 'DEFAULT: "var(--motion-easing' in config
     # "hover only exists on a real pointer here"
     assert "hoverOnlyWhenSupported: true" in config
+
+
+# --------------------------------------------------------------------------- #
+# What makes a screen look machine-made (no-slop, 2026-12-30)
+#
+# Why: heydamir/unslop and pbakaus/impeccable were looked at as skills an owner
+# could switch on. Handed over as they are, neither would reach the design: the
+# first is cut by the per-skill budget before half its passes and asks an agent
+# with no person to wait for an answer; the second is a menu for a launcher no
+# build agent can run. Their craft is written once as Forge's own skill instead,
+# read by everyone who decides or writes how a page looks, and by Smith.
+# --------------------------------------------------------------------------- #
+
+DESIGNERS = ("ui_director", "accessibility", "ui_engineer", "kit_engineer", "smith")
+
+
+def test_no_slop_is_read_by_everyone_who_decides_or_writes_how_a_page_looks():
+    for agent in DESIGNERS:
+        assert "no-slop" in skills.FOR_AGENT[agent], agent
+
+
+def test_the_sources_of_no_slop_are_kept_with_their_licence_commit_and_credit():
+    unslop = ROOT / "skills" / "vendor" / "unslop"
+    assert "Attribution 4.0 International" in (unslop / "LICENSE").read_text()
+    source = (unslop / "SOURCE.md").read_text()
+    assert re.search(r"commit\s+`[0-9a-f]{40}`", source) and "Damir Sokolovsky" in source
+    for f in ("SKILL.md", "references/signs.md", "references/tokens.md"):
+        assert (unslop / f).is_file(), f
+    impeccable = ROOT / "skills" / "vendor" / "impeccable"
+    assert "Apache License" in (impeccable / "LICENSE").read_text()
+    assert (impeccable / "NOTICE.md").is_file()
+    assert re.search(r"commit\s+`[0-9a-f]{40}`", (impeccable / "SOURCE.md").read_text())
+    assert (impeccable / "reference" / "craft-floor.md").is_file()
+    # CC BY: the adaptation names its author where it is kept
+    meta, _ = skills.skill("no-slop")
+    assert "Damir Sokolovsky" in meta["source"] and "CC BY 4.0" in meta["source"]
+
+
+def test_no_slop_reaches_the_real_prompts_whole():
+    from services.blueprint import ui_engineer
+    from services.blueprint.executors import design_craft
+    body = skills.skill("no-slop")[1]
+    kit, _ = component_kit.kit_prompts(DOC)
+    director, _ = ui_engineer.direction_prompts(DOC)
+    for agent, prompt in (("ui_engineer", ui_engineer.system_prompt(DOC)), ("kit_engineer", kit),
+                          ("ui_director", director), ("accessibility", design_craft(DOC, "design_system"))):
+        assert body in prompt, agent
+
+
+def test_smith_reads_no_slop_on_its_page_whatever_the_app_chose(tmp_path):
+    from services.smith4 import context
+    body = skills.skill("no-slop")[1]
+    page = context._with_skills("THE APP", str(tmp_path))
+    assert page.startswith("THE APP") and body in page
+
+
+def test_smith_without_its_craft_is_an_error(tmp_path, monkeypatch):
+    from services.smith4 import context
+    monkeypatch.setitem(skills.FOR_AGENT, "smith", ("no-such-skill",))
+    with pytest.raises(skills.SkillMissing):
+        context._with_skills("THE APP", str(tmp_path))
+
+
+def test_the_classes_no_slop_names_exist_in_the_application():
+    config = (ROOT / "templates" / "standalone-app" / "tailwind.config.ts").read_text()
+    body = skills.skill("no-slop")[1]
+    for cls, key in (("text-label", "label: ["), ("text-micro", "micro: ["), ("text-h1", "h1: [")):
+        assert cls in body and key in config, cls
+    # it defers to what the direction decided: the rhythm's lead is the one rich moment
+    assert "`lead`" in body and "lead" in ui_engineer.RHYTHM_OPTIONS
+    assert "overrule" in body
+
+
+def test_no_slop_holds_no_hex_colour_for_the_design_system_to_contradict():
+    # the palette is the design system's; the director is told never to rule on colours by hex
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", skills.skill("no-slop")[1])
