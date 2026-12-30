@@ -100,7 +100,7 @@ export function PortalSearch({ orgId }: PortalSearchProps) {
                     key={app.id}
                     value={`${app.name} ${app.description || ""}`}
                     onSelect={() =>
-                      navigate(`/org/${orgId}/projects/${app.id}`)
+                      navigate(app.can_open === false ? `/org/${orgId}/projects` : `/org/${orgId}/projects/${app.id}`)
                     }
                   >
                     <AppWindow className="mr-2 h-4 w-4" />

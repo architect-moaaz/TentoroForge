@@ -42,7 +42,7 @@ from schemas.org import (
     TeamCreate, TeamUpdate, TeamResponse,
     PersonCreate, PersonUpdate, PersonResponse,
     RoleCreate, RoleUpdate, RoleResponse,
-    GroupCreate, GroupUpdate, GroupMembersUpdate, GroupResponse,
+    GroupCreate, GroupUpdate, GroupMembersUpdate, GroupResponse, GroupMemberAdd, GroupMemberRow,
     ImportColumnMapping, ImportRowError, ImportResult,
 )
 
@@ -59,6 +59,96 @@ router = APIRouter(tags=["organizations"])
 _require_org_member = require_org_member
 
 
+async def _ours(db: AsyncSession, org_id: uuid.UUID, table, ids, what: str) -> None:
+    """404 unless every id is this organisation's: one from another could be
+    named by whoever had seen it, and their people shown here."""
+    wanted = {i for i in ids if i}
+    if wanted:
+        have = set((await db.execute(select(table.id).where(table.org_id == org_id, table.id.in_(wanted)))).scalars())
+        if wanted - have:
+            raise HTTPException(status_code=404, detail=f"That {what} is not in this organisation.")
+
+
+async def _name_free(db: AsyncSession, org_id: uuid.UUID, table, name: str | None, what: str, but: uuid.UUID | None = None) -> None:
+    """409, in words, for a name taken (whatever its capitals)."""
+    if name:
+        q = select(table.id).where(table.org_id == org_id, func.lower(table.name) == name.lower())
+        if but:
+            q = q.where(table.id != but)
+        if (await db.execute(q.limit(1))).first():
+            raise HTTPException(status_code=409, detail=f"There is already a {what} called {name}.")
+
+
+async def _no_loop(db: AsyncSession, org_id: uuid.UUID, table, column, me: uuid.UUID, up: uuid.UUID | None, says: str) -> None:
+    """422 when putting `me` under `up` would put it under itself."""
+    if up is None:
+        return
+    above = {i: p for i, p in (await db.execute(select(table.id, column).where(table.org_id == org_id))).all()}
+    seen: set[uuid.UUID] = set()
+    while up and up not in seen:
+        if up == me:
+            raise HTTPException(status_code=422, detail=says)
+        seen.add(up)
+        up = above.get(up)
+
+
+async def _forget_target(db: AsyncSession, kind: str, target_id: uuid.UUID) -> None:
+    """Take a deleted department, group, role or person off the apps' lists. An
+    app chosen for it alone is left with nobody chosen: closed, not opened."""
+    from models.app_access import AppAccessSetting
+    from models.rules import AppAccessPolicy
+    apps = (await db.execute(select(AppAccessPolicy.project_id).where(
+        AppAccessPolicy.target_type == kind, AppAccessPolicy.target_id == target_id,
+        AppAccessPolicy.access_level != "none"))).scalars().all()
+    for project_id in set(apps):
+        if await db.get(AppAccessSetting, project_id) is None:
+            db.add(AppAccessSetting(project_id=project_id, mode="restricted"))
+    await db.execute(delete(AppAccessPolicy).where(AppAccessPolicy.target_type == kind, AppAccessPolicy.target_id == target_id))
+
+
+async def _check_person(db: AsyncSession, org_id: uuid.UUID, fields: dict, me: uuid.UUID | None = None) -> None:
+    """The person's address and ID are theirs alone, and who and what they
+    are put with is this organisation's."""
+    others = select(OrgPerson.id).where(OrgPerson.org_id == org_id)
+    if me:
+        others = others.where(OrgPerson.id != me)
+    if fields.get("email"):
+        fields["email"] = str(fields["email"]).strip().lower()
+        if (await db.execute(others.where(func.lower(OrgPerson.email) == fields["email"]).limit(1))).first():
+            raise HTTPException(status_code=409, detail=f"Somebody with the email {fields['email']} is already in People.")
+    if "employee_id" in fields:
+        fields["employee_id"] = fields["employee_id"] or None
+        if fields["employee_id"] and (await db.execute(
+                others.where(func.lower(OrgPerson.employee_id) == fields["employee_id"].lower()).limit(1))).first():
+            raise HTTPException(status_code=409, detail=f"The ID {fields['employee_id']} is already somebody else's.")
+    await _ours(db, org_id, Department, [fields.get("department_id")], "department")
+    await _ours(db, org_id, Team, [fields.get("team_id")], "team")
+    await _ours(db, org_id, OrgPerson, [fields.get("manager_id")], "manager")
+    if me:
+        await _no_loop(db, org_id, OrgPerson, OrgPerson.manager_id, me, fields.get("manager_id"),
+                       "They cannot report to themselves, or to somebody who reports to them.")
+
+
+async def _set_roles(db: AsyncSession, org_id: uuid.UUID, person_id: uuid.UUID, role_ids: list[uuid.UUID]) -> None:
+    wanted = set(role_ids)
+    await _ours(db, org_id, OrgRole, wanted, "role")
+    have = {r.role_id: r for r in (await db.execute(select(OrgPersonRole).where(OrgPersonRole.person_id == person_id))).scalars()}
+    for role_id, row in have.items():
+        if role_id not in wanted:
+            await db.delete(row)
+    for role_id in wanted - set(have):
+        db.add(OrgPersonRole(person_id=person_id, role_id=role_id))
+
+
+async def _roles_of(db: AsyncSession, person_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+    out: dict[uuid.UUID, list[uuid.UUID]] = {}
+    if person_ids:
+        for p, r in (await db.execute(select(OrgPersonRole.person_id, OrgPersonRole.role_id).where(
+                OrgPersonRole.person_id.in_(person_ids)))).all():
+            out.setdefault(p, []).append(r)
+    return out
+
+
 DEFAULT_ROLES = [
     {"name": "Admin", "description": "Full access to all features"},
     {"name": "Manager", "description": "Can manage team members and approve requests"},
@@ -70,12 +160,21 @@ DEFAULT_ROLES = [
 # Organization CRUD (0.1.4)
 # ===========================================================================
 
+def may_create_org(user: PlatformUser) -> bool:
+    from platform_admin import is_super_admin
+    return is_super_admin(user)
+
+
 @router.post("/api/orgs", response_model=OrgResponse, status_code=201)
 async def create_org(
     req: OrgCreate,
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Only the platform admin opens an organisation. Everyone else is added to
+    # one by an admin (invite or People), so a sign-up cannot make its own.
+    if not may_create_org(user):
+        raise HTTPException(status_code=403, detail="Only a platform admin can create an organization")
     # Check slug uniqueness
     existing = await db.execute(
         select(Organization).where(Organization.slug == req.slug)
@@ -563,7 +662,7 @@ async def list_people(
     team_id: uuid.UUID | None = None,
     is_active: bool | None = None,
     page: int = Query(1, ge=1),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=2000),
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -576,6 +675,8 @@ async def list_people(
             (OrgPerson.first_name.ilike(pattern))
             | (OrgPerson.last_name.ilike(pattern))
             | (OrgPerson.email.ilike(pattern))
+            | (OrgPerson.employee_id.ilike(pattern))
+            | ((OrgPerson.first_name + " " + OrgPerson.last_name).ilike(pattern))
         )
     if department_id:
         query = query.where(OrgPerson.department_id == department_id)
@@ -585,12 +686,13 @@ async def list_people(
     if is_active is not None:
         query = query.where(OrgPerson.is_active == is_active)
 
-    query = query.order_by(OrgPerson.last_name, OrgPerson.first_name)
+    query = query.order_by(OrgPerson.last_name, OrgPerson.first_name, OrgPerson.id)
     query = query.offset((page - 1) * limit).limit(limit)
 
     people = (await db.execute(query)).scalars().all()
     teams_of = await _teams_of(db, [p.id for p in people])
-    return [_person_out(p, teams_of.get(p.id, [])) for p in people]
+    roles_of = await _roles_of(db, [p.id for p in people])
+    return [_person_out(p, teams_of.get(p.id, []), roles_of.get(p.id, [])) for p in people]
 
 
 async def _teams_of(db: AsyncSession, person_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
@@ -607,12 +709,13 @@ async def _teams_of(db: AsyncSession, person_ids: list[uuid.UUID]) -> dict[uuid.
     return out
 
 
-def _person_out(person: OrgPerson, team_ids: list[uuid.UUID]) -> PersonResponse:
+def _person_out(person: OrgPerson, team_ids: list[uuid.UUID], role_ids: list[uuid.UUID] | None = None) -> PersonResponse:
     ids = list(team_ids)
     if person.team_id and person.team_id not in ids:
         ids.insert(0, person.team_id)
     out = PersonResponse.model_validate(person)
     out.team_ids = ids
+    out.role_ids = list(role_ids or [])
     return out
 
 
@@ -640,6 +743,16 @@ async def _set_teams(db: AsyncSession, person: OrgPerson, team_ids: list[uuid.UU
         person.team_id = wanted[0] if wanted else None
 
 
+async def _flush_person(db: AsyncSession) -> None:
+    """Two admins adding one person at the same moment: the second is told."""
+    from sqlalchemy.exc import IntegrityError
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Somebody with this email or ID is already in People.") from exc
+
+
 @router.post("/api/orgs/{org_id}/people", response_model=PersonResponse, status_code=201)
 async def create_person(
     org_id: uuid.UUID,
@@ -651,16 +764,19 @@ async def create_person(
 
     fields = req.model_dump()
     team_ids = fields.pop("team_ids", None)
+    role_ids = fields.pop("role_ids", None) or []
+    await _check_person(db, org_id, fields)
     person = OrgPerson(org_id=org_id, **fields)
     db.add(person)
-    await db.flush()
+    await _flush_person(db)
+    await _set_roles(db, org_id, person.id, role_ids)
     teams = list(team_ids or [])
     if person.team_id and person.team_id not in teams:
         teams.insert(0, person.team_id)
     await _set_teams(db, person, teams, org_id)
     await db.commit()
     await db.refresh(person)
-    return _person_out(person, teams)
+    return _person_out(person, teams, role_ids)
 
 
 @router.put("/api/orgs/{org_id}/people/{person_id}", response_model=PersonResponse)
@@ -681,8 +797,16 @@ async def update_person(
 
     changes = req.model_dump(exclude_unset=True)
     team_ids = changes.pop("team_ids", None)
+    role_ids = changes.pop("role_ids", None)
+    for must in ("email", "first_name", "last_name", "is_active"):
+        if changes.get(must, "") is None:
+            changes.pop(must)                      # sent empty: left as it is
+    await _check_person(db, org_id, changes, person.id)
     for field, value in changes.items():
         setattr(person, field, value)
+    await _flush_person(db)
+    if role_ids is not None:
+        await _set_roles(db, org_id, person.id, role_ids)
     if team_ids is not None:
         await _set_teams(db, person, list(team_ids), org_id)
     elif "team_id" in changes and person.team_id:
@@ -693,7 +817,7 @@ async def update_person(
     await db.commit()
     await db.refresh(person)
     teams_of = await _teams_of(db, [person.id])
-    return _person_out(person, teams_of.get(person.id, []))
+    return _person_out(person, teams_of.get(person.id, []), (await _roles_of(db, [person.id])).get(person.id, []))
 
 
 @router.delete("/api/orgs/{org_id}/people/{person_id}", status_code=204)
@@ -710,6 +834,7 @@ async def delete_person(
     person = result.scalar_one_or_none()
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
+    await _forget_target(db, "person", person.id)
     await db.delete(person)
     await db.commit()
 
@@ -739,6 +864,9 @@ async def create_department(
     db: AsyncSession = Depends(get_db),
 ):
     await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    await _name_free(db, org_id, Department, req.name, "department")
+    await _ours(db, org_id, Department, [req.parent_id], "department")
+    await _ours(db, org_id, OrgPerson, [req.head_person_id], "person")
     dept = Department(org_id=org_id, **req.model_dump())
     db.add(dept)
     await db.commit()
@@ -761,7 +889,15 @@ async def update_department(
     dept = result.scalar_one_or_none()
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found")
-    for field, value in req.model_dump(exclude_unset=True).items():
+    changes = req.model_dump(exclude_unset=True)
+    if changes.get("name", "") is None:
+        changes.pop("name")
+    await _name_free(db, org_id, Department, changes.get("name"), "department", dept.id)
+    await _ours(db, org_id, Department, [changes.get("parent_id")], "department")
+    await _ours(db, org_id, OrgPerson, [changes.get("head_person_id")], "person")
+    await _no_loop(db, org_id, Department, Department.parent_id, dept.id, changes.get("parent_id"),
+                   "A department cannot be under itself, or under one that is under it.")
+    for field, value in changes.items():
         setattr(dept, field, value)
     await db.commit()
     await db.refresh(dept)
@@ -782,6 +918,7 @@ async def delete_department(
     dept = result.scalar_one_or_none()
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found")
+    await _forget_target(db, "department", dept.id)
     await db.delete(dept)
     await db.commit()
 
@@ -813,6 +950,9 @@ async def create_team(
     db: AsyncSession = Depends(get_db),
 ):
     await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    await _name_free(db, org_id, Team, req.name, "team")
+    await _ours(db, org_id, Department, [req.department_id], "department")
+    await _ours(db, org_id, OrgPerson, [req.lead_person_id], "person")
     team = Team(org_id=org_id, **req.model_dump())
     db.add(team)
     await db.commit()
@@ -835,7 +975,13 @@ async def update_team(
     team = result.scalar_one_or_none()
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
-    for field, value in req.model_dump(exclude_unset=True).items():
+    changes = req.model_dump(exclude_unset=True)
+    if changes.get("name", "") is None:
+        changes.pop("name")
+    await _name_free(db, org_id, Team, changes.get("name"), "team", team.id)
+    await _ours(db, org_id, Department, [changes.get("department_id")], "department")
+    await _ours(db, org_id, OrgPerson, [changes.get("lead_person_id")], "person")
+    for field, value in changes.items():
         setattr(team, field, value)
     await db.commit()
     await db.refresh(team)
@@ -966,6 +1112,7 @@ async def create_role(
     db: AsyncSession = Depends(get_db),
 ):
     await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    await _name_free(db, org_id, OrgRole, req.name, "role")
     role = OrgRole(org_id=org_id, **req.model_dump())
     db.add(role)
     await db.commit()
@@ -988,7 +1135,11 @@ async def update_role(
     role = result.scalar_one_or_none()
     if not role:
         raise HTTPException(status_code=404, detail="Role not found")
-    for field, value in req.model_dump(exclude_unset=True).items():
+    changes = req.model_dump(exclude_unset=True)
+    if changes.get("name", "") is None:
+        changes.pop("name")
+    await _name_free(db, org_id, OrgRole, changes.get("name"), "role", role.id)
+    for field, value in changes.items():
         setattr(role, field, value)
     await db.commit()
     await db.refresh(role)
@@ -1011,6 +1162,7 @@ async def delete_role(
         raise HTTPException(status_code=404, detail="Role not found")
     if role.is_default:
         raise HTTPException(status_code=400, detail="Cannot delete default roles")
+    await _forget_target(db, "role", role.id)
     await db.delete(role)
     await db.commit()
 
@@ -1025,9 +1177,11 @@ async def assign_role(
     db: AsyncSession = Depends(get_db),
 ):
     await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
-    assignment = OrgPersonRole(person_id=person_id, role_id=role_id)
-    db.add(assignment)
-    await db.commit()
+    await _ours(db, org_id, OrgPerson, [person_id], "person")
+    await _ours(db, org_id, OrgRole, [role_id], "role")
+    if role_id not in (await _roles_of(db, [person_id])).get(person_id, []):
+        db.add(OrgPersonRole(person_id=person_id, role_id=role_id))
+        await db.commit()
     return {"status": "assigned"}
 
 
@@ -1040,6 +1194,7 @@ async def unassign_role(
     db: AsyncSession = Depends(get_db),
 ):
     await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    await _ours(db, org_id, OrgPerson, [person_id], "person")
     await db.execute(
         delete(OrgPersonRole).where(
             OrgPersonRole.person_id == person_id,
@@ -1088,6 +1243,7 @@ async def create_group(
     db: AsyncSession = Depends(get_db),
 ):
     await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    await _name_free(db, org_id, OrgGroup, req.name, "group")
     group = OrgGroup(org_id=org_id, **req.model_dump())
     db.add(group)
     await db.commit()
@@ -1108,21 +1264,103 @@ async def set_group_members(
 ):
     await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
 
-    # Verify group belongs to org
-    result = await db.execute(
-        select(OrgGroup).where(OrgGroup.id == group_id, OrgGroup.org_id == org_id)
-    )
-    if not result.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Group not found")
+    await _group(db, org_id, group_id)
+    wanted = list(dict.fromkeys(req.person_ids))
+    await _ours(db, org_id, OrgPerson, wanted, "person")
 
     # Replace all members
     await db.execute(
         delete(OrgGroupMember).where(OrgGroupMember.group_id == group_id)
     )
-    for pid in req.person_ids:
+    for pid in wanted:
         db.add(OrgGroupMember(group_id=group_id, person_id=pid))
     await db.commit()
-    return {"status": "updated", "member_count": len(req.person_ids)}
+    return {"status": "updated", "member_count": len(wanted)}
+
+
+# THE GROUPS PAGE CALLED THESE AND THEY WERE NOT HERE: renaming a group, and
+# seeing, adding or removing its members, answered 404 or 405 (2026-12-29).
+
+async def _group(db: AsyncSession, org_id: uuid.UUID, group_id: uuid.UUID) -> OrgGroup:
+    group = (await db.execute(select(OrgGroup).where(OrgGroup.id == group_id, OrgGroup.org_id == org_id))).scalar_one_or_none()
+    if group is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return group
+
+
+@router.put("/api/orgs/{org_id}/groups/{group_id}", response_model=GroupResponse)
+async def update_group(
+    org_id: uuid.UUID, group_id: uuid.UUID, req: GroupUpdate,
+    user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    group = await _group(db, org_id, group_id)
+    changes = req.model_dump(exclude_unset=True)
+    if changes.get("name", "") is None:
+        changes.pop("name")
+    await _name_free(db, org_id, OrgGroup, changes.get("name"), "group", group.id)
+    for field, value in changes.items():
+        setattr(group, field, value)
+    await db.commit()
+    await db.refresh(group)
+    count = (await db.execute(select(func.count(OrgGroupMember.id)).where(OrgGroupMember.group_id == group_id))).scalar() or 0
+    return GroupResponse(id=group.id, name=group.name, description=group.description, member_count=count, created_at=group.created_at)
+
+
+@router.delete("/api/orgs/{org_id}/groups/{group_id}", status_code=204)
+async def delete_group(
+    org_id: uuid.UUID, group_id: uuid.UUID,
+    user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    group = await _group(db, org_id, group_id)
+    await _forget_target(db, "group", group.id)
+    await db.execute(delete(OrgGroupMember).where(OrgGroupMember.group_id == group_id))
+    await db.execute(delete(OrgGroup).where(OrgGroup.id == group_id))
+    await db.commit()
+
+
+@router.get("/api/orgs/{org_id}/groups/{group_id}/members", response_model=list[GroupMemberRow])
+async def list_group_members(
+    org_id: uuid.UUID, group_id: uuid.UUID,
+    user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    await _require_org_member(org_id, user, db)
+    await _group(db, org_id, group_id)
+    rows = (await db.execute(
+        select(OrgGroupMember.id, OrgPerson).join(OrgPerson, OrgPerson.id == OrgGroupMember.person_id)
+        .where(OrgGroupMember.group_id == group_id).order_by(OrgPerson.last_name, OrgPerson.first_name)
+    )).all()
+    return [GroupMemberRow(id=i, person_id=p.id, first_name=p.first_name, last_name=p.last_name, email=p.email, title=p.title) for i, p in rows]
+
+
+@router.post("/api/orgs/{org_id}/groups/{group_id}/members", status_code=201)
+async def add_group_member(
+    org_id: uuid.UUID, group_id: uuid.UUID, req: GroupMemberAdd,
+    user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    await _group(db, org_id, group_id)
+    await _ours(db, org_id, OrgPerson, [req.person_id], "person")
+    have = (await db.execute(select(OrgGroupMember.id).where(
+        OrgGroupMember.group_id == group_id, OrgGroupMember.person_id == req.person_id))).scalar_one_or_none()
+    if have is None:
+        db.add(OrgGroupMember(group_id=group_id, person_id=req.person_id))
+        await db.commit()
+    return {"status": "added"}
+
+
+@router.delete("/api/orgs/{org_id}/groups/{group_id}/members/{member_id}", status_code=204)
+async def remove_group_member(
+    org_id: uuid.UUID, group_id: uuid.UUID, member_id: uuid.UUID,
+    user: PlatformUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    """`member_id`: the membership, or the person."""
+    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    await _group(db, org_id, group_id)
+    await db.execute(delete(OrgGroupMember).where(
+        OrgGroupMember.group_id == group_id, (OrgGroupMember.id == member_id) | (OrgGroupMember.person_id == member_id)))
+    await db.commit()
 
 
 # ===========================================================================

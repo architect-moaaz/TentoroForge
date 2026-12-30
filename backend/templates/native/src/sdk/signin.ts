@@ -111,6 +111,10 @@ export async function signInWithPassword(client: Client, email: string, password
     // next-auth answers a failed credential with a url that carries the error.
     const url = typeof res.body?.url === "string" ? res.body.url : "";
     if (/[?&]error=/.test(url)) {
+      // The app is for other people in the organisation: said, with where to ask.
+      if (/APP_ACCESS/.test(url)) {
+        return { ok: false, reason: "unavailable", message: "This app is only for some people in your organisation. Sign in to it in a browser to ask an admin to let you in." };
+      }
       return /error=CredentialsSignin/.test(url)
         ? { ok: false, reason: "wrong", message: WRONG }
         : { ok: false, reason: "unavailable", message: "Password sign-in is not available for this app." };

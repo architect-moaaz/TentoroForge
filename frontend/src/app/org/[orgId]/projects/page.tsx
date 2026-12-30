@@ -3,7 +3,7 @@
 import { use, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Loader2, FolderOpen, MoreVertical, Copy, Trash2, Pencil } from "lucide-react";
+import { Plus, Loader2, FolderOpen, Lock, MoreVertical, Copy, Trash2, Pencil } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -22,6 +22,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { RequestAccess } from "@/components/org/RequestAccess";
 import { NewAppDialog } from "@/components/projects/NewAppDialog";
 import { DeleteProjectDialog } from "@/components/projects/DeleteProjectDialog";
 import type { Project } from "@/types/project";
@@ -102,7 +103,19 @@ function ProjectsPage({ orgId }: { orgId: string }) {
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {projects.map((project) => (
+          {projects.map((project) => project.access?.can_open === false ? (
+            // SEEN, NOT OPENED: another department's app, with the way to ask.
+            <Card key={project.id} data-closed-app="" className="bg-muted/30">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base text-muted-foreground"><Lock className="h-4 w-4 shrink-0" aria-hidden />{project.name}</CardTitle>
+                <CardDescription className="line-clamp-2">{project.description || "No description"}</CardDescription>
+                <div className="flex min-h-8 items-center justify-between gap-2 pt-1">
+                  <p className="text-xs text-muted-foreground">{project.access.request === "rejected" ? "Not approved" : "For another department"}</p>
+                  <RequestAccess orgId={orgId} app={{ app: project.id, name: project.name, request: project.access.request, reason: project.access.reason }} />
+                </div>
+              </CardHeader>
+            </Card>
+          ) : (
             <div key={project.id} className="relative">
               <Link href={`/org/${orgId}/projects/${project.id}`}>
                 <Card className="transition-shadow hover:shadow-md">

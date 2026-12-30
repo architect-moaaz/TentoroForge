@@ -64,6 +64,10 @@ _TEST_OUTPUT = _tempfile.mkdtemp(prefix="forge-test-output-")
 os.environ["FORGE_OUTPUT_BASE"] = _TEST_OUTPUT
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_org_gate: only the platform admin creates an organisation, as in production")
+
+
 def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
     """Take the projects with us. Best-effort: a leftover temp directory is a
     nuisance, a failed teardown that reddens a green run is worse."""
@@ -275,6 +279,18 @@ async def auth_client(client: AsyncClient):
     token = resp.json()["access_token"]
     client.headers["Authorization"] = f"Bearer {token}"
     yield client
+
+
+@pytest.fixture(autouse=True)
+def _anyone_sets_up_an_org(request, monkeypatch):
+    """Hundreds of tests start by having a person make their own organisation.
+    Only the platform admin may (`routers.orgs.may_create_org`); for a test's
+    set-up that one question is answered yes, so its people keep the ordinary
+    rights they are there to test. `test_only_a_platform_admin_creates_an_
+    organisation.py` asks the real question (`real_org_gate`)."""
+    if request.node.get_closest_marker("real_org_gate") is None:
+        import routers.orgs
+        monkeypatch.setattr(routers.orgs, "may_create_org", lambda user: True)
 
 
 @pytest_asyncio.fixture

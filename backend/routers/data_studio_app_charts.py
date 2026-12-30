@@ -84,6 +84,16 @@ async def _project(db: AsyncSession, org_id: uuid.UUID, short_id: str) -> Any:
     return p
 
 
+async def _opens(db: AsyncSession, org_id: uuid.UUID, p: Any, who: A.Who) -> None:
+    """An app closed to somebody keeps its charts closed too (`services.app_access`)."""
+    from services import app_access as aa
+    if who.is_admin:
+        return
+    door = aa.decide(await aa.OrgRules.load(db, org_id, [p.id]), await aa.person(db, org_id, email=who.email), p)
+    if not door.allowed:
+        raise HTTPException(status_code=403, detail=aa.said(p.name, door))
+
+
 def _editor(output_dir: str):
     from services.react_editor import service
     return service.locate(output_dir)
@@ -104,7 +114,8 @@ async def list_charts(org_id: uuid.UUID, user: PlatformUser = Depends(get_curren
     versions = await _versions(db, org_id)
     changes = await _studio_changes(db, org_id)
     apps = []
-    for p in found:
+    from services import app_access as aa
+    for p in found if c.who.is_admin else await aa.opens(db, org_id, user, None, found):
         doc = O._blueprint(p.output_dir)
         if not doc:
             continue
@@ -134,6 +145,7 @@ async def _write(db: AsyncSession, c: Any, org_id: uuid.UUID, short_id: str, *, 
 
     _may_change(c)
     p = await _project(db, org_id, short_id)
+    await _opens(db, org_id, p, c.who)
     cat, _ = await O.catalogue_for(db, org_id)
     doc = O._blueprint(p.output_dir) or {}
     existing = next((w for w in AC._live(doc.get("widgets")) if str(w.get("id")) == widget_id), None) if widget_id else None
@@ -211,6 +223,7 @@ async def check_chart(org_id: uuid.UUID, short_id: str, widget_id: str, body: Ch
     """Whether a report can be this app's chart, and the numbers it gives on the Studio copy, for the person asking."""
     c = await _ctx(org_id, user, db)
     p = await _project(db, org_id, short_id)
+    await _opens(db, org_id, p, c.who)
     cat, _ = await O.catalogue_for(db, org_id)
     if not isinstance(body.query, dict):
         raise HTTPException(status_code=422, detail="Say what the chart should show.")

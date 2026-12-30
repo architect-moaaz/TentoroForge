@@ -119,6 +119,7 @@ installHarness({
     "@/lib/authenticator": new URL("../../app-foundation/src/lib/authenticator.ts", import.meta.url).pathname,
     "@/lib/sign-in-rules": new URL("../../app-foundation/src/lib/sign-in-rules.ts", import.meta.url).pathname,
     "@/lib/sign-in-guard": new URL("../../app-foundation/src/lib/sign-in-guard.ts", import.meta.url).pathname,
+    "@/lib/forge-door": new URL("../../app-foundation/src/lib/forge-door.ts", import.meta.url).pathname,
     "@/lib/password-rules": new URL("../../app-foundation/src/lib/password-rules.ts", import.meta.url).pathname,
     "@/auth": new URL("../../app-foundation/src/auth.ts", import.meta.url).pathname,
   },

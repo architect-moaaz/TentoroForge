@@ -228,6 +228,8 @@ API_KEY_FILES: tuple[str, ...] = ("src/lib/api-keys.ts", "src/db/schema/_forge_a
 #: the sessions a person holds (2026-11-12).
 AUTH_FOUNDATION_FILES: tuple[str, ...] = (
     "src/lib/sign-in-guard.ts",
+    # Who the app is for, asked of Forge at sign-in (2026-12-29).
+    "src/lib/forge-door.ts",
     # Signing up through an identity provider makes the account the signup
     # form would have — the chosen role and the person's own record — so the
     # helpers both ways share, and the provider rules, travel with auth.ts
@@ -271,6 +273,8 @@ AUTH_ROUTES: tuple[tuple[str, str], ...] = (
     ("api-auth-two-step/route.ts", "src/app/api/auth/two-step/route.ts"),
     ("api-auth-password-reset/route.ts", "src/app/api/auth/password-reset/route.ts"),
     ("api-auth-devices/route.ts", "src/app/api/auth/devices/route.ts"),
+    # Where somebody the app is not for asks to be let in (2026-12-29).
+    ("api-auth-request-access/route.ts", "src/app/api/auth/request-access/route.ts"),
     # The kind of account a person chose, carried through a provider's sign-up (2026-11-16).
     ("api-auth-methods/route.ts", "src/app/api/auth/methods/route.ts"),
     # The person's own authenticator app: set up, turned off, new backup codes (2026-12-08).

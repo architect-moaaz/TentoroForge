@@ -3,7 +3,14 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr
+from typing import Annotated
+
+from pydantic import BaseModel, EmailStr, StringConstraints
+
+#: A name somebody typed: trimmed, never blank.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+EmployeeId = Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)]
 
 
 # ---------------------------------------------------------------------------
@@ -75,14 +82,14 @@ class MemberRow(BaseModel):
 # ---------------------------------------------------------------------------
 
 class DepartmentCreate(BaseModel):
-    name: str
+    name: Name
     description: str | None = None
     parent_id: uuid.UUID | None = None
     head_person_id: uuid.UUID | None = None
 
 
 class DepartmentUpdate(BaseModel):
-    name: str | None = None
+    name: Name | None = None
     description: str | None = None
     parent_id: uuid.UUID | None = None
     head_person_id: uuid.UUID | None = None
@@ -104,14 +111,14 @@ class DepartmentResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 class TeamCreate(BaseModel):
-    name: str
+    name: Name
     description: str | None = None
     department_id: uuid.UUID | None = None
     lead_person_id: uuid.UUID | None = None
 
 
 class TeamUpdate(BaseModel):
-    name: str | None = None
+    name: Name | None = None
     description: str | None = None
     department_id: uuid.UUID | None = None
     lead_person_id: uuid.UUID | None = None
@@ -134,8 +141,12 @@ class TeamResponse(BaseModel):
 
 class PersonCreate(BaseModel):
     email: EmailStr
-    first_name: str
-    last_name: str
+    first_name: ShortName
+    last_name: ShortName
+    #: The organisation's own ID for the person; no two share one.
+    employee_id: EmployeeId | None = None
+    #: The roles they hold (`org_roles`).
+    role_ids: list[uuid.UUID] | None = None
     title: str | None = None
     department_id: uuid.UUID | None = None
     #: The home team; also the first of `team_ids` when only those are given.
@@ -147,8 +158,10 @@ class PersonCreate(BaseModel):
 
 class PersonUpdate(BaseModel):
     email: EmailStr | None = None
-    first_name: str | None = None
-    last_name: str | None = None
+    first_name: ShortName | None = None
+    last_name: ShortName | None = None
+    employee_id: EmployeeId | None = None
+    role_ids: list[uuid.UUID] | None = None
     title: str | None = None
     department_id: uuid.UUID | None = None
     team_id: uuid.UUID | None = None
@@ -162,10 +175,12 @@ class PersonResponse(BaseModel):
     email: str
     first_name: str
     last_name: str
+    employee_id: str | None = None
     title: str | None
     department_id: uuid.UUID | None
     team_id: uuid.UUID | None
     team_ids: list[uuid.UUID] = []
+    role_ids: list[uuid.UUID] = []
     manager_id: uuid.UUID | None
     is_active: bool
     created_at: datetime
@@ -182,13 +197,13 @@ class TeamMemberAdd(BaseModel):
 # ---------------------------------------------------------------------------
 
 class RoleCreate(BaseModel):
-    name: str
+    name: ShortName
     description: str | None = None
     permissions: dict | None = None
 
 
 class RoleUpdate(BaseModel):
-    name: str | None = None
+    name: ShortName | None = None
     description: str | None = None
     permissions: dict | None = None
 
@@ -209,13 +224,26 @@ class RoleResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 class GroupCreate(BaseModel):
-    name: str
+    name: Name
     description: str | None = None
 
 
 class GroupUpdate(BaseModel):
-    name: str | None = None
+    name: Name | None = None
     description: str | None = None
+
+
+class GroupMemberAdd(BaseModel):
+    person_id: uuid.UUID
+
+
+class GroupMemberRow(BaseModel):
+    id: uuid.UUID
+    person_id: uuid.UUID
+    first_name: str
+    last_name: str
+    email: str
+    title: str | None
 
 
 class GroupMembersUpdate(BaseModel):

@@ -41,7 +41,8 @@ def test_a_new_person_gets_the_chosen_role_and_their_record():
     # the groups, the chosen kind, the provider's own starting role (`signUpRole`), then signup's
     assert "const role = claimed || intent.as || signUpRoleOf(e) || SIGNUP_ROLE || undefined;" in jit
     assert "writeAccountRow(tx, created.id, account.values)" in jit
-    assert 'emailVerification: "verified"' in jit, "the provider proved the address"
+    # the provider proved the address, unless it is one that cannot vouch for it
+    assert "emailVerification: vouched ? " in jit and "provedMark(email)" in jit
 
 
 def test_an_invite_only_provider_admits_nobody_new_whatever_the_form_said():

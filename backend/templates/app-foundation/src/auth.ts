@@ -171,7 +171,7 @@ async function withSessionRole(user: Record<string, any>): Promise<Record<string
  * in its place.
  */
 async function secondStep(user: Record<string, any>, c: Record<string, unknown>,
-                          how: { via: string; cookie?: string; pending?: () => string }): Promise<{ mfa: boolean }> {
+                          how: { via: string; cookie?: string; pending?: () => string }): Promise<{ mfa: boolean; emailed?: boolean }> {
   const guard = await import("@/lib/sign-in-guard");
   // PAUSED IS PAUSED, whichever way in and whichever try this is.
   const paused = guard.pausedUntil(user as any);
@@ -224,8 +224,32 @@ async function secondStep(user: Record<string, any>, c: Record<string, unknown>,
       });
     }
     if (String(c.remember ?? "") === "true") await guard.trustThisBrowser(user as any);
+    return { mfa: false, emailed: true };
   }
   return { mfa: false };
+}
+
+/**
+ * IS THIS APP FOR THEM? Asked once the person is known, before any session
+ * (`lib/forge-door.ts`): null when it opens, else the page where they confirm
+ * their address or ask to be let in — or "unavailable". `proved`: this way in
+ * showed the address is theirs (a link or a code sent to it, their provider).
+ */
+async function shutTo(user: Record<string, any>, proved: boolean): Promise<string | null> {
+  const guard = await import("@/lib/sign-in-guard");
+  if (proved) await guard.rememberProved(user as any);
+  const { door } = await import("@/lib/forge-door");
+  const d = await door(String(user.email), proved || guard.addressProved(user as any));
+  if (d.open) return null;
+  await _signIn(user, String(user.email), false, "app-access");
+  return d.state === "unavailable" ? "unavailable" : `/api/auth/request-access?t=${encodeURIComponent(guard.pendingTicket(user as any, Date.now(), "access"))}`;
+}
+async function holdUnlessTheirs(user: Record<string, any>, proved: boolean): Promise<void> {
+  const at = await shutTo(user, proved);
+  if (!at) return;
+  const guard = await import("@/lib/sign-in-guard");
+  throw new guard.SignInRefused(at === "unavailable" ? { code: "SIGN_IN_UNAVAILABLE" }
+    : { code: "APP_ACCESS", at, message: "This app is only for some people in your organisation. Ask an admin to let you in." });
 }
 
 /** A header of the request next-auth hands `authorize`, by name. */
@@ -276,6 +300,7 @@ const passwordProvider = CredentialsProvider({
       const judged = await withSessionRole(user);
       const passed = await secondStep(judged, credentials as Record<string, unknown>, { via: "password", cookie: headerOf(req, "cookie") });
       await guard.passwordPassed(user as any);
+      await holdUnlessTheirs(user, passed.emailed === true);
       await _signIn(user, email, true);
       return (await startSession(judged, "password", headerOf(req, "user-agent"), passed)) as any;
     } catch (error) {
@@ -310,6 +335,7 @@ const magicProvider = CredentialsProvider({
         const judged = await withSessionRole(user);
         const passed = await secondStep(judged, credentials as Record<string, unknown>, { via: "magic-link", pending: () => pending });
         await guard.passwordPassed(user as any);
+        await holdUnlessTheirs(user, true);
         await _signIn(user, String(user.email), true, "magic-link");
         return (await startSession(judged, "magic-link", undefined, passed)) as any;
       }
@@ -328,6 +354,7 @@ const magicProvider = CredentialsProvider({
       const judged = await withSessionRole(user);
       const passed = await secondStep(judged, credentials as Record<string, unknown>, { via: "magic-link", pending: () => guard.pendingTicket(user as any) });
       await guard.passwordPassed(user as any);
+      await holdUnlessTheirs(user, true);
       await _signIn(user, String(row.email), true, "magic-link");
       return (await startSession(judged, "magic-link", undefined, passed)) as any;
     } catch (error) {
@@ -437,6 +464,12 @@ async function admitSso(e: SsoEntry, user: Record<string, any>, claims: Record<s
   if (!domainAllowed(email, e)) { await _signIn(null, email, false, `sso:${e.id}`); return "/login?error=DomainNotAllowed"; }
   let row = await userByEmail(email);
   const claimed = roleFromClaims(claims, e);
+  // DOES THE PROVIDER VOUCH FOR THE ADDRESS? One that says it is unverified
+  // does not; nor does Microsoft open to every tenant, where whoever runs a
+  // tenant writes any address on their own people. They still sign in; an app
+  // that is for some only asks them to confirm it.
+  const vouched = claims.email_verified !== false && claims.email_verified !== "false"
+    && !(isMicrosoft(e) && /\/(common|organizations|consumers)(\/|$)/.test(issuerOf(e)));
   if (!row) {
     // A NEW PERSON WHO CHOSE A KIND OF ACCOUNT ON THE SIGNUP FORM before going
     // out to the provider: that choice (and the fields the form starts them
@@ -479,7 +512,7 @@ async function admitSso(e: SsoEntry, user: Record<string, any>, claims: Record<s
         ...("accountType" in (users as any) && role ? { accountType: role } : {}),
         ...("isActive" in (users as any) ? { isActive: true } : {}),
         // The provider proved the address: there is no code to wait for.
-        ...("emailVerification" in (users as any) ? { emailVerification: "verified" } : {}),
+        ...("emailVerification" in (users as any) ? { emailVerification: vouched ? (await import("@/lib/sign-in-guard")).provedMark(email) : "verified" } : {}),
       } as any).returning();
       await writeAccountRow(tx, created.id, account.values);
       return created;
@@ -511,6 +544,8 @@ async function admitSso(e: SsoEntry, user: Record<string, any>, claims: Record<s
     // The provider enforces its own second factor (the rule says so): it stands in.
     mfa = asks;
   }
+  const shut = await shutTo(row, vouched);
+  if (shut) return shut === "unavailable" ? "/login?error=SignInUnavailable" : shut;
   await _signIn(row, email, true, `sso:${e.id}`);
   // The same object next-auth hands to `jwt`: what the session carries is
   // decided here, for every way in alike.
@@ -540,6 +575,19 @@ async function stillHeld(token: { id: string; sid?: string | null; sv?: number }
   if (held.size > 5000) held.clear();
   held.set(key, { ok, at: Date.now() });
   return ok;
+}
+
+/** Is the app still for the person whose session this is? */
+async function stillTheirs(id: string): Promise<boolean> {
+  try {
+    const { accessKept, door } = await import("@/lib/forge-door");
+    if (!accessKept()) return true;
+    const guard = await import("@/lib/sign-in-guard");
+    const person = await guard.readPerson(id);
+    return !person || (await door(person.email, guard.addressProved(person), true)).open;
+  } catch {
+    return true;   // a database hiccup signs nobody out
+  }
 }
 
 /**
@@ -659,6 +707,9 @@ export const authOptions: NextAuthOptions = {
       // are read again. A token used to be frozen at sign-in.
       const stale = Date.now() - Number((token as any).refreshedAt ?? 0) > 15 * 60_000;
       if (token.id && (trigger === "update" || stale)) {
+        // TAKEN OUT OF THE APP SINCE (moved department, access revoked): the
+        // session ends at its next refresh. Forge unreachable ends nobody's.
+        if (!user && !(await stillTheirs(String(token.id)))) throw new Error("This app is no longer open to this person.");
         try {
           const [row] = await db.select().from(users).where(eq(users.id, String(token.id))).limit(1);
           // WHAT THE PERSON'S ROW SAYS NOW — the properties they were given

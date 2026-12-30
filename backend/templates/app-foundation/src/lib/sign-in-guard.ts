@@ -44,8 +44,8 @@ export const CODE_ATTEMPTS = 5;
 export const TRUST_MS = 30 * 24 * 60 * 60_000;
 export const DEVICES_KEPT = 20;
 
-/** What a code was asked for: a two-step sign-in, a password reset, turning two-step on or off. */
-export type CodeFor = "sign_in" | "reset" | "two_step";
+/** What a code was asked for: a two-step sign-in, a password reset, turning two-step on or off, confirming the address to open an app that is for some people only. */
+export type CodeFor = "sign_in" | "reset" | "two_step" | "access";
 export type Person = Record<string, any> & { id: string; email: string };
 
 /** Where a person's row is read and written: the users table in an app, a map in a test. */
@@ -114,7 +114,11 @@ function same(a: string, b: string): boolean {
  *  next-auth hands the form, so it is one JSON string. */
 export interface Refusal {
   code: "SIGN_IN_PAUSED" | "TWO_STEP_REQUIRED" | "TWO_STEP_WRONG" | "TWO_STEP_EXPIRED" | "TWO_STEP_TOO_MANY" | "AUTHENTICATOR_ENROL"
-    | "AUTHENTICATOR_UNREADABLE" | "SIGN_IN_UNAVAILABLE";
+    | "AUTHENTICATOR_UNREADABLE" | "SIGN_IN_UNAVAILABLE" | "APP_ACCESS";
+  /** APP_ACCESS: the app is for other people in the organisation; where this
+   *  one asks to be let in, and the same in words. */
+  at?: string;
+  message?: string;
   /** AUTHENTICATOR_ENROL: the ticket the form fetches the set-up with
    *  (POST /api/auth/authenticator { setup }) — the secret and the backup codes
    *  travel in that answer's body, never in this error, which next-auth puts
@@ -244,6 +248,10 @@ const MAIL: Record<CodeFor, { subject: (c: string) => string; body: (c: string) 
   two_step: {
     subject: (c) => `${c} is your verification code`,
     body: (c) => `Your code to change two-step sign-in is ${c}. It expires in 10 minutes.`,
+  },
+  access: {
+    subject: (c) => `${c} is your verification code`,
+    body: (c) => `Your code to confirm this address is ${c}. It expires in 10 minutes. If you did not just sign in, ignore this email.`,
   },
 };
 
@@ -425,8 +433,27 @@ export function afterReset(p: Person, passwordHash: string, now = Date.now()): R
   return {
     password: passwordHash, failedSignIns: 0, ...(codePause ? {} : { signInPausedUntil: null }),
     signedInDevices: [], sessionVersion: Number(p.sessionVersion ?? 0) + 1,
-    ...(p.emailVerification === "pending" ? { emailVerification: "verified" } : {}),
+    ...("emailVerification" in p ? { emailVerification: provedMark(p.email) } : {}),
   };
+}
+
+// ── An address the person has proved is theirs ─────────────────────────────
+
+/** What `emailVerification` holds once a person proved their address: bound to
+ *  THAT address with the app's secret. The column may be written like any other
+ *  and an address may be changed later; neither makes somebody the holder of a
+ *  colleague's address, which is what opens an app that is for some only. */
+export function provedMark(email: string): string {
+  return `verified:${mac(`address:${String(email).trim().toLowerCase()}`).slice(0, 32)}`;
+}
+export function addressProved(p: Person): boolean {
+  return typeof p.emailVerification === "string" && same(p.emailVerification, provedMark(p.email));
+}
+/** Remember that a link, a code or their provider proved it. Never stops a sign-in. */
+export async function rememberProved(p: Person): Promise<void> {
+  if (!("emailVerification" in p) || addressProved(p)) return;
+  try { await store.write(p.id, { emailVerification: provedMark(p.email) }); }
+  catch (err) { console.warn("[auth] a proved address could not be remembered:", err instanceof Error ? err.message : err); }
 }
 
 /** The columns of the users row that are the sign-in's alone: never in a
@@ -565,9 +592,9 @@ export async function withAllRoles(p: Person): Promise<Person> {
 /** ONE USE: a ticket names the person's last sign-in, so the sign-in it
  *  finishes (which moves `lastSignInAt` on) spends it. */
 /** What a ticket is for: finishing a spent sign-in link, or fetching the
- *  set-up of an authenticator after a right password or link — one is not
- *  the other. */
-export type TicketFor = "link" | "setup";
+ *  set-up of an authenticator after a right password or link, or asking to be
+ *  let in to an app that is for others — one is not another. */
+export type TicketFor = "link" | "setup" | "access";
 function ticketMac(p: Person, exp: string | number, purpose: TicketFor): string {
   return mac(`pending:${purpose}:${p.id}:${exp}:${Number(p.sessionVersion ?? 0)}:${at(p.lastSignInAt)}`);
 }

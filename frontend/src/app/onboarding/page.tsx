@@ -52,6 +52,7 @@ import { AuthGuard } from "@/components/auth-guard";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { api, ApiError } from "@/lib/api";
+import { useAuthStore } from "@/stores/auth";
 import {
   BrandDesign,
   BrandIdentity,
@@ -361,6 +362,14 @@ function OnboardingInner() {
   const [identity, setIdentity] = useState<BrandIdentity>({});
   const [design, setDesign] = useState<BrandDesign>({});
 
+  // Only the platform admin creates organisations. Anyone else without one goes
+  // to the front page, which says they are waiting for their admin.
+  const me = useAuthStore((s) => s.user);
+  const mayBeHere = !!org || me?.platform_role === "super_admin";
+  useEffect(() => {
+    if (checked && me && !mayBeHere) router.replace("/");
+  }, [checked, me, mayBeHere, router]);
+
   const step = STEPS[index];
   const question = QUESTION_FOR[step.id];
   const logoSrc = useBrandLogo(org?.id ?? "", Boolean(profile?.has_logo));
@@ -513,7 +522,7 @@ function OnboardingInner() {
     else void finish();
   }
 
-  if (!checked) {
+  if (!checked || !mayBeHere) {
     return (
       <div className="flex h-screen items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-slate-400" />

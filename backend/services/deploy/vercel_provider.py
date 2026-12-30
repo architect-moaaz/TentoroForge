@@ -723,7 +723,10 @@ class VercelDeployProvider:
             # THE APP'S PAYMENT GATEWAYS LAST: their keys for this side (test keys
             # on Test, live on Production) over the organisation's older ones,
             # and nothing this side must not carry.
+            # WHO THE APP IS FOR: its sign-in asks this platform (services/app_access).
+            from services import app_access
             side_env = {**publish_env(snapshot.project_id),
+                        **await app_access.publish_env(self.db, uuid.UUID(str(snapshot.project_id))),
                         **envs.integrations_for(side, dict(snapshot.integrations)),
                         **envs.side_settings(side, test_recipients=snapshot.test_recipients),
                         **dict(snapshot.payments_env)}

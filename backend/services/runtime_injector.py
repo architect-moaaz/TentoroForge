@@ -1216,6 +1216,8 @@ def _inject_file_storage(output_path: Path) -> list[str]:
                      ("api-auth-two-step/route.ts", "auth/two-step/route.ts"),
                      ("api-auth-password-reset/route.ts", "auth/password-reset/route.ts"),
                      ("api-auth-devices/route.ts", "auth/devices/route.ts"),
+                     # Where somebody the app is not for asks to be let in.
+                     ("api-auth-request-access/route.ts", "auth/request-access/route.ts"),
                      # The person's own authenticator app (`signIn.roleRules`).
                      ("api-auth-authenticator/route.ts", "auth/authenticator/route.ts")):
         src = _TEMPLATE_DIR / sub

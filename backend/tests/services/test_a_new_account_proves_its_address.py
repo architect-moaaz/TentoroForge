@@ -42,7 +42,7 @@ def test_the_route_sends_to_the_own_address_and_checks_with_limits():
     assert "randomInt(0, 1_000_000)" in route and "emailCodeHash: digest(code)" in route
     assert "toTheirOwnAddress: true" in route and "to: row.email" in route
     assert "TTL_MS = 10 * 60_000" in route and "ATTEMPTS = 5" in route and "RESEND_MS = 30_000" in route
-    assert 'emailVerification: "verified"' in route and "no email service is connected" in route
+    assert 'emailVerification: provedMark(String(row.email))' in route and "no email service is connected" in route
     engine = (ROOT / "templates/runtime/workflows/index.ts").read_text()
     assert '!(config as any).toTheirOwnAddress' in engine, "the test version lets a code to the own address through"
     injector = (ROOT / "services/runtime_injector.py").read_text()

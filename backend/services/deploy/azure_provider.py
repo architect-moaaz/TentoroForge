@@ -359,7 +359,10 @@ class AzureDeployProvider:
             payments_env, remove_env = dict(snapshot.payments_env), tuple(snapshot.remove_env)
             if snapshot.address_env is not None and url:
                 payments_env, remove_env = await snapshot.address_env(self.db, url)
+            # WHO THE APP IS FOR: its sign-in asks this platform (services/app_access).
+            from services import app_access
             side_env = {**publish_env(snapshot.project_id),
+                        **await app_access.publish_env(self.db, uuid.UUID(str(snapshot.project_id))),
                         **envs.integrations_for(side, dict(snapshot.integrations)),
                         **envs.side_settings(side, test_recipients=snapshot.test_recipients),
                         **payments_env}

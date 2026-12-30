@@ -132,12 +132,28 @@ async def copy_project(
     db.add(project)
     await db.flush()
     await db.refresh(project)
+    # The copy is for whoever the original is for: without this a copy of an
+    # app an admin had closed would be open.
+    await _copy_access(db, source.id, project.id)
 
     # Git init the new output directory
     from services.git_service import git_init
     await git_init(output_dir)
 
     return project
+
+
+async def _copy_access(db: AsyncSession, source_id: uuid.UUID, copy_id: uuid.UUID) -> None:
+    from models.app_access import AppAccessSetting
+    from models.rules import AppAccessPolicy
+
+    setting = await db.get(AppAccessSetting, source_id)
+    if setting is not None:
+        db.add(AppAccessSetting(project_id=copy_id, mode=setting.mode, allow_outsiders=setting.allow_outsiders,
+                                updated_by=setting.updated_by))
+    for p in (await db.execute(select(AppAccessPolicy).where(AppAccessPolicy.project_id == source_id))).scalars().all():
+        db.add(AppAccessPolicy(project_id=copy_id, target_type=p.target_type, target_id=p.target_id, access_level=p.access_level))
+    await db.flush()
 
 
 async def get_project_with_auth(
@@ -158,7 +174,11 @@ async def get_project_with_auth(
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Project not found")
 
-    await require_org_member(project.org_id, user, db)
+    member = await require_org_member(project.org_id, user, db)
+    # WHO THE APP IS FOR: an HR app opens for HR (`services.app_access`). Here,
+    # because every app route, stream and ticket comes through here.
+    from services.app_access import require
+    await require(db, project, user, member)
     return project
 
 

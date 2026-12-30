@@ -22,6 +22,7 @@ import {
   PencilRuler,
   ShieldCheck,
   KeyRound,
+  Lock,
   Database,
   Menu,
   X,
@@ -30,6 +31,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { AuthGuard } from "@/components/auth-guard";
 import { useAuthStore } from "@/stores/auth";
 import { api } from "@/lib/api";
+import { useMyPlace } from "@/components/org/useMyPlace";
 import { useOrgFeatures, type FeatureKey } from "@/lib/features";
 import { LockBadge, LockedPanel, explainLock } from "@/components/features/Locked";
 
@@ -86,6 +88,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/org-chart", label: "Org Chart", icon: Network },
       { href: "/roles", label: "Roles", icon: Shield },
       { href: "/groups", label: "Groups", icon: UsersRound },
+      { href: "/app-access", label: "App access", icon: Lock },
     ],
   },
   {
@@ -106,6 +109,8 @@ function OrgLayout({
   const pathname = usePathname();
   const { user, logout } = useAuthStore();
   const features = useOrgFeatures(orgId);
+  // Requests to open an app that wait for an admin.
+  const { waiting } = useMyPlace(orgId);
   // The feature behind the page in view, when the organisation lacks it.
   const lockedHere = NAV_GROUPS.flatMap((g) => g.items).find(
     (it) => it.feature && it.href && pathname.startsWith(`/org/${orgId}${it.href}`) && !features.allowed(it.feature),
@@ -248,6 +253,11 @@ function OrgLayout({
                     >
                       <Icon className={`h-[15px] w-[15px] ${isActive ? "text-white" : "text-slate-400"}`} />
                       {label}
+                      {href === "/app-access" && waiting > 0 && (
+                        <span aria-label={`${waiting} waiting`} className="ml-auto flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-semibold text-white">
+                          {waiting > 99 ? "99+" : waiting}
+                        </span>
+                      )}
                     </Link>
                   );
                 })}

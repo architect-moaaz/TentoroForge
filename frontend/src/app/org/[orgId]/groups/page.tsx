@@ -2,8 +2,11 @@
 
 import { use, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Users, Search, X, UserPlus } from "lucide-react";
+import { Plus, Pencil, Trash2, Users, Search, X, UserPlus } from "lucide-react";
 import { api } from "@/lib/api";
+import { FormError } from "@/components/org/FormError";
+import { UploadList } from "@/components/org/UploadList";
+import { useMyPlace } from "@/components/org/useMyPlace";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -77,7 +80,7 @@ function GroupForm({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        mutation.mutate(form);
+        mutation.mutate({ ...form, description: form.description.trim() });
       }}
     >
       <div className="space-y-4 py-4">
@@ -96,6 +99,7 @@ function GroupForm({
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
         </div>
+        <FormError error={mutation.error} />
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -132,7 +136,7 @@ function ManageMembersDialog({
   const { data: allPeople = [] } = useQuery({
     queryKey: ["org", orgId, "people", memberSearch],
     queryFn: () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: "200" });
       if (memberSearch) params.set("search", memberSearch);
       return api.get<Person[]>(
         `/api/orgs/${orgId}/people?${params.toString()}`,
@@ -215,6 +219,8 @@ function ManageMembersDialog({
         )}
       </div>
 
+      <FormError error={addMutation.error || removeMutation.error} />
+
       {/* Add Members */}
       <div>
         <h4 className="mb-3 text-sm font-medium">Add Members</h4>
@@ -273,6 +279,12 @@ function ManageMembersDialog({
 }
 
 function GroupsPage({ orgId }: { orgId: string }) {
+  const queryClient = useQueryClient();
+  const { isAdmin } = useMyPlace(orgId);
+  const deleteMutation = useMutation({
+    mutationFn: (groupId: string) => api.delete(`/api/orgs/${orgId}/groups/${groupId}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org", orgId, "groups"] }),
+  });
   const [showForm, setShowForm] = useState(false);
   const [editGroup, setEditGroup] = useState<Group | undefined>();
   const [manageMembersGroup, setManageMembersGroup] = useState<
@@ -288,15 +300,20 @@ function GroupsPage({ orgId }: { orgId: string }) {
     <div className="p-8">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold text-foreground">Groups</h1>
-        <Button
-          onClick={() => {
-            setEditGroup(undefined);
-            setShowForm(true);
-          }}
-        >
-          <Plus className="mr-2 h-4 w-4" />
-          Add Group
-        </Button>
+        {isAdmin && (
+          <div className="flex gap-2">
+            <UploadList orgId={orgId} kind="groups" />
+            <Button
+              onClick={() => {
+                setEditGroup(undefined);
+                setShowForm(true);
+              }}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Add Group
+            </Button>
+          </div>
+        )}
       </div>
 
       {groups.length === 0 ? (
@@ -327,7 +344,7 @@ function GroupsPage({ orgId }: { orgId: string }) {
                       </Badge>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  {isAdmin && <div className="flex items-center gap-1">
                     <Button
                       variant="ghost"
                       size="icon"
@@ -348,7 +365,18 @@ function GroupsPage({ orgId }: { orgId: string }) {
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                  </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-destructive"
+                      aria-label={`Delete ${group.name}`}
+                      onClick={() => {
+                        if (confirm(`Delete ${group.name}? Apps that only it could open will be closed to everyone but admins.`)) deleteMutation.mutate(group.id);
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>}
                 </div>
               </CardHeader>
             </Card>

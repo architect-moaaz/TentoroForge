@@ -25,6 +25,13 @@ class ProjectUpdate(BaseModel):
     status: str | None = None
 
 
+class AppDoor(BaseModel):
+    can_open: bool
+    reason: str
+    #: The reader's own request: pending | approved | rejected | revoked
+    request: str | None = None
+
+
 class ProjectResponse(BaseModel):
     id: uuid.UUID
     short_id: str
@@ -38,6 +45,9 @@ class ProjectResponse(BaseModel):
     publish_target: str = "production"
     created_at: datetime
     updated_at: datetime
+    #: In a list of apps: whether the reader may open this one. For one they
+    #: may not, `id` is not the app's id but what a request to open it names.
+    access: AppDoor | None = None
 
     model_config = {"from_attributes": True}
 

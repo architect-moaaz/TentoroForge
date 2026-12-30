@@ -108,7 +108,11 @@ async def overview(org_id: uuid.UUID, user: PlatformUser = Depends(get_current_u
     cat, _found = await O.catalogue_for(db, org_id)
     m = store.manifest(org_id)
     apps = []
+    from services import app_access as aa
+    shut = set() if c.who.is_admin else {p.short_id for p in _found} - {p.short_id for p in await aa.opens(db, org_id, user, None, _found)}
     for a in cat.apps:
+        if a.short_id in shut:
+            continue                      # an app for another department is not on this person's map
         records = []
         for r in a.records:
             got = _copied(m, a.short_id, r.table)

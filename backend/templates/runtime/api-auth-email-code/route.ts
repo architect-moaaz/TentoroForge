@@ -19,6 +19,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema/user";
 import { auth } from "@/auth";
+import { provedMark } from "@/lib/sign-in-guard";
 
 export const runtime = "nodejs";
 
@@ -87,7 +88,7 @@ export async function PUT(request: Request): Promise<Response> {
     return said(400, "WRONG_CODE", left > 0 ? `That code is not right. ${left} ${left === 1 ? "try" : "tries"} left.` : "Too many wrong codes. Ask for a new one.");
   }
   await db.update(users).set({
-    emailVerification: "verified", emailCodeHash: null, emailCodeExpiresAt: null, emailCodeAttempts: 0,
+    emailVerification: provedMark(String(row.email)), emailCodeHash: null, emailCodeExpiresAt: null, emailCodeAttempts: 0,
   } as any).where(eq(users.id, row.id));
   return Response.json({ ok: true, verified: true });
 }

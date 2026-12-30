@@ -92,11 +92,30 @@ def touched(cat: Catalogue, queries: list[dict[str, Any]]) -> list[Any]:
     return [r for r, _ in out.values()]
 
 
+async def closed_to(db: AsyncSession, ctx: Context, reader: Reader, apps: set[str]) -> dict[str, str]:
+    """Which of these apps the reader may not open: short id → name."""
+    from services import app_access as aa
+
+    projects = [p for k, p in ctx.projects.items() if k in apps]
+    if not projects or ctx.org_id is None:
+        return {}
+    who = await aa.person(db, ctx.org_id, email=reader.email)
+    rules = await aa.OrgRules.load(db, ctx.org_id, [p.id for p in projects])
+    return {p.short_id: p.name for p in projects if not aa.decide(rules, who, p).allowed}
+
+
 async def slice_for(db: AsyncSession, ctx: Context, reader: Reader, queries: list[dict[str, Any]]) -> slices.Slice:
     records = [r for r in touched(ctx.cat, queries) if not r.union]   # a combined record is read through its parts
     apps = [r for r in records if not r.app.startswith(("src_", "feed_"))]
-    out = await slices.for_person(db, email=reader.email, sees_all=reader.sees_all, records=apps,
+    # AN APP CLOSED TO SOMEBODY IS CLOSED HERE TOO: its rows, whatever account
+    # they may still hold inside it (`services.app_access`).
+    shut: dict[str, str] = {} if reader.sees_all else await closed_to(db, ctx, reader, {r.app for r in apps})
+    out = await slices.for_person(db, email=reader.email, sees_all=reader.sees_all, records=[r for r in apps if r.app not in shut],
                                   projects=ctx.projects, sources=ctx.sources())
+    for r in apps:
+        if r.app in shut:
+            out.ids[r.key] = frozenset()
+    out.notes += [f"{name} is for another department, so none of its rows are shown." for name in shut.values()]
     for r in records:
         if r.app.startswith(("src_", "feed_")):
             out.ids[r.key] = await dataset_rows(db, ctx, reader, r)
