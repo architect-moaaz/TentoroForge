@@ -987,11 +987,24 @@ def catch_up(output_dir: str | Path) -> list[str]:
     the administrator landed on the customers' menu, and the turn spent
     twelve steps trying to edit a generated file by hand (2026-10-01). The
     platform's own fixes are the platform's to deliver: once per platform
-    version, at the start of the next turn, before anyone reads anything."""
+    version, at the start of the next turn, before anyone reads anything.
+
+    AN APP KEPT BY HAND IS NOT CAUGHT UP (`learning.events.kept_by_hand`). Its
+    files are the ones its keepers made and published; catching it up wrote the
+    engine, the SDK and the platform's pages over them the next time anyone
+    spoke to Smith about it, or saved one of its rules. Its stamp is left as it
+    is, so the day the marker goes the app catches up as any other. A publish
+    still brings it to the current platform (`vercel_provider`), as its keepers
+    expect."""
     out = Path(output_dir)
     app_root = out / "app"
     stamp_path = out / ".forge" / STAMP_FILE
     if not (app_root / "package.json").is_file() or not (out / ".forge" / "blueprint" / "current.json").is_file():
+        return []
+    from services.learning.events import kept_by_hand
+    kept = kept_by_hand(out)
+    if kept:
+        logger.info("[catch-up] %s: not written out for platform %s: %s", out, platform_stamp(), kept)
         return []
     stamp = platform_stamp()
     try:

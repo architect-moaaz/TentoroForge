@@ -60,7 +60,10 @@ def prepare(output_dir: str | Path, doc: dict[str, Any] | None) -> dict[str, Any
                            "so it cannot make this app's key.")
     root = _app_root(output_dir)
     changed: list[str] = []
-    if (root / "package.json").is_file():
+    # AN APP KEPT BY HAND (`learning.events.kept_by_hand`) gets its key and the preview's environment, not the
+    # platform's engine, SDK and pages written over its own: the door's files reach it with its next publish.
+    from services.learning.events import kept_by_hand
+    if (root / "package.json").is_file() and not kept_by_hand(output_dir):
         changed = list(sync_app.refresh_engine(root, doc, complete=False))
     app_settings.write_preview_env(output_dir)
     now = state(output_dir)
