@@ -494,6 +494,36 @@ def check_design_system(doc: dict) -> list[Finding]:
     out.extend(check_palette_roles(doc))
     out.extend(check_palette_contrast(doc))
     out.extend(check_palette_signals(doc))
+    out.extend(check_shell(doc))
+    return out
+
+
+def check_shell(doc: dict) -> list[Finding]:
+    """THE FRAME IS DECIDED, NOT DEFAULTED. A design that leaves a part of
+    `shell` out gets it from a handful of words in its personality, and
+    products that describe themselves alike — most business tools — then get
+    one frame: of 95 apps on disk, 59 shared a sign-in composition and every
+    one the same lockup and menu (2026-12-31). The design agent states each
+    part and why; one left out goes back to it on this edge, before a page is
+    written inside the frame. A design read off a Figma file draws its own
+    frame and is not held to this."""
+    design = doc.get("designSystem") or {}
+    if not design or design.get("derivedFromFigma"):
+        return []
+    from services.blueprint.projection import SHELL_CHOICES
+    shell = design.get("shell") if isinstance(design.get("shell"), dict) else {}
+    out = [Finding("Design↔DesignSystem", section="designSystem", artifact_id=f"shell.{part}",
+                   detail=f"shell.{part} is {'not one the frame draws (' + repr(shell.get(part)) + ')' if shell.get(part) else 'not stated'}"
+                          f" — choose one of {', '.join(choices)} for this product")
+           for part, choices in SHELL_CHOICES.items() if shell.get(part) not in choices]
+    if shell.get("mark") == "glyph" and not str(shell.get("markGlyph") or "").strip():
+        out.append(Finding("Design↔DesignSystem", section="designSystem", artifact_id="shell.markGlyph",
+                           detail="shell.mark is `glyph` and shell.markGlyph names no icon — name the "
+                                  "lucide icon for what this product does, or choose another mark"))
+    if not str(shell.get("why") or "").strip():
+        out.append(Finding("Design↔DesignSystem", section="designSystem", artifact_id="shell.why",
+                           detail="shell.why is empty — say in a sentence what about this product "
+                                  "and how it is used chose this frame"))
     return out
 
 

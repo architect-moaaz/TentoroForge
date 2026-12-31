@@ -59,7 +59,8 @@ def test_every_derived_value_is_one_the_shell_knows():
 def test_the_identity_is_written_where_the_layout_and_the_sign_in_read_it(tmp_path):
     out = project_shell_identity(_doc(shell={"chrome": "wide-rail", "auth": "side-panel"}, informationDensity="spacious"), tmp_path)
     dna = json.loads((tmp_path / SHELL_IDENTITY_PATH).read_text())
-    assert dna["layout"] == {"chrome": "wide-rail", "auth": "side-panel", "tone": "light", "density": "spacious"}
+    assert dna["layout"] == {"chrome": "wide-rail", "auth": "side-panel", "tone": "light", "density": "spacious",
+                             "mark": "monogram", "item": "pill", "groups": "quiet", "edge": "hairline"}
     assert out["chrome"] == "wide-rail"
     layout = (ROOT / "templates/app-foundation/src/app/(dashboard)/layout.tsx").read_text()
     assert 'dna?.layout?.chrome' in layout and 'dna?.layout?.density' in layout

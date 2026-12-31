@@ -2045,6 +2045,21 @@ SHELL_IDENTITY_PATH = "src/contracts/design-dna.json"
 CHROMES = ("standard-rail", "wide-rail", "icon-rail", "floating-rail", "right-rail", "topbar", "dock")
 AUTH_LAYOUTS = ("split-editorial", "split-reversed", "side-panel", "centered-minimal", "brand-wash", "top-anchored")
 TONES = ("dark", "brand", "light", "tinted")
+#: WHAT MAKES ONE FRAME THIS PRODUCT'S. The chrome, auth and tone only move the
+#: menu and paint it: every app kept one lockup (its initial on an accent tile),
+#: one way of drawing a destination (a rounded pill), one group heading (small
+#: spaced capitals) and one edge (a hairline), so 95 apps with seven different
+#: chromes read as one product with its menu moved (2026-12-31). Each is a
+#: decision the design states, or derives here from what it did say.
+MARKS = ("monogram", "outlined", "wordmark", "glyph")
+NAV_ITEMS = ("pill", "bar", "block", "ink")
+GROUP_HEADS = ("caps", "quiet", "rules")
+FRAME_EDGES = ("hairline", "shadow", "seamless")
+#: Every decision a stated shell makes; a design that leaves one out is sent back.
+SHELL_CHOICES: dict[str, tuple[str, ...]] = {
+    "chrome": CHROMES, "auth": AUTH_LAYOUTS, "tone": TONES, "mark": MARKS,
+    "item": NAV_ITEMS, "groups": GROUP_HEADS, "edge": FRAME_EDGES,
+}
 
 #: What each tone paints the navigation with — the design's own tokens, so
 #: the rail is the app's palette and not a colour of its own. `mode` is
@@ -2204,7 +2219,48 @@ def derive_shell(doc: dict) -> dict[str, str]:
             tone = "dark"
         else:
             tone = {"spacious": "light", "comfortable": "tinted"}.get(density, "dark")
-    return {"chrome": chrome, "auth": auth, "tone": tone, "density": density}
+    look = _derive_frame_look(design, stated, chrome=chrome, tone=tone, density=density)
+    return {"chrome": chrome, "auth": auth, "tone": tone, "density": density, **look}
+
+
+def _derive_frame_look(design: dict, stated: dict, *, chrome: str, tone: str, density: str) -> dict[str, str]:
+    """The frame's mark, destinations, group headings and edge: what the design
+    stated, otherwise read off its register and personality — the same whole
+    words as the tone, so two products that describe themselves differently get
+    different frames. Deterministic, like the rest of the shell."""
+    words = " ".join(str(design.get(k) or "") for k in ("register", "visualPersonality")).lower()
+    felt = lambda *ws: any(re.search(r"\b" + w + r"\b", words) for w in ws)  # noqa: E731
+    exact = felt("utility", "dense", "operations", "back-office", "console", "tool") or density == "compact"
+    soft = felt("warm", "playful", "friendly", "consumer", "child", "children", "family", "gentle")
+    quiet = felt("editorial", "luxe", "luxury", "premium", "minimal", "stark", "restrained")
+
+    mark = str(stated.get("mark") or "")
+    glyph = str(stated.get("markGlyph") or "").strip()
+    if mark not in MARKS or (mark == "glyph" and not glyph):
+        # A glyph is a symbol for what the product does, which only the
+        # designer can name; read off words, the product gets a letterform.
+        mark = "wordmark" if quiet else "outlined" if exact else "monogram"
+    item = str(stated.get("item") or "")
+    if item not in NAV_ITEMS:
+        item = ("ink" if quiet else "bar" if exact else "pill" if soft
+                else "block" if felt("bold", "vivid", "energetic", "confident", "brand-forward") else "pill")
+    groups = str(stated.get("groups") or "")
+    if groups not in GROUP_HEADS:
+        # Sixty-four pixels of rail has no room for a heading in words.
+        groups = "rules" if chrome == "icon-rail" else "caps" if exact and not quiet else "quiet"
+    edge = str(stated.get("edge") or "")
+    if edge not in FRAME_EDGES:
+        scheme = str((design.get("elevation") or {}).get("scheme") or "").lower() \
+            if isinstance(design.get("elevation"), dict) else ""
+        edge = ("seamless" if tone in ("dark", "brand") or chrome == "floating-rail"
+                else "shadow" if scheme in ("layered", "dramatic") else "hairline")
+    out = {"mark": mark, "item": item, "groups": groups, "edge": edge}
+    if mark == "glyph":
+        out["markGlyph"] = glyph
+    why = " ".join(str(stated.get("why") or "").split())
+    if why:
+        out["why"] = why
+    return out
 
 
 #: Where the sign-in and sign-up pages read their composition and their words.
@@ -2258,7 +2314,9 @@ def project_shell_identity(doc: dict, app_root: str | Path) -> dict[str, Any]:
     out.parent.mkdir(parents=True, exist_ok=True)
     body = {"_generated": "from the Living Blueprint (designSystem.shell) — edit the Blueprint, not this file",
             "layout": {"chrome": shell["chrome"], "auth": shell["auth"], "tone": shell["tone"],
-                       "density": shell["density"]},
+                       "density": shell["density"], "mark": shell["mark"], "item": shell["item"],
+                       "groups": shell["groups"], "edge": shell["edge"],
+                       **({"markGlyph": shell["markGlyph"]} if shell.get("markGlyph") else {})},
             "skin": ""}
     # WHAT THE SIGN-IN SCREEN SAYS, WHERE THE SIGN-IN SCREEN CAN READ IT. The
     # injector has always looked for `authCopy` here (`_substitute_auth_copy`)

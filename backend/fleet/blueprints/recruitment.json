@@ -259,6 +259,16 @@
     },
     "radius": {
       "md": "10px"
+    },
+    "shell": {
+      "chrome": "wide-rail",
+      "auth": "top-anchored",
+      "tone": "light",
+      "mark": "outlined",
+      "item": "bar",
+      "groups": "caps",
+      "edge": "hairline",
+      "why": "recruiters work the pipeline all day at a desk"
     }
   }
 }

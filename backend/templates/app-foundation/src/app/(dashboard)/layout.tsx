@@ -278,6 +278,10 @@ async function loadScreens(): Promise<Record<string, ScreenNode>> {
 type ShellIdentity = Partial<NavProps> & {
   frame: "sidebar" | "topbar" | "persona-pills"; chrome?: string; primary?: string; density?: string;
   skin?: string;
+  /** What makes the frame this product's and not another's — the design's
+   *  `shell.mark`/`item`/`groups`/`edge` (see SHELL_LOOK_CSS). */
+  /** `groupHeads` is the design's `shell.groups` (`groups` is the menu itself). */
+  mark?: string; markGlyph?: string; item?: string; groupHeads?: string; edge?: string;
 };
 
 // PB-6: nav-flow.personas shape emitted by services/nav_flow_from_plan when a
@@ -377,6 +381,7 @@ async function shellIdentity(): Promise<ShellIdentity> {
     let chrome = String((spec?.layout ?? {}).chrome ?? "standard-rail");
     let skin = String(spec?.skin ?? "");
     let density = String((spec?.layout ?? {}).density ?? "comfortable");
+    const look: Pick<ShellIdentity, "mark" | "markGlyph" | "item" | "groupHeads" | "edge"> = {};
     try {
       const dnaRaw = await fs.readFile(
         path.join(process.cwd(), "src", "contracts", "design-dna.json"), "utf8");
@@ -384,6 +389,11 @@ async function shellIdentity(): Promise<ShellIdentity> {
       chrome = String(dna?.layout?.chrome ?? dna?.shell?.chrome ?? chrome);
       skin = String(dna?.skin ?? "");
       density = String(dna?.layout?.density ?? density);
+      for (const [k, from] of [["mark", "mark"], ["markGlyph", "markGlyph"], ["item", "item"],
+                               ["groupHeads", "groups"], ["edge", "edge"]] as const) {
+        const v = dna?.layout?.[from];
+        if (typeof v === "string" && v) look[k] = v;
+      }
     } catch { /* design-dna optional */ }
     // A RAIL OF GLYPHS IS FOR A FEW DESTINATIONS. Past MAX_GLYPH_DESTINATIONS
     // the frame shows labels, whichever chrome the design named (pcn4owv7:
@@ -391,7 +401,7 @@ async function shellIdentity(): Promise<ShellIdentity> {
     if (["icon-rail", "dock"].includes(chrome) && (await menuDestinations()) > MAX_GLYPH_DESTINATIONS) {
       chrome = "standard-rail";
     }
-    return { frame, chrome, density, skin, ...(bg ? { bg } : {}), ...(text ? { text } : {}),
+    return { frame, chrome, density, skin, ...look, ...(bg ? { bg } : {}), ...(text ? { text } : {}),
              ...(accent ? { accent } : {}), mode, primary: hex(pal.primary) };
   } catch {
     return { frame: "sidebar", chrome: "standard-rail", mode: "dark" };
@@ -447,23 +457,30 @@ function flattenNav(groups: Group[]): Sub[] {
  * every destination stays reachable without client-side chrome.
  */
 function TopNav({ items, appName, id, right }: { items: Sub[]; appName: string; id: ShellIdentity; right?: React.ReactNode }) {
+  // The top bar signed itself with the name alone in every app; it now draws
+  // the mark the design chose beside it (a wordmark is the name alone again).
   const dark = id.mode !== "light";
   const bg = id.bg ?? (dark ? "#101418" : "#ffffff");
   const text = id.text ?? (dark ? "#cbd5e1" : "#334155");
-  const accent = id.accent ?? id.primary ?? "#2563eb";
+  // The product's own primary, not a blue of the scaffold's (every top bar's
+  // dot and mark were #2563eb when the old pipeline's paint was absent).
+  const accent = id.accent ?? id.primary ?? "hsl(var(--primary))";
   return (
     <>
       {/* Mobile: hamburger + slide-in drawer (client component). Shown only
        * <md; the desktop <header> below is `hidden md:flex`, so they swap
        * cleanly at the breakpoint without ever both being visible. */}
       <MobileNav appName={appName} items={items} bg={bg} text={text} />
-      <header
+      <header data-shell-bar=""
         style={{ background: bg, color: text, borderBottom: dark ? "none" : "1px solid rgba(0,0,0,0.08)" }}
         className="hidden md:flex h-14 shrink-0 items-center gap-6 px-4 lg:px-6"
       >
-        <span className="flex items-center text-[15px] font-semibold tracking-tight whitespace-nowrap"
+        <span data-shell-lockup="" className="flex items-center gap-2 text-[15px] font-semibold tracking-tight whitespace-nowrap"
           style={{ fontFamily: "var(--font-heading)" }}>
-          <ShellBrand appName={appName} height={28}>{appName}</ShellBrand>
+          <ShellBrand appName={appName} height={28}>
+            <ShellMonogram appName={appName} size={26} accent={accent} glyph={markGlyph(id)} />
+            <span data-shell-name="">{appName}</span>
+          </ShellBrand>
         </span>
         <nav data-shell-nav="" data-tone={dark ? "dark" : "light"} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {items.map((it) => (
@@ -857,6 +874,87 @@ function ShellBrand({ appName, height, children }: {
 }
 
 /**
+ * THE PRODUCT'S OWN SIGN, WHEN IT HAS NO LOGO. Every frame drew the same
+ * lockup — the initial on an accent tile — so two products with different
+ * menus still read as one (2026-12-31). The design chooses the form
+ * (`shell.mark`): the tile, a ring, the name alone, or a symbol for what the
+ * product does (`shell.markGlyph`). The tile is drawn here; SHELL_LOOK_CSS
+ * turns it into the others by the frame's `data-shell-mark`, which is also how
+ * the library's own sidebar lockup (`data-shell-monogram`) follows it.
+ */
+function ShellMonogram({ appName, size, accent, glyph }: {
+  appName: string; size: number; accent: string;
+  /** The symbol to draw instead of the initial — only when the mark is `glyph`. */
+  glyph?: string;
+}) {
+  if (glyph) {
+    return (
+      <span data-shell-monogram="" data-shell-glyph="" aria-hidden="true"
+        className="grid shrink-0 place-items-center" style={{ width: size, height: size, color: accent }}>
+        <RailGlyph name={glyph} label={appName} size={Math.round(size * 0.66)} />
+      </span>
+    );
+  }
+  return (
+    <span data-shell-monogram="" aria-hidden="true"
+      className="grid shrink-0 place-items-center rounded-[var(--radius)] font-bold text-white"
+      style={{ width: size, height: size, background: accent, fontSize: Math.round(size * 0.44) }}>
+      {appName.slice(0, 1)}
+    </span>
+  );
+}
+
+/**
+ * THE FRAME'S LOOK, DRAWN FROM WHAT THE DESIGN CHOSE: the mark, how a
+ * destination is drawn and lit, how the menu's groups are headed and where the
+ * frame meets the page. Each is a data attribute on the frame's outer element,
+ * so every chrome — this file's rails, the top bar, the dock and the library's
+ * sidebar — follows one decision. An app whose design-dna says nothing carries
+ * no attribute and keeps the frame it had: a filled tile, a rounded fill,
+ * spaced capitals and a hairline.
+ */
+const SHELL_LOOK_CSS = [
+  // mark
+  `[data-shell-mark="outlined"] [data-shell-monogram]{background:transparent!important;color:hsl(var(--primary))!important;box-shadow:inset 0 0 0 1.5px currentColor;border-radius:999px!important}`,
+  `[data-shell-mark="wordmark"] [data-shell-monogram]{background:transparent!important;color:inherit!important;font-family:var(--font-heading)}`,
+  `[data-shell-mark="wordmark"] [data-shell-lockup] [data-shell-monogram]{display:none!important}`,
+  `[data-shell-mark="wordmark"] [data-shell-name]{font-family:var(--font-heading);font-size:17px!important;letter-spacing:-0.01em}`,
+  `[data-shell-mark="glyph"] .tf-sidenav [data-shell-monogram]{background:transparent!important;color:hsl(var(--primary))!important;box-shadow:inset 0 0 0 1.5px currentColor;border-radius:999px!important}`,
+  `[data-shell-nav][data-tone="dark"] [data-shell-glyph],[data-shell-mark="outlined"] [data-shell-nav][data-tone="dark"] [data-shell-monogram]{color:inherit!important}`,
+  // item
+  `[data-shell-item="bar"] [data-nav-item]{border-radius:0!important}`,
+  `[data-shell-item="bar"] [data-nav-item][data-active="true"]{background:hsl(var(--primary) / .07)!important;box-shadow:inset 3px 0 0 currentColor}`,
+  `[data-shell-item="bar"] [data-shell-nav][data-tone="dark"] [data-nav-item][data-active="true"]{background:rgba(255,255,255,.08)!important}`,
+  // Across a bar or a dock the line is under the entry, not beside it; as
+  // specific as the dark-rail rule above, so coming after it, it wins.
+  `[data-shell-item="bar"] [data-shell-bar] [data-shell-nav] [data-nav-item][data-active="true"],[data-shell-item="bar"] [data-shell-nav][data-dock] [data-nav-item][data-active="true"]{background:transparent!important;box-shadow:inset 0 -2px 0 currentColor}`,
+  `[data-shell-item="block"] [data-nav-item]{border-radius:var(--radius)!important}`,
+  `[data-shell-item="block"] [data-nav-item][data-active="true"]{background:hsl(var(--primary))!important;color:hsl(var(--primary-foreground))!important}`,
+  `[data-shell-item="block"] [data-shell-nav][data-tone="dark"] [data-nav-item][data-active="true"]{background:hsl(var(--background))!important;color:hsl(var(--foreground))!important}`,
+  `[data-shell-item="ink"] [data-nav-item][data-active="true"]{background:transparent!important;color:hsl(var(--primary))!important;font-weight:650}`,
+  `[data-shell-item="ink"] [data-shell-nav][data-tone="dark"] [data-nav-item][data-active="true"]{background:transparent!important;color:#fff!important}`,
+  // groups
+  `[data-shell-groups="quiet"] [data-nav-heading]{text-transform:none!important;letter-spacing:0!important;font-size:12px!important;font-weight:500!important}`,
+  `[data-shell-groups="rules"] [data-nav-heading]{font-size:0!important;line-height:0!important;padding:0!important;height:1px;margin:10px 10px 6px;background:currentColor;opacity:.14!important}`,
+  `[data-shell-groups="rules"] [data-nav-heading][data-first]{display:none}`,
+  // edge
+  `[data-shell-edge="shadow"] [data-shell-rail],[data-shell-edge="shadow"] .tf-sidenav{border-right:none!important;border-left:none!important;box-shadow:6px 0 28px -18px rgb(0 0 0 / .4)}`,
+  `[data-shell-edge="shadow"] [data-shell-bar]{border-bottom:none!important;box-shadow:0 6px 28px -18px rgb(0 0 0 / .4)}`,
+  `[data-shell-edge="seamless"] [data-shell-rail],[data-shell-edge="seamless"] .tf-sidenav,[data-shell-edge="seamless"] [data-shell-bar]{border-right:none!important;border-left:none!important;border-bottom:none!important;box-shadow:none!important}`,
+].join("");
+
+/** The frame's look as attributes for its outer element (absent when unstated). */
+function shellLook(id: ShellIdentity): Record<string, string | undefined> {
+  return { "data-shell-mark": id.mark, "data-shell-item": id.item, "data-shell-groups": id.groupHeads,
+           "data-shell-edge": id.edge };
+}
+
+/** The symbol the mark draws — only when the design chose a glyph and named one. */
+function markGlyph(id: ShellIdentity): string | undefined {
+  return id.mark === "glyph" && id.markGlyph ? id.markGlyph : undefined;
+}
+
+/**
  * A RAIL IS DARK WHEN ITS COLOUR IS DARK. `props.mode` is the app's tone, and a
  * dark app may well have a light (inverted) rail: judged by the tone, the lit
  * entry was painted white on lavender and the menu was unreadable (the
@@ -871,8 +969,10 @@ function railIsDark(props: { bg?: string; mode?: string }): boolean {
   return props.mode !== "light";
 }
 
-function WideRail({ props, appName, caption, footer }: {
+function WideRail({ props, appName, caption, footer, glyph }: {
   props: NavProps; appName: string;
+  /** The mark's symbol, when the design's mark is a glyph. */
+  glyph?: string;
   /** Who this rail is for — the signed-in role, when the product has several. */
   caption?: string;
   /** The frame's own controls (notifications, the account) — in the rail,
@@ -886,15 +986,14 @@ function WideRail({ props, appName, caption, footer }: {
   const accent = props.accent ?? "#5B8DEF";
   const pillBg = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   return (
-    <nav data-shell-nav="" data-tone={dark ? "dark" : "light"} className="hidden h-full shrink-0 flex-col overflow-y-auto md:flex"
+    <nav data-shell-nav="" data-tone={dark ? "dark" : "light"} data-shell-rail="" className="hidden h-full shrink-0 flex-col overflow-y-auto md:flex"
       style={{ width: "var(--sk-nav-w, 272px)", background: bg, color: text,
                borderRight: dark ? "none" : "1px solid rgba(0,0,0,0.08)" }}>
       <div className="px-5 pb-2 pt-5">
-        <div className="flex items-center gap-2.5">
+        <div data-shell-lockup="" className="flex items-center gap-2.5">
           <ShellBrand appName={appName} height={32}>
-            <span className="grid h-8 w-8 place-items-center rounded-[var(--radius)] text-sm font-bold text-white"
-              style={{ background: accent }}>{appName.slice(0, 1)}</span>
-            <span className="text-[15px] font-semibold tracking-tight"
+            <ShellMonogram appName={appName} size={32} accent={accent} glyph={glyph} />
+            <span data-shell-name="" className="text-[15px] font-semibold tracking-tight"
               style={{ fontFamily: "var(--font-heading)" }}>{appName}</span>
           </ShellBrand>
         </div>
@@ -907,7 +1006,8 @@ function WideRail({ props, appName, caption, footer }: {
           <div key={gi} className="mb-1.5">
             {g.items?.length ? (
               <>
-                <div data-nav-group-label="" className="px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] opacity-55">
+                <div data-nav-group-label="" data-nav-heading="" data-first={gi === 0 ? "" : undefined}
+                  className="px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] opacity-55">
                   {g.label ?? ""}
                 </div>
                 {g.items.map((it) => (
@@ -941,7 +1041,7 @@ function WideRail({ props, appName, caption, footer }: {
 }
 
 /** Icon-only rail: 64px of pure glyphs — dense, technical, maximal canvas. */
-function IconRail({ props, appName, footer }: { props: NavProps; appName: string; footer?: React.ReactNode }) {
+function IconRail({ props, appName, footer, glyph }: { props: NavProps; appName: string; footer?: React.ReactNode; glyph?: string }) {
   const dark = railIsDark(props);
   const bg = props.bg ?? (dark ? "#101418" : "#ffffff");
   const text = props.text ?? (dark ? "#c7d2de" : "#334155");
@@ -957,7 +1057,7 @@ function IconRail({ props, appName, footer }: { props: NavProps; appName: string
     </a>
   );
   return (
-    <nav data-shell-nav="" data-tone={dark ? "dark" : "light"} className="hidden h-full shrink-0 flex-col items-center overflow-y-auto md:flex"
+    <nav data-shell-nav="" data-tone={dark ? "dark" : "light"} data-shell-rail="" className="hidden h-full shrink-0 flex-col items-center overflow-y-auto md:flex"
       style={{ width: "var(--sk-nav-w, 64px)", background: bg, color: text,
                borderRight: dark ? "none" : "1px solid rgba(0,0,0,0.08)" }}>
       {/* 64px of rail. `BrandMark` caps the mark at its container, so a wide
@@ -966,8 +1066,7 @@ function IconRail({ props, appName, footer }: { props: NavProps; appName: string
           hover-expand rail collapses to. */}
       <div className="mb-4 mt-4 flex w-full justify-center px-2">
         <ShellBrand appName={appName} height={36}>
-          <span className="grid h-9 w-9 place-items-center rounded-[var(--radius)] text-sm font-bold text-white"
-            style={{ background: accent }}>{appName.slice(0, 1)}</span>
+          <ShellMonogram appName={appName} size={36} accent={accent} glyph={glyph} />
         </ShellBrand>
       </div>
       <div className="flex flex-1 flex-col items-center gap-1 pb-4">
@@ -995,8 +1094,9 @@ function IconRail({ props, appName, footer }: { props: NavProps; appName: string
 
 /** DOCK — floating bottom-centre bar; content runs full-bleed above it.
  *  A structurally different nav pattern (not a rail, not a topbar). */
-function DockNav({ props, appName }: { props: NavProps; appName: string }) {
+function DockNav({ props, appName, glyph }: { props: NavProps; appName: string; glyph?: string }) {
   const dark = railIsDark(props);
+  const accent = props.accent ?? "#5B8DEF";
   const bg = props.bg ?? (dark ? "rgba(16,20,24,.92)" : "rgba(255,255,255,.94)");
   const text = props.text ?? (dark ? "#c7d2de" : "#334155");
   // Show EVERY page — never silently drop menu items. The dock scrolls
@@ -1009,7 +1109,7 @@ function DockNav({ props, appName }: { props: NavProps; appName: string }) {
       style={{ background: bg, color: text, border: "1px solid rgba(127,127,127,.18)" }}>
       <span className="mx-1.5 flex items-center text-[13px] font-bold tracking-tight"
         style={{ fontFamily: "var(--font-heading)" }}>
-        <ShellBrand appName={appName} height={20}>{appName.slice(0, 1)}</ShellBrand>
+        <ShellBrand appName={appName} height={20}><ShellMonogram appName={appName} size={24} accent={accent} glyph={glyph} /></ShellBrand>
       </span>
       {items.map((it) => (
         <a key={it.route} href={it.route} data-nav-item="" suppressHydrationWarning title={it.label}
@@ -1156,7 +1256,8 @@ export default async function DashboardLayout({
       <style dangerouslySetInnerHTML={{ __html: `[data-nav-item][data-active="true"]{opacity:1!important;background:hsl(var(--primary) / .14)!important;color:hsl(var(--primary))!important;font-weight:600}` +
         // ON A DARK RAIL THE LIT ENTRY IS LIGHT. Painted in the primary, it vanished
         // into Criterion's deep-purple rail — indigo on purple (kkb5mzo3, 2026-11-03).
-        `[data-shell-nav][data-tone="dark"] [data-nav-item][data-active="true"]{background:rgba(255,255,255,.16)!important;color:#fff!important}` }} />
+        `[data-shell-nav][data-tone="dark"] [data-nav-item][data-active="true"]{background:rgba(255,255,255,.16)!important;color:#fff!important}` +
+        SHELL_LOOK_CSS }} />
       <script dangerouslySetInnerHTML={{ __html: activeTracker }} />
     </>
   );
@@ -1210,7 +1311,7 @@ export default async function DashboardLayout({
       return (
         <ShellStateProvider>
           <AppNavigator>
-            <div data-skin={identity.skin || undefined} className="flex h-screen flex-col overflow-hidden bg-background">
+            <div data-skin={identity.skin || undefined} {...shellLook(identity)} className="flex h-screen flex-col overflow-hidden bg-background">
               {trackerTag}
               <PersonaPillsNav
                 personas={personas}
@@ -1239,9 +1340,15 @@ export default async function DashboardLayout({
     return (
       <ShellStateProvider>
         <AppNavigator>
-          <div data-skin={identity.skin || undefined} className="flex h-screen flex-col overflow-hidden bg-background">
+          <div data-skin={identity.skin || undefined} {...shellLook(identity)} className="flex h-screen flex-col overflow-hidden bg-background">
             {trackerTag}
-            <TopNav items={flattenNav(navProps.groups)} appName={appName} id={identity} right={cluster} />
+            {/* THE TOP BAR WEARS THE TONE TOO. It read only the old pipeline's
+                design-spec paint, so every top-bar app (38 of 95 on disk,
+                2026-12-31) drew one dark bar whatever its design's tone; the
+                rails had the tone's paint from shell.json all along. */}
+            <TopNav items={flattenNav(navProps.groups)} appName={appName} right={cluster}
+              id={{ ...identity, ...(navProps.bg ? { bg: navProps.bg, text: navProps.text, mode: railIsDark(navProps) ? "dark" : "light" } : {}),
+                       ...(navProps.accent ? { accent: navProps.accent } : {}) }} />
             <main data-shell-main className="min-h-0 flex-1 overflow-y-auto">
               <div className={frameClass(identity.density)}>{body}</div>
             </main>
@@ -1276,7 +1383,7 @@ export default async function DashboardLayout({
       <div className="flex h-screen flex-col overflow-hidden bg-background">
         {mobileNav}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <WideRail props={navProps} appName={appName} caption={caption} footer={cluster} />{main}
+          <WideRail props={navProps} appName={appName} caption={caption} footer={cluster} glyph={markGlyph(identity)} />{main}
         </div>
       </div>
     );
@@ -1285,7 +1392,7 @@ export default async function DashboardLayout({
       <div className="flex h-screen flex-col overflow-hidden bg-background">
         {mobileNav}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <IconRail props={navProps} appName={appName} footer={cluster} />{main}
+          <IconRail props={navProps} appName={appName} footer={cluster} glyph={markGlyph(identity)} />{main}
         </div>
       </div>
     );
@@ -1298,7 +1405,7 @@ export default async function DashboardLayout({
         </main>
         {/* A phone has the tab bar; two bottom bars would overlap. */}
         <div className={mobileTabs.length ? "hidden md:block" : undefined}>
-          <DockNav props={navProps} appName={appName} />
+          <DockNav props={navProps} appName={appName} glyph={markGlyph(identity)} />
         </div>
       </div>
     );
@@ -1309,7 +1416,7 @@ export default async function DashboardLayout({
       <div className="flex h-screen flex-col overflow-hidden bg-background">
         {mobileNav}
         <div className="flex min-h-0 flex-1 flex-row-reverse overflow-hidden">
-          <WideRail props={navProps} appName={appName} caption={caption} footer={cluster} />{main}
+          <WideRail props={navProps} appName={appName} caption={caption} footer={cluster} glyph={markGlyph(identity)} />{main}
         </div>
       </div>
     );
@@ -1320,7 +1427,7 @@ export default async function DashboardLayout({
         {mobileNav}
         <div className="flex min-h-0 flex-1 gap-1 overflow-hidden p-3">
           <div className="hidden overflow-hidden rounded-2xl shadow-xl md:block">
-            <WideRail props={navProps} appName={appName} caption={caption} footer={cluster} />
+            <WideRail props={navProps} appName={appName} caption={caption} footer={cluster} glyph={markGlyph(identity)} />
           </div>
           {main}
         </div>
@@ -1348,7 +1455,7 @@ export default async function DashboardLayout({
           modal overlay: navigations to /[entity]/new, /[entity]/[id], and
           /[entity]/[id]/edit open as a Dialog/Drawer over the current page
           (URL-synced via history) instead of a full-page navigation. */}
-      <AppNavigator><div data-skin={identity.skin || undefined} className="contents">{trackerTag}{shell}</div></AppNavigator>
+      <AppNavigator><div data-skin={identity.skin || undefined} {...shellLook(identity)} className="contents">{trackerTag}{shell}</div></AppNavigator>
     </ShellStateProvider>
   );
 }

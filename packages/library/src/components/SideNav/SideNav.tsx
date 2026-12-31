@@ -230,7 +230,11 @@ export function SideNav({
                 : { width: "auto" }}
             />
           ) : (
+            // `data-shell-monogram`: the app's frame draws this lockup in the
+            // mark its design chose (ringed, plain, filled) — see the
+            // scaffold's layout, which styles it by `data-shell-mark`.
             <span
+              data-shell-monogram=""
               style={{
                 minWidth: 28,
                 height: 28,
@@ -250,6 +254,7 @@ export function SideNav({
           {!logoSrc && (
             <span
               className="tf-brand"
+              data-shell-name=""
               title={appName}
               aria-label={appName}
               style={{ color: light ? "#0F172A" : "#fff" }}

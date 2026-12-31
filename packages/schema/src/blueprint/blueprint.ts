@@ -3509,6 +3509,38 @@ export const DesignSystem = z.object({
        * stark tool alike. Derived from the personality when not stated.
        */
       tone: z.enum(["dark", "brand", "light", "tinted"]).optional(),
+      /*
+       * WHAT MAKES ONE FRAME THIS PRODUCT'S AND NOT ANOTHER'S. The three
+       * choices above only move the menu and paint it; the mark, the way a
+       * destination is drawn and lit, the group headings and the frame's edge
+       * stayed one lockup in every application, so two apps with different
+       * frames still read as one product with its menu moved (2026-12-31).
+       */
+      /** How the product is signed in the frame when it has no logo:
+       *  `monogram` (its initial on a filled tile), `outlined` (the initial in
+       *  a ring of the primary), `wordmark` (the name alone, set in the
+       *  heading face), `glyph` (a symbol for what it does, `markGlyph`,
+       *  beside the name). */
+      mark: z.enum(["monogram", "outlined", "wordmark", "glyph"]).optional(),
+      /** The lucide icon name `glyph` draws — chosen for the domain (`truck`,
+       *  `stethoscope`, `utensils`), never a sparkle. */
+      markGlyph: z.string().optional(),
+      /** How a destination is drawn and lit: `pill` (a soft rounded fill),
+       *  `bar` (square rows, the lit one marked by a line at its edge),
+       *  `block` (a filled control in the primary), `ink` (no fill — the lit
+       *  one only changes colour and weight). */
+      item: z.enum(["pill", "bar", "block", "ink"]).optional(),
+      /** How the menu's groups are headed: `caps` (small spaced capitals),
+       *  `quiet` (sentence case in a muted ink), `rules` (no words — a hairline
+       *  between groups). */
+      groups: z.enum(["caps", "quiet", "rules"]).optional(),
+      /** Where the frame meets the page: `hairline` (a one-pixel line),
+       *  `shadow` (a soft lift, no line), `seamless` (neither — told apart by
+       *  its paint alone). */
+      edge: z.enum(["hairline", "shadow", "seamless"]).optional(),
+      /** Why this frame, in a sentence: what about the product and its use
+       *  chose it. A frame nobody can give a reason for is the default. */
+      why: z.string().optional(),
     })
     .optional(),
   informationDensity: z.enum(["compact", "comfortable", "spacious"]).default("comfortable"),
