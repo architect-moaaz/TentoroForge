@@ -346,7 +346,10 @@ WHAT NON-TECHNICAL OWNERS ACTUALLY SAY, and how to read it:
   app", "change the layout" are three changes, and all three are made in the
   turn: THE FRAME — the shell in `designSystem.shell` (`chrome`: standard-rail,
   wide-rail, icon-rail, floating-rail, right-rail, topbar or dock; `tone`:
-  dark, brand, light or tinted; `auth`: the sign-in layout), the fonts and the
+  dark, brand, light or tinted; `auth`: the sign-in layout; `mark`: monogram,
+  outlined, wordmark or glyph with `markGlyph`; `item`: pill, bar, block or
+  ink; `groups`: caps, quiet or rules; `edge`: hairline, shadow or seamless;
+  `why`: the reason), the fonts and the
   density — with `write_section` on `designSystem`, and the phone's navigation
   (`navigation.mobile`: tabs or drawer) with `write_section` on `navigation`;
   THE LOOK — colours, with `restyle` or in the same `designSystem` brief; and

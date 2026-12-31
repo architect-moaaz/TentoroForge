@@ -4514,6 +4514,46 @@
                 "light",
                 "tinted"
               ]
+            },
+            "mark": {
+              "type": "string",
+              "enum": [
+                "monogram",
+                "outlined",
+                "wordmark",
+                "glyph"
+              ]
+            },
+            "markGlyph": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string",
+              "enum": [
+                "pill",
+                "bar",
+                "block",
+                "ink"
+              ]
+            },
+            "groups": {
+              "type": "string",
+              "enum": [
+                "caps",
+                "quiet",
+                "rules"
+              ]
+            },
+            "edge": {
+              "type": "string",
+              "enum": [
+                "hairline",
+                "shadow",
+                "seamless"
+              ]
+            },
+            "why": {
+              "type": "string"
             }
           },
           "required": [

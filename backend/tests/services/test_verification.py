@@ -112,7 +112,11 @@ def test_a_coherent_blueprint_produces_no_findings():
                                  "warning": "#8A6D00", "warningSubtle": "#FDF6DC"},
                       "spacing": {"unit": "4px"},
                       "typography": {"baseSize": "16px"},
-                      "radius": {"md": "10px"}},
+                      "radius": {"md": "10px"},
+                      "shell": {"chrome": "wide-rail", "auth": "top-anchored", "tone": "light",
+                                "mark": "outlined", "item": "bar", "groups": "caps",
+                                "edge": "hairline",
+                                "why": "a recruiter works the pipeline all day at a desk"}},
     )
     report = verify(d)
     assert report.passed, [str(f) for f in report.findings]
@@ -221,7 +225,8 @@ def test_a_design_system_too_thin_to_compose_against_is_caught():
     from services.blueprint.verification import OPTIONAL_PALETTE_ROLES
     assert {h.artifact_id for h in hits} == {"spacing", "typography", "radius"} | {
         f"colors.{role}" for role in PALETTE_ROLES
-        if role != "primary" and role not in OPTIONAL_PALETTE_ROLES}
+        if role != "primary" and role not in OPTIONAL_PALETTE_ROLES} | {
+        f"shell.{part}" for part in ("chrome", "auth", "tone", "mark", "item", "groups", "edge", "why")}
 
     d = doc(designSystem={})
     hits = verify(d, edges=("Design↔DesignSystem",)).findings
