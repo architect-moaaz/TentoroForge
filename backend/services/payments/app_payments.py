@@ -344,11 +344,17 @@ def choose(svc: Any, *, gateways: list[Any], needed: bool, models: list[str] | N
                         smith_interpretation=summarise(p), before=before,
                         affected=[str(r.get("id")) for r in doc.get("integrations") or [] if isinstance(r, dict)
                                   and r.get("serves") == SERVES and r.get("id")])
+    note = ""
     if output_dir:
         app = Path(output_dir) / "app"
         if app.is_dir():
+            from services.smith.file_edit import EditsNoLongerFit
             try:
                 files = project_into(svc.doc, app)
+            except EditsNoLongerFit as exc:
+                # The choice is kept; the app is not brought up to it, and the person is told why.
+                note = f"The choice is saved, but the app was not brought up to it: {exc}"
+                files = []
             except Exception:  # noqa: BLE001 — the choice stands; the next sync writes it
                 logger.exception("[payments] projecting the choice failed")
                 files = []
@@ -365,7 +371,8 @@ def choose(svc: Any, *, gateways: list[Any], needed: bool, models: list[str] | N
                         logger.warning("[payments] %s: the schema was not pushed: %s", app, pushed.get("reason"))
                 except Exception:  # noqa: BLE001 — the next sync pushes it
                     logger.exception("[payments] pushing the schema failed")
-    return {**state(svc.doc), "version": int(record.get("version") or 0) if isinstance(record, dict) else 0}
+    return {**state(svc.doc), "version": int(record.get("version") or 0) if isinstance(record, dict) else 0,
+            **({"note": note} if note else {})}
 
 
 def summarise(p: dict) -> str:
@@ -587,9 +594,12 @@ def project_into(doc: dict, app_root: str | Path) -> list[str]:
     # workflow engine that sends a payer straight back to its page, past
     # `/api/pay/return` — which asks the gateway, and is where PayPal's order is
     # captured: without it, nothing would ever be charged.
+    from services.smith.file_edit import EditsNoLongerFit
     try:
         from services.smith.sync_app import refresh_engine
         files = refresh_engine(app_root, doc)
+    except EditsNoLongerFit:
+        raise                   # an app kept by hand whose own edits would not fit: said, not papered over
     except Exception:  # noqa: BLE001 — the payment files alone are still better than none
         logger.exception("[payments] the engine could not be refreshed")
         files = install_runtime(app_root, doc)

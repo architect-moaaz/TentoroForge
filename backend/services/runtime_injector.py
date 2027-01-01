@@ -1532,6 +1532,42 @@ def ensure_permissions_module(output_path: Path) -> list[str]:
     return [PERMISSIONS_FILE]
 
 
+def ensure_data_route_imports(app_root: str | Path) -> list[str]:
+    """What the data API route imports beside the engine, written where the app
+    lacks it — an app made before the route asked who keeps accounts has no
+    `ownership-roles.ts` (the runtime list keeps it current only where present)
+    and, when older still, no `account.ts` or `ownership-rules.ts`: the route
+    would not build. A missing rules module is the empty manifest (nothing
+    scoped, as the engine reads an app without rules); a missing account module
+    says nothing (no keepers named, no signup role). Never overwrites."""
+    import json as _json
+    lib = Path(app_root) / "src" / "lib"
+    if not lib.is_dir():
+        return []
+    written: list[str] = []
+    roles = lib / "ownership-roles.ts"
+    if not roles.is_file():
+        src = _TEMPLATE_DIR / "ownership-roles.ts"
+        if src.is_file():
+            shutil.copy2(src, roles)
+            written.append("src/lib/ownership-roles.ts")
+    rules = lib / "ownership-rules.ts"
+    if not rules.is_file():
+        from services.blueprint.projection import render_ownership_rules_module
+        rules.write_text(render_ownership_rules_module({}), "utf-8")
+        written.append("src/lib/ownership-rules.ts")
+    account = lib / "account.ts"
+    if not account.is_file():
+        account.write_text(
+            "// The application's account settings, written by the platform until its\n"
+            "// Blueprint is projected: nothing said.\n"
+            f"export const SIGNUP_ROLE: string | null = {_json.dumps(None)};\n"
+            "export const SIGNUP_ROLES: string[] = [];\n"
+            "export const ACCOUNT_KEEPERS: string[] | null = null;\n", "utf-8")
+        written.append("src/lib/account.ts")
+    return written
+
+
 def data_api_route_text(output_path: Path) -> str | None:
     """The data API route as this app is written with it: the platform's
     template with the app's schema files imported directly (and its entity

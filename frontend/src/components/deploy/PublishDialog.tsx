@@ -293,6 +293,8 @@ export function PublishDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!doneEvent]);
   const errorEvent = events.find((e) => e.stage === "error");
+  // The app's own edits the platform's new files no longer take, retired by this publish: said, never silent.
+  const retiredEvent = events.find((e) => Array.isArray((e.data as { edits_retired?: unknown } | null | undefined)?.edits_retired));
   const builtUrl =
     reconciledUrl ??
     (doneEvent?.data as { url?: string } | undefined)?.url ??
@@ -518,6 +520,12 @@ export function PublishDialog({
                 </a>
               </Button>
             </div>
+          </div>
+        )}
+
+        {started && retiredEvent && (
+          <div role="status" data-publish-edits-retired="" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+            {retiredEvent.message}
           </div>
         )}
 

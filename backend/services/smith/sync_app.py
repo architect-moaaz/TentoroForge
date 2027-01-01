@@ -21,12 +21,15 @@ rewritten identically.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import logging
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -384,6 +387,167 @@ def place_file_links(app_root: str | Path) -> list[str]:
         return []
 
 
+# --------------------------------------------------------------------------- #
+# What a refresh would write, worked out before anything is written
+# --------------------------------------------------------------------------- #
+
+#: Inside a trial run in a scratch copy (`planned_texts`): nothing is checked again there.
+_PLANNING: contextvars.ContextVar[bool] = contextvars.ContextVar("forge_refresh_planning", default=False)
+#: The caller has already asked whether the app's edits fit everything this refresh writes (`edits_checked`).
+_CHECKED: contextvars.ContextVar[bool] = contextvars.ContextVar("forge_edits_checked", default=False)
+
+#: Built or installed, never what a refresh reads or writes: not copied into the scratch app.
+_SCRATCH_SKIP = frozenset({"node_modules", ".next", ".next-review", ".next-preview", ".next-verify", ".forge-check",
+                           ".forge-look", ".turbo", ".git", "vendor"})
+#: The patch record stays behind: the scratch run writes the platform's files as they come, un-patched.
+_SCRATCH_SKIP_FORGE = frozenset({"patches.json", "patches.lock", "patches.tmp"})
+
+
+def _scratch_copy(out: Path, root: Path, shadow_out: Path) -> Path:
+    """The app's folder copied for a trial run: its `app/` without what is built or installed, and the small
+    files of its `.forge` a refresh reads (the definition, the kept-by-hand marks), never its patch record."""
+    import shutil
+    shadow = shadow_out / root.name
+
+    def _skip(where: str, names: list[str]) -> list[str]:
+        top = Path(where) == root
+        return [n for n in names if n in _SCRATCH_SKIP and (top or n != "vendor")]
+
+    shutil.copytree(root, shadow, symlinks=False, ignore_dangling_symlinks=True, ignore=_skip)
+    forge, shadow_forge = out / ".forge", shadow_out / ".forge"
+    shadow_forge.mkdir(parents=True, exist_ok=True)
+    if forge.is_dir():
+        for f in forge.iterdir():
+            if f.is_file() and f.name not in _SCRATCH_SKIP_FORGE:
+                shutil.copyfile(f, shadow_forge / f.name)
+        current = forge / "blueprint" / "current.json"
+        if current.is_file():
+            (shadow_forge / "blueprint").mkdir(exist_ok=True)
+            shutil.copyfile(current, shadow_forge / "blueprint" / "current.json")
+    return shadow
+
+
+def planned_texts(app_root: str | Path, write: Callable[[Path], Any], rels: set[str] | None = None) -> dict[str, str]:
+    """What `write(app_root)` would write into the app, without writing it:
+    `{app-relative path: new text}` for each file whose content it would
+    change. `write` is any refresh here, or a body of several (a publish's).
+    It is run against a scratch copy of the app's folder, so every writer it
+    reaches — the engine's, the frame's, the sign-in and data routes', the
+    SDK's — is asked exactly as it would run, and the app itself is not
+    touched. `rels`: only these paths (the files the app's edits are on)."""
+    import tempfile
+    root = Path(app_root).resolve()
+    out = root.parent
+    texts: dict[str, str] = {}
+    with tempfile.TemporaryDirectory(prefix="forge-plan-") as scratch:
+        shadow = _scratch_copy(out, root, Path(scratch) / out.name)
+        token = _PLANNING.set(True)
+        try:
+            write(shadow)
+        finally:
+            _PLANNING.reset(token)
+        names = rels if rels is not None else {
+            f.relative_to(shadow).as_posix() for f in shadow.rglob("*") if f.is_file()}
+        for rel in sorted(names):
+            try:
+                data = (shadow / rel).read_bytes()
+            except OSError:
+                continue
+            try:
+                was: bytes | None = (root / rel).read_bytes()
+            except OSError:
+                was = None
+            if data != was:
+                texts[rel] = data.decode("utf-8", errors="replace")
+    return texts
+
+
+def hold_edits(app_root: str | Path, write: Callable[[Path], Any]) -> None:
+    """AN APP KEPT BY HAND KEEPS ITS OWN EDITS, OR IS NOT WRITTEN INTO.
+
+    An app carries edits of its own (`file_edit`: the recorded patches) on
+    files the platform rewrites. A refresh wrote the platform's new copy and
+    then retired every edit whose text was gone, and carried on, so a publish
+    shipped the app without them and nobody was told. For an app kept by hand
+    (`learning.events.kept_by_hand`) that is its keepers' work gone: before
+    `write` writes anything, what it WOULD write is worked out
+    (`planned_texts`) and the app's active edits are tried on it, in the order
+    they were made; if any no longer fits, `file_edit.EditsNoLongerFit` is
+    raised naming each file and edit, and nothing is written. An app not kept
+    by hand goes on as before (its misfits retire, and are said).
+    Asked once per refresh: inside `edits_checked`, and inside the trial run
+    itself, it answers at once."""
+    if _PLANNING.get() or _CHECKED.get():
+        return
+    root = Path(app_root)
+    out = root.parent
+    from services.learning.events import kept_by_hand
+    if not kept_by_hand(out):
+        return
+    from services.smith import file_edit
+    rels = {str(p.get("path")) for p in file_edit.load_patches(out) if p.get("status") == "active" and p.get("path")}
+    if not rels:
+        return
+    try:
+        planned = planned_texts(root, write, rels)
+    except Exception as exc:  # noqa: BLE001 — a trial that cannot run is no trial passed: nothing is written
+        logger.warning("[edits] %s: the app's edits could not be tried; nothing written", out, exc_info=True)
+        raise file_edit.EditsUnchecked(f"{type(exc).__name__}: {str(exc)[:200]}") from exc
+    found = file_edit.misfits(out, planned)
+    if found:
+        logger.warning("[edits] %s: %d of the app's own edit(s) no longer fit; nothing written: %s",
+                       out, len(found), "; ".join(m.line() for m in found))
+        raise file_edit.EditsNoLongerFit(found)
+
+
+def settle_edits(output_dir: str | Path, error: BaseException | None = None) -> None:
+    """THE RESULT IS CHECKED, NOT ONLY THE TRIAL. After the last time a
+    refresh puts the app's edits back, an app kept by hand has every active
+    edit in its file as the file now is (`file_edit.missing_edits`), or
+    `EditsNoLongerFit` is raised saying the platform's files were written and
+    which edits are not in them. A trial and the real run can part ways — a
+    writer that failed quietly in the scratch copy and wrote in the app — and
+    a put-back that failed (`error`) stops a kept app as well."""
+    if _PLANNING.get():
+        return
+    from services.learning.events import kept_by_hand
+    if not kept_by_hand(output_dir):
+        return
+    from services.smith import file_edit
+    missing = file_edit.missing_edits(output_dir)
+    if missing or error is not None:
+        cause = f"{type(error).__name__}: {str(error)[:200]}" if error is not None else ""
+        logger.warning("[edits] %s: written, but %d of the app's own edit(s) are not in the files%s", output_dir,
+                       len(missing), f" ({cause})" if cause else "")
+        raise file_edit.EditsNoLongerFit(missing, written=True, cause=cause)
+
+
+def put_back(output_dir: str | Path, *, check: bool) -> None:
+    """The app's edits put back (`file_edit.reapply`); with `check`, the
+    result settled too (`settle_edits`). A put-back that fails is a warning
+    for an app not kept by hand, as it always was."""
+    from services.smith.file_edit import reapply
+    error: BaseException | None = None
+    try:
+        reapply(output_dir)
+    except Exception as exc:  # noqa: BLE001 — a patch is never a reason to lose the refresh, unless the app is kept
+        logger.warning("[engine] patches could not be re-applied for %s", output_dir, exc_info=True)
+        error = exc
+    if check:
+        settle_edits(output_dir, error)
+
+
+@contextmanager
+def edits_checked() -> Iterator[None]:
+    """The app's edits were tried on everything this block writes (`hold_edits`): the refreshes inside it do
+    not ask again."""
+    token = _CHECKED.set(True)
+    try:
+        yield
+    finally:
+        _CHECKED.reset(token)
+
+
 def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: bool = True) -> list[str]:
     """The app's copy of the platform's engine brought up to the platform's.
 
@@ -406,6 +570,8 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     from services.runtime_injector import _TEMPLATE_DIR
 
     root = Path(app_root)
+    # AN APP KEPT BY HAND whose own edits the new files would not take is not written into (`hold_edits`).
+    hold_edits(root, lambda r: refresh_engine(r, doc, complete=complete))
     changed: list[str] = []
     wanted = {**ENGINE_DIRS, **{k: v for k, v in ENGINE_DIRS_WHERE_PRESENT.items() if (root / v).is_dir()}}
     for src_name, dst_rel in wanted.items():
@@ -646,6 +812,9 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
                 changed.append(DATA_ROUTE)
         except Exception:  # noqa: BLE001 — the rest of the refresh stands
             logger.warning("[engine] the data API route could not be refreshed for %s", root, exc_info=True)
+        # WHAT THE ROUTE IMPORTS beside the engine, where an older app lacks it.
+        from services.runtime_injector import ensure_data_route_imports
+        changed += ensure_data_route_imports(root)
     # THE APPLICATION'S SEAMS: the engine and the routes above call them, so an
     # app without them gets the platform's default — and an app WITH them keeps
     # its own, always.
@@ -695,12 +864,9 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         logger.info("[engine] %s: %d engine file(s) brought up to the platform's: %s",
                     root, len(changed), ", ".join(changed[:8]))
     # THE APP'S OWN PATCHES OUTLIVE A REFRESH (`file_edit`): put back, or
-    # retired where the platform now has the fix.
-    try:
-        from services.smith.file_edit import reapply
-        reapply(root.parent)
-    except Exception:  # noqa: BLE001 — a patch is never a reason to lose the refresh
-        logger.warning("[engine] patches could not be re-applied for %s", root, exc_info=True)
+    # retired where the platform now has the fix. Settled here unless a caller
+    # that asked first settles once after everything it writes.
+    put_back(root.parent, check=not _CHECKED.get())
     return changed
 
 
@@ -1030,6 +1196,18 @@ def catch_up(output_dir: str | Path) -> list[str]:
     return moved
 
 
+def _refresh_platform_part(root: Path, doc: dict, *, kept_files: bool = True) -> None:
+    """The platform's files of a sync: the engine, the frame, what they import."""
+    from services.learning.events import files_kept_by_hand
+    with (files_kept_by_hand(root) if kept_files else contextlib.nullcontext()):
+        # The import completion walks the whole source tree; run it once here, not
+        # once inside each of the two refreshes, which doubled the walk every sync.
+        refresh_engine(root, doc, complete=False)
+        refresh_frame(root, doc, complete=False)
+        complete_imports(root)
+        place_file_links(root)
+
+
 def sync(svc: Any, app_root: str) -> dict:
     """Write every projection from `svc.doc`; what changed, added and went."""
     from services.smith.reproject import everything
@@ -1039,16 +1217,14 @@ def sync(svc: Any, app_root: str) -> dict:
     from services.learning.events import files_kept_by_hand
 
     root = Path(app_root)
+    # AN APP KEPT BY HAND whose own edits the platform's new files would not take is refused here, before anything
+    # is written (`hold_edits`): the platform's files of the whole refresh, frame included, are tried first.
+    hold_edits(root, lambda r: _refresh_platform_part(r, svc.doc))
     before = _fingerprint(root)
     # A FILE KEPT BY HAND STAYS AS THE PERSON MADE IT (`learning.events.files_kept_by_hand`): one changed in the
     # app's own repository and brought in was written over by the next catch-up, as if the change had never come.
-    with files_kept_by_hand(root):
-        # The import completion walks the whole source tree; run it once here, not
-        # once inside each of the two refreshes, which doubled the walk every sync.
-        refresh_engine(root, svc.doc, complete=False)
-        refresh_frame(root, svc.doc, complete=False)
-        complete_imports(root)
-        place_file_links(root)
+    with edits_checked(), files_kept_by_hand(root):
+        _refresh_platform_part(root, svc.doc, kept_files=False)
         everything(svc, app_root)
     after = _fingerprint(root)
     changed = sorted(k for k in after if k in before and before[k] != after[k])
@@ -1057,11 +1233,9 @@ def sync(svc: Any, app_root: str) -> dict:
     # THE DATABASE IS PART OF THE APPLICATION TOO. A record added before its
     # table could be created (Test2's Area) is in the schema files and not in
     # the database; bringing the app in step brings that in step as well.
-    try:
-        from services.smith.file_edit import reapply
-        reapply(root.parent)
-    except Exception:  # noqa: BLE001
-        logger.warning("[sync] patches could not be re-applied for %s", root, exc_info=True)
+    # The app's edits back over everything written above, and, for an app kept by hand, every one of them in its
+    # file — before its database is touched.
+    put_back(root.parent, check=True)
     pushed = push_now(root)
     try:
         (root.parent / ".forge" / STAMP_FILE).write_text(platform_stamp(), "utf-8")
@@ -1089,6 +1263,7 @@ def run(output_dir: str, *, reasoning: Any = None) -> dict:
     """The seam envelope: `{applied, diff_summary, edited_paths, reason}`."""
     from services.blueprint.service import BlueprintService
     from services.llm_client import tell
+    from services.smith.file_edit import EditsNoLongerFit
 
     app_root = Path(output_dir) / "app"
     if not (app_root / "package.json").is_file():
@@ -1098,6 +1273,8 @@ def run(output_dir: str, *, reasoning: Any = None) -> dict:
         svc = BlueprintService.load(output_dir=output_dir)
         tell(reasoning, "Writing the application out again from its definition.", "step")
         out = sync(svc, str(app_root))
+    except EditsNoLongerFit as exc:
+        return {"applied": False, "edited_paths": [], "reason": str(exc)}
     except Exception as exc:  # noqa: BLE001 — a tool degrades, it does not crash
         logger.exception("[sync_app] %s", output_dir)
         return {"applied": False, "edited_paths": [], "reason": f"{type(exc).__name__}: {exc}"}
@@ -1105,4 +1282,5 @@ def run(output_dir: str, *, reasoning: Any = None) -> dict:
     return {"applied": True, "edited_paths": moved, "diff_summary": summary_of(out), **out}
 
 
-__all__ = ["ENGINE_DIRS", "FRAME_FILES", "catch_up", "complete_imports", "frame_template", "owned_frame", "refresh_frame", "platform_stamp", "refresh_engine", "run", "summary_of", "sync"]
+__all__ = ["ENGINE_DIRS", "FRAME_FILES", "catch_up", "complete_imports", "edits_checked", "frame_template", "hold_edits",
+           "owned_frame", "planned_texts", "put_back", "refresh_frame", "settle_edits", "platform_stamp", "refresh_engine", "run", "summary_of", "sync"]

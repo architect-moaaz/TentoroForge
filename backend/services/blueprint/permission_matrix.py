@@ -349,16 +349,22 @@ export type Who = string | null | undefined;
 /** What `canSee` is asked about: a module (id or name), or a page's section. */
 export type Seen = string | { module: string } | { page: string; section: string };
 
+/** A list's own entry, never what every object inherits: a role, subject or
+ *  action named like `constructor` or `toString` is looked up as a name. */
+function own<T>(list: Record<string, T> | null | undefined, key: string): T | undefined {
+  return list != null && Object.prototype.hasOwnProperty.call(list, key) ? list[key] : undefined;
+}
+
 /** An account still holding a role's former name holds the role. */
 export function roleOf(role: Who): string {
   const r = String(role ?? "");
-  return FORMER_NAMES[r] ?? r;
+  return own(FORMER_NAMES, r) ?? r;
 }
 
 /** The key a subject is filed under, by any name it goes by — or null. */
 export function subjectKey(subject: string): string | null {
   const s = String(subject ?? "");
-  return SUBJECTS[s] ?? SUBJECTS[s.toLowerCase()] ?? null;
+  return own(SUBJECTS, s) ?? own(SUBJECTS, s.toLowerCase()) ?? null;
 }
 
 function admits(list: string[] | null | undefined, role: Who, signedIn: boolean): boolean {
@@ -377,7 +383,7 @@ function admits(list: string[] | null | undefined, role: Who, signedIn: boolean)
 export function can(role: Who, action: string, subject: string, opts: { signedIn?: boolean } = {}): boolean {
   const key = subjectKey(subject);
   if (!key) return true;
-  const cell = MATRIX[key]?.[String(action ?? "").trim().toLowerCase()];
+  const cell = own(own(MATRIX, key), String(action ?? "").trim().toLowerCase());
   return admits(cell, role, opts.signedIn ?? Boolean(role));
 }
 
@@ -395,10 +401,10 @@ export function canSee(role: Who, what: Seen, opts: { signedIn?: boolean } = {})
  * before it is drawn.
  */
 export function mayRun(role: Who, workflow: string, opts: { signedIn?: boolean } = {}): boolean {
-  const key = WORKFLOWS[String(workflow ?? "")] ?? String(workflow ?? "");
+  const key = own(WORKFLOWS, String(workflow ?? "")) ?? String(workflow ?? "");
   const signedIn = opts.signedIn ?? Boolean(role);
-  if (!admits(MATRIX[key]?.execute, role, signedIn)) return false;
-  return (LAUNCH_GUARDS[key] ?? []).every(([action, subject]) => can(role, action, subject, { signedIn }));
+  if (!admits(own(own(MATRIX, key), "execute"), role, signedIn)) return false;
+  return (own(LAUNCH_GUARDS, key) ?? []).every(([action, subject]) => can(role, action, subject, { signedIn }));
 }
 '''
 

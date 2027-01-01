@@ -419,6 +419,11 @@ class BlueprintService:
                 [f"{'/'.join(str(p) for p in e.path) or '<root>'}: {e.message}"
                  for e in errors]
             )
+        # WHO KEEPS ACCOUNTS is never a role anyone can take at signup.
+        from services.blueprint.account_model import keepers_refused
+        said = keepers_refused(self.doc)
+        if said:
+            raise BlueprintInvalid(said)
 
     def is_valid(self) -> bool:
         try:

@@ -1689,6 +1689,17 @@ export async function create(
   return { data: record, event };
 }
 
+/** A row as it is stored, reached under the same scope an update uses — what
+ *  a write is compared with (a read may mask what the row holds). Null when
+ *  the caller does not reach it. */
+export async function scopedRow(entityName: string, id: string, ctx: DataEngineContext = {}): Promise<Record<string, unknown> | null> {
+  const entity = getEntity(entityName);
+  if (!entity) return null;
+  const where = allOf([eq(entity.table.id, id), ...await accessConditions(entityName, entity, ctx)])!;
+  const [row] = await db.select().from(entity.table).where(where).limit(1);
+  return (row as Record<string, unknown>) ?? null;
+}
+
 export async function update(
   entityName: string,
   id: string,

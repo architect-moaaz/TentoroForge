@@ -19,6 +19,9 @@ export const ACCOUNT: null | { entity: string; fields: AccountField[]; labelFiel
 /** The role a person who creates their own account gets; null leaves the platform default. */
 export const SIGNUP_ROLE: string | null = null;
 
+/** The roles that keep other people's accounts; null — the roles the ownership rule on accounts exempts. */
+export const ACCOUNT_KEEPERS: string[] | null = null;
+
 /** The role the built-in admin account holds; null leaves the platform default. */
 export const ADMIN_ROLE: string | null = null;
 

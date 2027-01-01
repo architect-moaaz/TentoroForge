@@ -39,6 +39,7 @@ from services.deploy.neon_client import NeonClient
 from services.deploy.provider import DeployEvent, DeploySnapshot
 from services.deploy.snapshot import build_snapshot_upload
 from services.deploy.vercel_client import VercelClient, VercelMissingFiles
+from services.smith.file_edit import EditsNoLongerFit
 
 # Vercel build usually completes in 60–120 s for a fresh Next.js app. THE
 # CEILING IS VERCEL'S OWN, 45 minutes: at 300 s DITANS (400 pages, 8,000
@@ -347,7 +348,7 @@ def _ensure_languages(output_dir: Path) -> bool:
     return bool(ensure_languages_module(output_dir, doc))
 
 
-def _refresh_platform_files(output_dir: Path) -> None:
+def _refresh_platform_files(output_dir: Path) -> list:
     """Copy platform-owned config files from templates → output_dir.
 
     Runs just before build_snapshot so the deploy always ships the
@@ -357,10 +358,53 @@ def _refresh_platform_files(output_dir: Path) -> None:
 
     A file kept by hand (`learning.events.files_kept_by_hand`: changed in the
     app's own repository and brought in) ships as the person made it.
+
+    THE APP'S OWN EDITS ARE ASKED FIRST (`sync_app.hold_edits`): what this
+    whole refresh would write — every platform file, the frame and the
+    engine included — is worked out before the first write, and an app kept
+    by hand whose edits it would not take raises `file_edit.EditsNoLongerFit`
+    with the folder as it was. Any other app's edits that no longer fit
+    retire as before, and are returned (`file_edit.Misfit`, each with why) for
+    the person publishing to be told.
     """
+    from services.smith import file_edit
+    from services.smith.sync_app import edits_checked, hold_edits, put_back
+    out = output_dir.parent
+    before = file_edit.active_ids(out)
+    hold_edits(output_dir, _refresh_platform_files_body)
+    with edits_checked():
+        _refresh_platform_files_body(output_dir)
+    # Every edit back once more, over everything written above (an engine
+    # refresh that stopped part-way never reached its own), and for an app
+    # kept by hand the files as they came out checked: every edit in them.
+    put_back(out, check=True)
+    return file_edit.retired_since(out, before)
+
+
+def _refresh_platform_files_body(output_dir: Path) -> None:
     from services.learning.events import files_kept_by_hand
     with files_kept_by_hand(output_dir):
         _refresh_platform_files_now(output_dir)
+
+
+def edits_retired_event(retired: list) -> "DeployEvent | None":
+    """The edits a publish's refresh retired, said to the person publishing (`data.edits_retired`): first those the
+    platform's new files no longer take (this version goes out without them), then those the platform now carries."""
+    if not retired:
+        return None
+    from services.smith.file_edit import PLATFORM_HAS_IT
+    lost = [m for m in retired if m.reason != PLATFORM_HAS_IT]
+    folded = [m for m in retired if m.reason == PLATFORM_HAS_IT]
+    said: list[str] = []
+    if lost:
+        n = len(lost)
+        said.append(f"{n} of this app's own edits no longer fit{'s' if n == 1 else ''} the "
+                    f"platform's new files and {'were' if n != 1 else 'was'} retired, so this version is published "
+                    f"without {'them' if n != 1 else 'it'}: " + "; ".join(m.line() for m in lost) + ".")
+    if folded:
+        said.append("Retired because the platform now carries the same fix: "
+                    + "; ".join(f"`{m.file}` (edit {m.patch})" for m in folded) + ".")
+    return DeployEvent("snapshot", " ".join(said), data={"edits_retired": [m.as_dict() for m in retired]})
 
 
 def _refresh_platform_files_now(output_dir: Path) -> None:
@@ -409,9 +453,18 @@ def _refresh_platform_files_now(output_dir: Path) -> None:
                 # republish asked for to deliver one shipped the old copy.
                 refresh_engine(output_dir, doc)          # re-applies the app's patches too
                 break
+    except EditsNoLongerFit:
+        raise                                            # the app's own edits decide, not a stale frame
     except Exception:  # noqa: BLE001 — a stale frame is not a failed publish
         import logging as _logging
         _logging.getLogger(__name__).warning("[vercel] could not refresh the frame and engine of %s", output_dir, exc_info=True)
+
+
+def edits_refused_words(exc: "EditsNoLongerFit") -> str:
+    """What the person publishing is told when the app's own edits stop the publish."""
+    if getattr(exc, "written", False):
+        return f"Not published: {exc} The live app keeps running as it was."
+    return f"Not published: {exc} Nothing was changed in the app, and the live app keeps running as it was."
 
 
 class VercelDeployProvider:
@@ -439,7 +492,22 @@ class VercelDeployProvider:
 
             # 1. Snapshot
             yield DeployEvent("snapshot", "Packaging app source…")
-            _refresh_platform_files(Path(snapshot.output_dir))
+            # THE APP'S OWN EDITS, before anything is written or packaged: an
+            # app kept by hand whose edits the platform's new files would not
+            # take stops here, the live app as it was, saying which and why.
+            try:
+                retired = _refresh_platform_files(Path(snapshot.output_dir))
+            except EditsNoLongerFit as exc:
+                yield DeployEvent("error", edits_refused_words(exc),
+                                  data={"stage": "edits", "reason": str(exc)[:600],
+                                        "misfits": [m.as_dict() for m in exc.misfits]})
+                row.status = "failed"
+                row.error = f"edits_no_longer_fit: {exc}"[:2000]
+                await self._flush()
+                return
+            said = edits_retired_event(retired)
+            if said is not None:
+                yield said
 
             # 1a. THE LIVE DATA IS ASKED FIRST (`migration_trial`). A redeploy
             # migrates real records; the chain the build will run is tried on a

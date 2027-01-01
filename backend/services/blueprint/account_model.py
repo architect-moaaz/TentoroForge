@@ -129,6 +129,36 @@ def signup_roles(doc: dict) -> list[str]:
     return [one] if one else []
 
 
+def account_keepers(doc: dict) -> list[str] | None:
+    """The roles that keep other people's accounts, by name: the declared
+    `security.accountKeepers`, with any role a person may take at signup left
+    out. None when the Blueprint does not say — the app then reads the roles an
+    ownership rule on accounts exempts."""
+    declared = (doc.get("security") or {}).get("accountKeepers")
+    if declared is None:
+        return None
+    roles = {str(r.get("id")): str(r.get("name")) for r in _live(doc.get("roles")) if r.get("name")}
+    open_ = set(signup_roles(doc))
+    return list(dict.fromkeys(roles[str(rid)] for rid in declared if str(rid) in roles and roles[str(rid)] not in open_))
+
+
+def keepers_refused(doc: dict) -> list[str]:
+    """Why `security.accountKeepers` cannot stand, in words: a keeper a person
+    could become by signing up, or a role the application does not have."""
+    declared = (doc.get("security") or {}).get("accountKeepers") or []
+    roles = {str(r.get("id")): str(r.get("name")) for r in _live(doc.get("roles")) if r.get("name")}
+    open_ = set(signup_roles(doc))
+    said: list[str] = []
+    for rid in declared:
+        name = roles.get(str(rid))
+        if name is None:
+            said.append(f"security.accountKeepers names {rid}, which is not one of the application's roles.")
+        elif name in open_:
+            said.append(f"security.accountKeepers names {name}, a role anyone can take at signup: "
+                        "anyone could then change other people's accounts. Name a role that is only given.")
+    return said
+
+
 def account_roles(doc: dict) -> list[str] | None:
     """The roles, by name, whose login is a row of the account entity:
     `security.accountRoles`, else None — every role has one. A declared list
@@ -678,6 +708,8 @@ def project_account(doc: dict, app_root: str | Path) -> dict[str, Any]:
         + f"export const SIGNUP_ROLE: string | null = {json.dumps(signup_role(doc))};\n\n"
         + "/** Every role a person may give themselves at signup; any other is refused. */\n"
         + f"export const SIGNUP_ROLES: string[] = {json.dumps(signup_roles(doc))};\n\n"
+        + "/** The roles that keep other people's accounts; null — the roles the ownership rule on accounts exempts. */\n"
+        + f"export const ACCOUNT_KEEPERS: string[] | null = {json.dumps(account_keepers(doc))};\n\n"
         + "/** The roles whose login is a row of the account entity; null — every role. */\n"
         + f"export const ACCOUNT_ROLES: string[] | null = {json.dumps(account_roles(doc))};\n\n"
         + "/** The role the built-in admin account holds: the one that reaches the most of the app. */\n"

@@ -3105,6 +3105,20 @@ export const Security = z.object({
    */
   signupRoles: z.array(RoleId).optional(),
   /**
+   * WHO KEEPS PEOPLE'S ACCOUNTS. The roles that make and remove other people's
+   * accounts and set what decides what those people may do — their role,
+   * account type, whether they are active, the workspace they act in, the
+   * address they sign in with — through the application's data addresses.
+   * Being allowed to write the account entity is not enough. Nobody sets these
+   * on their own account there, a keeper included. A role a person may give
+   * themselves at signup is never a keeper. Absent: the roles an ownership
+   * rule on the account entity exempts (`unscopedRoles`); none, nobody.
+   */
+  accountKeepers: z.array(RoleId).optional().describe(
+    "Roles that create, remove and set the access fields (role, account type, active, workspace, sign-in email) of " +
+    "OTHER people's accounts through the data address. Name only roles the requirements give that duty; never a " +
+    "role a person can take at signup. Leave it out when nobody should do this outside the sign-in and invite flows."),
+  /**
    * WHOSE LOGIN IS A ROW OF THE ACCOUNT ENTITY. The roles whose people are
    * the entity marked `account` (a Candidate, a Member): their row is made
    * with their login, at signup, on first sign-in and in the seed. Every

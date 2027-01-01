@@ -5,7 +5,10 @@ not have it). Its tree is written into a fresh directory with `git archive` — 
 branches are not touched, so whatever Forge or a person has in progress there stays as it is. The few things a
 publish needs that are never committed come from the app's folder: its `.env.local` (the keys it keeps between
 publishes, such as its sign-in secret, which a fresh one would sign everybody out with) and its `node_modules`
-(linked, not copied: the publish only reads it). The directory is removed when the publish ends.
+(linked, not copied: the publish only reads it). So do the app's own edits and whether it is kept by hand
+(`FORGE_RECORDS`): they live in the app's `.forge`, which a repository that tracks only `app/` never holds, and a
+checkout without them was published as if the app kept nothing and carried no edits. The directory is removed when
+the publish ends.
 """
 from __future__ import annotations
 
@@ -25,6 +28,14 @@ logger = logging.getLogger(__name__)
 
 #: Kept by the app between publishes and never committed (`app/.gitignore`).
 LOCAL_ONLY = (".env.local", ".env")
+
+
+def _forge_records() -> tuple[Path, ...]:
+    """What a publish reads from the app's `.forge` about the app's own work: whether the app is kept by hand
+    (`learning.events.kept_by_hand`) and its recorded edits (`smith.file_edit`). Paths relative to the app's folder."""
+    from services.learning.events import KEPT_BY_HAND
+    from services.smith.file_edit import PATCHES_FILE
+    return (Path(KEPT_BY_HAND), Path(".forge") / PATCHES_FILE)
 
 
 class CommitRefused(RuntimeError):
@@ -78,6 +89,12 @@ def check_out(output_dir: str, sha: str) -> CommitTree:
 
 
 def _bring_local_only(folder: Path, root: Path) -> None:
+    # THE APP'S OWN RECORDS, where the commit does not carry them: beside `app/`, where the publish's refresh reads them.
+    for rel in _forge_records():
+        src, dst = folder / rel, root / rel
+        if src.is_file() and not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
     for app in ("app", "."):
         here, there = folder / app, root / app
         if not there.is_dir():
