@@ -31,6 +31,7 @@ import {
   type OutputMapping,
 } from "./node-io";
 import { evaluateDecision } from "./decision";
+import { guardOf, guardRefusal, waitsForSomeone, type StepActor } from "./guards";
 
 /**
  * Action handler registry. The generated app registers handlers
@@ -297,12 +298,22 @@ export async function executeWorkflow(
       completedAt: new Date().toISOString(),
       status: "failed",
       ...((err as { refused?: unknown })?.refused === true ? { refused: true } : {}),
+      ...((err as { forbidden?: unknown })?.forbidden === true ? { forbidden: true } : {}),
       log: ctx.log,
       output: ctx.variables,
       notices: noticesOf(ctx.log),
       error,
     };
   }
+}
+
+/** Who a step runs for: the signed-in person, a signed-out visitor, or — for
+ *  the application's own run (a schedule, an event) — nobody. */
+function stepActor(ctx: WorkflowExecutionContext): StepActor {
+  const u = (ctx as { user?: { id?: unknown; role?: unknown } }).user;
+  if (u?.id) return { role: u.role == null ? null : String(u.role), signedIn: true };
+  if ((ctx.variables as { __anonymousCaller?: unknown })?.__anonymousCaller) return { role: null, signedIn: false };
+  return null;
 }
 
 /**
@@ -607,6 +618,15 @@ async function executeNode(
   const config = node.data.config || {};
 
   try {
+    // A STEP THAT NAMES AN ACTION (`config.guard`, ./guards.ts) is refused for
+    // a person whose role may not do it. A step that waits for someone is
+    // asked of whoever completes it — when it resumes — never of the person
+    // whose run created the task.
+    const guard = guardOf(node);
+    if (guard && (!waitsForSomeone(node) || ctx.variables[`__step_${node.id}_completed`])) {
+      const why = await guardRefusal(guard, stepActor(ctx), String(node.data?.label ?? ""));
+      if (why) throw Object.assign(new Error(why), { refused: true, forbidden: true });
+    }
     switch (node.type) {
       case "trigger": {
         // Apply trigger input mapping: payload fields → process variables

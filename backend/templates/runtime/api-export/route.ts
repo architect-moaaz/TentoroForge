@@ -129,6 +129,18 @@ export async function GET(_req: Request, { params }: { params: Promise<{ entity:
       return new Response("Sign in to export this data.", { status: 401 });
     }
     role = user.role ? String(user.role) : null;
+    // The permission matrix: a renamed role's former name is the role, and
+    // an export the Blueprint decided ("only a Manager exports invoices") is
+    // asked of it. An action nobody decided is not refused there, and an app
+    // without the matrix (an older build) lets it through.
+    let exportRefused = false;
+    try {
+      const perms: any = await import("@/lib/permissions");
+      if (typeof perms?.roleOf === "function" && role) role = perms.roleOf(role);
+      if (typeof perms?.can === "function") exportRefused = !perms.can(role, "export", name, { signedIn: true });
+    } catch {
+      exportRefused = false;
+    }
     // A declared read list is the answer; no list means any signed-in role,
     // which is entity-access.ts's own rule for an entity it does not name.
     if (allowed && allowed.length > 0 && !(role && allowed.includes(role))) {
@@ -136,6 +148,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ entity:
         `Your role does not have read access to ${name}.`,
         { status: 403 },
       );
+    }
+    if (exportRefused) {
+      return new Response(`Your role may not export ${name}.`, { status: 403 });
     }
   }
 

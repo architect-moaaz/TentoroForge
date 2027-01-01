@@ -23,6 +23,7 @@ import { SchemaPageBoundary } from "./SchemaPageBoundary";
 import { AutoRefresh } from "./AutoRefresh";
 import { getSchema } from "@/schemas/registry";
 import { auth } from "@/auth";
+import { canSee, mayRun } from "@/lib/permissions";
 import { notFound } from "next/navigation";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -98,6 +99,48 @@ function declaredFilterKeys(page: unknown): Set<string> {
   return keys;
 }
 
+const DROP = Symbol("not for this role");
+
+/**
+ * THE PAGE AS THIS PERSON MAY USE IT. A Button or Form that runs a process the
+ * role may not start, a row or bulk action for one, and a node marked as a
+ * page section the role is not shown (`section`) are taken out before the page
+ * leaves the server — the routes refuse them anyway, and a control that is
+ * drawn, pressed and refused is the fault the permission matrix exists to
+ * end. Read from `@/lib/permissions`, the matrix the routes read.
+ *
+ * Only elements of a list are taken out: a node in a single slot (a page's
+ * `root`) stays, since removing it would leave the renderer nothing to draw.
+ */
+function forThisRole(page: unknown, user: Record<string, unknown> | undefined): unknown {
+  const role = user?.role == null ? null : String(user.role);
+  const opts = { signedIn: Boolean(user?.id) };
+  const route = String((page as { route?: unknown } | null)?.route ?? "");
+  const runs = (wf: unknown) => typeof wf !== "string" || !wf || mayRun(role, wf, opts);
+  const action = (a: unknown) => !(a && typeof a === "object" && "workflow" in (a as object))
+    || runs((a as { workflow?: unknown }).workflow);
+  const walk = (n: unknown): unknown => {
+    if (Array.isArray(n)) return n.map(walk).filter((x) => x !== DROP);
+    if (!n || typeof n !== "object") return n;
+    const node = n as Record<string, unknown>;
+    if (typeof node.type === "string") {
+      const props = (node.props ?? {}) as Record<string, unknown>;
+      if ((node.type === "Button" || node.type === "Form") && !runs(props.workflow)) return DROP;
+      const section = node.section ?? props.section;
+      if (typeof section === "string" && section && route && !canSee(role, { page: route, section }, opts)) return DROP;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node)) {
+      const kept = (k === "rowActions" || k === "actions") && Array.isArray(v) ? v.filter(action) : v;
+      const next = walk(kept);
+      out[k] = next === DROP ? v : next;
+    }
+    return out;
+  };
+  const out = walk(page);
+  return out === DROP ? page : out;
+}
+
 /** Merge the URL's declared filters into a dataSource's "k=v&k2=v2" string. */
 function withUrlFilters(
   source: Record<string, any>,
@@ -157,6 +200,7 @@ export async function renderSchemaPage(
   } catch (e) {
     console.error("[schema-page] auth() failed while rendering", name, e);
   }
+  page = forThisRole(page, user);
 
   // Resolve each dataSource server-side (engine.run = the same DB query the server
   // renderer used). Per-source try/catch so one failing source never blanks the page.

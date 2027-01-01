@@ -1,8 +1,9 @@
 """Smith and skills: look one up, read it, switch it on for the app.
 
-    find_skills   what the platform has for what the person wants
-    read_skill    one skill's guidance, whole (and the files it lists)
-    use_skill     switch one on or off for THIS app
+    find_skills        what the platform has for what the person wants
+    read_skill         one skill's guidance, whole (and the files it lists)
+    use_skill          switch one on or off for THIS app
+    use_feature_skill  add a whole feature from the organisation's library to THIS app (`services.feature_skills`)
 
 A skill is written guidance (`services.skills`). Smith always sees which are in
 use and which exist (`skills.smith_section`, in every turn's page); these three
@@ -50,6 +51,16 @@ SKILLS: tuple[tuple[str, str, dict[str, str]], ...] = (
      "what is already built, do that work next, following it. Not for every app: that is the "
      "organisation's choice in Settings → Skills.",
      {"name": "string", "action": "string", "replace": "string"}),
+    ("use_feature_skill",
+     "Add a FEATURE SKILL from the organisation's library to THIS app: a whole feature (its entities, pages, "
+     "workflows, roles and rules) built once in another app, with its names filled in. `name` is the skill (from "
+     "the FEATURE SKILLS list in your page); `params` are the answers as JSON (`{\"entity\": \"Order\", "
+     "\"approverRole\": \"Manager\"}`): an entity or role answer that names one the app already has builds on it, "
+     "a new name creates it. `version` pins one (default: the newest). THE PERSON CONFIRMS FIRST: the first call "
+     "only shows what it would add (nothing is changed) and puts it to them; ask with `ask_user` (Yes / No) in "
+     "plain words. It is added by a call on a LATER turn, after their yes, with the same answers. A refusal says "
+     "which answer is missing or wrong: ask the person for it.",
+     {"name": "string", "params": "string", "version": "string"}),
 )
 SKILL_NAMES: frozenset[str] = frozenset(name for name, _d, _a in SKILLS)
 
@@ -208,6 +219,88 @@ def _clip(text: str) -> str:
     return text if len(text) <= READ_CHARS else text[:READ_CHARS].rstrip() + "\n\n(…the rest is cut here)"
 
 
+def _params_of(raw: object) -> dict | None:
+    """The answers Smith passed: a JSON object, or `name=value` pairs separated by commas or semicolons."""
+    import json
+    if isinstance(raw, dict):
+        return dict(raw)
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        pass
+    out = {}
+    for part in [p for p in text.replace(";", ",").split(",") if p.strip()]:
+        if "=" not in part and ":" not in part:
+            return None
+        k, _, v = part.replace(":", "=", 1).partition("=")
+        out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def _feature_lines(out: dict) -> str:
+    added = "; ".join(f"{a['kind']} {a['name']}" for a in out["added"][:14]) or "nothing new"
+    reused = "; ".join(f"{r['kind']} {r['name']}" + (f" (+ {', '.join(r['fields_added'])})" if r.get("fields_added") else "")
+                       for r in out["reused"] if r["kind"] in ("entity", "role")) or "nothing"
+    proofs = "; ".join(p["says"] for p in out["proofs"][:8]) or "none"
+    answers = ", ".join(f"{k} = {v}" for k, v in out["params"].items()) or "none"
+    return f"Answers: {answers}.\nAdds: {added}.\nBuilds on: {reused}.\nChecked afterwards: {proofs}."
+
+
+def use_feature_skill_step(args: dict, *, output_dir: str, user: str = "", unattended: bool = False,
+                           turn: str = "") -> tuple[str, list[str]]:
+    """`(what to tell the model, the files the apply wrote)`. Nothing is written until a later turn's yes."""
+    from services import feature_skills as fs
+
+    name = lib.collapse(args.get("name"))
+    if not name:
+        lines = fs.smith_lines(output_dir)
+        return ("\n".join(lines) if lines else "The organisation's library has no feature skills yet. One is made in "
+                "Settings → Skills → Feature skills, by hand or from an app that already has the feature."), []
+    version = lib.collapse(args.get("version")) or None
+    package = fs.library_version(output_dir, name, version)
+    if package is None:
+        known = ", ".join(sorted(fs.read_org_snapshot(output_dir)["skills"])) or "none"
+        return (f"The organisation's library has no feature skill “{name}”" + (f" at version {version}" if version else "")
+                + f" (it has: {known}). Tell the person; do not build it some other way unasked."), []
+    if unattended:
+        return ("A feature skill is added only when a person asks for it, and nobody is in this turn. Say which one "
+                "would help and let them choose."), []
+    params = _params_of(args.get("params"))
+    if params is None:
+        return "`params` is a JSON object of the answers, like {\"entity\": \"Order\"}.", []
+    slug = str(package.get("slug") or name)
+    open_ask = fs.proposal(output_dir, slug, turn or "-")
+    if open_ask and not params:
+        params = dict(open_ask.get("params") or {})
+    try:
+        preview = fs.apply_feature_skill(output_dir, slug, package["version"], params, package=package, dry_run=True)
+    except fs.FeatureSkillError as exc:
+        return (f"NOT ADDED. {exc} Ask the person for what is missing or wrong (with `ask_user`; offer the app's own "
+                "entities or roles as chips where it asks for one), then call again with the answers."), []
+    same = bool(open_ask) and open_ask.get("version") == package["version"] and \
+        (open_ask.get("params") or {}) == preview["params"]
+    if not same:
+        fs.propose(output_dir, slug, package["version"], preview["params"], turn or "-")
+        return (f"NOT ADDED YET. {preview['summary']}\n{_feature_lines(preview)}\n"
+                "Nothing has changed. Now ask the person with `ask_user`, in one or two plain sentences that say what "
+                "this adds to their app and with which names, with the chips “Yes, add it” and “No, leave it”. Do NOT "
+                "call use_feature_skill again this turn. When they say yes on their next message, call it again with "
+                "the same name and answers and it will be added."), []
+    try:
+        out = fs.apply_feature_skill(output_dir, slug, package["version"], preview["params"], package=package, by=user)
+    except fs.FeatureSkillError as exc:
+        return f"NOT ADDED. {exc}", []
+    fs.clear_proposal(output_dir)
+    files = list(out.get("files") or [])
+    return (f"{out['summary']} (Blueprint version {out.get('blueprint_version')}.)\n{_feature_lines(out)}\n"
+            "Its guidance is now followed in this app, and its proofs are among the app's statements. Tell the person "
+            "what was added and where to find it."), files or [".forge/blueprint/current.json"]
+
+
 def run(name: str, args: dict, *, output_dir: str = "", user: str = "", unattended: bool = False, turn: str = "") -> str:
     """Carry out one skill call. A refusal IS the observation."""
     args = {k: v for k, v in (args or {}).items() if v not in (None, "")}
@@ -221,7 +314,19 @@ def run(name: str, args: dict, *, output_dir: str = "", user: str = "", unattend
         return read_skill(args, output_dir=output_dir)
     if name == "use_skill":
         return use_skill(args, output_dir=output_dir, user=user, unattended=unattended, turn=turn)
+    if name == "use_feature_skill":
+        return use_feature_skill_step(args, output_dir=output_dir, user=user, unattended=unattended, turn=turn)[0]
     raise KeyError(name)
 
 
-__all__ = ["SKILLS", "SKILL_NAMES", "find_skills", "read_skill", "run", "use_skill"]
+def run_step(name: str, args: dict, *, output_dir: str = "", user: str = "", unattended: bool = False,
+             turn: str = "") -> tuple[str, list[str]]:
+    """`run`, with the files a call wrote: only adding a feature skill writes any."""
+    if name == "use_feature_skill" and output_dir and not sk.disabled(output_dir):
+        args = {k: v for k, v in (args or {}).items() if v not in (None, "")}
+        return use_feature_skill_step(args, output_dir=output_dir, user=user, unattended=unattended, turn=turn)
+    return run(name, args, output_dir=output_dir, user=user, unattended=unattended, turn=turn), []
+
+
+__all__ = ["SKILLS", "SKILL_NAMES", "find_skills", "read_skill", "run", "run_step", "use_feature_skill_step",
+           "use_skill"]

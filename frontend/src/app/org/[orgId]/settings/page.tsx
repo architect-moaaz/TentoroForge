@@ -23,11 +23,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ROLES, type MemberRole, badEmails, parseEmails, slugProblem } from "@/app/start/lib";
 import { describeInvite, type InviteOutcome } from "./invites";
 import type { RegionChoice } from "@/components/deploy/PublishSides";
+import { MemberRoleSelect } from "@/components/platform-roles/MemberRoleSelect";
+import { usePlatformRoles } from "@/lib/platform-permissions";
 
 interface Org { id: string; name: string; slug: string; logo_url: string | null }
 interface OrgMember {
   id: string; user_id: string | null; email: string | null; name: string | null;
   role: string; invite_status: string; joined_at: string | null; created_at: string | null;
+  custom_role_id?: string | null;
 }
 
 const ROLE_STYLE: Record<string, string> = {
@@ -167,6 +170,10 @@ function OrgSettings({ orgId }: { orgId: string }) {
     queryKey: ["org", orgId, "members"], queryFn: () => api.get<OrgMember[]>(`/api/orgs/${orgId}/members`),
   });
 
+  // Who may change whose role, and the organisation's own roles to choose from (Settings → Roles).
+  const { data: platformRoles } = usePlatformRoles(orgId);
+  const canManageMembers = !!platformRoles?.can_manage_members;
+
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   useEffect(() => { if (org) { setName(org.name); setSlug(org.slug); } }, [org]);
@@ -258,7 +265,10 @@ function OrgSettings({ orgId }: { orgId: string }) {
                 {accepted.length} member{accepted.length === 1 ? "" : "s"}{pending.length ? ` · ${pending.length} invited` : ""}. Somebody with a Forge account joins the moment they are invited; anyone else is sent the sign-up address.
               </p>
             </div>
-            <Button type="button" onClick={() => setInviting(true)}><Mail className="mr-2 h-4 w-4" />Invite</Button>
+            {/* Shown until the roles answer; hidden for somebody the platform would refuse. */}
+            {(!platformRoles || canManageMembers) && (
+              <Button type="button" onClick={() => setInviting(true)}><Mail className="mr-2 h-4 w-4" />Invite</Button>
+            )}
           </div>
 
           {outcomes.length > 0 && (
@@ -277,7 +287,16 @@ function OrgSettings({ orgId }: { orgId: string }) {
                   <span className="block truncate text-sm font-medium">{m.name || m.email}</span>
                   <span className="block truncate text-xs text-muted-foreground">{m.name ? m.email : ""}{m.joined_at ? `${m.name ? " · " : ""}joined ${when(m.joined_at)}` : ""}</span>
                 </span>
-                <span title={ROLES.find((r) => r.value === m.role)?.hint} className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${ROLE_STYLE[m.role] ?? ROLE_STYLE.member}`}>{m.role}</span>
+                {canManageMembers ? (
+                  <MemberRoleSelect orgId={orgId} memberId={m.id} role={m.role} customRoleId={m.custom_role_id ?? null}
+                                    customRoles={platformRoles?.custom ?? []} canManage />
+                ) : (
+                  <>
+                    <MemberRoleSelect orgId={orgId} memberId={m.id} role={m.role} customRoleId={m.custom_role_id ?? null}
+                                      customRoles={platformRoles?.custom ?? []} canManage={false} />
+                    <span title={ROLES.find((r) => r.value === m.role)?.hint} className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${ROLE_STYLE[m.role] ?? ROLE_STYLE.member}`}>{m.role}</span>
+                  </>
+                )}
               </li>
             ))}
             {pending.map((m) => (

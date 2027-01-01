@@ -527,6 +527,90 @@ def kept_by_hand(output_dir: str | Path | None) -> str | None:
     return "the app is kept by hand, so Forge does not write into it" + (f" ({said})" if said else "")
 
 
+#: Single files kept by hand, beside the whole-app marker above: a file a person changed in the app's own
+#: repository (`services.git_repos.imports`) and Forge brought in. Writing the app out again (`sync_app.sync`, its
+#: `catch_up`, a publish's refresh of the platform's files) leaves each as the person made it. Paths are relative to
+#: the app's folder (the repository's root), as git names them: {"files": {"app/src/x.tsx": {...}}}.
+KEPT_BY_HAND_FILES = Path(".forge") / "kept-by-hand-files.json"
+
+
+def kept_by_hand_files(output_dir: str | Path | None) -> dict[str, dict]:
+    """The files kept by hand in this app, each with where it came from; {} when none."""
+    if not output_dir:
+        return {}
+    try:
+        doc = json.loads((Path(output_dir) / KEPT_BY_HAND_FILES).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        logger.warning("[kept-by-hand] %s could not be read", Path(output_dir) / KEPT_BY_HAND_FILES)
+        return {}
+    files = doc.get("files") if isinstance(doc, dict) else None
+    return {str(k): (v if isinstance(v, dict) else {}) for k, v in (files or {}).items() if isinstance(k, str)}
+
+
+def keep_files_by_hand(output_dir: str | Path, files: dict[str, dict]) -> dict[str, dict]:
+    """Add files to the list (each path → what it says about them); the whole list after."""
+    path = Path(output_dir) / KEPT_BY_HAND_FILES
+    kept = kept_by_hand_files(output_dir)
+    kept.update({str(k).lstrip("/"): dict(v) for k, v in files.items()})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"files": dict(sorted(kept.items()))}, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return kept
+
+
+def _project_root_of(folder: str | Path) -> Path | None:
+    """The app's folder that holds the list, from it or from its `app/` directory."""
+    here = Path(folder)
+    for candidate in (here, here.parent):
+        if (candidate / KEPT_BY_HAND_FILES).is_file():
+            return candidate
+    return None
+
+
+class files_kept_by_hand:
+    """Around anything that writes the app out: each file kept by hand is as the person left it afterwards (put
+    back if it was written over, taken away again if the person had deleted it). `folder` is the app's folder or
+    its `app/` directory. `.restored` lists what had to be put back, relative to the app's folder."""
+
+    def __init__(self, folder: str | Path):
+        self.root = _project_root_of(folder)
+        self.held: dict[str, bytes | None] = {}
+        self.restored: list[str] = []
+
+    def __enter__(self) -> "files_kept_by_hand":
+        if self.root is None:
+            return self
+        for rel in kept_by_hand_files(self.root):
+            f = self.root / rel
+            try:
+                self.held[rel] = f.read_bytes() if f.is_file() else None
+            except OSError:
+                continue
+        return self
+
+    def __exit__(self, *exc) -> None:
+        for rel, was in self.held.items():
+            f = self.root / rel
+            try:
+                now = f.read_bytes() if f.is_file() else None
+                if now == was:
+                    continue
+                if was is None:
+                    f.unlink(missing_ok=True)
+                else:
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_bytes(was)
+                self.restored.append(rel)
+            except OSError:
+                logger.warning("[kept-by-hand] %s could not be put back", f, exc_info=True)
+        if self.restored:
+            logger.info("[kept-by-hand] %s: %d file(s) kept as the person made them: %s",
+                        self.root, len(self.restored), ", ".join(self.restored[:8]))
+
+
 def _schedule() -> dict[str, str]:
     try:
         return json.loads((home() / SCHEDULE).read_text(encoding="utf-8"))

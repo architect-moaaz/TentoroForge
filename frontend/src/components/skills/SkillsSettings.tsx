@@ -8,6 +8,7 @@
  *   Custom     the organisation's own: any member writes one, everyone in the organisation sees and uses it,
  *              nobody outside does. Its writer and the admins can change or remove it. Admins can also bring
  *              one in from GitHub.
+ *   Features   the organisation's library of whole features (`FeatureSkills`): built once, added to any app.
  *
  *   GET    /api/orgs/{id}/skills                       → SkillCatalogue
  *   POST   /api/orgs/{id}/skills                       { name, description, body, category, agents }
@@ -16,7 +17,7 @@
  *   PUT    /api/orgs/{id}/skills/{source}/{slug}/use   { on }
  *   POST   /api/orgs/{id}/skills/import                { url }
  *
- * The tab is in the address (`?tab=custom`) so it can be linked to.
+ * The tab is in the address (`?tab=custom`, `?tab=features`) so it can be linked to.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,16 +33,19 @@ import { SkillEditor } from "@/components/skills/SkillEditor";
 import { CustomSkills } from "@/components/skills/CustomSkills";
 import { Chip, SkillCard } from "@/components/skills/SkillCards";
 import { ReplaceDialog } from "@/components/skills/ReplaceDialog";
+import { FeatureSkills } from "@/components/skills/FeatureSkills";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-type Tab = "builtin" | "custom";
+type Tab = "builtin" | "custom" | "features";
+const TABS: Tab[] = ["builtin", "custom", "features"];
 
 function tabFromAddress(): Tab {
   try {
-    return new URLSearchParams(window.location.search).get("tab") === "custom" ? "custom" : "builtin";
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return t === "custom" || t === "features" ? t : "builtin";
   } catch {
     return "builtin";
   }
@@ -64,7 +68,7 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
   const [url, setUrl] = useState("");
   const [importCategory, setImportCategory] = useState("");
   const [importError, setImportError] = useState("");
-  const tabs = useRef<Record<Tab, HTMLButtonElement | null>>({ builtin: null, custom: null });
+  const tabs = useRef<Record<Tab, HTMLButtonElement | null>>({ builtin: null, custom: null, features: null });
 
   // The tab lives in the address. Read it once the page is in the browser (so server and browser agree on
   // the first render), and follow the back button.
@@ -78,7 +82,7 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
     setTab(next);
     try {
       const u = new URL(window.location.href);
-      if (next === "custom") u.searchParams.set("tab", "custom"); else u.searchParams.delete("tab");
+      if (next === "builtin") u.searchParams.delete("tab"); else u.searchParams.set("tab", next);
       window.history.replaceState(window.history.state, "", u.toString());
     } catch { /* an address that cannot be rewritten still leaves the tab working */ }
   };
@@ -168,7 +172,9 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
   const onKeyTabs = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
-    const next: Tab = e.key === "ArrowLeft" || e.key === "Home" ? "builtin" : "custom";
+    const at = TABS.indexOf(tab);
+    const next: Tab = e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1]
+      : TABS[(at + (e.key === "ArrowLeft" ? TABS.length - 1 : 1)) % TABS.length];
     choose(next);
     tabs.current[next]?.focus();
   };
@@ -184,16 +190,20 @@ export function SkillsSettings({ orgId }: { orgId: string }) {
       </div>
 
       <div role="tablist" aria-label="Skill kinds" onKeyDown={onKeyTabs} className="mb-6 inline-flex rounded-lg bg-muted p-1" data-testid="skill-tabs">
-        {([["builtin", "Built-in", builtIn.length], ["custom", "Custom", custom.length]] as const).map(([id, label, n]) => (
+        {([["builtin", "Built-in", builtIn.length], ["custom", "Custom", custom.length], ["features", "Feature skills", null]] as const).map(([id, label, n]) => (
           <button key={id} type="button" role="tab" id={`skills-tab-${id}`} aria-selected={tab === id} aria-controls={`skills-panel-${id}`}
             tabIndex={tab === id ? 0 : -1} ref={(el) => { tabs.current[id] = el; }} onClick={() => choose(id)} data-testid={`tab-${id}`}
             className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${tab === id ? "bg-white shadow-sm dark:bg-slate-900" : "text-muted-foreground hover:text-foreground"}`}>
-            {label}{data ? <span className="ml-1.5 text-xs opacity-60">{n}</span> : null}
+            {label}{data && n !== null ? <span className="ml-1.5 text-xs opacity-60">{n}</span> : null}
           </button>
         ))}
       </div>
 
-      {isLoading ? (
+      {tab === "features" ? (
+        <div role="tabpanel" id="skills-panel-features" aria-labelledby="skills-tab-features" data-testid="panel-features">
+          <FeatureSkills orgId={orgId} />
+        </div>
+      ) : isLoading ? (
         <p className="text-muted-foreground">Loading…</p>
       ) : isError ? (
         <p className="text-sm text-red-600">Skills could not be loaded. Try refreshing the page.</p>

@@ -100,6 +100,8 @@ REQUIRED_BY_VERB: dict[str, set[str]] = {
     "set_sign_up_rule": {"change"},
     # The application on a phone: installable, orientation, push; a test push.
     "edit_mobile": {"change"},
+    # How it appears in search and when a link to it is shared (App settings → SEO).
+    "edit_seo": {"change"},
     "test_notification": {"change"},
     # Money: a refund through the payment service; the currency money is in.
     "refund": {"change"},
@@ -442,6 +444,12 @@ VERB_HELP: dict[str, str] = {
         "start as a Viewer\"), or only people already invited may sign in "
         "(\"only invited people may sign in with Microsoft\"). Needs which, and "
         "the role when accounts are made."
+    ),
+    "edit_seo": (
+        "How the application appears in search and when a link to it is shared: \"keep the app out of "
+        "Google\", \"title the Products page 'All products'\", \"the app's description is '...'\", "
+        "\"titles look like '%s | Acme'\", \"the Google verification code is abc123\", \"add Google "
+        "Analytics G-ABC123\", \"the shared picture is https://...\". Needs the change in the user's words."
     ),
     "edit_mobile": (
         "How the application behaves on a phone: \"make it installable\", \"turn "
@@ -910,6 +918,10 @@ VERB_EXAMPLES: dict[str, tuple[str, ...]] = {
     'set_sign_up_rule': (
         'only invited people may sign in with Microsoft',
         'new people who sign in with Google start as a Viewer',
+    ),
+    'edit_seo': (
+        'keep the app out of google',
+        "title the products page 'All products'",
     ),
     'edit_mobile': (
         'turn on push notifications',

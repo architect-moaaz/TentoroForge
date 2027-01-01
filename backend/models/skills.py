@@ -102,3 +102,52 @@ class SkillUse(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False,
     )
+
+
+class FeatureSkill(Base):
+    """One VERSION of a feature skill in an organisation's library.
+
+    A feature skill builds a whole feature into an app (an approval chain, a booking calendar with slots, a
+    paywall): guidance the build agents read, a Blueprint fragment with parameters, optional code, and the
+    statements that prove it once applied (`services.feature_skills`). A row is never changed after it is
+    written: a new version is a new row, so an app that applied 1.0.0 can always say exactly what it took in,
+    and a newer version never reaches it unasked.
+    """
+    __tablename__ = "feature_skills"
+    __table_args__ = (
+        UniqueConstraint("org_id", "slug", "version", name="uq_feature_skills_org_slug_version"),
+        Index("ix_feature_skills_org_slug", "org_id", "slug"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True,
+        server_default=func.gen_random_uuid(), default=uuid.uuid4,
+    )
+    #: The organisation whose library holds it (its author's organisation).
+    org_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False,
+    )
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: Semver, `MAJOR.MINOR.PATCH`.
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    #: One of `skill_library.CATEGORIES`: it decides, with `agents`, who reads the guidance.
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="product", server_default="product")
+    #: The build agents that read the guidance; NULL = decided from what the fragment holds.
+    agents: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    guidance: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    fragment: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    parameters: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    components: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    proofs: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: What changed in this version, in the author's words.
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    #: The person who wrote this version, by name, as the library shows it.
+    author: Mapped[str] = mapped_column(String(128), nullable=False, default="", server_default="")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform_users.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False,
+    )

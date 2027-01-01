@@ -699,6 +699,19 @@ sentences:
     source: code
     reaches: {verb: edit_mobile, states: [change]}
 
+  # How it appears in search and when shared: App settings → SEO, in words.
+  - id: does-keep-out-of-google
+    say: "keep the app out of google"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: edit_seo, states: [change]}
+
+  - id: does-title-a-page
+    say: "title the products page 'All products'"
+    checked: {colour: acts, via: handler}
+    source: code
+    reaches: {verb: edit_seo, states: [change]}
+
   - id: does-test-notification
     say: "send me a test notification"
     checked: {colour: acts, via: handler}

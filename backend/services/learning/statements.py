@@ -90,6 +90,13 @@ def refresh(output_dir: str | Path) -> list[dict[str, Any]]:
         return read(output_dir).get("statements") or []
     held = read(output_dir)
     statements = derive(doc)
+    # What every feature skill the app took in says must happen: its proofs, checked with the rest.
+    try:
+        from services.feature_skills import proof_statements
+        have = {s["id"] for s in statements}
+        statements += [p for p in proof_statements(output_dir) if p.get("id") not in have]
+    except Exception:  # noqa: BLE001 — the app's own statements stand without them
+        pass
     write(output_dir, {"statements": statements, "results": held.get("results") or {}})
     return statements
 

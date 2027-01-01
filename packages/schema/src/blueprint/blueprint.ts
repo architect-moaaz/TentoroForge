@@ -280,6 +280,16 @@ export const Role = z.object({
   name: z.string(),
   description: z.string().default(""),
   permissions: z.array(PermissionId).default([]),
+  /**
+   * What this role was called before it was renamed.
+   *
+   * A person's account holds its role BY NAME — that is what the session
+   * carries and what every gate compares — so renaming a role in the
+   * Blueprint alone would leave everyone who already holds it with a name no
+   * gate knows, refused everywhere. The application reads an account still
+   * holding one of these names as holding this role.
+   */
+  formerNames: z.array(z.string().min(1)).optional(),
   ...artifactBase,
 });
 
@@ -288,9 +298,47 @@ export const Permission = z.object({
   name: z.string(),
   /** What it guards: an entity, a page, an API, or a workflow. */
   subject: AnyArtifactId.optional(),
-  action: z.enum(["create", "read", "update", "delete", "execute", "approve"]),
+  /**
+   * THE VERB IS THE APPLICATION'S, NOT A FIXED LIST. The six CRUD-and-run verbs
+   * are the common ones, but a record kind is also approved, exported,
+   * assigned and published, and a workflow step names the action it performs
+   * (`WorkflowStep.action`) in the same words. A closed enum could only say
+   * those by stretching `update` or `execute` over them, and then no button
+   * could be told apart from another on the same record.
+   */
+  action: z
+    .string()
+    .min(1)
+    .describe(
+      "The verb this permission grants on its subject, lower case: usually " +
+        "create, read, update, delete (a record kind), execute (a workflow) " +
+        "or approve; any other action a workflow step or a button names — " +
+        "export, assign, publish — in the same word the step uses.",
+    ),
   /** Optional ownership/row-level condition, e.g. `record.ownerId == user.id`. */
   condition: z.string().optional(),
+  /**
+   * Whether this permission DECIDES who may do the action, or only records it.
+   *
+   * Permissions were authored for years and enforced nowhere: who may read or
+   * write a record kind was derived from the pages each role reaches, and that
+   * derivation is what every running app does today. Turning the written
+   * permissions into refusals all at once would take controls away from
+   * people the apps were built for — they were notes, often partial, with
+   * prose conditions. So a permission says when it is the decision: then only
+   * the roles holding it may do the action, in the app's buttons, its server
+   * routes and its workflows, and the derived answer no longer applies to
+   * that subject and action.
+   */
+  enforced: z
+    .boolean()
+    .optional()
+    .describe(
+      "True when the roles holding this permission are the complete list of " +
+        "who may do its action on its subject; every other role is refused. " +
+        "Absent or false: the permission is a note, and who may act is " +
+        "derived from the pages each role reaches.",
+    ),
   ...artifactBase,
 });
 
@@ -318,6 +366,16 @@ export const Module = z.object({
    * the group becomes a page of this module.
    */
   designGroup: z.string().optional(),
+  /**
+   * Shown only to these roles; empty means everyone its screens are for.
+   *
+   * The same shape as a page section's `roles`, one level up. A back office
+   * (billing, settings, the audit trail) is a group of screens one or two
+   * roles work in; without this each of its pages has to be restricted on its
+   * own and the menu still lists the group. A role outside the list does not
+   * see the module in the menu and is refused at its pages.
+   */
+  roles: z.array(RoleId).default([]),
   ...artifactBase,
 });
 
@@ -2260,6 +2318,22 @@ export const WorkflowStep = z.object({
   type: z.enum(WORKFLOW_NODE_TYPES),
   /** Entity mutation performed, if any. */
   entity: EntityId.optional(),
+  /**
+   * The action this step performs, in the permission matrix's words —
+   * `approve`, `publish`, `assign`. A step that names one is checked when it
+   * runs: the person it runs for (the one who started the process, or who
+   * completes its task) must hold the permission for that action on the
+   * step's `entity`, or on this workflow when the step has none.
+   */
+  action: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The permission action this step performs on its entity (approve, " +
+        "publish, assign…), in the same word a permission's `action` uses. " +
+        "Omit for a step that is only part of the process.",
+    ),
   /** Keys this step hands to. On a branching node the first is the then-branch, the second the else-branch. */
   next: z.array(z.string()).default([]),
   /**
@@ -4177,6 +4251,106 @@ export const Emails = z.object({
   templates: z.array(EmailTemplate).max(60).default([]),
 });
 
+/**
+ * HOW THE APPLICATION APPEARS IN SEARCH AND WHEN IT IS SHARED. Written by its
+ * owner (App settings → SEO) and by Smith when asked; no build agent writes it,
+ * so what a person chose is never merged over by a model's proposal. Absent,
+ * every page still has a title (its name, in `titleTemplate`), the
+ * application's description, and its public pages are indexed on the live app
+ * (never on the test version, and never a page behind sign-in).
+ */
+export const SeoHeadTag = z.object({
+  id: z.string().min(1).max(60),
+  /** What is put on every page: a script (by address, or its code), a meta tag, or a link tag. */
+  kind: z.enum(["script", "meta", "link"]),
+  /** A script's address. */
+  src: z.string().max(2000).optional(),
+  /** A script's own code, when it has no address. */
+  code: z.string().max(20000).optional(),
+  /** The tag's attributes (a meta tag's `name` and `content`, a link's `rel` and `href`, a script's `async`). */
+  attrs: z.record(z.string().max(2000)).default({}),
+  /** Which side carries it: the live app only, unless the owner says the test version too. */
+  environments: z.array(z.enum(["production", "test"])).min(1).default(["production"]),
+  enabled: z.boolean().default(true),
+});
+
+export const PageSeo = z.object({
+  page: PageId,
+  /** The page's own title (the template is applied to it); absent: the page's name. */
+  title: z.string().max(120).optional(),
+  description: z.string().max(320).optional(),
+  keywords: z.array(z.string().max(60)).max(30).default([]),
+  /** The picture a link to this page shows when shared (an absolute address or a path in the app). */
+  image: z.string().max(2000).optional(),
+  /** The address search engines should treat as this page's own, when it is not the page itself. */
+  canonical: z.string().max(2000).optional(),
+  /** false keeps a public page out of search; a page behind sign-in is never indexed. */
+  index: z.boolean().optional(),
+  /**
+   * A page with a record in its address (`/jobs/[id]`): the record's own fields its title,
+   * description and shared picture are read from. Absent: its record type's name-like field
+   * for the title. Read only on a public page, as a signed-out visitor reads the record.
+   */
+  recordTitle: z.string().max(80).optional(),
+  recordDescription: z.string().max(80).optional(),
+  recordImage: z.string().max(80).optional(),
+  /** What the page is, for search engines' structured data (schema.org type). */
+  schemaType: z.enum(["WebPage", "AboutPage", "ContactPage", "FAQPage", "CollectionPage", "ItemPage",
+    "Product", "Article", "JobPosting", "Event", "Organization", "LocalBusiness"]).optional(),
+});
+
+export const Seo = z.object({
+  /** Every page's title in this shape; `%s` is the page's title (default "%s · <application name>"). */
+  titleTemplate: z.string().max(120).optional(),
+  /** What the application is, when a page says nothing of its own. */
+  description: z.string().max(320).optional(),
+  keywords: z.array(z.string().max(60)).max(30).default([]),
+  /** The picture a shared link shows when its page has none. */
+  image: z.string().max(2000).optional(),
+  /** The browser tab's icon; absent: the application's own icon (from its logo). */
+  favicon: z.string().max(2000).optional(),
+  /** The address the live app is reached at, for canonical links and the sitemap; absent: its main address. */
+  siteUrl: z.string().max(300).optional(),
+  /** false keeps the whole live app out of search. The test version is never indexed. */
+  index: z.boolean().default(true),
+  /** Site-ownership proofs search engines give (Google Search Console, Bing, Yandex, …). */
+  verification: z.object({
+    google: z.string().max(200).optional(),
+    bing: z.string().max(200).optional(),
+    yandex: z.string().max(200).optional(),
+    other: z.array(z.object({ name: z.string().min(1).max(100), content: z.string().max(500) })).max(20).default([]),
+  }).default({}),
+  headTags: z.array(SeoHeadTag).max(30).default([]),
+  pages: z.array(PageSeo).default([]),
+});
+
+/**
+ * A FEATURE SKILL THIS APPLICATION TOOK IN. A feature skill is a package the
+ * organisation keeps in its library (an approval chain, a booking calendar
+ * with slots, a paywall): a Blueprint fragment with parameters, its guidance
+ * and the statements that prove it. The package itself is platform data, not
+ * the application's; what is kept here is which package, at which version,
+ * with which answers, and which artifacts it added or reused. That is enough
+ * to say what an app is made of, and it is versioned with everything else, so
+ * undoing the change that applied a skill also takes this row away. A newer
+ * version of the package never changes an app that recorded an older one.
+ */
+export const AppliedSkill = z.object({
+  /** The package's slug in the organisation's library. */
+  skill: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/),
+  name: z.string().max(128).default(""),
+  /** The version applied (semver), pinned. */
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  /** The parameters as they were answered. */
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
+  appliedAt: z.string(),
+  by: z.string().max(200).default(""),
+  /** Artifacts the skill created in this application. */
+  added: z.array(AnyArtifactId).default([]),
+  /** Artifacts the application already had that a parameter bound the skill to. */
+  reused: z.array(AnyArtifactId).default([]),
+});
+
 export const Blueprint = z.object({
   schemaVersion: z.literal(BLUEPRINT_SCHEMA_VERSION),
   /** Bumped on every accepted change (§91). Indexes into changeHistory. */
@@ -4207,6 +4381,8 @@ export const Blueprint = z.object({
   security: Security.default({}),
   /** How the application's emails look, per kind of email (see `Emails`). */
   emails: Emails.optional(),
+  /** How it appears in search and when a link to it is shared (see `Seo`). */
+  seo: Seo.optional(),
   /**
    * THE APPLICATION ON A PHONE. `installable`: it offers itself for the home
    * screen (a manifest, icons, a service worker that keeps the shell — never
@@ -4301,10 +4477,13 @@ export const Blueprint = z.object({
   dependencies: z.array(z.string()).default([]),
 
   codeMap: z.array(CodeMapEntry).default([]),
+  /** Feature skills taken in from the organisation's library (see `AppliedSkill`). */
+  appliedSkills: z.array(AppliedSkill).default([]),
   changeHistory: z.array(ChangeRecord).default([]),
 });
 
 export type Blueprint = z.infer<typeof Blueprint>;
+export type AppliedSkill = z.infer<typeof AppliedSkill>;
 export type PageContract = z.infer<typeof PageContract>;
 export type UiDesigner = z.infer<typeof UiDesigner>;
 export type Requirement = z.infer<typeof Requirement>;

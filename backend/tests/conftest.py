@@ -314,6 +314,16 @@ def as_member(monkeypatch):
     from platform_admin import require_super_admin
 
     monkeypatch.setattr("services.project_service.project_for", _project_for)
+    # The stand-in holds what a member holds (`services.platform_permissions`):
+    # its project's organisation has no row to look the membership up in.
+    from models.org import OrgMemberRole
+    from services import platform_permissions as _perms
+
+    async def _permissions_of(user, org_id, db, project=None, request=None):
+        return (SimpleNamespace(role=OrgMemberRole.member, org_id=org_id, custom_role_id=None), None,
+                _perms.BUILTIN[OrgMemberRole.member])
+
+    monkeypatch.setattr(_perms, "permissions_of", _permissions_of)
     app.dependency_overrides[get_current_user] = _user
     # The folder listing under output/ is the super admin's; the stand-in is
     # one for the tests that list it.

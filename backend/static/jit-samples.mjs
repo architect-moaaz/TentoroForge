@@ -58,6 +58,11 @@ function filter(entity: string, opts: any = {}) {
   return out;
 }
 export async function currentUser(): Promise<SessionUser | null> { await wait(); return ${JSON.stringify(user)}; }
+// The sample signs in as a role that may do everything the page offers: the
+// editor draws every section and button, as the app's own matrix would for it.
+export async function can(_action: string, _subject: string, _user?: unknown): Promise<boolean> { return true; }
+export async function canSee(_what: unknown, _user?: unknown): Promise<boolean> { return true; }
+export async function mayRun(_workflow: string, _user?: unknown): Promise<boolean> { return true; }
 /** The signed-in person's own record: the account entity's first sample row. */
 export async function myAccount(): Promise<any | null> { await wait(); return ${JSON.stringify((() => { const a = entities.find((e) => e.account); return a ? rows[a.name][0] : null; })())}; }
 export type GeoPoint = { lat: number; lng: number };

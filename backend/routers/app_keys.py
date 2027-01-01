@@ -28,9 +28,10 @@ class NewKey(BaseModel):
 
 
 async def _admin(project, user: PlatformUser, db: AsyncSession) -> None:
-    from models.org import OrgMemberRole
-    from services.org_access import require_org_member
-    await require_org_member(project.org_id, user, db, min_role=OrgMemberRole.admin)
+    """An app's data API keys are App settings: an owner or admin unless the
+    organisation gave somebody a role that says otherwise."""
+    from services.platform_permissions import require_permission
+    await require_permission(user, project.org_id, "app.settings", db, project=project)
 
 
 def _refused(exc) -> HTTPException:

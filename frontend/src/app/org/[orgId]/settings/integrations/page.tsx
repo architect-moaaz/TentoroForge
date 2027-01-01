@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { GatewaysSection, gatewayMatches } from "@/components/payments/GatewaysSection";
+import { GitHubConnection } from "@/components/integrations/GitHubConnection";
 import { MicrosoftSignIn } from "@/components/integrations/MicrosoftSignIn";
 import { gatewayApi, gatewaysKey } from "@/lib/payment-gateways";
 import {
@@ -192,6 +193,18 @@ function IntegrationsSettings({ orgId }: { orgId: string }) {
             </section>
           );
         })}
+        {/* THE APPS' SOURCE CODE: where each app's repository lives. Its token is never written into an app. */}
+        {!keysHidden && (!query || /git|code|repo|source/i.test(query)) && (
+          <section data-group="source-code" className="max-w-2xl">
+            <div className="mb-3">
+              <h2 className="text-base font-semibold">Source code</h2>
+              <p className="text-sm text-muted-foreground">
+                Your organisation&rsquo;s GitHub: each app&rsquo;s code can live in a repository of yours (App settings → Code &amp; Git).
+              </p>
+            </div>
+            <GitHubConnection orgId={orgId} />
+          </section>
+        )}
       </div>
 
       {open && (

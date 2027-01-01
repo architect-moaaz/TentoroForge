@@ -6,7 +6,7 @@ import { create } from "zustand";
  */
 export type AppSettingsSection =
   | "domains" | "publishing" | "connections" | "assistants" | "api-keys" | "embeds" | "emails" | "sign-in"
-  | "languages";
+  | "languages" | "seo" | "git" | "permissions";
 
 interface AppSettingsState {
   section: AppSettingsSection;

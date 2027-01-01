@@ -651,6 +651,14 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
     # its own, always.
     if (root / "src" / "lib" / "workflows").is_dir() or dst.is_file():
         changed += place_app_hooks(root)
+    # THE PERMISSION MATRIX IS IMPORTED BY WHAT THIS COPIES: sign-in, the SDK,
+    # the data route and the engine's step guards all read
+    # `src/lib/permissions.ts`, which the projection writes. An app brought
+    # current before its next projection gets the empty one — nothing decided,
+    # nothing refused — rather than a build that cannot resolve it.
+    if (root / "src").is_dir():
+        from services.runtime_injector import ensure_permissions_module
+        changed += ensure_permissions_module(root)
     changed += place_key_door(root)
     if doc is not None:
         from services.blueprint.ui_engineer import ensure_sdk
@@ -1028,15 +1036,20 @@ def sync(svc: Any, app_root: str) -> dict:
 
     from services.blueprint.schema_push import push_now
 
+    from services.learning.events import files_kept_by_hand
+
     root = Path(app_root)
     before = _fingerprint(root)
-    # The import completion walks the whole source tree; run it once here, not
-    # once inside each of the two refreshes, which doubled the walk every sync.
-    refresh_engine(root, svc.doc, complete=False)
-    refresh_frame(root, svc.doc, complete=False)
-    complete_imports(root)
-    place_file_links(root)
-    everything(svc, app_root)
+    # A FILE KEPT BY HAND STAYS AS THE PERSON MADE IT (`learning.events.files_kept_by_hand`): one changed in the
+    # app's own repository and brought in was written over by the next catch-up, as if the change had never come.
+    with files_kept_by_hand(root):
+        # The import completion walks the whole source tree; run it once here, not
+        # once inside each of the two refreshes, which doubled the walk every sync.
+        refresh_engine(root, svc.doc, complete=False)
+        refresh_frame(root, svc.doc, complete=False)
+        complete_imports(root)
+        place_file_links(root)
+        everything(svc, app_root)
     after = _fingerprint(root)
     changed = sorted(k for k in after if k in before and before[k] != after[k])
     added = sorted(k for k in after if k not in before)

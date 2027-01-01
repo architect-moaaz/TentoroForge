@@ -138,6 +138,11 @@ def _apply_page_access(svc: Any, resolved: list[tuple[dict, str, list[str]]]) ->
     return changed
 
 
+def _seo(doc: dict, app_root: str) -> dict:
+    from services.blueprint.seo import project_seo
+    return project_seo(doc, app_root)
+
+
 def _project(svc: Any, app_root: str | None) -> list[str]:
     if not app_root:
         return []
@@ -165,6 +170,8 @@ def _project(svc: Any, app_root: str | None) -> list[str]:
         ("project_public_routes", lambda: project_public_routes(svc.doc, app_root)),
         ("project_public_nav", lambda: {"files": [project_public_nav(svc.doc, app_root)]}),
         ("project_navigation", lambda: project_navigation(svc.doc, app_root)),
+        # A page made public may be listed by search; one made private is taken out (`blueprint.seo`).
+        ("project_seo", lambda: _seo(svc.doc, app_root)),
     )
     for name, step in steps:
         try:

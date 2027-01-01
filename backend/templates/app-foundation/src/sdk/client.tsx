@@ -8,8 +8,11 @@
 import { apiPath } from "@/lib/api-path";
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import type { Workflow } from "./workflows";
+// The permission matrix, projected from the Blueprint (App settings → Permissions).
+import { can as canFor, canSee as canSeeFor, mayRun as mayRunFor, type Seen } from "@/lib/permissions";
 import { fileUrl } from "./files";
 import { roundPoint, isPoint, type GeoPoint } from "./geo";
 
@@ -225,6 +228,69 @@ export function useWorkflow<I extends Json>(
   }, [workflow.id, workflow.name, options.successMessage, options.redirectTo, options.silent, router]);
 
   return { run, pending, get error() { shown.current = true; return error; } };
+}
+
+// ---------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------
+
+/** What the signed-in person may do, from the permission matrix. */
+export interface Permissions {
+  /** The session's role; null signed out (or while the session is read). */
+  role: string | null;
+  /** False while the session is still being read. */
+  ready: boolean;
+  /** May they do `action` on `subject` — a record kind (`"Invoice"`) or a process? */
+  can(action: string, subject: string): boolean;
+  /** Is this module, or this section of a page (`{ page: "/support", section: "refunds" }`), theirs to see? */
+  canSee(what: Seen): boolean;
+  /** May they start this process — what a button that runs it asks. */
+  mayRun(workflow: string | { id: string }): boolean;
+}
+
+/**
+ * WHAT THIS PERSON MAY DO, ASKED WHERE THE CONTROL IS DRAWN. The server routes
+ * refuse an action the role lacks; a control for it was still drawn, pressed
+ * and refused. This reads the same matrix (`@/lib/permissions`) with the
+ * session's role, so a control the role cannot use is not drawn at all.
+ *
+ * While the session is still being read, only what nothing restricts (or a
+ * public page allows) is answered yes: a restricted control appears once the
+ * role is known rather than flashing up for someone it is not for.
+ *
+ *   const { can, canSee } = useCan();
+ *   {can("approve", "Invoice") && <WorkflowButton … />}
+ *   {canSee({ page: "/support", section: "refunds" }) && <Refunds … />}
+ */
+export function useCan(): Permissions {
+  const { data, status } = useSession();
+  const raw = (data?.user as { role?: unknown } | undefined)?.role;
+  const role = status === "authenticated" && raw != null ? String(raw) : null;
+  const signedIn = status === "authenticated";
+  return React.useMemo<Permissions>(() => ({
+    role,
+    ready: status !== "loading",
+    can: (action, subject) => canFor(role, action, subject, { signedIn }),
+    canSee: (what) => canSeeFor(role, what, { signedIn }),
+    mayRun: (workflow) => mayRunFor(role, typeof workflow === "string" ? workflow : workflow.id, { signedIn }),
+  }), [role, signedIn, status]);
+}
+
+/** Its children only for a person who may: `<Can action="export" subject="Invoice">…</Can>`,
+ *  `<Can see={{ page: "/support", section: "refunds" }}>…</Can>`. */
+export function Can({ action, subject, see, run, children, otherwise = null }: {
+  action?: string;
+  subject?: string;
+  see?: Seen;
+  run?: string | { id: string };
+  children?: React.ReactNode;
+  otherwise?: React.ReactNode;
+}) {
+  const p = useCan();
+  const yes = (action === undefined || subject === undefined || p.can(action, subject))
+    && (see === undefined || p.canSee(see))
+    && (run === undefined || p.mayRun(run));
+  return <>{yes ? children : otherwise}</>;
 }
 
 // ---------------------------------------------------------------------------
@@ -623,6 +689,8 @@ export function WorkflowForm<I extends Json>({
   const required = new Set(workflow.required ?? []);
   const [values, setValues] = React.useState<Record<string, unknown>>(() => ({ ...(initial ?? {}) }));
   const { run, pending, error } = useWorkflow(workflow, { redirectTo, successMessage });
+  // A form for a process this role may not start is not drawn (`useCan`).
+  const offered = useCan().mayRun(workflow.id);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -679,6 +747,7 @@ export function WorkflowForm<I extends Json>({
     </fieldset>
   );
 
+  if (!offered) return null;
   return (
     <form ref={box} onSubmit={last ? submit : (e) => { e.preventDefault(); next(); }}
       className={"grid gap-6 " + (className ?? "")}>
@@ -760,8 +829,11 @@ export function WorkflowButton<I extends Json>({
   // 0l133sp2, where "Approve verification" looked dead. A dialog the page
   // owns always renders, and it matches the ones beside it.
   const [asking, setAsking] = React.useState(false);
+  // A button for an action this role may not do is not drawn (`useCan`).
+  const offered = useCan().mayRun(workflow.id);
   const label = children ?? workflow.name;
   const go = async () => { setAsking(false); await run(input); };
+  if (!offered) return null;
   return (
     <>
       <button type="button" disabled={pending} title={title}

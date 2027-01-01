@@ -26,12 +26,12 @@ router = APIRouter()
 
 
 async def _project(project_id: uuid.UUID, user: PlatformUser, db: AsyncSession):
-    """The project, for an admin of its organisation (as the organisation's
+    """The project, for whoever holds "App settings" on it — an owner or
+    admin unless their organisation decided otherwise (as the organisation's
     Integrations page: these are its keys and its people's way in)."""
-    from models.org import OrgMemberRole
-    from services.org_access import require_org_member
+    from services.platform_permissions import require_permission
     project = await get_project_with_auth(project_id, user, db)
-    await require_org_member(project.org_id, user, db, min_role=OrgMemberRole.admin)
+    await require_permission(user, project.org_id, "app.settings", db, project=project)
     if not project.output_dir:
         raise HTTPException(409, "This app has not been built yet.")
     return project

@@ -3749,6 +3749,10 @@ def _project_frontend(svc: BlueprintService, app_root: str) -> None:
     from services.blueprint.projection import project_public_nav
     project_public_nav(view, app_root)
     project_root_route(view, app_root)
+    # Each page's title, description and whether search may list it, read from the same pages as
+    # the middleware's public routes (`blueprint.seo`).
+    from services.blueprint.seo import project_seo
+    project_seo(view, app_root)
 
     # DROP-AND-CONTINUE, NOT DROP-THE-APPLICATION. A page whose authored tree
     # the planner cannot render is dropped — its route 404s — which is exactly

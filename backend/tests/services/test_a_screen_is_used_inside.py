@@ -140,7 +140,8 @@ def test_the_page_writer_is_told_who_sees_a_section():
     screen = _page_brief(doc, doc["pages"][0])["screen"]
     by_key = {s["key"]: s for s in screen["sections"]}
     assert by_key["refunds"]["roles"] == ["Lead"] and "roles" not in by_key["macros"]
-    assert "ctx.user?.role" in screen["roles"]
+    # Asked of the permission matrix (`canSee`), so a renamed or re-decided role needs no new code.
+    assert "await canSee({ page:" in screen["roles"] and "Never compare the role's name" in screen["roles"]
     from services.blueprint.screen_parts import screen_parts
     parts = screen_parts(doc, doc["pages"][0])
     assert "only for those roles" in frame_prompt(doc, doc["pages"][0], parts)

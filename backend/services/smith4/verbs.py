@@ -166,6 +166,13 @@ def mobile(ctx: Ctx, u: dict) -> Outcome:
                      fail=f"I could not {verb.replace('_', ' ')} and have changed nothing.")
 
 
+def seo(ctx: Ctx, u: dict) -> Outcome:
+    from services.smith.seo_change import run
+    verb = u["verb"]
+    return from_seam(run(ctx.out, verb, change=_s(u, "change") or ctx.ask, reasoning=ctx.reasoning),
+                     fail=f"I could not {verb.replace('_', ' ')} and have changed nothing.")
+
+
 def sign_in(ctx: Ctx, u: dict) -> Outcome:
     from services.smith.sign_in_change import run
     verb = u["verb"]
@@ -1148,7 +1155,7 @@ PERFORM: dict[str, Perform] = {
     "set_sign_in_method": sign_in, "map_sso_roles": sign_in, "restrict_sign_in_domains": sign_in,
     "design_email": email_design,
     "remove_sign_in_provider": sign_in, "set_sign_up_rule": sign_in,
-    "edit_mobile": mobile, "test_notification": mobile,
+    "edit_mobile": mobile, "test_notification": mobile, "edit_seo": seo,
     "edit_access": access,
     "add_rule": rule, "edit_rule": rule, "remove_rule": rule,
     "link_rule": link_rule, "unlink_rule": unlink_rule,

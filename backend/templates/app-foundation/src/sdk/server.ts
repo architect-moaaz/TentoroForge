@@ -15,6 +15,7 @@ import { NUMERIC_FIELDS, READABLE_FIELDS } from "./schema";
 import type { AccountEntity, Entities, EntityName, NumericField } from "./schema";
 import { ACCOUNT } from "@/lib/account";
 import { distanceKm, isPoint, parseNear, type GeoPoint } from "./geo";
+import { can as canFor, canSee as canSeeFor, mayRun as mayRunFor, type Seen } from "@/lib/permissions";
 
 export { distanceKm, formatDistance, parseNear, type GeoPoint } from "./geo";
 import type { WidgetRef } from "./widgets";
@@ -172,6 +173,29 @@ export async function currentUser(): Promise<SessionUser | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * What the signed-in person may do, from the permission matrix — the answer the
+ * routes give, asked by a page's `load` before it reads what a section shows:
+ *
+ *   const refunds = (await canSee({ page: "/support", section: "refunds" })) ? await list("Refund") : [];
+ *
+ * `user` is `ctx.user` when the page has it; otherwise the session is read.
+ */
+export async function can(action: string, subject: string, user?: SessionUser | null): Promise<boolean> {
+  const u = user === undefined ? await currentUser() : user;
+  return canFor(u?.role ?? null, action, subject, { signedIn: Boolean(u?.id) });
+}
+
+export async function canSee(what: Seen, user?: SessionUser | null): Promise<boolean> {
+  const u = user === undefined ? await currentUser() : user;
+  return canSeeFor(u?.role ?? null, what, { signedIn: Boolean(u?.id) });
+}
+
+export async function mayRun(workflow: string | { id: string }, user?: SessionUser | null): Promise<boolean> {
+  const u = user === undefined ? await currentUser() : user;
+  return mayRunFor(u?.role ?? null, typeof workflow === "string" ? workflow : workflow.id, { signedIn: Boolean(u?.id) });
 }
 
 /** One page of rows and the total that matches. */

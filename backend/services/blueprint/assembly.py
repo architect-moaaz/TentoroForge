@@ -92,6 +92,9 @@ PROJECTED_PATHS: tuple[str, ...] = (
     "src/lib/account.ts", "src/lib/account-table.ts",
     # The interface's languages (`languages.project_languages`).
     "src/lib/languages.ts",
+    # Who may do what (`permission_matrix.project_permissions`): the matrix
+    # App settings -> Permissions edits, read by the routes, the engine and the SDK.
+    "src/lib/permissions.ts",
     "src/lib/append-only-entities.ts",
     # The owner's OWN records, loaded from a spreadsheet
     # (`services.smith.data_import`). Nothing in any scaffold layer writes

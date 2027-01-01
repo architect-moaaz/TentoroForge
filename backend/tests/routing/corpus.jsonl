@@ -121,6 +121,8 @@
 {"say": "connect sign-in to Okta over SAML", "verb": "connect_service"}
 {"say": "turn on push notifications", "verb": "edit_mobile"}
 {"say": "the app should be portrait only on phones", "verb": "edit_mobile"}
+{"say": "keep the app out of google", "verb": "edit_seo"}
+{"say": "title the products page 'All products'", "verb": "edit_seo"}
 {"say": "send me a test notification", "verb": "test_notification"}
 {"say": "send a test push to dave@acme.com", "verb": "test_notification"}
 {"say": "remove the archive nurse thing", "verb": "remove_workflow"}

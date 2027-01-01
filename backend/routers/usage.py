@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth import get_current_user
 from database import get_db
 from models.auth import PlatformUser
-from models.org import InviteStatus, OrgMember, OrgMemberRole
+from models.org import InviteStatus, OrgMember
 from platform_admin import is_super_admin, require_super_admin
 
 router = APIRouter(tags=["usage"])
@@ -28,9 +28,15 @@ async def _admin_of(user: PlatformUser, db: AsyncSession, org_id: str) -> bool:
     except ValueError:
         return False
     row = (await db.execute(select(OrgMember).where(
-        OrgMember.org_id == oid, OrgMember.user_id == user.id, OrgMember.invite_status == InviteStatus.accepted,
-        OrgMember.role.in_([OrgMemberRole.owner, OrgMemberRole.admin])))).scalar_one_or_none()
-    return row is not None
+        OrgMember.org_id == oid, OrgMember.user_id == user.id,
+        OrgMember.invite_status == InviteStatus.accepted))).scalar_one_or_none()
+    if row is None:
+        return False
+    # The organisation's spend is the "Usage and billing" permission: owners
+    # and admins hold it unless the organisation gave them a role without it.
+    from services import platform_permissions as perms
+    held = perms.actions_for(row.role, await perms.custom_role_of(row, db), super_admin=is_super_admin(user))
+    return "org.billing" in held
 
 
 async def _scope_allowed(user: PlatformUser, db: AsyncSession, *, org: str, person: str, project: str) -> None:

@@ -476,6 +476,8 @@ async def export_project(
 ):
     """Export a project as ZIP with optional README, Dockerfile, docker-compose."""
     project = await get_project_with_auth(project_id, user, db)
+    from services.platform_permissions import require_permission
+    await require_permission(user, project.org_id, "app.export", db, project=project)
     if not project.output_dir:
         raise HTTPException(status_code=400, detail="Project has no generated code")
 

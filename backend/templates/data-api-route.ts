@@ -43,6 +43,8 @@ import { withoutServerWritten } from "@/lib/server-written";
 // not the browser's render, not the network, not a cold start before this ran.
 import { measured } from "@/lib/error_reporter";
 import { ENTITY_ACCESS } from "@/lib/entity-access";
+// An account still holding a renamed role's former name holds the role.
+import { roleOf } from "@/lib/permissions";
 
 /**
  * AN ENTITY IS READ BY THE ROLES ITS PAGES DECLARE. Reception read every user
@@ -52,17 +54,22 @@ import { ENTITY_ACCESS } from "@/lib/entity-access";
  * outside the list is refused. An entity the projection does not list stays
  * open to any signed-in role, and a public resource stays open to anyone.
  */
-function deniedFor(entity: string | undefined, session: { user?: { role?: unknown } } | null, op: "read" | "write"): boolean {
+function deniedFor(entity: string | undefined, session: { user?: { role?: unknown } } | null,
+                   op: "read" | "create" | "update" | "delete"): boolean {
   if (!entity) return false;
-  const access = ENTITY_ACCESS[entity];
+  const access = ENTITY_ACCESS[entity] as { read: string[]; write: string[]; create?: string[]; update?: string[]; delete?: string[] } | undefined;
   if (!access) return false;
-  const roles = access[op] ?? [];
+  // THE ACTION'S OWN LIST, WHEN THE BLUEPRINT DECIDED IT. The permission
+  // matrix can say "only a Manager deletes an invoice" while anyone whose
+  // pages are about invoices still creates one; a decided action has its own
+  // list, and the derived read/write pair answers every action it does not.
+  const roles = access[op] ?? (op === "read" ? access.read : access.write) ?? [];
   // "*" is a public page: open to everyone, signed in or not. A write used to
   // be open only to a caller who was signed OUT, so signing in refused what
   // an anonymous visitor could do.
   if (roles.includes("*")) return false;
   if (!session?.user) return true;
-  return !roles.includes(String(session.user.role ?? ""));
+  return !roles.includes(roleOf(session.user.role as string | null | undefined));
 }
 
 /**
@@ -284,7 +291,7 @@ export async function POST(
 
   const { path } = await params;
   const [entity] = path;
-  if (deniedFor(entity, session as any, "write")) {
+  if (deniedFor(entity, session as any, "create")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const refusedCreate = await appRefused(session as any, entity, "create");
@@ -328,7 +335,7 @@ export async function PUT(
 
   const { path } = await params;
   const [entity, id] = path;
-  if (deniedFor(entity, session as any, "write")) {
+  if (deniedFor(entity, session as any, "update")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const refusedUpdate = await appRefused(session as any, entity, "update");
@@ -361,7 +368,7 @@ export async function DELETE(
 
   const { path } = await params;
   const [entity, id] = path;
-  if (deniedFor(entity, session as any, "write")) {
+  if (deniedFor(entity, session as any, "delete")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const refusedDelete = await appRefused(session as any, entity, "delete");

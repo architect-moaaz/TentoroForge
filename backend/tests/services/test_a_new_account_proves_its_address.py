@@ -55,7 +55,7 @@ def test_the_middleware_holds_a_pending_account_at_the_code_step():
     mw = (out / "src/middleware.ts").read_text()
     assert 'import { SIGN_IN } from "@/lib/sign-in-policy";' in mw
     assert 'emailVerification === "pending"' in mw and 'refuse(403, "EMAIL_NOT_VERIFIED"' in mw
-    assert mw.index("pendingProof(req.nextauth.token)") < mw.index("if (isPublic(path)) return NextResponse.next();"), \
+    assert mw.index("pendingProof(req.nextauth.token)") < mw.index("if (isPublic(path)) return onward(req);"), \
         "public pages are held too: an employer's onboarding is public"
     assert 'to.searchParams.set("next", path + req.nextUrl.search)' in mw
 

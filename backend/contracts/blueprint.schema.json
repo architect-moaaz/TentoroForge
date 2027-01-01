@@ -499,6 +499,13 @@
             },
             "default": []
           },
+          "formerNames": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
           "status": {
             "$ref": "#/properties/product/properties/capabilities/items/properties/status"
           },
@@ -541,17 +548,15 @@
           },
           "action": {
             "type": "string",
-            "enum": [
-              "create",
-              "read",
-              "update",
-              "delete",
-              "execute",
-              "approve"
-            ]
+            "minLength": 1,
+            "description": "The verb this permission grants on its subject, lower case: usually create, read, update, delete (a record kind), execute (a workflow) or approve; any other action a workflow step or a button names — export, assign, publish — in the same word the step uses."
           },
           "condition": {
             "type": "string"
+          },
+          "enforced": {
+            "type": "boolean",
+            "description": "True when the roles holding this permission are the complete list of who may do its action on its subject; every other role is refused. Absent or false: the permission is a note, and who may act is derived from the pages each role reaches."
           },
           "status": {
             "$ref": "#/properties/product/properties/capabilities/items/properties/status"
@@ -612,6 +617,13 @@
           },
           "designGroup": {
             "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/properties/roles/items/properties/id"
+            },
+            "default": []
           },
           "status": {
             "$ref": "#/properties/product/properties/capabilities/items/properties/status"
@@ -2262,6 +2274,11 @@
                 "entity": {
                   "$ref": "#/properties/pages/items/properties/sections/items/properties/entity",
                   "description": "Stable ENTITY identifier (§12)"
+                },
+                "action": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The permission action this step performs on its entity (approve, publish, assign…), in the same word a permission's `action` uses. Omit for a step that is only part of the process."
                 },
                 "next": {
                   "type": "array",
@@ -4030,6 +4047,223 @@
             "additionalProperties": false
           },
           "maxItems": 60,
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "seo": {
+      "type": "object",
+      "properties": {
+        "titleTemplate": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "maxItems": 30,
+          "default": []
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "favicon": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "siteUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "index": {
+          "type": "boolean",
+          "default": true
+        },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "google": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "bing": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "yandex": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "other": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "content": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "name",
+                  "content"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 20,
+              "default": []
+            }
+          },
+          "additionalProperties": false,
+          "default": {}
+        },
+        "headTags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "script",
+                  "meta",
+                  "link"
+                ]
+              },
+              "src": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "code": {
+                "type": "string",
+                "maxLength": 20000
+              },
+              "attrs": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "default": {}
+              },
+              "environments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "production",
+                    "test"
+                  ]
+                },
+                "minItems": 1,
+                "default": [
+                  "production"
+                ]
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 30,
+          "default": []
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "$ref": "#/properties/modules/items/properties/pages/items"
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 320
+              },
+              "keywords": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "maxItems": 30,
+                "default": []
+              },
+              "image": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "canonical": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "index": {
+                "type": "boolean"
+              },
+              "recordTitle": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "recordDescription": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "recordImage": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "schemaType": {
+                "type": "string",
+                "enum": [
+                  "WebPage",
+                  "AboutPage",
+                  "ContactPage",
+                  "FAQPage",
+                  "CollectionPage",
+                  "ItemPage",
+                  "Product",
+                  "Article",
+                  "JobPosting",
+                  "Event",
+                  "Organization",
+                  "LocalBusiness"
+                ]
+              }
+            },
+            "required": [
+              "page"
+            ],
+            "additionalProperties": false
+          },
           "default": []
         }
       },
@@ -6559,6 +6793,67 @@
         },
         "required": [
           "artifact"
+        ],
+        "additionalProperties": false
+      },
+      "default": []
+    },
+    "appliedSkills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "skill": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "default": ""
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+\\.\\d+$"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "default": {}
+          },
+          "appliedAt": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string",
+            "maxLength": 200,
+            "default": ""
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/properties/permissions/items/properties/subject"
+            },
+            "default": []
+          },
+          "reused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/properties/permissions/items/properties/subject"
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "skill",
+          "version",
+          "appliedAt"
         ],
         "additionalProperties": false
       },

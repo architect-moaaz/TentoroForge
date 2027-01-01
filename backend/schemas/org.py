@@ -68,6 +68,8 @@ class MemberRow(BaseModel):
     invite_status: str
     joined_at: datetime | None
     created_at: datetime | None
+    #: The organisation's custom platform role, when it gave them one.
+    custom_role_id: uuid.UUID | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -366,6 +366,7 @@ def _member_row(m: OrgMember) -> MemberRow:
         name=m.user.name if m.user else None,
         role=m.role.value, invite_status=m.invite_status.value,
         joined_at=m.joined_at, created_at=m.created_at,
+        custom_role_id=getattr(m, "custom_role_id", None),
     )
 
 
@@ -429,7 +430,18 @@ async def invite_member(
     address (when a mail provider is set up) and joins at the sign-in after
     their sign-up with that email; the address comes back for the inviter to
     pass on either way."""
-    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    from services import platform_permissions as perms
+    await perms.require_permission(user, org_id, "org.members", db, request=request)
+    try:
+        invited_as = OrgMemberRole(req.role)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Unknown role: {req.role}")
+    # Nobody invites somebody above themselves: a custom role that may invite
+    # does not hand out admin through the invitation.
+    beyond = perms.BUILTIN[invited_as] - await perms.held_by(user, org_id, db)
+    if beyond:
+        raise HTTPException(status_code=403, detail=f"You cannot invite somebody as {invited_as.value}: "
+                                                    "that role holds permissions you do not.")
     org = (await db.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
     email = req.email.lower()
     target = (await db.execute(
@@ -448,7 +460,9 @@ async def invite_member(
         raise HTTPException(status_code=409, detail="Already a member")
 
     membership = existing or OrgMember(org_id=org_id, invite_email=email)
-    membership.role = OrgMemberRole(req.role)
+    membership.role = invited_as
+    if invited_as == OrgMemberRole.owner:
+        membership.custom_role_id = None  # an owner holds everything; no custom role narrows it
     membership.invite_email = email
     if existing is None:
         db.add(membership)
@@ -485,7 +499,8 @@ async def cancel_invite(
     db: AsyncSession = Depends(get_db),
 ):
     """Withdraw an invitation nobody has taken up."""
-    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    from services.platform_permissions import require_permission
+    await require_permission(user, org_id, "org.members", db)
     invite = (await db.execute(select(OrgMember).where(
         OrgMember.id == invite_id, OrgMember.org_id == org_id,
         OrgMember.invite_status == InviteStatus.pending))).scalar_one_or_none()
@@ -504,7 +519,8 @@ async def resend_invite(
     db: AsyncSession = Depends(get_db),
 ):
     """Send the invitation again, and hand the sign-up address back."""
-    await _require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    from services.platform_permissions import require_permission
+    await require_permission(user, org_id, "org.members", db, request=request)
     org = (await db.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
     invite = (await db.execute(select(OrgMember).where(
         OrgMember.id == invite_id, OrgMember.org_id == org_id,

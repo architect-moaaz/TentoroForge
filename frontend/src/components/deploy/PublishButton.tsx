@@ -36,6 +36,8 @@ interface ProjectStatusInfo {
   status: "draft" | "generating" | "ready" | "error" | "archived";
 }
 
+const NO_PERMISSION = (label: string) => `Your role does not include “${label}”. An owner or admin can give it in Settings → Roles.`;
+
 interface Props {
   projectId: string | undefined;
   /** Threaded into PublishDialog so the Mobile tab can link to the
@@ -46,9 +48,15 @@ interface Props {
   lockedWeb?: boolean;
   /** The organisation lacks "Mobile builds". */
   lockedMobile?: boolean;
+  /** The person's role holds "Publish to Test" / "Publish to Production"
+   *  (Settings → Roles). A side they may not publish to is shown, disabled,
+   *  with the reason; the platform refuses it either way. */
+  canPublishTest?: boolean;
+  canPublishProduction?: boolean;
 }
 
-export function PublishButton({ projectId, orgId, size = "sm", lockedWeb = false, lockedMobile = false }: Props) {
+export function PublishButton({ projectId, orgId, size = "sm", lockedWeb = false, lockedMobile = false,
+                               canPublishTest = true, canPublishProduction = true }: Props) {
   const [open, setOpen] = useState(false);
   // Which tab the dialog will open on. The main "Publish" button leaves
   // it on "web" (unchanged behavior). The secondary Smartphone icon
@@ -171,18 +179,20 @@ export function PublishButton({ projectId, orgId, size = "sm", lockedWeb = false
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-60">
-              <DropdownMenuItem onSelect={() => choosePublish("test")} className="gap-2">
+              <DropdownMenuItem onSelect={() => choosePublish("test")} className="gap-2" disabled={!canPublishTest}
+                                title={canPublishTest ? undefined : NO_PERMISSION("Publish to Test")} data-side="test">
                 <FlaskConical className="h-4 w-4 text-amber-600" />
                 <span className="flex flex-col">
                   <span className="font-medium">Publish to Test</span>
-                  <span className="text-xs text-muted-foreground">Its own address and demo data — the live app is not touched</span>
+                  <span className="text-xs text-muted-foreground">{canPublishTest ? "Its own address and demo data — the live app is not touched" : NO_PERMISSION("Publish to Test")}</span>
                 </span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => choosePublish("production")} className="gap-2">
+              <DropdownMenuItem onSelect={() => choosePublish("production")} className="gap-2" disabled={!canPublishProduction}
+                                title={canPublishProduction ? undefined : NO_PERMISSION("Publish to Production")} data-side="production">
                 <Globe className="h-4 w-4 text-emerald-600" />
                 <span className="flex flex-col">
                   <span className="font-medium">Publish to Production</span>
-                  <span className="text-xs text-muted-foreground">Updates the live app</span>
+                  <span className="text-xs text-muted-foreground">{canPublishProduction ? "Updates the live app" : NO_PERMISSION("Publish to Production")}</span>
                 </span>
               </DropdownMenuItem>
             </DropdownMenuContent>

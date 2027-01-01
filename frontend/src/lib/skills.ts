@@ -3,7 +3,8 @@
 export interface Skill {
   ref: string;
   slug: string;
-  source: "library" | "org";
+  /** "feature": the guidance of a feature skill this app took in (see lib/featureSkills). */
+  source: "library" | "org" | "feature";
   name: string;
   summary: string;
   description: string;
@@ -20,8 +21,8 @@ export interface Skill {
   stars?: number;
   /** The build stages that read it, in words (what each one writes). Empty: only Smith applies it. */
   applies_to?: string[];
-  /** Where it came from: the platform's library, a GitHub import, or written by a person in the organisation. */
-  origin?: "library" | "github" | "created";
+  /** Where it came from: the platform's library, a GitHub import, written by a person in the organisation, or a feature skill. */
+  origin?: "library" | "github" | "created" | "feature";
   /** The viewer may change or remove it. */
   can_edit?: boolean;
   /** Its stages were picked by hand (not left to the platform). */
@@ -76,6 +77,7 @@ export interface ProjectSkills {
 export function viaLabel(via: string, onForOrg: boolean): string {
   if (onForOrg) return "All apps";
   if (via === "smith") return "Added by Smith";
+  if (via === "feature") return "Came with a feature";
   return "This app";
 }
 

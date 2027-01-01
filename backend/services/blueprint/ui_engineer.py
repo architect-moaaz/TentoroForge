@@ -471,6 +471,9 @@ query(entity, { measures: { [key]: { fn: "count" } | { fn: "count_distinct" | "m
    A bucketed date reads "2026-03-02" / "2026-03" / "2026-Q1" / "2026"; a foreign-key dimension also carries `<field>Label`.
    A number grouped into `ranges` (from ≤ value < to) reads as each band's label, bands in the order given — age groups,
    price bands; a value in no band is left out.
+can(action, subject, ctx.user): Promise<boolean>     canSee({ page, section } | module, ctx.user): Promise<boolean>
+   What the signed-in person may do, from the permission matrix — asked before reading what only
+   some roles are shown.
 myAccount(): Promise<Row | null>
    The signed-in person's own record — the account entity's row, whose id IS their login's id
    (`$user.id` in a workflow). Null when signed out or when the application has no account entity.
@@ -535,6 +538,14 @@ useRuleHints(model, values, { id?, previous? }?) → { required(field), hidden(f
 
 <WorkflowButton workflow={workflows.x} input={{ … }} variant?="primary" | "secondary" | "outline" | "ghost" | "danger"
                 size?="sm" | "md" confirm?="Delete this case?" redirectTo? successMessage?>Label</WorkflowButton>
+
+useCan() → { role, ready, can(action, subject), canSee({ page, section } | module), mayRun(workflows.x) }
+<Can action? subject? see? run? otherwise?>…</Can>
+   What the signed-in person may do, from the application's permission matrix — the same answer its
+   server gives. <WorkflowForm /> and <WorkflowButton /> already leave themselves out for a role that
+   may not run their process; any other control for an action (a link to an edit screen, a row's menu)
+   asks `can("<action>", "<Entity>")`. Never compare the role's name in the page: who may do what is
+   changed in the application's settings, and the page must follow without being rewritten.
 
 A form input for an image field is kind: "image" (a picker that uploads); for any other stored file
 (a document, a PDF) kind: "file", with accept?=".pdf,.docx" — never a text box for either. Show a stored
@@ -939,7 +950,7 @@ view.tsx — "use client" on the first line.
     "@/sdk/tracking" (LiveTrackingMap, ShareLocation: a driver's dot moving on a map while a job
     runs — see LIVE TRACKING below),
     "@/sdk" (entity types, workflows, pages, widgets, href, fileUrl), "@/sdk/client" (useWorkflow,
-    WorkflowForm, WorkflowButton, WidgetView, ImageSearch, NearMe, formatDistance, distanceKm, useRuleHints,
+    WorkflowForm, WorkflowButton, useCan, Can, WidgetView, ImageSearch, NearMe, formatDistance, distanceKm, useRuleHints,
     useLive — `useLive(10)` in a view whose records change while someone watches: it re-reads
     the page every 10 seconds while the tab is open; a section marked `live` calls it),
     "@/sdk/camera" (CameraCapture, BarcodeScanner), "@/sdk/i18n" (useT, useLanguage, LanguageSwitch, Sentence, toShow), and
@@ -2528,13 +2539,17 @@ HAND_OFF_RULE = (
 )
 
 
-#: How a page's code honours `PageSection.roles` — the brief carries them as
-#: role names, the names the signed-in user's `role` holds.
+#: How a page's code honours `PageSection.roles`. ASKED, NOT COPIED: the owner
+#: changes who sees a section in App settings → Permissions after the page is
+#: written, so the code asks the permission matrix (`canSee`) instead of
+#: holding the role names the brief names today.
 SECTION_ROLES_RULE = (
-    "A section that names `roles` is only for people of those roles: load.ts returns the viewer's "
-    "role (`role: ctx.user?.role ?? null`) and does not read that section's records for anyone "
-    "else; the view draws the section — and its tab, its control, its menu of actions — only when "
-    "the role is one of them. Everyone else sees the screen without it, as if it were never there."
+    "A section that names `roles` is only for people of those roles, and who they are can change "
+    "after this page is written: load.ts asks `await canSee({ page: \"<this page's route>\", section: "
+    "\"<the section's key>\" }, ctx.user)` (from \"@/sdk/server\"), does not read that section's records "
+    "when it says no, and returns the answer to the view; the view draws the section — and its tab, its "
+    "control, its menu of actions — only when it is yes. Never compare the role's name in the code. "
+    "Everyone else sees the screen without it, as if it were never there."
 )
 
 

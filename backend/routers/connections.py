@@ -36,7 +36,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth import get_current_user
 from database import get_db
 from models.auth import PlatformUser
-from models.org import OrgMemberRole
 from services.connections import connectors as C
 from services.connections import store as S
 from services.features import feature_gate
@@ -91,8 +90,13 @@ def _refused(exc: S.ConnectionError_) -> HTTPException:
 
 
 async def _member(org_id: uuid.UUID, user: PlatformUser, db: AsyncSession, *, admin: bool) -> Any:
+    # What only an admin could do is the "Integrations" permission now; an
+    # admin holds it unless their organisation gave them a role without it.
+    if admin:
+        from services.platform_permissions import require_permission
+        return await require_permission(user, org_id, "org.integrations", db)
     from services.org_access import require_org_member
-    return await require_org_member(org_id, user, db, min_role=OrgMemberRole.admin if admin else OrgMemberRole.member)
+    return await require_org_member(org_id, user, db)
 
 
 async def _is_admin(org_id: uuid.UUID, user: PlatformUser, db: AsyncSession) -> bool:

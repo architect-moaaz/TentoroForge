@@ -7,7 +7,7 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,7 @@ from database import get_db
 from models.auth import PlatformUser
 from models.org import OrgMember, OrgMemberRole, InviteStatus
 from services.org_access import require_org_member
+from services.platform_permissions import require_permission
 from models.project import (
     Project,
     ProjectStatus,
@@ -61,7 +62,7 @@ async def create_project_endpoint(
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await _require_org_member(org_id, user, db)
+    await require_permission(user, org_id, "app.create", db)
     project = await create_project(
         org_id=org_id,
         owner_id=user.id,
@@ -114,6 +115,7 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, project.org_id, "app.edit", db, project=project)
     for field, value in req.model_dump(exclude_unset=True).items():
         setattr(project, field, value)
     await db.commit()
@@ -124,10 +126,12 @@ async def update_project(
 @router.delete("/api/projects/{project_id}", status_code=204)
 async def delete_project(
     project_id: uuid.UUID,
+    request: Request,
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, project.org_id, "app.delete", db, project=project, request=request)
 
     # THE ONE TEARDOWN (`services.teardown`): the preview, the folder and the
     # rows as before — and the app's database on the apps server and its Neon
@@ -143,6 +147,7 @@ async def copy_project_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     source = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, source.org_id, "app.create", db, project=source)
     project = await copy_project(source=source, db=db)
     await db.commit()
     await db.refresh(project)
@@ -202,6 +207,7 @@ async def download_project(
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, project.org_id, "app.export", db, project=project)
     project_dir = Path(project.output_dir) if project.output_dir else None
     if not project_dir or not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
@@ -500,6 +506,7 @@ async def rebuild_blueprint(
     the blueprint back into agreement with what's actually on disk.
     """
     project = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, project.org_id, "app.build", db, project=project)
     if not project.output_dir:
         raise HTTPException(status_code=400, detail="project has no output_dir")
     if not Path(project.output_dir).is_dir():

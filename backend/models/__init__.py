@@ -7,6 +7,7 @@ from models.org import (
     Team,
     OrgPerson,
     OrgRole,
+    PlatformRole,
     OrgPersonRole,
     OrgGroup,
     OrgGroupMember,
@@ -58,7 +59,8 @@ from models.payment_gateway import PaymentGateway, PaymentGatewayWebhook
 from models.connection import AppConnection, Connection
 from models.custom_connector import CustomConnector
 from models.platform_mcp_server import PlatformMcpServer
-from models.skills import OrgSkill, SkillUse
+from models.git_repository import AppGitLink, GitConnection
+from models.skills import FeatureSkill, OrgSkill, SkillUse
 from models.mobile_build import MobileBuild
 from models.verify_run import VerifyRun
 from models.fault_record import FaultRecord
@@ -87,6 +89,7 @@ __all__ = [
     "Team",
     "OrgPerson",
     "OrgRole",
+    "PlatformRole",
     "OrgPersonRole",
     "OrgGroup",
     "OrgGroupMember",
@@ -126,6 +129,8 @@ __all__ = [
     "PaymentGateway",
     "PaymentGatewayWebhook",
     "PlatformMcpServer",
+    "GitConnection",
+    "AppGitLink",
     "OrgSkill",
     "SkillUse",
     "MobileBuild",

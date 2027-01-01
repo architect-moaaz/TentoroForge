@@ -93,6 +93,11 @@ class DeploySnapshot:
     #: `await address_env(db, "https://…")` → (payments_env, remove_env).
     #: None: `payments_env` and `remove_env` above already hold them.
     address_env: Optional[Callable[[Any, str], Awaitable[tuple[dict, tuple]]]] = None
+    #: PUBLISHED FROM A CHOSEN COMMIT (`services.git_repos.commit_tree`): `output_dir` is that commit's tree,
+    #: checked out apart from the app's folder, which has no git of its own; the deployment row records this sha
+    #: and subject. None: the app's folder as it is now, whose HEAD is read as before.
+    source_commit: Optional[str] = None
+    source_subject: Optional[str] = None
 
 
 @runtime_checkable
