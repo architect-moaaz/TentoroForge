@@ -327,17 +327,17 @@ async def choose_project_payments(project_id: uuid.UUID, body: ChoiceBody, user:
             raise HTTPException(status_code=400, detail=f"{row.label}'s keys were refused by {row.provider.title()}. "
                                                         "Fix them in Settings → Integrations → Payments, then choose it.")
         rows.append(row)
-    def locked() -> None:
+    def locked() -> dict:
         with business_rules.write_lock(out, timeout=business_rules.TAB_LOCK_WAIT):
             # Checked again under the lock: a build rewrites the whole definition
             # without taking it, and one that began a moment ago would erase this.
             if business_rules.busy(out) in ("building", "checking"):
                 raise business_rules.RuleError(
                     "Forge is building this app right now. Choose its payments when the build finishes.", status=423)
-            AP.choose(_load(out), gateways=rows, needed=body.needed, models=body.models, plans=body.plans,
-                      access=body.access, by="person", output_dir=str(out))
+            return AP.choose(_load(out), gateways=rows, needed=body.needed, models=body.models, plans=body.plans,
+                             access=body.access, by="person", output_dir=str(out))
     try:
-        await asyncio.to_thread(locked)
+        chosen = await asyncio.to_thread(locked)
     except AP.ChoiceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except business_rules.RuleError as exc:
@@ -348,4 +348,8 @@ async def choose_project_payments(project_id: uuid.UUID, body: ChoiceBody, user:
         await write_env_local_from_platform(project.output_dir, project.org_id, db)
     except Exception:  # noqa: BLE001 — the next sync writes it
         log.warning("[payments] the preview environment of %s could not be refreshed", project.id, exc_info=True)
-    return await _payments_view(db, project, out, user)
+    view = await _payments_view(db, project, out, user)
+    # The app's own edits stopped its files being written: the choice stands, and the person is told why.
+    if isinstance(chosen, dict) and chosen.get("note") and isinstance(view, dict):
+        view = {**view, "note": chosen["note"]}
+    return view

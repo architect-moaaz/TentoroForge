@@ -286,40 +286,170 @@ def _replace_once(text: str, find: str, replace: str, where: str) -> tuple[str |
     return text.replace(find, replace, 1), ""
 
 
-def reapply(output_dir: str | Path) -> list[str]:
-    """Bring every kept patch back after something rewrote its file, and
-    retire a platform patch whose spot the platform has since changed.
-    Returns one line per patch that moved."""
+# --------------------------------------------------------------------------- #
+# Whether the app's edits still fit
+# --------------------------------------------------------------------------- #
+
+#: Why a platform patch retires for good: the platform's own copy carries it.
+PLATFORM_HAS_IT = "the platform now has this fix"
+_PLATFORM_MOVED = "the platform changed this code; the patch no longer applies"
+_TEXT_GONE = "the file no longer holds the text the patch changed"
+
+
+class Misfit:
+    """One of the app's own edits that the file it changes no longer takes."""
+
+    __slots__ = ("file", "patch", "reason", "kind")
+
+    def __init__(self, file: str, patch: str, reason: str, kind: str = "app") -> None:
+        self.file, self.patch, self.reason, self.kind = file, patch, reason, kind
+
+    def line(self) -> str:
+        return f"`{self.file}` (edit {self.patch}): {self.reason}"
+
+    def as_dict(self) -> dict:
+        return {"file": self.file, "patch": self.patch, "reason": self.reason, "kind": self.kind}
+
+    def __repr__(self) -> str:  # pragma: no cover — read in a failing test
+        return f"Misfit({self.file!r}, {self.patch!r}, {self.reason!r})"
+
+
+class EditsNoLongerFit(Exception):
+    """An app kept by hand whose own edits the platform's new files would not
+    take: nothing is written, and each edit is named for its keepers to fit
+    again to the new text or retire."""
+
+    def __init__(self, misfits: list[Misfit]):
+        self.misfits = list(misfits)
+        n = len(self.misfits)
+        super().__init__(
+            f"{n} of this app's own edits no longer fit{'s' if n == 1 else ''} the platform's "
+            f"new files, so nothing was written: " + "; ".join(m.line() for m in self.misfits)
+            + ". Fit each edit again to the new text, or retire it, then try again.")
+
+
+def _already_in(text: str, find: str, replace: str) -> bool:
+    """The edit's result is in the text and nothing of what it changes is left
+    outside it (an edit may keep its own `find` inside its `replace`). An edit
+    that takes text out holds while that text is not there."""
+    if not replace:
+        return bool(find) and find not in text
+    if replace not in text:
+        return False
+    if not find or find not in text:
+        return True
+    return find in replace and text.count(find) == text.count(replace) * replace.count(find)
+
+
+def _replay(patches: list[dict], text: str | None, fresh: str | None) -> tuple[str | None, list[tuple[dict, str, str]]]:
+    """One file's active patches, in the order they were made, over `text`
+    (the file as it is now or as a refresh would write it); `fresh` is the
+    platform's own copy of the file, when there is one. A later patch may
+    look for text an earlier one wrote, so each is tried on the text the ones
+    before it left. Returns the text they leave and, per patch, a verdict —
+    `fits` (put in), `in` (already there), `platform` (the platform's copy
+    carries it: retired for good) or `misfit` — with the reason in words."""
+    out: list[tuple[dict, str, str]] = []
+    running, fresh_running = text, fresh
+    for p in patches:
+        find, replace = str(p.get("find") or ""), str(p.get("replace") or "")
+        if p.get("kind") == "platform" and fresh is not None:
+            if (replace and replace in fresh) or (not replace and find and find not in fresh):
+                out.append((p, "platform", PLATFORM_HAS_IT))
+                continue
+            if not find or find not in (fresh_running or ""):
+                out.append((p, "misfit", _PLATFORM_MOVED))
+                continue
+            if fresh_running is not None and fresh_running.count(find) == 1:
+                fresh_running = fresh_running.replace(find, replace, 1)
+        if running is None:
+            continue                                   # no file to put it in: left as it is
+        if _already_in(running, find, replace):
+            out.append((p, "in", ""))
+            continue
+        n = running.count(find) if find else 0
+        if n == 1:
+            running = running.replace(find, replace, 1)
+            out.append((p, "fits", ""))
+        elif n == 0:
+            out.append((p, "misfit", _TEXT_GONE))
+        else:
+            out.append((p, "misfit", f"the text the patch changes now appears {n} times in the file"))
+    return running, out
+
+
+def _active_by_file(patches: list[dict], only: set[str] | None = None) -> dict[str, list[dict]]:
+    by: dict[str, list[dict]] = {}
+    for p in patches:
+        rel = str(p.get("path") or "")
+        if p.get("status") == "active" and rel and (only is None or rel in only):
+            by.setdefault(rel, []).append(p)
+    return by
+
+
+def misfits(output_dir: str | Path, new_texts: dict[str, str]) -> list[Misfit]:
+    """The app's active edits that would no longer fit if each file in
+    `new_texts` (app-relative path -> the text a refresh would write) were
+    written. Pure: reads the patch record, writes nothing. An edit the new
+    text already carries, or a platform edit the platform's new copy has
+    folded in, is not a misfit."""
+    found: list[Misfit] = []
+    for rel, group in _active_by_file(load_patches(output_dir), set(new_texts)).items():
+        text = new_texts[rel]
+        _final, verdicts = _replay(group, text, text)
+        found += [Misfit(rel, str(p.get("id") or ""), why, str(p.get("kind") or "app"))
+                  for p, verdict, why in verdicts if verdict == "misfit"]
+    return found
+
+
+def active_ids(output_dir: str | Path) -> set[str]:
+    """The ids of the app's edits in force now."""
+    return {str(p.get("id")) for p in load_patches(output_dir) if p.get("status") == "active" and p.get("id")}
+
+
+def retired_since(output_dir: str | Path, before: set[str]) -> list[Misfit]:
+    """Which of the edits in force at `before` (`active_ids`) have retired
+    since, each with why — for the person who set the refresh going."""
+    return [Misfit(str(p.get("path") or ""), str(p.get("id")), str(p.get("note") or "retired"),
+                   str(p.get("kind") or "app"))
+            for p in load_patches(output_dir)
+            if str(p.get("id")) in before and p.get("status") == "retired"]
+
+
+def reapply(output_dir: str | Path, *, keep: bool | None = None) -> list[str]:
+    """Bring every kept patch back after something rewrote its file, in the
+    order the patches were made, and retire a platform patch whose spot the
+    platform has since changed. In an app kept by hand (`keep`, read from its
+    marker when not given) an edit that no longer fits is left in force for
+    its keepers, never retired behind them. Returns one line per patch that
+    moved."""
+    if keep is None:
+        from services.learning.events import kept_by_hand
+        keep = bool(kept_by_hand(output_dir))
     app = Path(output_dir) / "app"
     said: list[str] = []
     with amending(output_dir) as patches:
-        for p in patches:
-            if p.get("status") != "active":
-                continue
-            rel, find, replace = str(p.get("path")), str(p.get("find") or ""), str(p.get("replace") or "")
-            if p.get("kind") == "platform":
-                fresh = platform_text(rel)
-                if fresh is not None and (replace in fresh or find not in fresh):
-                    p.update(status="retired", note=("the platform now has this fix" if replace in fresh
-                                                     else "the platform changed this code; the patch no longer applies"),
-                             retired=_now())
-                    _register(output_dir, p)
-                    said.append(f"{rel}: platform patch {p.get('id')} retired — {p['note']}")
-                    continue
+        for rel, group in _active_by_file(patches).items():
             target = app / rel
             try:
-                text = target.read_text("utf-8")
+                text: str | None = target.read_text("utf-8")
             except OSError:
-                continue
-            if replace and replace in text and find not in text:
-                continue                               # still in place
-            if find in text and text.count(find) == 1:
-                target.write_text(text.replace(find, replace, 1), "utf-8")
-                said.append(f"{rel}: patch {p.get('id')} put back")
-            elif find not in text:
-                p.update(status="retired", note="the file no longer holds the text the patch changed", retired=_now())
-                _register(output_dir, p)
-                said.append(f"{rel}: patch {p.get('id')} retired — {p['note']}")
+                text = None
+            has_platform = any(p.get("kind") == "platform" for p in group)
+            final, verdicts = _replay(group, text, platform_text(rel) if has_platform else None)
+            for p, verdict, why in verdicts:
+                label = "platform patch" if p.get("kind") == "platform" else "patch"
+                if verdict == "fits":
+                    said.append(f"{rel}: patch {p.get('id')} put back")
+                elif verdict == "platform" or (verdict == "misfit" and not keep):
+                    p.update(status="retired", note=why, retired=_now())
+                    _register(output_dir, p)
+                    said.append(f"{rel}: {label} {p.get('id')} retired — {why}")
+                elif verdict == "misfit":
+                    said.append(f"{rel}: {label} {p.get('id')} no longer fits — {why}; left in force for the "
+                                "app's keepers to fit again or retire")
+            if text is not None and final is not None and final != text:
+                target.write_text(final, "utf-8")
     if said:
         logger.info("[patches] %s: %s", Path(output_dir).name, "; ".join(said))
     return said
@@ -597,12 +727,18 @@ def edit_definition(output_dir: str, section: str, find: str, replace: str, why:
         svc.doc = before
         return {"applied": False, "said": "", "touched": [],
                 "finding": f"`{', '.join(sections)}` was not changed — the definition refuses it: {exc}"}
-    out = sync(svc, str(Path(output_dir) / "app"))
+    try:
+        out = sync(svc, str(Path(output_dir) / "app"))
+    except EditsNoLongerFit as exc:
+        # The definition changed; the app kept by hand was not written, and the turn hears why.
+        return {"applied": True, "touched": [f"definition:{s}" for s in sections], "finding": "",
+                "said": f"Changed {', '.join(sections)} in the definition. The app's files were not written: {exc}"}
     moved = out["changed"] + out["added"] + out["removed"]
     return {"applied": True,
             "said": f"Changed {', '.join(sections)}" + (f": {' '.join(str(why).split())}" if why else "") + ".",
             "finding": "", "touched": [f"app/{m}" for m in moved] or [f"definition:{s}" for s in sections]}
 
 
-__all__ = ["amending", "another_turns", "classify", "current_turn", "edit_definition", "edit_file",
-           "load_patches", "open_patches", "patches_by", "platform_text", "reapply", "settle"]
+__all__ = ["EditsNoLongerFit", "Misfit", "active_ids", "amending", "another_turns", "classify", "current_turn",
+           "edit_definition", "edit_file", "load_patches", "misfits", "open_patches", "patches_by", "platform_text",
+           "reapply", "retired_since", "settle"]
