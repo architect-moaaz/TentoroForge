@@ -287,7 +287,8 @@ class AzureDeployProvider:
 
     async def publish(self, snapshot: DeploySnapshot) -> AsyncIterator[DeployEvent]:
         from services.deploy import environments as envs
-        from services.deploy.vercel_provider import _keep_tick_key, _read_source_meta, _refresh_platform_files, _smoke_test_db
+        from services.deploy.vercel_provider import (_keep_tick_key, _read_source_meta, _refresh_platform_files, _smoke_test_db,
+                                                     edits_refused_words, edits_retired_event)
         row: Deployment | None = None
         side = envs.normalise(snapshot.environment)
         n = names(self.config, snapshot.project_slug, side)
@@ -311,7 +312,17 @@ class AzureDeployProvider:
                 kept = source.read_bytes()
                 row.source_digest = promoted.source_digest
             else:
-                _refresh_platform_files(Path(snapshot.output_dir))
+                # THE APP'S OWN EDITS FIRST, before anything is written or packaged (`_refresh_platform_files`).
+                from services.smith.file_edit import EditsNoLongerFit
+                try:
+                    retired = _refresh_platform_files(Path(snapshot.output_dir))
+                except EditsNoLongerFit as exc:
+                    async for e in self._fail(row, edits_refused_words(exc), f"edits_no_longer_fit: {exc}"[:2000]):
+                        yield e
+                    return
+                said = edits_retired_event(retired)
+                if said is not None:
+                    yield said
                 from services.deploy.vendor_refresh import VendorRefreshError, refresh_vendor_and_deps
                 try:
                     refresh_vendor_and_deps(Path(snapshot.output_dir), project_slug=snapshot.project_slug)

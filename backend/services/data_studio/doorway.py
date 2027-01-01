@@ -63,11 +63,17 @@ def prepare(output_dir: str | Path, doc: dict[str, Any] | None) -> dict[str, Any
     # AN APP KEPT BY HAND (`learning.events.kept_by_hand`) gets its key and the preview's environment, not the
     # platform's engine, SDK and pages written over its own: the door's files reach it with its next publish.
     from services.learning.events import kept_by_hand
+    from services.smith.file_edit import EditsNoLongerFit
+    refused = ""
     if (root / "package.json").is_file() and not kept_by_hand(output_dir):
-        changed = list(sync_app.refresh_engine(root, doc, complete=False))
+        try:
+            changed = list(sync_app.refresh_engine(root, doc, complete=False))
+        except EditsNoLongerFit as exc:
+            # The app's own edits would not fit the platform's new files: nothing of it is written, and why is said.
+            refused = f"The door's files were not written: {exc}"
     app_settings.write_preview_env(output_dir)
     now = state(output_dir)
-    note = ("The preview picks the key up when it restarts. A published app gets it with its next publish."
-            if now["ready"] else now["say"])
+    note = refused or ("The preview picks the key up when it restarts. A published app gets it with its next publish."
+                       if now["ready"] else now["say"])
     logger.info("[studio] prepared the door of %s (%d file(s) written)", output_dir, len(changed))
     return {"changed": [c for c in changed if "forge/studio" in c or "mcp" in c][:20], "state": now, "note": note}
