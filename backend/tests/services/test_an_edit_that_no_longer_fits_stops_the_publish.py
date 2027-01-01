@@ -44,6 +44,15 @@ ROUTE_BEFORE = (Path(__file__).parent / "fixtures" / "data-api-route.before.ts")
 ROUTE_NOW = (TEMPLATES / "data-api-route.ts").read_text("utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _no_host_is_asked(monkeypatch):
+    """A publish that went further than it should is never asked of a real address."""
+    async def _smoke(url):
+        return True, None
+    monkeypatch.setattr("services.deploy.vercel_provider._smoke_test_db", _smoke)
+    monkeypatch.setattr("services.deploy.vendor_refresh.refresh_vendor_and_deps", lambda *a, **k: None)
+
+
 def test_the_fixture_lines_are_what_the_tests_say():
     assert STORAGE_NOW.count(LINE_NOW) == 1 and LINE_BEFORE not in STORAGE_NOW
     assert STORAGE_NOW.count(STEADY) == 1
@@ -303,11 +312,6 @@ async def test_a_vercel_publish_stops_before_packaging_and_names_the_edits(db_se
 async def test_a_vercel_publish_of_an_app_not_kept_says_which_edits_it_retired(db_session, project, tmp_path,
                                                                                 monkeypatch):
     from services.deploy.vercel_provider import VercelDeployProvider
-
-    async def _smoke(url):
-        return True, None
-    monkeypatch.setattr("services.deploy.vercel_provider._smoke_test_db", _smoke)
-    monkeypatch.setattr("services.deploy.vendor_refresh.refresh_vendor_and_deps", lambda *a, **k: None)
     out = _misfit_app(tmp_path, kept=False)
     events = [e async for e in VercelDeployProvider(db=db_session, vercel=_vercel(), neon=_neon())
               .publish(_snapshot(project, out))]
@@ -458,3 +462,198 @@ def test_a_real_route_change_names_exactly_the_edits_it_moved(tmp_path):
     assert {m.file for m in raised.value.misfits} == {DATA_ROUTE}
     assert _files(out) == before
     assert set(_status(out).values()) == {"active"}
+
+
+# --------------------------------------------------------------------------- #
+# A publish of a chosen commit: the app's records come with the checkout
+# --------------------------------------------------------------------------- #
+
+def _commit_app_only(out: Path) -> str:
+    """The app's folder as a repository that tracks only `app/`: `.forge` is never committed."""
+    import subprocess
+    who = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.com", "HOME": str(out), "PATH": __import__("os").environ["PATH"]}
+    for args in (["init", "-q"], ["add", "app"], ["commit", "-q", "-m", "The app"]):
+        subprocess.run(["git", "-C", str(out), *args], check=True, env=who, capture_output=True)
+    return subprocess.run(["git", "-C", str(out), "rev-parse", "HEAD"], check=True, capture_output=True,
+                          text=True, env=who).stdout.strip()
+
+
+@pytest.mark.asyncio
+async def test_a_kept_app_published_from_a_commit_is_still_asked(db_session, project, tmp_path):
+    from services.deploy.vercel_provider import VercelDeployProvider
+    from services.git_repos import commit_tree
+    out = _misfit_app(tmp_path, kept=True)
+    tree = commit_tree.check_out(str(out), _commit_app_only(out))
+    try:
+        assert (tree.root / ".forge" / "kept-by-hand").is_file() and (tree.root / ".forge" / "patches.json").is_file()
+        assert not (tree.root / ".forge" / "blueprint").exists(), "only the app's records, not its whole .forge"
+        vercel = _vercel()
+        events = [e async for e in VercelDeployProvider(db=db_session, vercel=vercel, neon=_neon())
+                  .publish(_snapshot(project, tree.root))]
+        assert events[-1].stage == "error" and "edit-old-line" in events[-1].message
+        assert vercel.upload_file.call_count == 0
+    finally:
+        tree.remove()
+
+
+def test_a_kept_app_published_from_a_commit_ships_its_edits(tmp_path):
+    from services.deploy.snapshot import build_snapshot_upload
+    from services.deploy.vercel_provider import _refresh_platform_files
+    from services.git_repos import commit_tree
+    out = _app(tmp_path, kept=True)
+    mine = f"{STEADY} // kept"
+    _write(out, STORAGE, STORAGE_BEFORE.replace(STEADY, mine))
+    _edits(out, ("edit-steady", STORAGE, STEADY, mine))
+    tree = commit_tree.check_out(str(out), _commit_app_only(out))
+    try:
+        assert _refresh_platform_files(tree.root / "app") == []
+        shipped = {f["file"]: f["raw"] for f in build_snapshot_upload(tree.root / "app")}
+        storage = shipped[STORAGE].decode()
+        assert LINE_NOW in storage and storage.count(mine) == 1, "the platform's new copy, with the app's edit in it"
+    finally:
+        tree.remove()
+    assert (out / "app" / STORAGE).read_text().count(mine) == 1, "the app's own folder untouched"
+
+
+# --------------------------------------------------------------------------- #
+# The result is checked, not only the trial
+# --------------------------------------------------------------------------- #
+
+CARD = "src/components/Card.tsx"
+
+
+def _card_app(tmp_path: Path) -> Path:
+    """A kept app with an edit of its own on a file of its own, which the trial leaves alone."""
+    out = _app(tmp_path, kept=True)
+    _write(out, CARD, "const label = 'Add to cart';\n")
+    _edits(out, ("edit-card", CARD, "'Add to bag'", "'Add to cart'", "app"))
+    return out
+
+
+def _writes_the_card_only_for_real(monkeypatch, target: str):
+    """A writer that behaves differently in the trial and in the real run: quiet in the scratch copy, and in the
+    app it writes the card over with text the edit does not fit."""
+    import importlib
+    from services.smith import sync_app
+    module, name = target.rsplit(".", 1)
+    mod = importlib.import_module(module)
+    real = getattr(mod, name)
+
+    def differently(*a, **k):
+        done = real(*a, **k) if real is not None else None
+        if not sync_app._PLANNING.get():
+            root = Path(a[0]) if name != "everything" else Path(a[1])
+            (root / CARD).write_text("export const Card = () => null;\n")
+        return done
+    monkeypatch.setattr(mod, name, differently)
+
+
+@pytest.mark.asyncio
+async def test_a_real_run_that_parts_from_the_trial_is_refused_as_written(db_session, project, tmp_path, monkeypatch):
+    from services.deploy.vercel_provider import VercelDeployProvider
+    out = _card_app(tmp_path)
+    _writes_the_card_only_for_real(monkeypatch, "services.deploy.vercel_provider._refresh_platform_files_now")
+    vercel = _vercel()
+    events = [e async for e in VercelDeployProvider(db=db_session, vercel=vercel, neon=_neon())
+              .publish(_snapshot(project, out))]
+    last = events[-1]
+    assert last.stage == "error" and "edit-card" in last.message and CARD in last.message
+    assert "were written" in last.message and "keeps running as it was" in last.message
+    assert "nothing was written" not in last.message and "Nothing was changed" not in last.message
+    assert vercel.upload_file.call_count == 0
+    row = await _row(db_session, project["id"])
+    assert row.status == "failed" and "edit-card" in row.error
+    assert _status(out) == {"edit-card": "active"}
+
+
+def test_a_put_back_that_fails_stops_a_kept_app(tmp_path, monkeypatch):
+    out = _app(tmp_path, kept=True)
+    mine = f"{STEADY} // kept"
+    _write(out, STORAGE, STORAGE_BEFORE.replace(STEADY, mine))
+    _edits(out, ("edit-steady", STORAGE, STEADY, mine))
+
+    def fails(*a, **k):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(file_edit, "reapply", fails)
+    with pytest.raises(EditsNoLongerFit) as raised:
+        _publish_refresh(out)
+    assert raised.value.written and "No space left on device" in str(raised.value)
+    assert "nothing was written" not in str(raised.value)
+
+
+def test_the_engine_refresh_alone_checks_its_result_too(tmp_path, monkeypatch):
+    from services.smith.sync_app import refresh_engine
+    out = _app(tmp_path, kept=True, blueprint=False)
+    mine = f"{STEADY} // kept"
+    _write(out, STORAGE, STORAGE_BEFORE.replace(STEADY, mine))
+    _edits(out, ("edit-steady", STORAGE, STEADY, mine))
+    monkeypatch.setattr(file_edit, "reapply", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    with pytest.raises(EditsNoLongerFit) as raised:
+        refresh_engine(out / "app", None)
+    assert raised.value.written and "edit-steady" in str(raised.value)
+
+
+def test_a_sync_checks_its_result_before_the_database(tmp_path, monkeypatch):
+    from services.smith.sync_app import sync
+    out = _card_app(tmp_path)
+    monkeypatch.setattr("services.smith.reproject.everything", lambda svc, app_root: [])
+    _writes_the_card_only_for_real(monkeypatch, "services.smith.reproject.everything")
+    pushed: list = []
+    monkeypatch.setattr("services.blueprint.schema_push.push_now", lambda root: pushed.append(root))
+    with pytest.raises(EditsNoLongerFit) as raised:
+        sync(SimpleNamespace(doc={"security": {"authentication": "none"}}), str(out / "app"))
+    assert raised.value.written and "edit-card" in str(raised.value)
+    assert pushed == [], "the database is not touched"
+
+
+def test_an_edit_a_later_one_changed_again_is_not_missing(tmp_path):
+    out = _app(tmp_path, kept=True, blueprint=False)
+    _write(out, CARD, "const label = 'Add to basket';\n")
+    _edits(out, ("edit-1", CARD, "'Add to bag'", "'Add to cart'", "app"),
+           ("edit-2", CARD, "'Add to cart'", "'Add to basket'", "app"))
+    assert file_edit.missing_edits(out) == []
+    file_edit.reapply(out)
+    assert _status(out) == {"edit-1": "active", "edit-2": "active"}
+
+
+# --------------------------------------------------------------------------- #
+# The trial itself cannot run
+# --------------------------------------------------------------------------- #
+
+def _no_scratch(monkeypatch):
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr("services.smith.sync_app._scratch_copy", full)
+
+
+@pytest.mark.asyncio
+async def test_a_trial_that_cannot_run_fails_the_vercel_publish_in_words(db_session, project, tmp_path, monkeypatch):
+    from services.deploy.vercel_provider import VercelDeployProvider
+    out = _misfit_app(tmp_path, kept=True)
+    before = _files(out)
+    _no_scratch(monkeypatch)
+    vercel = _vercel()
+    events = [e async for e in VercelDeployProvider(db=db_session, vercel=vercel, neon=_neon())
+              .publish(_snapshot(project, out))]
+    assert events[-1].stage == "error" and "could not be tried" in events[-1].message
+    assert "No space left on device" in events[-1].message
+    assert vercel.upload_file.call_count == 0
+    row = await _row(db_session, project["id"])
+    assert row.status == "failed" and "could not be tried" in row.error
+    assert _files(out) == before
+
+
+@pytest.mark.asyncio
+async def test_a_trial_that_cannot_run_fails_the_azure_publish_in_words(db_session, project, tmp_path, monkeypatch):
+    from services.deploy import azure_provider as ap
+    from tests.deploy.test_an_app_is_published_to_the_organisations_azure import FakeAzure, _config
+    out = _misfit_app(tmp_path, kept=True)
+    _no_scratch(monkeypatch)
+    fake = FakeAzure()
+    events = [e async for e in ap.AzureDeployProvider(db=db_session, config=_config(), org_id=project["org_id"],
+                                                      client=fake).publish(_snapshot(project, out))]
+    assert events[-1].stage == "error" and "could not be tried" in events[-1].message
+    assert fake.calls == [] and fake.archive == b""
+    row = await _row(db_session, project["id"])
+    assert row.status == "failed" and "could not be tried" in row.error

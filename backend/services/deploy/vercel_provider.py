@@ -368,20 +368,16 @@ def _refresh_platform_files(output_dir: Path) -> list:
     the person publishing to be told.
     """
     from services.smith import file_edit
-    from services.smith.sync_app import edits_checked, hold_edits
+    from services.smith.sync_app import edits_checked, hold_edits, put_back
     out = output_dir.parent
     before = file_edit.active_ids(out)
     hold_edits(output_dir, _refresh_platform_files_body)
     with edits_checked():
         _refresh_platform_files_body(output_dir)
-    # Every edit back once more, over everything written above: an engine
-    # refresh that stopped part-way never reached its own.
-    try:
-        file_edit.reapply(out)
-    except Exception:  # noqa: BLE001 — what the refresh itself put back stands
-        import logging as _logging
-        _logging.getLogger(__name__).warning("[vercel] the app's edits could not be put back in %s", output_dir,
-                                             exc_info=True)
+    # Every edit back once more, over everything written above (an engine
+    # refresh that stopped part-way never reached its own), and for an app
+    # kept by hand the files as they came out checked: every edit in them.
+    put_back(out, check=True)
     return file_edit.retired_since(out, before)
 
 
@@ -466,7 +462,9 @@ def _refresh_platform_files_now(output_dir: Path) -> None:
 
 def edits_refused_words(exc: "EditsNoLongerFit") -> str:
     """What the person publishing is told when the app's own edits stop the publish."""
-    return (f"Not published: {exc} Nothing was changed in the app, and the live app keeps running as it was.")
+    if getattr(exc, "written", False):
+        return f"Not published: {exc} The live app keeps running as it was."
+    return f"Not published: {exc} Nothing was changed in the app, and the live app keeps running as it was."
 
 
 class VercelDeployProvider:

@@ -275,8 +275,8 @@ def _in_step(output_dir: str, version_before: int, result: Outcome) -> Outcome:
         result.touched = list(dict.fromkeys([*result.touched, *moved]))
     except EditsNoLongerFit as exc:
         # AN APP KEPT BY HAND whose own edits the platform's new files would not take: the definition's change
-        # stands, the app's files are not written, and the person hears which edits and why.
-        said = f"The app's files were not written out again: {exc}"
+        # stands, the app is not brought in step with it, and the person hears which edits and why.
+        said = f"The app was not brought in step with its definition: {exc}"
         result.said = f"{result.said}\n\n{said}".strip() if result.said else said
     except Exception:  # noqa: BLE001 — the change stands; the next turn catches up
         import logging

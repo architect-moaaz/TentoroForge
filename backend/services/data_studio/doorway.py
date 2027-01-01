@@ -69,8 +69,8 @@ def prepare(output_dir: str | Path, doc: dict[str, Any] | None) -> dict[str, Any
         try:
             changed = list(sync_app.refresh_engine(root, doc, complete=False))
         except EditsNoLongerFit as exc:
-            # The app's own edits would not fit the platform's new files: nothing of it is written, and why is said.
-            refused = f"The door's files were not written: {exc}"
+            # The app's own edits do not fit the platform's new files: the door is not ready, and why is said.
+            refused = f"The door is not ready: {exc}"
     app_settings.write_preview_env(output_dir)
     now = state(output_dir)
     note = refused or ("The preview picks the key up when it restarts. A published app gets it with its next publish."
