@@ -352,8 +352,8 @@ def choose(svc: Any, *, gateways: list[Any], needed: bool, models: list[str] | N
             try:
                 files = project_into(svc.doc, app)
             except EditsNoLongerFit as exc:
-                # The choice is kept; the app's files are not written, and the person is told why.
-                note = f"The choice is saved, but the app was not written: {exc}"
+                # The choice is kept; the app is not brought up to it, and the person is told why.
+                note = f"The choice is saved, but the app was not brought up to it: {exc}"
                 files = []
             except Exception:  # noqa: BLE001 — the choice stands; the next sync writes it
                 logger.exception("[payments] projecting the choice failed")
@@ -599,7 +599,7 @@ def project_into(doc: dict, app_root: str | Path) -> list[str]:
         from services.smith.sync_app import refresh_engine
         files = refresh_engine(app_root, doc)
     except EditsNoLongerFit:
-        raise                   # an app kept by hand whose own edits would not fit: nothing of it is written
+        raise                   # an app kept by hand whose own edits would not fit: said, not papered over
     except Exception:  # noqa: BLE001 — the payment files alone are still better than none
         logger.exception("[payments] the engine could not be refreshed")
         files = install_runtime(app_root, doc)

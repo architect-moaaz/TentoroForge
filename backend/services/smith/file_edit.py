@@ -316,16 +316,43 @@ class Misfit:
 
 class EditsNoLongerFit(Exception):
     """An app kept by hand whose own edits the platform's new files would not
-    take: nothing is written, and each edit is named for its keepers to fit
-    again to the new text or retire."""
+    take, each named for its keepers to fit again to the new text or retire.
 
-    def __init__(self, misfits: list[Misfit]):
-        self.misfits = list(misfits)
+    `written` says whether the app's folder was written before this was found:
+    asked first (`sync_app.hold_edits`) nothing was; found only in the files as
+    they came out (`sync_app.settle_edits`) the platform's files were written,
+    and these edits are not in them. `cause` is what stopped an edit being
+    put back, when something did."""
+
+    def __init__(self, misfits: list[Misfit], *, written: bool = False, cause: str = ""):
+        self.misfits, self.written, self.cause = list(misfits), written, cause
+        super().__init__(self._words())
+
+    def _words(self) -> str:
         n = len(self.misfits)
-        super().__init__(
-            f"{n} of this app's own edits no longer fit{'s' if n == 1 else ''} the platform's "
-            f"new files, so nothing was written: " + "; ".join(m.line() for m in self.misfits)
-            + ". Fit each edit again to the new text, or retire it, then try again.")
+        listed = "; ".join(m.line() for m in self.misfits)
+        after = " Fit each edit again to the new text, or retire it, then try again."
+        if not self.written:
+            return (f"{n} of this app's own edits no longer fit{'s' if n == 1 else ''} the platform's new files, "
+                    f"so nothing was written: {listed}.{after}")
+        said = "The platform's files were written into the app, but "
+        if self.cause:
+            said += f"this app's own edits could not be put back into them ({self.cause})"
+            said += f"; {n} of them {'is' if n == 1 else 'are'} not in the files: {listed}." if n else "."
+        else:
+            said += f"{n} of this app's own edits {'is' if n == 1 else 'are'} not in them: {listed}."
+        return said + after
+
+
+class EditsUnchecked(EditsNoLongerFit):
+    """An app kept by hand whose edits could not be tried on the platform's
+    new files at all (the trial itself failed): nothing is written."""
+
+    def __init__(self, cause: str):
+        self.misfits, self.written, self.cause = [], False, cause
+        Exception.__init__(self, f"This app's own edits could not be tried on the platform's new files ({cause}), "
+                                 "so nothing was written. Try again; if it keeps failing, the platform's people "
+                                 "need to look at why.")
 
 
 def _already_in(text: str, find: str, replace: str) -> bool:
@@ -375,6 +402,14 @@ def _replay(patches: list[dict], text: str | None, fresh: str | None) -> tuple[s
             out.append((p, "misfit", _TEXT_GONE))
         else:
             out.append((p, "misfit", f"the text the patch changes now appears {n} times in the file"))
+    # AN EDIT A LATER ONE CHANGED AGAIN is not missing: its text is gone because the later edit, which is in the
+    # file, took it in its `find`.
+    for i, (p, verdict, _why) in enumerate(out):
+        mine = str(p.get("replace") or "")
+        if verdict == "misfit" and mine and any(
+                v == "in" and (mine in str(q.get("find") or "") or str(q.get("find") or "") in mine)
+                for q, v, _w in out[i + 1:] if str(q.get("find") or "")):
+            out[i] = (p, "in", "")
     return running, out
 
 
@@ -399,6 +434,26 @@ def misfits(output_dir: str | Path, new_texts: dict[str, str]) -> list[Misfit]:
         _final, verdicts = _replay(group, text, text)
         found += [Misfit(rel, str(p.get("id") or ""), why, str(p.get("kind") or "app"))
                   for p, verdict, why in verdicts if verdict == "misfit"]
+    return found
+
+
+def missing_edits(output_dir: str | Path) -> list[Misfit]:
+    """The app's active edits that are not in their files as the files are
+    now: each should read as already in (`_replay`). What a refresh wrote is
+    checked here, not what a trial of it said it would write."""
+    app = Path(output_dir) / "app"
+    found: list[Misfit] = []
+    for rel, group in _active_by_file(load_patches(output_dir)).items():
+        try:
+            text = (app / rel).read_text("utf-8")
+        except (OSError, UnicodeDecodeError):
+            found += [Misfit(rel, str(p.get("id") or ""), "the file is not there", str(p.get("kind") or "app"))
+                      for p in group]
+            continue
+        _final, verdicts = _replay(group, text, None)
+        found += [Misfit(rel, str(p.get("id") or ""), why or "the edit is not in the file",
+                         str(p.get("kind") or "app"))
+                  for p, verdict, why in verdicts if verdict != "in"]
     return found
 
 
@@ -730,15 +785,15 @@ def edit_definition(output_dir: str, section: str, find: str, replace: str, why:
     try:
         out = sync(svc, str(Path(output_dir) / "app"))
     except EditsNoLongerFit as exc:
-        # The definition changed; the app kept by hand was not written, and the turn hears why.
+        # The definition changed; the app kept by hand was not brought in step, and the turn hears why.
         return {"applied": True, "touched": [f"definition:{s}" for s in sections], "finding": "",
-                "said": f"Changed {', '.join(sections)} in the definition. The app's files were not written: {exc}"}
+                "said": f"Changed {', '.join(sections)} in the definition. The app was not brought in step with it: {exc}"}
     moved = out["changed"] + out["added"] + out["removed"]
     return {"applied": True,
             "said": f"Changed {', '.join(sections)}" + (f": {' '.join(str(why).split())}" if why else "") + ".",
             "finding": "", "touched": [f"app/{m}" for m in moved] or [f"definition:{s}" for s in sections]}
 
 
-__all__ = ["EditsNoLongerFit", "Misfit", "active_ids", "amending", "another_turns", "classify", "current_turn",
-           "edit_definition", "edit_file", "load_patches", "misfits", "open_patches", "patches_by", "platform_text",
-           "reapply", "retired_since", "settle"]
+__all__ = ["EditsNoLongerFit", "EditsUnchecked", "Misfit", "active_ids", "amending", "another_turns", "classify",
+           "current_turn", "edit_definition", "edit_file", "load_patches", "misfits", "missing_edits", "open_patches",
+           "patches_by", "platform_text", "reapply", "retired_since", "settle"]

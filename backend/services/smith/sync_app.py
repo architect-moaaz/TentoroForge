@@ -488,11 +488,53 @@ def hold_edits(app_root: str | Path, write: Callable[[Path], Any]) -> None:
     rels = {str(p.get("path")) for p in file_edit.load_patches(out) if p.get("status") == "active" and p.get("path")}
     if not rels:
         return
-    found = file_edit.misfits(out, planned_texts(root, write, rels))
+    try:
+        planned = planned_texts(root, write, rels)
+    except Exception as exc:  # noqa: BLE001 — a trial that cannot run is no trial passed: nothing is written
+        logger.warning("[edits] %s: the app's edits could not be tried; nothing written", out, exc_info=True)
+        raise file_edit.EditsUnchecked(f"{type(exc).__name__}: {str(exc)[:200]}") from exc
+    found = file_edit.misfits(out, planned)
     if found:
         logger.warning("[edits] %s: %d of the app's own edit(s) no longer fit; nothing written: %s",
                        out, len(found), "; ".join(m.line() for m in found))
         raise file_edit.EditsNoLongerFit(found)
+
+
+def settle_edits(output_dir: str | Path, error: BaseException | None = None) -> None:
+    """THE RESULT IS CHECKED, NOT ONLY THE TRIAL. After the last time a
+    refresh puts the app's edits back, an app kept by hand has every active
+    edit in its file as the file now is (`file_edit.missing_edits`), or
+    `EditsNoLongerFit` is raised saying the platform's files were written and
+    which edits are not in them. A trial and the real run can part ways — a
+    writer that failed quietly in the scratch copy and wrote in the app — and
+    a put-back that failed (`error`) stops a kept app as well."""
+    if _PLANNING.get():
+        return
+    from services.learning.events import kept_by_hand
+    if not kept_by_hand(output_dir):
+        return
+    from services.smith import file_edit
+    missing = file_edit.missing_edits(output_dir)
+    if missing or error is not None:
+        cause = f"{type(error).__name__}: {str(error)[:200]}" if error is not None else ""
+        logger.warning("[edits] %s: written, but %d of the app's own edit(s) are not in the files%s", output_dir,
+                       len(missing), f" ({cause})" if cause else "")
+        raise file_edit.EditsNoLongerFit(missing, written=True, cause=cause)
+
+
+def put_back(output_dir: str | Path, *, check: bool) -> None:
+    """The app's edits put back (`file_edit.reapply`); with `check`, the
+    result settled too (`settle_edits`). A put-back that fails is a warning
+    for an app not kept by hand, as it always was."""
+    from services.smith.file_edit import reapply
+    error: BaseException | None = None
+    try:
+        reapply(output_dir)
+    except Exception as exc:  # noqa: BLE001 — a patch is never a reason to lose the refresh, unless the app is kept
+        logger.warning("[engine] patches could not be re-applied for %s", output_dir, exc_info=True)
+        error = exc
+    if check:
+        settle_edits(output_dir, error)
 
 
 @contextmanager
@@ -822,12 +864,9 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
         logger.info("[engine] %s: %d engine file(s) brought up to the platform's: %s",
                     root, len(changed), ", ".join(changed[:8]))
     # THE APP'S OWN PATCHES OUTLIVE A REFRESH (`file_edit`): put back, or
-    # retired where the platform now has the fix.
-    try:
-        from services.smith.file_edit import reapply
-        reapply(root.parent)
-    except Exception:  # noqa: BLE001 — a patch is never a reason to lose the refresh
-        logger.warning("[engine] patches could not be re-applied for %s", root, exc_info=True)
+    # retired where the platform now has the fix. Settled here unless a caller
+    # that asked first settles once after everything it writes.
+    put_back(root.parent, check=not _CHECKED.get())
     return changed
 
 
@@ -1194,11 +1233,9 @@ def sync(svc: Any, app_root: str) -> dict:
     # THE DATABASE IS PART OF THE APPLICATION TOO. A record added before its
     # table could be created (Test2's Area) is in the schema files and not in
     # the database; bringing the app in step brings that in step as well.
-    try:
-        from services.smith.file_edit import reapply
-        reapply(root.parent)
-    except Exception:  # noqa: BLE001
-        logger.warning("[sync] patches could not be re-applied for %s", root, exc_info=True)
+    # The app's edits back over everything written above, and, for an app kept by hand, every one of them in its
+    # file — before its database is touched.
+    put_back(root.parent, check=True)
     pushed = push_now(root)
     try:
         (root.parent / ".forge" / STAMP_FILE).write_text(platform_stamp(), "utf-8")
@@ -1246,4 +1283,4 @@ def run(output_dir: str, *, reasoning: Any = None) -> dict:
 
 
 __all__ = ["ENGINE_DIRS", "FRAME_FILES", "catch_up", "complete_imports", "edits_checked", "frame_template", "hold_edits",
-           "owned_frame", "planned_texts", "refresh_frame", "platform_stamp", "refresh_engine", "run", "summary_of", "sync"]
+           "owned_frame", "planned_texts", "put_back", "refresh_frame", "settle_edits", "platform_stamp", "refresh_engine", "run", "summary_of", "sync"]
