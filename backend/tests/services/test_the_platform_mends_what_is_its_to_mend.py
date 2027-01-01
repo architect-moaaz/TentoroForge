@@ -96,3 +96,30 @@ def test_the_last_try_never_ends_worse_than_the_one_before(monkeypatch, tmp_path
     got = orch._apply_subject(svc, "security", state, "", last, attempt=3, max_attempts=2,
                               commit=True, user_request="", report=report)
     assert got == "applied" and report.settled["security"] == ["settled earlier"] and not report.stuck
+
+
+def test_a_field_an_ownership_rule_does_not_have_is_left_out_though_a_rule_may_be_prose():
+    """An ownership rule is a sentence or a rule, so a rule carrying a field the contract does not
+    have was refused as "not valid under any of the given schemas" and never mended (two apps'
+    access steps, forge-v3 2026-12-31)."""
+    rule = {"entity": "ENTITY-005", "column": "customerOrganisationId", "scope": "member", "members": "ENTITY-034",
+            "memberColumn": "organisationId", "memberEmailColumn": "email", "unscopedRoles": ["Administrator"],
+            "reference": "Organisation isolation"}
+    doc = {"security": {"authentication": "email_password",
+                        "ownershipRules": ["Each organisation sees only its own records.", rule,
+                                           {**rule, "entity": "ENTITY-007", "column": "organisationId"}]}}
+    said = ac.tidy_for_contract(doc, {"security"})
+    rules = doc["security"]["ownershipRules"]
+    assert rules[0] == "Each organisation sees only its own records."
+    assert all("reference" not in r for r in rules[1:]) and rules[1]["memberColumn"] == "organisationId"
+    assert any("security/ownershipRules/1: left out reference" in s for s in said), said
+    from services.blueprint.service import _load_validator
+    assert not [e for e in _load_validator().iter_errors(doc) if list(e.path)[:1] == ["security"]
+                and "ownershipRules" in [str(x) for x in e.path]]
+
+
+def test_a_shape_with_another_fault_is_not_mended_by_taking_fields_off():
+    doc = {"security": {"authentication": "email_password",
+                        "ownershipRules": [{"entity": "Order", "column": "ownerId", "scope": "nobody", "reference": "x"}]}}
+    ac.tidy_for_contract(doc, {"security"})
+    assert doc["security"]["ownershipRules"][0]["reference"] == "x", "a wrong scope is the author's to fix"

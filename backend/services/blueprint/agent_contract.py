@@ -2831,6 +2831,28 @@ def _names_to_ids(doc: dict) -> dict[str, dict[str, str]]:
     return out
 
 
+def _extra_keys(e: Any) -> list[str]:
+    """The keys an `additionalProperties` error's object has that its schema does not."""
+    props = set((e.schema or {}).get("properties") or {})
+    pats = list(((e.schema or {}).get("patternProperties") or {}).keys())
+    return [k for k in list(e.instance) if k not in props and not any(re.search(pt, k) for pt in pats)]
+
+
+def _extras_of_one_shape(e: Any) -> list[tuple[Any, list[str]]]:
+    """For a value refused by every shape of an `anyOf`/`oneOf`: the first shape whose ONLY faults
+    are fields it does not have, as (error, those fields) — taking them off makes the value that
+    shape. A shape with any other fault, or one whose fields are all wanted elsewhere, gives nothing."""
+    branches: dict[Any, list[Any]] = {}
+    for sub in e.context or []:
+        branches.setdefault(sub.relative_schema_path[0] if sub.relative_schema_path else None, []).append(sub)
+    for _branch, subs in sorted(branches.items(), key=lambda kv: str(kv[0])):
+        if subs and all(s.validator == "additionalProperties" and isinstance(s.instance, dict) for s in subs):
+            found = [(s, _extra_keys(s)) for s in subs]
+            if all(extra for _s, extra in found):
+                return found
+    return []
+
+
 def tidy_for_contract(doc: dict, sections: set[str]) -> list[str]:
     """Mend, in the sections a reply wrote, what is the platform's to mend
     rather than the author's to be asked again about:
@@ -2859,13 +2881,22 @@ def tidy_for_contract(doc: dict, sections: set[str]) -> list[str]:
                 continue
             where = "/".join(str(x) for x in path) or "<root>"
             if e.validator == "additionalProperties" and isinstance(e.instance, dict):
-                props = set((e.schema or {}).get("properties") or {})
-                pats = list(((e.schema or {}).get("patternProperties") or {}).keys())
-                extra = [k for k in list(e.instance) if k not in props and not any(re.search(pt, k) for pt in pats)]
+                extra = _extra_keys(e)
                 for k in extra:
                     e.instance.pop(k, None)
                 if extra:
                     said.append(f"{where}: left out {', '.join(extra)}")
+                    changed = True
+            elif e.validator in ("anyOf", "oneOf"):
+                # ONE OF SEVERAL SHAPES, refused only for a field its shape does not have: an
+                # ownership rule is prose or a rule, so a rule carrying `reference` was reported
+                # as "not valid under any of the given schemas", and the field was never taken
+                # off (the access step refused, 2026-12-31).
+                for sub, extra in _extras_of_one_shape(e):
+                    for k in extra:
+                        sub.instance.pop(k, None)
+                    sub_where = "/".join(str(x) for x in sub.absolute_path) or where
+                    said.append(f"{sub_where}: left out {', '.join(extra)}")
                     changed = True
             elif e.validator == "pattern" and isinstance(e.instance, str):
                 m = _ID_PATTERN.match(str(e.validator_value))
