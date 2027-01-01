@@ -33,7 +33,7 @@ import {
 import { isAppendOnly } from "@/lib/append-only-entities";
 // WHAT ONLY THE SERVER WRITES never comes from the browser: a candidate PUT
 // phoneVerified=true on their own row and the number counted as proved by a
-// code (DITANS, 2026-11-30). The app lists those fields in server-written.ts.
+// code (2026-11-30). The app lists those fields in server-written.ts.
 import { withoutServerWritten } from "@/lib/server-written";
 // "IT'S REALLY SLOW" HAS TO REACH SOMETHING. Every data operation this route
 // runs is timed, and one that takes longer than the app was told to expect is
