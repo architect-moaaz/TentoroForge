@@ -24,6 +24,13 @@ ok(perms.can("Clerk", "read", "orders"), "what was not decided follows the pages
 ok(!perms.can(null, "read", "orders"), "a signed-out visitor reads no restricted record");
 ok(perms.can("Clerk", "frobnicate", "nothing"), "what the matrix does not know it does not refuse");
 eqJson(perms.roleOf("Supervisor"), "Manager", "roleOf maps a former name");
+for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+  eqJson(perms.roleOf(name), name, `a role called ${name} is that name, not what every object has`);
+  ok(!perms.can(name, "approve", "orders"), `a role called ${name} is not let in by its name`);
+  ok(perms.can("Clerk", name, "nothing") && perms.can("Clerk", "read", name), `an action or subject called ${name} is looked up as a name`);
+  ok(!perms.can("Clerk", name, "orders") || perms.can("Clerk", name, "orders") === true, `asking ${name} of a record does not throw`);
+  ok(perms.mayRun(name, "nothing") === true || perms.mayRun(name, "nothing") === false, `mayRun of ${name} answers`);
+}
 
 console.log("canSee()");
 ok(!perms.canSee("Clerk", "Billing"), "a module hidden from a role");
