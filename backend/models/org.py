@@ -150,6 +150,14 @@ class OrgMember(Base):
         default=InviteStatus.accepted,
     )
     invite_email: Mapped[str | None] = mapped_column(String(255))
+    #: The organisation's own platform role for this person, when it gave
+    #: them one (`services.platform_permissions`). NULL is the built-in role
+    #: alone — what every membership was before custom roles — and a deleted
+    #: role falls back to it.
+    custom_role_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform_roles.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
     joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -158,6 +166,48 @@ class OrgMember(Base):
     # Relationships
     user: Mapped["PlatformUser | None"] = relationship("PlatformUser", back_populates="org_memberships")
     organization: Mapped["Organization"] = relationship(back_populates="members")
+
+
+# ---------------------------------------------------------------------------
+# Platform role (who may do what to the organisation's apps in Forge)
+# ---------------------------------------------------------------------------
+
+class PlatformRole(Base):
+    """A role an organisation defines for its own Forge members: which
+    platform actions it holds (`services.platform_permissions.ACTIONS`) and,
+    optionally, the apps it is limited to.
+
+    Apart from `OrgRole` on purpose: those are the roles of the people who
+    USE the organisation's apps, read by access policies, field access and
+    workflow assignment. A Forge role listed there would be offered as an
+    app role it is not."""
+    __tablename__ = "platform_roles"
+    __table_args__ = (
+        UniqueConstraint("org_id", "name", name="uq_platform_role_name"),
+        Index("ix_platform_role_org", "org_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    org_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    #: ``{"actions": [action ids], "projects": [project ids]}``; no projects
+    #: means every app of the organisation.
+    permissions: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform_users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 # ---------------------------------------------------------------------------

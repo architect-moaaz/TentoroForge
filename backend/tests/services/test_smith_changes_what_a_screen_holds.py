@@ -274,7 +274,9 @@ def test_a_new_tab_lands_in_the_definition_gets_its_processes_and_its_code_in_on
     assert calls["workflows"][0][1:] == ("/support", False), "the screen is left to the one rewrite after"
     assert "done by Lead" in asked[0]
     (route, brief), = calls["recode"]
-    assert route == "/support" and '"label": "Escalations"' in brief and "ctx.user?.role" in brief
+    # Who sees a section is asked of the permission matrix, never compared by role name in the code.
+    assert route == "/support" and '"label": "Escalations"' in brief and "await canSee({ page:" in brief
+    assert "Never compare the role's name in the code" in brief
     assert calls["sync"] == 1
     assert "Rewrote /support to match" in out["diff_summary"] and out["left"] == []
 

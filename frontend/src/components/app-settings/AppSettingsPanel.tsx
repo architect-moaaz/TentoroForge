@@ -4,14 +4,17 @@
  * App settings — the app's own settings, one section per concern. Domains is
  * the first: the same panel the Publish dialog's Custom domain card shows.
  */
-import { Bot, Code2, Globe, KeyRound, Languages, LogIn, Mail, Plug, Rocket } from "lucide-react";
+import { Bot, Code2, GitBranch, Globe, KeyRound, Languages, LogIn, Mail, Plug, Rocket, Search, ShieldCheck } from "lucide-react";
 
 import { ApiKeysSection } from "@/components/app-settings/ApiKeysSection";
 import { AssistantsSection } from "@/components/app-settings/AssistantsSection";
 import { ConnectionsSection } from "@/components/app-settings/ConnectionsSection";
 import { EmailsSection } from "@/components/app-settings/EmailsSection";
 import { EmbedsSection } from "@/components/app-settings/EmbedsSection";
+import { GitSection } from "@/components/app-settings/GitSection";
 import { LanguagesSection } from "@/components/app-settings/LanguagesSection";
+import { SeoSection } from "@/components/app-settings/SeoSection";
+import { PermissionsSection } from "@/components/app-settings/PermissionsSection";
 import { SignInSection } from "@/components/app-settings/SignInSection";
 import { DomainsPanel } from "@/components/deploy/DomainsPanel";
 import { DeployRegionPicker, PublishTargetSwitch, SidesSummary, usePublishStatus } from "@/components/deploy/PublishSides";
@@ -27,6 +30,9 @@ const SECTIONS: { id: AppSettingsSection; label: string; icon: typeof Globe }[] 
   { id: "emails", label: "Emails", icon: Mail },
   { id: "sign-in", label: "Sign-in", icon: LogIn },
   { id: "languages", label: "Languages", icon: Languages },
+  { id: "seo", label: "SEO", icon: Search },
+  { id: "git", label: "Code & Git", icon: GitBranch },
+  { id: "permissions", label: "Permissions", icon: ShieldCheck },
 ];
 
 /** Test and Production: where Publish sends the app, and what each side runs. */
@@ -157,6 +163,42 @@ export function AppSettingsPanel({ projectId }: { projectId: string }) {
               </p>
             </header>
             <LanguagesSection projectId={projectId} />
+          </section>
+        )}
+        {section === "seo" && (
+          <section className="mx-auto max-w-4xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">SEO</h3>
+              <p className="text-sm text-slate-500">
+                How the app appears in search and when a link to it is shared: each page&rsquo;s title and description,
+                the shared picture, and the tags put on every page.
+              </p>
+            </header>
+            <SeoSection projectId={projectId} />
+          </section>
+        )}
+        {section === "git" && (
+          <section className="mx-auto max-w-2xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Code &amp; Git</h3>
+              <p className="text-sm text-slate-500">
+                The app&rsquo;s code in your organisation&rsquo;s own GitHub repository: Forge&rsquo;s changes go there
+                as a pull request, and changes made there come back into the app.
+              </p>
+            </header>
+            <GitSection projectId={projectId} />
+          </section>
+        )}
+        {section === "permissions" && (
+          <section className="mx-auto max-w-6xl space-y-4">
+            <header>
+              <h3 className="text-base font-semibold">Permissions</h3>
+              <p className="text-sm text-slate-500">
+                Which of the app&rsquo;s roles may do what: its records, its processes, its modules and the parts of its
+                screens. The app&rsquo;s buttons, server and processes all follow it. You can also ask Smith to change it.
+              </p>
+            </header>
+            <PermissionsSection projectId={projectId} />
           </section>
         )}
         {section === "domains" && (

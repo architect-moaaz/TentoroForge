@@ -397,6 +397,8 @@ async def smith_turn(project_id: str, req: SmithTurnRequest, user: PlatformUser 
     from services.project_service import project_for
 
     project = await project_for(project_id, user, db)
+    from services.platform_permissions import require_permission
+    await require_permission(user, project.org_id, "app.edit", db, project=project)
     root = await _resolve_root(project.short_id, user, db)
     # A turn the organisation cannot pay for is not started (402, in the
     # administrator's words).

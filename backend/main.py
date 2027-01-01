@@ -48,7 +48,11 @@ from routers.app_embeds import router as app_embeds_router
 from routers.app_emails import router as app_emails_router
 from routers.app_sign_in import router as app_sign_in_router
 from routers.app_languages import router as app_languages_router
+from routers.app_seo import router as app_seo_router
+from routers.git_repos import router as git_repos_router
+from routers.app_permissions import router as app_permissions_router
 from routers.orgs import router as orgs_router
+from routers.platform_roles import router as platform_roles_router
 from routers.project_events import router as project_events_router
 # Schema editor (Phase 5 port): output_projects must be registered BEFORE the
 # UUID-based projects router so non-UUID ids ('test-app', etc.) reach the
@@ -68,6 +72,7 @@ from routers.connections import callback_router as connections_callback_router
 from routers.custom_connectors import router as custom_connectors_router
 from routers.platform_mcp_servers import router as platform_mcp_servers_router
 from routers.skills import router as skills_router
+from routers.feature_skills import router as feature_skills_router
 from routers.preview_proxy import router as preview_proxy_router
 from routers.phone_preview import router as phone_preview_router
 from routers.phone_live import router as phone_live_router
@@ -244,6 +249,7 @@ app.include_router(incidents_router)
 app.include_router(project_events_router)
 app.include_router(auth_router)
 app.include_router(orgs_router)
+app.include_router(platform_roles_router)
 app.include_router(brand_discovery_router)
 # output_projects BEFORE projects so /api/projects/<short-id> routes win
 # first-match for non-UUID ids (the schema editor uses filesystem dirs).
@@ -262,6 +268,7 @@ app.include_router(connections_callback_router)
 app.include_router(custom_connectors_router)
 app.include_router(platform_mcp_servers_router)
 app.include_router(skills_router)
+app.include_router(feature_skills_router)
 app.include_router(preview_proxy_router)
 app.include_router(phone_preview_router)
 app.include_router(phone_live_router)
@@ -272,6 +279,9 @@ app.include_router(app_embeds_router)
 app.include_router(app_emails_router)
 app.include_router(app_sign_in_router)
 app.include_router(app_languages_router)
+app.include_router(app_seo_router)
+app.include_router(git_repos_router)
+app.include_router(app_permissions_router)
 app.include_router(domains_router)
 app.include_router(verify_router)
 app.include_router(remote_verify_router)

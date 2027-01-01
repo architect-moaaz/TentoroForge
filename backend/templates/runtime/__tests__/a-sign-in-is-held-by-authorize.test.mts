@@ -63,6 +63,8 @@ export const db = {
 
 installHarness({
   stubs: {
+    // The permission matrix the projection writes: here, nothing decided.
+    "@/lib/permissions": "export const roleOf = (r) => (r == null ? r : String(r)); export const can = () => true; export const canSee = () => true; export const mayRun = () => true;",
     "next-auth": "export const getServerSession = async () => globalThis.__session;",
     "next-auth/jwt": "export const encode = async ({ token }) => JSON.stringify(token);",
     "next-auth/providers/credentials": "export default (o) => ({ ...o, type: 'credentials' });",

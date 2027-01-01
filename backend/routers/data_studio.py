@@ -70,6 +70,9 @@ async def _ctx(org_id: uuid.UUID, user: PlatformUser, db: AsyncSession, min_role
     from models.org import Organization
 
     member = await require_org_member(org_id, user, db, min_role=min_role)
+    # Every Data Studio route comes through here, so here is its permission.
+    from services.platform_permissions import require_held
+    await require_held(user, member, "data.studio", db)
     org = await db.get(Organization, org_id)
     return Ctx(org=org, who=await A.who(db, org_id, user, member), settings=A.settings(org))
 

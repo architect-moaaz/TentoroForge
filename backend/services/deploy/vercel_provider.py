@@ -354,7 +354,16 @@ def _refresh_platform_files(output_dir: Path) -> None:
     latest platform config (vercel.json, etc.) even if the project was
     generated before the fix. Silently no-ops when a template file is
     absent — this is a best-effort refresh, not a generation step.
+
+    A file kept by hand (`learning.events.files_kept_by_hand`: changed in the
+    app's own repository and brought in) ships as the person made it.
     """
+    from services.learning.events import files_kept_by_hand
+    with files_kept_by_hand(output_dir):
+        _refresh_platform_files_now(output_dir)
+
+
+def _refresh_platform_files_now(output_dir: Path) -> None:
     for name in _PLATFORM_REFRESH_FILES:
         src = _TEMPLATE_RUNTIME_DIR / name
         if not src.is_file():
@@ -378,6 +387,10 @@ def _refresh_platform_files(output_dir: Path) -> None:
     _ensure_test_ribbon(output_dir)
     _ensure_viewer_time(output_dir)
     _ensure_nav_progress(output_dir)
+    # Each page's title and description, robots and the sitemap (App settings → SEO), for an app
+    # built before them or changed while not projected. Not into an app kept by hand.
+    from services.blueprint.seo import refresh_before_publish
+    refresh_before_publish(output_dir)
     _refresh_instrumentation(output_dir)
     # THE FRAME TOO — the platform's version of each frame file, or the one
     # the application owns (`frameCode`). A frame fix (the current page lit
@@ -1054,6 +1067,8 @@ class VercelDeployProvider:
         # a missing git dir or unreadable package.json just leaves the
         # column null; nothing about the deploy depends on this.
         sha, subject, version = _read_source_meta(Path(snapshot.output_dir))
+        if snapshot.source_commit:
+            sha, subject = snapshot.source_commit, (snapshot.source_subject or "")[:200] or None
         row.git_sha = sha
         row.git_commit_subject = subject
         row.app_version = version

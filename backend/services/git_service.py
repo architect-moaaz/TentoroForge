@@ -118,7 +118,14 @@ async def git_commit(
         stderr=asyncio.subprocess.DEVNULL,
     )
     stdout, _ = await proc.communicate()
-    return stdout.decode().strip() if proc.returncode == 0 else None
+    sha = stdout.decode().strip() if proc.returncode == 0 else None
+    if sha:
+        # A LINKED APP'S COMMIT GOES TO ITS REPOSITORY (`services.git_repos`): in the background, a few seconds
+        # later, so a build's burst of commits is one push and GitHub being down never fails the build. An app
+        # with no repository returns at once.
+        from services.git_repos.background import schedule
+        schedule(output_dir)
+    return sha
 
 
 async def git_get_head(output_dir: str) -> str | None:

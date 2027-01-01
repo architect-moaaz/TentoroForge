@@ -605,6 +605,8 @@ class AzureDeployProvider:
                          started_at=datetime.now(timezone.utc), environment=snapshot.environment or "production",
                          promoted_from=uuid.UUID(snapshot.promote_from) if snapshot.promote_from else None)
         row.git_sha, row.git_commit_subject, row.app_version = read_meta(Path(snapshot.output_dir))
+        if snapshot.source_commit:
+            row.git_sha, row.git_commit_subject = snapshot.source_commit, (snapshot.source_subject or "")[:200] or None
         if snapshot.triggered_by:
             try:
                 row.triggered_by = uuid.UUID(snapshot.triggered_by)

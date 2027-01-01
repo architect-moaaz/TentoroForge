@@ -11,6 +11,10 @@ import { eq, sql } from "drizzle-orm";
 import { connected, digest, domainAllowed, isMicrosoft, issuerOf, readSignupIntent, roleFromClaims, secretInBody, signUpRoleOf, signupIntentCookie, ssoEntries, policy as signInPolicy, type SsoEntry } from "@/lib/sign-in";
 import { SIGN_IN_COLUMNS } from "@/lib/sign-in-guard";
 import { beyond, limitsOf, roleRules, ruleFor, sessionOver } from "@/lib/sign-in-rules";
+// A RENAMED ROLE IS STILL HELD. An account keeps its role by name; App settings
+// → Permissions renames a role in the Blueprint and keeps the old name beside
+// it (`formerNames`), and this reads an account still holding it as the role.
+import { roleOf } from "@/lib/permissions";
 
 /** Every scalar column of a users row except the credential and what the
  *  session already names — the profile the session carries so a workspace
@@ -73,7 +77,7 @@ async function _signIn(user: any, email: string, ok: boolean, via = "sign-in"): 
  */
 async function sessionUserOf(user: Record<string, any>): Promise<Record<string, any>> {
   const profile = { ...(await accountProfile(String(user.id))), ...profileOf(user) };
-  const stored = user.role || user.accountType || "user";
+  const stored = roleOf(user.role || user.accountType || "user");
   const tenancy = await import("@/lib/tenancy");
   const inOrg = await tenancy.resolve({ id: String(user.id), role: stored, activeOrgId: user.activeOrgId ?? null });
   return {
@@ -81,7 +85,7 @@ async function sessionUserOf(user: Record<string, any>): Promise<Record<string, 
     id: user.id,
     email: user.email,
     name: user.name || `${user.firstName || ""} ${user.lastName || ""}`.trim(),
-    role: inOrg.role || stored,
+    role: roleOf(inOrg.role || stored),
     accountType: user.accountType || null,
     activeOrgId: inOrg.activeOrgId,
     orgRole: inOrg.orgRole,

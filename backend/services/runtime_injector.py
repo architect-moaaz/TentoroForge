@@ -1512,8 +1512,24 @@ def _generate_data_api_route(output_path: Path) -> None:
     # And asks the application's own access hook, whose default goes only
     # where the app has none.
     place_app_hooks(output_path)
+    ensure_permissions_module(output_path)
 
     (api_dir / "route.ts").write_text(content)
+
+
+def ensure_permissions_module(output_path: Path) -> list[str]:
+    """`src/lib/permissions.ts` where the projection has not written one yet:
+    the matrix with nothing in it, so every route, the engine and the SDK that
+    import it compile, and nothing is refused that was not refused before.
+    The projection (`permission_matrix.project_permissions`) replaces it with
+    the application's own."""
+    from services.blueprint.permission_matrix import PERMISSIONS_FILE, render_permissions_module
+    dst = Path(output_path) / PERMISSIONS_FILE
+    if dst.exists():
+        return []
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(render_permissions_module({"roles": [], "subjects": []}), encoding="utf-8")
+    return [PERMISSIONS_FILE]
 
 
 def data_api_route_text(output_path: Path) -> str | None:
@@ -1875,6 +1891,8 @@ import { triggerWorkflow, loadWorkflows } from "@/lib/workflows";
 // the same control, reported at run time in the same shape.
 import { measured, reportFromError } from "@/lib/error_reporter";
 import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
+// The steps that name an action of the permission matrix (`config.guard`).
+import { refusalAhead } from "@/lib/workflows/guards";
 import { initializeRuntime } from "@/lib/runtime-loader";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
@@ -2080,6 +2098,23 @@ export async function POST(
       }
     }
 
+    // EVERY GUARDED STEP THIS PERSON IS ABOUT TO PERFORM, ASKED BEFORE ANY RUNS.
+    // A step that names an action of the permission matrix is refused by the
+    // engine too, but by then the steps before it have written; asked here the
+    // run never starts and the task stays open. From the start for a launch,
+    // from the task for its completion, up to the next wait for someone else.
+    {
+      const def = (await loadWorkflows()).get(id);
+      const why = def
+        ? await refusalAhead(def, resumeTaskRow?.node_id ?? null,
+            user?.id ? { role: user.role, signedIn: true } : { role: null, signedIn: false })
+        : null;
+      if (why) {
+        if (!user?.id) return unauthorised(caller) as NextResponse;
+        return NextResponse.json({ error: why, code: "FORBIDDEN" }, { status: 403 });
+      }
+    }
+
     if (resumeTaskRow) {
       const pv =
         typeof resumeTaskRow.process_variables === "string"
@@ -2205,7 +2240,10 @@ export async function POST(
     const _body = result && typeof result === "object"
       ? { ..._rest, ...(!(result as any).id && _first ? { id: _first } : {}), records: _records, log: _steps }
       : result;
-    return _keepGuest(NextResponse.json(_body, _wfFailed ? { status: 422 } : undefined));
+    // A run the engine stopped at a step this role may not do is a refusal, not
+    // a failed rule: 403, as the gates above answer.
+    const _forbidden = _wfFailed && (result as any).forbidden === true;
+    return _keepGuest(NextResponse.json(_body, _wfFailed ? { status: _forbidden ? 403 : 422 } : undefined));
   } catch (error) {
     reportFromError(error, {
       kind: "api_route",
@@ -2222,6 +2260,7 @@ export async function POST(
 }
 '''
     (api_dir / "route.ts").write_text(route_content, encoding="utf-8")
+    ensure_permissions_module(output_path)
     roles_file = output_path / "src" / "lib" / "workflows" / "launch-roles.ts"
     if not roles_file.exists():
         roles_file.parent.mkdir(parents=True, exist_ok=True)
@@ -2810,6 +2849,7 @@ import { NextResponse } from "next/server";
 import { triggerWorkflow, triggerWorkflowEvent, loadWorkflows, listWorkflows } from "@/lib/workflows";
 import { initializeRuntime } from "@/lib/runtime-loader";
 import { LAUNCH_ROLES } from "@/lib/workflows/launch-roles";
+import { refusalAhead } from "@/lib/workflows/guards";
 import { callerOf, unauthorised } from "@/lib/api-keys";
 
 export async function POST(request: Request) {
@@ -2849,6 +2889,9 @@ export async function POST(request: Request) {
         ? (!allowed || allowed.includes("*") || allowed.includes("@signed-in") || allowed.includes(String(user?.role ?? "")))
         : Boolean(allowed?.includes("*"));
       if (!admitted) return NextResponse.json({ error: "This action is not available to your role" }, { status: user ? 403 : 401 });
+      // The steps that name an action of the permission matrix, asked before any runs.
+      const why = await refusalAhead(wf, null, user ? { role: user.role, signedIn: true } : { role: null, signedIn: false });
+      if (why) return NextResponse.json({ error: why, code: "FORBIDDEN" }, { status: user ? 403 : 401 });
       if (user) {
         let verdict: unknown = true;
         try {

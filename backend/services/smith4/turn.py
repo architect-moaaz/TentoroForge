@@ -830,9 +830,16 @@ def _run(ctx: Ctx, choose: Choose, history: list, observations: list[Observation
 
         if tools.is_skill(tool):
             from services.smith import skill_tools
-            seen = skill_tools.run(tool, args, output_dir=ctx.out, user=str(getattr(ctx, "user_id", "") or ""),
-                                   unattended=ctx.unattended, turn=getattr(ctx, "skill_turn", ""))
+            seen, wrote = skill_tools.run_step(tool, args, output_dir=ctx.out, user=str(getattr(ctx, "user_id", "") or ""),
+                                               unattended=ctx.unattended, turn=getattr(ctx, "skill_turn", ""))
             logger.info("[smith-skill] %s %s -> %s", tool, {k: str(v)[:60] for k, v in args.items()}, seen.splitlines()[0][:200])
+            if wrote:
+                # A FEATURE SKILL ADDED IS A CHANGE THAT LANDED, not a read: it is said, and its files are touched.
+                observations.append(Observation(tool=tool, args=args, status="resolved", said=seen, touched=list(wrote)))
+                landed.append(seen.splitlines()[0])
+                ctx.applied.append(seen.splitlines()[0])
+                touched += [p for p in wrote if p not in touched]
+                continue
             observations.append(Observation(tool=tool, args=args, status="read", said=seen))
             continue
 

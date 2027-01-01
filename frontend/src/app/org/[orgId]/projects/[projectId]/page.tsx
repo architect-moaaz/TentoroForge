@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useOrgFeatures, type FeatureKey } from "@/lib/features";
+import { useMyPermissions } from "@/lib/platform-permissions";
 import { LockBadge, LockedPanel, explainLock } from "@/components/features/Locked";
 import { Button } from "@/components/ui/button";
 // §112 — Smith is the conversation in this workspace. `ChatPanel` drives
@@ -351,6 +352,11 @@ function ProjectWorkspace({
   // Which tab belongs to which platform feature; a tab the organisation lacks
   // is shown locked, with the note saying who can open it.
   const feat = useOrgFeatures(orgId);
+  // What this person may do to this app (Settings → Roles): a control the
+  // platform would refuse is not offered. Until the answer is in, everything is.
+  const perms = useMyPermissions(orgId, projectId);
+  const canDelete = perms.can("app.delete");
+  const canSettings = perms.can("app.settings");
   const TAB_FEATURE: Partial<Record<Tab, FeatureKey>> = {
     code: "code_view", agents: "agents", ai: "agents", office: "office", monitoring: "monitoring",
     "schema-editor": "legacy_editors", "design-editor": "legacy_editors", "ir-editor": "legacy_editors",
@@ -397,13 +403,13 @@ function ProjectWorkspace({
         category: "action" as const,
         action: () => setShowExport(true),
       },
-      {
+      ...(canDelete ? [{
         id: "action-delete",
         label: "Delete Project",
         description: "Permanently remove this project",
         category: "action" as const,
         action: () => setShowDelete(true),
-      },
+      }] : []),
       {
         id: "action-back",
         label: "Back to Projects",
@@ -468,7 +474,7 @@ function ProjectWorkspace({
 
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appModel, orgId]);
+  }, [appModel, orgId, canDelete]);
 
   const onGenerationComplete = () => {
     // Invalidate ALL editor queries so they refetch after AI generation
@@ -536,15 +542,18 @@ function ProjectWorkspace({
             <ProjectSkillsButton projectId={projectId} variant="icon" onAsk={() => setActiveTab("chat")} />
           )}
           <SaveAsTemplateButton projectId={projectId} orgId={orgId} projectName={project?.name} />
-          <HeaderIcon label="App settings" onClick={() => setActiveTab("app-settings")} active={activeTab === "app-settings"}>
-            <Settings className="h-4 w-4" />
-          </HeaderIcon>
+          {canSettings && (
+            <HeaderIcon label="App settings" onClick={() => setActiveTab("app-settings")} active={activeTab === "app-settings"}>
+              <Settings className="h-4 w-4" />
+            </HeaderIcon>
+          )}
           <div className="w-px h-5 bg-slate-200 mx-1.5 dark:bg-slate-700" />
-          <PublishButton projectId={projectId} orgId={orgId} lockedWeb={!feat.allowed("publish")} lockedMobile={!feat.allowed("mobile_builds")} />
+          <PublishButton projectId={projectId} orgId={orgId} lockedWeb={!feat.allowed("publish")} lockedMobile={!feat.allowed("mobile_builds")}
+                         canPublishTest={perms.can("app.publish_test")} canPublishProduction={perms.can("app.publish_production")} />
           <MoreMenu
             items={[
               { label: "The Foundry", onClick: () => setActiveTab("office"), locked: !feat.allowed("office") },
-              { label: "Delete project", onClick: () => setShowDelete(true), danger: true },
+              ...(canDelete ? [{ label: "Delete project", onClick: () => setShowDelete(true), danger: true }] : []),
             ]}
           />
         </div>
@@ -560,7 +569,7 @@ function ProjectWorkspace({
             the left needed a tooltip to read. */}
         <TabRow
           tabs={PRIMARY_TABS}
-          more={moreTabs(hasPhone)}
+          more={moreTabs(hasPhone).filter((t) => t.id !== "app-settings" || canSettings)}
           active={activeTab}
           onPick={setActiveTab}
           allowed={(f) => !f || feat.allowed(f)}

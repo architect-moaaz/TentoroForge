@@ -47,8 +47,13 @@ class GatewayBody(BaseModel):
 
 
 async def _member(org_id: uuid.UUID, user: PlatformUser, db: AsyncSession, *, admin: bool):
+    # What only an admin could do is the "Integrations" permission now; an
+    # admin holds it unless their organisation gave them a role without it.
+    if admin:
+        from services.platform_permissions import require_permission
+        return await require_permission(user, org_id, "org.integrations", db)
     from services.org_access import require_org_member
-    return await require_org_member(org_id, user, db, min_role=OrgMemberRole.admin if admin else OrgMemberRole.member)
+    return await require_org_member(org_id, user, db)
 
 
 def _is_admin(membership: Any) -> bool:

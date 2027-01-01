@@ -1168,6 +1168,16 @@ def menu_scopes(doc: dict, nav: dict | None = None) -> tuple[dict[str, list[str]
     page_roles = {str(p.get("id")): restricted_roles(doc, p)
                   for p in (doc.get("pages") or [])
                   if p.get("id") and str(p.get("access") or "") == "role_restricted"}
+    # A MODULE ONLY SOME ROLES SEE leaves the rail of everyone else: each of
+    # its pages' entries is narrowed to the module's roles.
+    from services.blueprint.permission_matrix import page_roles_with_module
+    for p in (doc.get("pages") or []):
+        pid = str(p.get("id") or "")
+        if not pid or str(p.get("access") or "") == "public":
+            continue
+        gate = page_roles_with_module(doc, p, page_roles.get(pid) or None)
+        if gate:
+            page_roles[pid] = gate
     # WHO THE DESTINATION IS FOR — the menu's other half. A page's `users` is
     # its audience, not a permission, and a product with several kinds of
     # user (a parent, a doctor, an administrator) lists each kind's screens
@@ -1423,8 +1433,8 @@ def project_nav_flow(doc: dict, app_root: str | Path) -> dict[str, Any]:
             # does not list: a role-restricted page added later would
             # otherwise be offered to everyone, which is the fault this file
             # is read to avoid.
-            **({"roles": restricted_roles(doc, page)}
-               if access == "role_restricted" and restricted_roles(doc, page) else {}),
+            **({"roles": _gate}
+               if (_gate := _page_gate(doc, page, access)) else {}),
             "presentation": page.get("presentation") or "page",
             # By route, because that is what a router follows — resolved from
             # the page ids the contract carries, so a rename cannot break it.
@@ -3007,6 +3017,11 @@ def project_workflows(doc: dict, app_root: str | Path) -> dict[str, Any]:
             from services.blueprint.record_links import notification_link
             if isinstance(config, dict) and (link := notification_link(doc, s, config, wf)):
                 config = {**config, "link": link}
+            # A STEP THAT NAMES AN ACTION IS ASKED WHEN IT RUNS (`guard`): the
+            # engine refuses it for a person whose role may not do it.
+            from services.blueprint.permission_matrix import step_guard
+            if isinstance(config, dict) and (guard := step_guard(doc, wf, s)):
+                config = {**config, "guard": guard}
             nodes.append(_wf_node(
                 s["key"], s.get("type"), len(chain), config,
                 s.get("name") or s["key"],
@@ -3134,7 +3149,10 @@ def launch_roles(doc: dict) -> dict[str, list[str] | None]:
             for nm in named:
                 roles.add("*" if nm == "Guest" else str(nm))
         out[w["id"]] = sorted(roles)
-    return out
+    # A decided `execute` (an enforced permission on the workflow) is who may
+    # launch it, whatever its pages are open to.
+    from services.blueprint.permission_matrix import decide_launch_roles
+    return decide_launch_roles(doc, out)
 
 
 def _workflow_slug(w: dict) -> str:
@@ -3517,8 +3535,15 @@ def entity_access(doc: dict) -> dict[str, dict[str, list[str]]]:
     for eid, e in entities.items():
         if "*" in readers[eid] and not anonymous_may_read(doc, e):
             readers[eid].discard("*")
-    return {slug_of[eid]: {"read": sorted(readers[eid]), "write": sorted(writers[eid])}
-            for eid in entities if readers[eid] or writers[eid]}
+    derived = {slug_of[eid]: {"read": sorted(readers[eid]), "write": sorted(writers[eid])}
+               for eid in entities if readers[eid] or writers[eid]}
+    # WHERE THE BLUEPRINT DECIDES, THE DECISION STANDS. A permission marked
+    # `enforced` names exactly who may read, create, update or delete a record
+    # kind; that action gets its own list beside the derived pair, which the
+    # data route reads first. Nothing else changes, so a Blueprint that
+    # decides nothing projects exactly what it did.
+    from services.blueprint.permission_matrix import decide_record_access
+    return decide_record_access(doc, derived)
 
 
 def project_entity_access(doc: dict, app_root: str | Path) -> dict[str, Any]:
@@ -3536,7 +3561,12 @@ def project_entity_access(doc: dict, app_root: str | Path) -> dict[str, Any]:
     out = Path(app_root) / "src" / "lib"
     out.mkdir(parents=True, exist_ok=True)
     (out / "entity-access.ts").write_text(chr(10).join(lines), "utf-8")
-    return {"files": ["src/lib/entity-access.ts"], "entities": len(access)}
+    # THE SAME ANSWER FOR THE BUTTONS. The routes read the lists above; the
+    # app's controls, its workflow steps and its menu read the matrix these
+    # lists are a part of, written with them so the two cannot disagree.
+    from services.blueprint.permission_matrix import project_permissions
+    files = ["src/lib/entity-access.ts", *project_permissions(doc, app_root)["files"]]
+    return {"files": files, "entities": len(access)}
 
 
 # ---------------------------------------------------------------------------
@@ -5032,8 +5062,8 @@ def project_public_resources(doc: dict, app_root: str | Path) -> dict[str, Any]:
     out = Path(app_root) / "src" / "lib"
     out.mkdir(parents=True, exist_ok=True)
     (out / "public-resources.ts").write_text("\n".join(lines), "utf-8")
-    project_entity_access(doc, app_root)
-    return {"files": ["src/lib/public-resources.ts", "src/lib/entity-access.ts"], "resources": slugs}
+    access_files = project_entity_access(doc, app_root)["files"]
+    return {"files": ["src/lib/public-resources.ts", *access_files], "resources": slugs}
 
 
 def restricted_roles(doc: dict, page: dict) -> list[str]:
@@ -5056,6 +5086,16 @@ def restricted_roles(doc: dict, page: dict) -> list[str]:
     return [admin] if admin else []
 
 
+def _page_gate(doc: dict, page: dict, access: str) -> list[str] | None:
+    """Who may open a page, for the menu that merges pages it does not list:
+    its own restriction, narrowed by its module's roles."""
+    if access == "public":
+        return None
+    from services.blueprint.permission_matrix import page_roles_with_module
+    own = restricted_roles(doc, page) if access == "role_restricted" else None
+    return page_roles_with_module(doc, page, own or None)
+
+
 def role_routes(doc: dict) -> list[dict[str, Any]]:
     """Each role-restricted page's route and the role NAMES that may open it.
 
@@ -5067,13 +5107,22 @@ def role_routes(doc: dict) -> list[dict[str, Any]]:
     """
     names = {r.get("id"): r.get("name") for r in _live(doc.get("roles"))
              if r.get("id") and r.get("name")}
+    from services.blueprint.permission_matrix import page_roles_with_module
     out: list[dict[str, Any]] = []
     for page in _live(doc.get("pages")):
-        if (page.get("access") or "authenticated") != "role_restricted":
-            continue
-        roles = restricted_roles(doc, page)
+        access = page.get("access") or "authenticated"
+        if access == "public":
+            continue   # open by its own declaration; the matcher never sees it
+        own: list[str] | None = None
+        if access == "role_restricted":
+            own = restricted_roles(doc, page)
+            if not own:
+                continue   # no roles at all in the application; the session gate still applies
+        # A PAGE OF A MODULE ONLY SOME ROLES SEE answers them alone: the menu
+        # hiding the module is not a gate, the address still opens.
+        roles = page_roles_with_module(doc, page, own)
         if not roles:
-            continue   # no roles at all in the application; the session gate still applies
+            continue
         out.append({"route": page.get("route") or "/", "roles": roles})
     return sorted(out, key=lambda r: r["route"])
 
@@ -5196,6 +5245,14 @@ def project_middleware(doc: dict, app_root: str | Path) -> dict[str, Any]:
         'const pendingProof = (token: unknown) =>',
         '  Boolean(VERIFY_PATH) && (token as { profile?: { emailVerification?: unknown } } | null)?.profile?.emailVerification === "pending";',
         '',
+        "// THE PAGE'S ADDRESS, FOR ITS TITLE. The root layout's `generateMetadata` reads it",
+        "// (`lib/seo`): Next gives a layout no path of its own.",
+        'const onward = (req: { headers: Headers; nextUrl: { pathname: string } }) => {',
+        '  const headers = new Headers(req.headers);',
+        '  headers.set("x-forge-path", req.nextUrl.pathname);',
+        '  return NextResponse.next({ request: { headers } });',
+        '};',
+        '',
         'export default withAuth(',
         ('  async function middleware(req) {' if gate_body else '  function middleware(req) {'),
         '    const path = req.nextUrl.pathname;',
@@ -5210,7 +5267,7 @@ def project_middleware(doc: dict, app_root: str | Path) -> dict[str, Any]:
         '      to.searchParams.set("next", path + req.nextUrl.search);',
         '      return NextResponse.redirect(to);',
         '    }',
-        '    if (isPublic(path)) return NextResponse.next();',
+        '    if (isPublic(path)) return onward(req);',
         '    const token = req.nextauth.token as { role?: unknown } | null;',
         '    if (!token && KEY_APIS.test(path) && carriesKey(req)) return NextResponse.next();',
         '    if (!token && isApi(path)) return refuse(401, "UNAUTHORIZED", "Sign in to use this.");',
@@ -5225,7 +5282,7 @@ def project_middleware(doc: dict, app_root: str | Path) -> dict[str, Any]:
         '      }',
         '    }',
         *gate_body,
-        '    return NextResponse.next();',
+        '    return onward(req);',
         '  },',
         '  {',
         '    pages: { signIn: "/login" },',

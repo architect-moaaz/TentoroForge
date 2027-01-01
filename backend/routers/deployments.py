@@ -20,9 +20,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +37,7 @@ from services.deploy.vercel_client import VercelClient
 from services.deploy.vercel_provider import VercelDeployProvider
 from services.platform_integrations_crypto import CryptoError, decrypt
 from services.features import feature_gate
+from services.platform_permissions import require_permission
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -51,6 +52,9 @@ class PublishRequest(BaseModel):
     promote: bool = False
     #: Test only: start the test data again from demo data first.
     reset_test_data: bool = False
+    #: Publish exactly this commit's files (a sha of the app's history or of
+    #: its linked repository), not the app's folder as it is now.
+    commit: str | None = Field(None, max_length=40)
 
 
 class PublishTarget(BaseModel):
@@ -238,6 +242,36 @@ async def _with_connections(project: Any, side: str, db: AsyncSession, env: dict
     return merged, tuple(sorted((set(remove) | set(gone)) - set(merged)))
 
 
+async def _commit_tree(project: Any, commit: str, db: AsyncSession):
+    """The commit's files, checked out for the publish: from the app's own
+    history, or fetched from its linked repository when only GitHub has it."""
+    from services.git_repos import commit_tree, connections
+    from services.git_repos import remote as R
+    from services.git_repos.service import link_of
+    url, conn = "", None
+    link = await link_of(db, project.id)
+    if link is not None:
+        conn = await connections.get(db, project.org_id)
+
+    def prepare():
+        token = None
+        nonlocal url
+        if conn is not None and not R.resolve(project.output_dir, commit):
+            client = connections.client_for(conn)
+            url, token = client.clone_url(link.repo), client.token
+        sha, _subject = commit_tree.resolve(project.output_dir, commit, url=url, token=token)
+        return commit_tree.check_out(project.output_dir, sha)
+
+    try:
+        return await asyncio.to_thread(prepare)
+    except commit_tree.CommitRefused as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — GitHub out of reach, a broken repo: said, never the token
+        log.warning("[publish] commit %s of %s could not be checked out: %s", commit[:12], project.id,
+                    type(exc).__name__)
+        raise HTTPException(502, f"The commit could not be checked out: {R.scrub(str(exc), None)[:300]}") from exc
+
+
 # --------------------------------------------------------------------------- #
 # POST /publish — SSE progress stream
 # --------------------------------------------------------------------------- #
@@ -246,6 +280,7 @@ async def _with_connections(project: Any, side: str, db: AsyncSession, env: dict
 @router.post("/api/projects/{project_id}/publish", dependencies=[Depends(feature_gate("publish"))])
 async def publish(
     project_id: uuid.UUID,
+    request: Request,
     body: PublishRequest | None = Body(default=None),
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -266,12 +301,20 @@ async def publish(
         side = envs.normalise(req.environment or project.publish_target or envs.PRODUCTION)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    if req.commit and req.promote:
+        raise HTTPException(400, "Promote sends what Test runs; a commit is published to Test or Production itself.")
     promote_from = None
     if req.promote:
         tested = await _latest_live(db, project.id, envs.TEST)
         if tested is None:
             raise HTTPException(400, "There is no live test version to promote. Publish to Test first.")
         side, promote_from = envs.PRODUCTION, str(tested.id)
+    # TEST AND PRODUCTION ARE TWO PERMISSIONS: a builder may be trusted with
+    # the Test side and not with the live app. Asked once the side is known —
+    # a promote, or a publish with no side named, goes where the switch says.
+    await require_permission(user, project.org_id,
+                             "app.publish_production" if side == envs.PRODUCTION else "app.publish_test",
+                             db, project=project, request=request)
     # WHICH HOST. The organisation's own Azure subscription when every Azure
     # setting is there (and the app is not already living on Vercel); Vercel
     # otherwise. A partial Azure setup is refused rather than sent to Vercel.
@@ -313,10 +356,16 @@ async def publish(
         payments_env, remove_env = await _payments_for(project, side, db)
         payments_env, remove_env = await _with_connections(project, side, db, payments_env, remove_env)
         address_env = None
+    # A CHOSEN COMMIT IS PUBLISHED AS IT WAS COMMITTED: its tree, checked out
+    # apart from the app's folder (`services.git_repos.commit_tree`), which is
+    # left exactly as it is. The checkout goes when the publish ends.
+    tree = await _commit_tree(project, req.commit, db) if req.commit else None
     snapshot = DeploySnapshot(
         project_id=str(project.id),
         project_slug=project.short_id,
-        output_dir=_deploy_app_dir(project.output_dir),
+        output_dir=_deploy_app_dir(str(tree.root) if tree else project.output_dir),
+        source_commit=tree.sha if tree else None,
+        source_subject=tree.subject if tree else None,
         integrations=integrations,
         payments_env=payments_env,
         remove_env=remove_env,
@@ -344,9 +393,13 @@ async def publish(
             provider = AzureDeployProvider(db=own, config=azure, org_id=project.org_id)
         else:
             provider = VercelDeployProvider(db=own)
-        async for evt in provider.publish(snapshot):
-            went_live = went_live or evt.stage == "done"
-            yield evt
+        try:
+            async for evt in provider.publish(snapshot):
+                went_live = went_live or evt.stage == "done"
+                yield evt
+        finally:
+            if tree is not None:
+                await asyncio.to_thread(tree.remove)
         if went_live:
             # THE CONNECTIONS THIS SIDE USES ARE TESTED once it is live (`services.connections.health`): a failure
             # turns the card red and tells the admins. In the background: the publish is done whatever they say.
@@ -358,8 +411,13 @@ async def publish(
             from services import mobile_autobuild
             await mobile_autobuild.start_phone_app(project.id, user.id)
 
-    queue = runs.start(publish_then_phone_app, async_sessionmaker(db.bind, expire_on_commit=False),
-                       output_dir=project.output_dir)
+    try:
+        queue = runs.start(publish_then_phone_app, async_sessionmaker(db.bind, expire_on_commit=False),
+                           output_dir=project.output_dir)
+    except BaseException:
+        if tree is not None:
+            tree.remove()
+        raise
 
     return StreamingResponse(
         runs.frames(queue),
@@ -619,6 +677,7 @@ async def set_deploy_region(
 @router.post("/api/deployments/{deployment_id}/rollback", dependencies=[Depends(feature_gate("publish"))])
 async def rollback(
     deployment_id: uuid.UUID,
+    request: Request,
     user: PlatformUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -628,6 +687,10 @@ async def rollback(
         raise HTTPException(404, "deployment not found")
     # A ROLLBACK IS THE ORGANISATION'S, like a publish: only its members.
     project = await _require_project(d.project_id, user, db)
+    # Rolling a side back changes what that side serves: the same permission as publishing to it.
+    await require_permission(user, project.org_id,
+                             "app.publish_test" if d.environment == envs.TEST else "app.publish_production",
+                             db, project=project, request=request)
     if d.target == "azure":
         raise HTTPException(
             400, "An app hosted on Azure goes back to an earlier version by publishing it again; "

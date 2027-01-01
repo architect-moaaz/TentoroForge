@@ -50,6 +50,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from services.project_paths import project_root
 from services.project_service import get_project_with_auth
+from services.platform_permissions import require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -1104,6 +1105,9 @@ async def generate_via_blueprint(
 ):
     """Generate an application through the Blueprint engine, streaming progress."""
     project = await get_project_with_auth(project_id, user, db)
+    # Defining what to build is changing the app; running the build is building it.
+    await require_permission(user, project.org_id, "app.build" if (req.approved and not req.define_only) else "app.edit",
+                             db, project=project)
     ceiling = await _spend_gate(db, project, user, build=bool(req.approved and not req.define_only), turns=3,
                                 modules=getattr(req, "modules", None))
 
@@ -1447,6 +1451,7 @@ async def stop_build(
     next page. Before this, Stop only closed the stream that watched the
     work, and the work went on (forge-v3, 2026-10-10)."""
     project = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, project.org_id, "app.build", db, project=project)
     run_registry.request_stop(str(project_id), _output_dir(project))
     return {"stopping": True}
 
@@ -1549,6 +1554,7 @@ async def restore_blueprint_version(
     write it out again. Recorded as a change of its own, so it can be undone;
     the live app changes only when it is published again."""
     project = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, project.org_id, "app.edit", db, project=project)
     from services.blueprint.service import BlueprintService
     from services.smith.revert import restore_to
     from services.smith.section_change import SectionChangeError
@@ -2057,6 +2063,10 @@ async def smith_chat(
     chooses the node order. §28's graph stays authoritative.
     """
     project = await get_project_with_auth(project_id, user, db)
+    await require_permission(user, project.org_id, "app.edit", db, project=project)
+    if getattr(req, "approved", False):
+        # An approved message starts the build itself: that is building, not only talking.
+        await require_permission(user, project.org_id, "app.build", db, project=project)
     ceiling = await _spend_gate(db, project, user, build=bool(getattr(req, "approved", False)),
                                 modules=getattr(req, "modules", None))
 

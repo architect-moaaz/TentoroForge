@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth import get_current_user
 from database import get_db
 from models.auth import PlatformUser
-from models.org import OrgMember, OrgMemberRole
+from models.org import OrgMember
 from models.platform_integration import PlatformIntegration
 from services.node_config_specs import (
     NODE_CONFIG_SPECS,
@@ -74,8 +74,8 @@ async def _require_org_admin(
 ) -> OrgMember:
     """Admin-only; member role can't touch integrations. The one membership
     check (`services.org_access`), so a blocked organisation refuses here too."""
-    from services.org_access import require_org_member
-    return await require_org_member(org_id, user, db, min_role=OrgMemberRole.admin)
+    from services.platform_permissions import require_permission
+    return await require_permission(user, org_id, "org.integrations", db)
 
 
 def _key_known(provider: str, key: str, declared: list | None = None) -> bool:

@@ -39,7 +39,7 @@ from database import get_db
 from models.auth import PlatformUser
 from models.project import Project
 from models.skills import OrgSkill, SkillUse
-from routers.platform_integrations import _require_org_admin
+from services.platform_permissions import require_permission
 from services import skill_import
 from services import skill_overlap
 from services import skill_library as lib
@@ -68,7 +68,8 @@ def _clash_out(c: skill_overlap.Clash) -> ClashOut:
 class SkillOut(BaseModel):
     ref: str
     slug: str
-    source: Literal["library", "org"]
+    #: "feature": the guidance of a feature skill this app took in (`services.feature_skills`).
+    source: Literal["library", "org", "feature"]
     name: str
     summary: str
     description: str
@@ -88,7 +89,7 @@ class SkillOut(BaseModel):
     agents: list[str] = []
     applies_to: list[str] = []
     #: Where it came from: the platform's library, a GitHub import, or written by a person here.
-    origin: Literal["library", "github", "created"] = "library"
+    origin: Literal["library", "github", "created", "feature"] = "library"
     #: The viewer may change or remove it (a skill they wrote, or any custom skill for an admin).
     can_edit: bool = False
     #: The category and agents were chosen by hand (not left to the router): the editor shows them as set.
@@ -182,7 +183,7 @@ class HeldOut(BaseModel):
 
 class ActiveOut(BaseModel):
     skill: SkillOut
-    via: Literal["organisation", "app", "smith"]
+    via: Literal["organisation", "app", "smith", "feature"]
     by: str = ""
     at: str = ""
 
@@ -257,7 +258,8 @@ def _out(s: lib.Skill, *, on_org: bool = False, apps: int | None = None) -> Skil
                     category=s.category, category_name=s.category_name, tags=list(s.tags), author=s.author,
                     license=s.license, source_url=s.source_url, source_ref=s.source_ref, size=s.size,
                     files=list(s.files), stars=s.stars, agents=list(s.build_agents),
-                    origin="library" if s.source == "library" else ("github" if s.source_url else "created"),
+                    origin="library" if s.source == "library" else ("feature" if s.source == "feature"
+                                                                    else "github" if s.source_url else "created"),
                     applies_to=[skill_router.agent_label(a) for a in s.build_agents], on_for_org=on_org, apps_using=apps)
 
 
@@ -403,7 +405,7 @@ async def _serialise_org_skills(db: AsyncSession, org_id: uuid.UUID) -> None:
 async def use_for_every_app(org_id: uuid.UUID, source: str, slug: str, body: UseBody,
                             user: PlatformUser = Depends(get_current_user),
                             db: AsyncSession = Depends(get_db)) -> SkillOut:
-    await _require_org_admin(org_id, user, db)
+    await require_permission(user, org_id, "org.skills", db)
     await _serialise_org_skills(db, org_id)
     custom, uses = await _org_state(db, org_id)
     skill = _skill_or_404(source, slug, custom)
@@ -437,7 +439,7 @@ async def use_for_every_app(org_id: uuid.UUID, source: str, slug: str, body: Use
 @router.post("/api/orgs/{org_id}/skills/import", response_model=SkillOut, status_code=201)
 async def import_skill(org_id: uuid.UUID, body: ImportBody, user: PlatformUser = Depends(get_current_user),
                        db: AsyncSession = Depends(get_db)) -> SkillOut:
-    await _require_org_admin(org_id, user, db)
+    await require_permission(user, org_id, "org.skills", db)
     if body.category and body.category not in lib.CATEGORIES:
         raise HTTPException(status_code=422, detail="Choose one of the listed categories.")
     try:
@@ -679,7 +681,8 @@ async def set_project_skill(project_id: uuid.UUID, source: str, slug: str, body:
     out_dir = _project_dir(project)
     await _adopt_quietly(out_dir, project.org_id, db)
     custom, uses = await _org_state(db, project.org_id)
-    if source not in ("library", "org") or not _SLUG.match(slug):
+    # A feature skill's guidance can be switched off (and back on) in the app that took the feature in.
+    if source not in ("library", "org", "feature") or not _SLUG.match(slug):
         raise HTTPException(status_code=404, detail="Skill not found")
     skill = sk.catalogue(out_dir, custom).get(f"{source}:{slug}")
     if skill is None:

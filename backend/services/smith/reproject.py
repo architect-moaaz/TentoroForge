@@ -56,6 +56,11 @@ def _app_mcp() -> Any:
     return project_app_mcp
 
 
+def _seo() -> Any:
+    from services.blueprint.seo import project_seo
+    return project_seo
+
+
 def _drawn(svc: Any, app_root: str) -> dict:
     if not any(isinstance(v, dict) for v in svc.doc.get("drawnViews") or []):
         # No drawing, but the wrapper may be the old client stub that hid
@@ -142,7 +147,9 @@ def everything(svc: Any, app_root: str | None) -> list[str]:
                      ("entity_access", project_entity_access),
                      ("launch_roles", project_launch_roles),
                      # What an assistant may use: from the two gates above.
-                     ("app_mcp", _app_mcp())):
+                     ("app_mcp", _app_mcp()),
+                     # Which pages search may list follows which are public (`blueprint.seo`).
+                     ("seo", _seo())):
         _run(name, lambda fn=fn: fn(svc.doc, app_root))
     # AN UNDONE IMPORT MUST STOP BEING LOADED. The declaration is gone from
     # the restored document; its payload file has to go from the app tree too,

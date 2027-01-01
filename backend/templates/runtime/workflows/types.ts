@@ -398,6 +398,8 @@ export interface WorkflowExecutionResult {
    * crash or retries it.
    */
   refused?: boolean;
+  /** The run stopped at a step the person's role may not do (`./guards.ts`): the execute route answers 403. */
+  forbidden?: boolean;
   error?: string;
   /** If paused: which node and what task is pending */
   pausedAt?: string;
