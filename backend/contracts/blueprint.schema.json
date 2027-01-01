@@ -3305,6 +3305,13 @@
             "$ref": "#/properties/roles/items/properties/id"
           }
         },
+        "accountKeepers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/properties/roles/items/properties/id"
+          },
+          "description": "Roles that create, remove and set the access fields (role, account type, active, workspace, sign-in email) of OTHER people's accounts through the data address. Name only roles the requirements give that duty; never a role a person can take at signup. Leave it out when nobody should do this outside the sign-in and invite flows."
+        },
         "accountRoles": {
           "type": "array",
           "items": {
