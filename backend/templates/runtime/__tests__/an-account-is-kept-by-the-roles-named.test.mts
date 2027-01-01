@@ -92,6 +92,15 @@ r = await put("users", OTHER, { email: "mine-now@example.com" });
 ok(r.status === 403 && said(r).includes("email"), "nor the address they sign in with");
 r = await put("users", OTHER, { isActive: false });
 ok(r.status === 403, "nor whether they are active");
+r = await put("users", OTHER, { status: "suspended" });
+ok(r.status === 403 && said(r).includes("status"), "nor their status");
+r = await put("users", OTHER, { account_type: "staff" });
+ok(r.status === 403, "a field sent by its database name is the same field: account_type");
+r = await put("users", OTHER, { is_active: false, "Account-Type": "staff" });
+ok(r.status === 403, "is_active and any other spelling too");
+r = await put("users", OTHER, { account_type: "person", is_active: true });
+ok(r.status === 200, "sent back unchanged under its database name, it is dropped, not refused");
+eqJson(g.__calls.at(-1)?.[3], {}, "and nothing of it reaches the engine");
 r = await put("users", OTHER, { name: "Renamed" });
 ok(r.status === 200, "a field that decides nothing is written as the list allows");
 r = await post("users", { email: "new@example.com", role: "Admin" });
@@ -100,7 +109,8 @@ r = await post("users", { email: "new@example.com" });
 ok(r.status === 403, "not even one with no role named");
 r = await del("users", OTHER);
 ok(r.status === 403 && said(r).includes("removes"), "cannot remove another person's account");
-ok(g.__calls.every((c: any[]) => c[0] === "update" && c[3].name === "Renamed"), "nothing refused reached the engine");
+ok(g.__calls.every((c: any[]) => c[0] === "update" && !Object.keys(c[3]).some((k) => /role|type|active|status|email/i.test(k))),
+   "nothing refused reached the engine, and no access field did");
 
 console.log("their own row");
 r = await put("users", ME, { role: "Admin" });

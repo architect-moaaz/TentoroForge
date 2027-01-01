@@ -46,7 +46,7 @@ export function reachesNothing(rules: RoleAddressed[], role: string | undefined 
 
 /** The fields of an account that decide what its holder may do or reach. */
 export const ACCESS_FIELDS: readonly string[] = [
-  "role", "roles", "roleId", "permissions", "isAdmin", "accountType", "isActive",
+  "role", "roles", "roleId", "permissions", "isAdmin", "accountType", "isActive", "status",
   "activeOrgId", "workspaceId", "email", "emailVerification",
 ];
 
@@ -99,10 +99,19 @@ export function accountWriteRefusal(a: {
       : `Only a role that keeps people's accounts ${a.op === "create" ? "makes" : "removes"} one.`;
   }
   const body = a.body && typeof a.body === "object" ? a.body : {};
+  // A field is its name in any spelling: `account_type` and `is_active`, as the
+  // database writes them, are `accountType` and `isActive`.
+  const canon = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const access = new Set(a.fields.map(canon));
+  const stored = (k: string) => {
+    if (!a.before) return undefined;
+    const hit = Object.keys(a.before).find((b) => canon(b) === canon(k));
+    return hit === undefined ? undefined : a.before[hit];
+  };
   const changed: string[] = [];
-  for (const f of a.fields) {
-    if (!Object.prototype.hasOwnProperty.call(body, f)) continue;
-    if (a.before && sameValue(body[f], a.before[f])) { delete body[f]; continue; }
+  for (const f of Object.keys(body)) {
+    if (!access.has(canon(f))) continue;
+    if (a.before && sameValue(body[f], stored(f))) { delete body[f]; continue; }
     changed.push(f);
   }
   if (!changed.length) return null;

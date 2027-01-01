@@ -80,3 +80,56 @@ def test_the_shipped_route_keeps_accounts_under_node():
     if "unknown option" in run.stderr or "bad option" in run.stderr:
         pytest.skip("this node cannot strip types")
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-2000:]
+
+
+def _older_app(tmp_path: Path) -> Path:
+    """An app made before the route asked who keeps accounts: a data route and an engine, and none of
+    ownership-roles.ts, ownership-rules.ts, account.ts or permissions.ts."""
+    import json
+    out = tmp_path / "out"
+    lib = out / "app" / "src" / "lib"
+    lib.mkdir(parents=True)
+    (out / "app" / "package.json").write_text('{"name":"older"}')
+    route = out / "app" / "src" / "app" / "api" / "data" / "[...path]" / "route.ts"
+    route.parent.mkdir(parents=True)
+    route.write_text("// the route it was built with\n")
+    (lib / "data-engine.ts").write_text("// the engine it was built with\n")
+    (out / ".forge" / "blueprint").mkdir(parents=True)
+    (out / ".forge" / "blueprint" / "current.json").write_text(json.dumps(
+        {"application": {"name": "Older"}, "security": {"authentication": "none"}}))
+    return out
+
+
+def _imports_resolve(app: Path) -> list[str]:
+    """Every `@/lib/...` the written data route imports, missing from the app."""
+    route = (app / "src/app/api/data/[...path]/route.ts").read_text()
+    wanted = sorted(set(re.findall(r'from "@/lib/([\w/-]+)"', route)))
+    return [w for w in wanted if not any((app / "src/lib" / f"{w}{ext}").is_file() for ext in (".ts", ".tsx", "/index.ts"))]
+
+
+def test_a_publish_of_an_older_app_writes_what_the_route_imports_before_the_build(tmp_path):
+    from services.deploy.vercel_provider import _refresh_platform_files
+    out = _older_app(tmp_path)
+    app = out / "app"
+    _refresh_platform_files(app)
+    route = (app / "src/app/api/data/[...path]/route.ts").read_text()
+    assert "accountRefusal" in route, "the publish wrote the new route"
+    for rel in ("ownership-roles.ts", "ownership-rules.ts", "account.ts", "permissions.ts"):
+        assert (app / "src/lib" / rel).is_file(), f"{rel} is written with it"
+    assert "export function accountWriteRefusal" in (app / "src/lib/ownership-roles.ts").read_text()
+    assert "ACCOUNT_KEEPERS" in (app / "src/lib/account.ts").read_text()
+    missing = [m for m in _imports_resolve(app) if m not in ("api-keys", "append-only-entities", "server-written",
+                                                             "error_reporter", "entity-access", "data-engine")]
+    assert not missing, f"the route imports modules the app does not have: {missing}"
+
+
+def test_an_app_s_own_modules_are_never_overwritten(tmp_path):
+    from services.runtime_injector import ensure_data_route_imports
+    out = _older_app(tmp_path)
+    lib = out / "app" / "src" / "lib"
+    (lib / "account.ts").write_text("export const SIGNUP_ROLE = \"Member\";\n")
+    (lib / "ownership-rules.ts").write_text("// the app's own rules\n")
+    written = ensure_data_route_imports(out / "app")
+    assert written == ["src/lib/ownership-roles.ts"]
+    assert (lib / "account.ts").read_text() == "export const SIGNUP_ROLE = \"Member\";\n"
+    assert (lib / "ownership-rules.ts").read_text() == "// the app's own rules\n"

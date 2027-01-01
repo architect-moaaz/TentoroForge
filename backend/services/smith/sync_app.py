@@ -770,6 +770,9 @@ def refresh_engine(app_root: str | Path, doc: dict | None = None, *, complete: b
                 changed.append(DATA_ROUTE)
         except Exception:  # noqa: BLE001 — the rest of the refresh stands
             logger.warning("[engine] the data API route could not be refreshed for %s", root, exc_info=True)
+        # WHAT THE ROUTE IMPORTS beside the engine, where an older app lacks it.
+        from services.runtime_injector import ensure_data_route_imports
+        changed += ensure_data_route_imports(root)
     # THE APPLICATION'S SEAMS: the engine and the routes above call them, so an
     # app without them gets the platform's default — and an app WITH them keeps
     # its own, always.
